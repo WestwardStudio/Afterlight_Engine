@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#pragma once
+
+#include "ae_graph.h"
+
+namespace AE::PluginRuntime {
+
+/// The service table; lives for the whole run.
+[[nodiscard]] const AeGraphService* GraphServiceTable() noexcept;
+
+} // namespace AE::PluginRuntime

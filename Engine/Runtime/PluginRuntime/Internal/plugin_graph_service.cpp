@@ -1,0 +1,344 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "plugin_runtime_internal.h"
+
+#include "animation_external_node.h"
+#include "animation_graph_component.h"
+#include "plugin_host_context.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_set>
+
+/// What a plugin sees of a node and of a step: windows onto the engine's own records, valid for one call.
+struct AeGraphNodeView {
+    const AE::Scene::AnimationGraphNode* node = nullptr;
+};
+
+struct AeGraphStepContext {
+    const std::vector<AE::Scene::AnimationParameter>* parameters = nullptr;
+};
+
+namespace AE::PluginRuntime {
+
+namespace {
+
+std::uint32_t CopyOut(const std::string& text, char* buffer, const std::uint32_t capacity) {
+    const std::uint32_t needed = static_cast<std::uint32_t>(text.size() + 1U);
+    if (buffer != nullptr && capacity > 0U) {
+        const std::uint32_t count = std::min<std::uint32_t>(capacity - 1U, static_cast<std::uint32_t>(text.size()));
+        std::memcpy(buffer, text.data(), count);
+        buffer[count] = '\0';
+    }
+    return needed;
+}
+
+std::string TextOut(std::uint32_t (*copy)(void*, char*, std::uint32_t), void* user) {
+    std::string text(256U, '\0');
+    std::uint32_t needed = copy(user, text.data(), static_cast<std::uint32_t>(text.size()));
+    if (needed == 0U) {
+        return {};
+    }
+    if (needed > text.size()) {
+        text.assign(needed, '\0');
+        copy(user, text.data(), static_cast<std::uint32_t>(text.size()));
+    }
+    text.resize(std::strlen(text.c_str()));
+    return text;
+}
+
+/// What a registered type shares with its instances. The instances may outlive the plugin's library only as empty shells:
+/// when the plugin unloads, `Retire` destroys what is alive through the plugin and the shells do nothing after.
+struct Binding final {
+    AeGraphNodeType type{};
+    std::string name;
+    std::mutex mutex;
+    std::unordered_set<void*> live;
+    std::atomic<bool> alive{true};
+
+    void* Adopt(void* instance) {
+        if (instance != nullptr) {
+            std::scoped_lock lock(mutex);
+            live.insert(instance);
+        }
+        return instance;
+    }
+    /// Destroys `instance` through the plugin if it is still the plugin's to destroy.
+    void Release(void* instance) {
+        if (instance == nullptr) {
+            return;
+        }
+        {
+            std::scoped_lock lock(mutex);
+            if (!alive.load() || live.erase(instance) == 0U) {
+                return;
+            }
+        }
+        type.destroy(type.user, instance);
+    }
+    void Retire() {
+        std::unordered_set<void*> rest;
+        {
+            std::scoped_lock lock(mutex);
+            alive.store(false);
+            rest.swap(live);
+        }
+        for (void* instance : rest) {
+            type.destroy(type.user, instance);
+        }
+    }
+};
+
+class Instance final : public Scene::IAnimationExternalNodeInstance {
+public:
+    Instance(std::shared_ptr<Binding> binding, void* handle) : m_binding(std::move(binding)), m_handle(handle) {}
+    ~Instance() override {
+        m_binding->Release(m_handle);
+    }
+    Instance(const Instance&) = delete;
+    Instance& operator=(const Instance&) = delete;
+
+    [[nodiscard]] std::unique_ptr<Scene::IAnimationExternalInstance> Clone() const override {
+        if (!m_binding->alive.load()) {
+            return nullptr;
+        }
+        void* const copy = m_binding->Adopt(m_binding->type.clone(m_binding->type.user, m_handle));
+        return copy != nullptr ? std::make_unique<Instance>(m_binding, copy) : nullptr;
+    }
+
+    [[nodiscard]] std::optional<Scene::AnimationExternalPlayback> Step(const Scene::AnimationExternalContext& context) override {
+        if (!m_binding->alive.load()) {
+            return std::nullopt;
+        }
+        AeGraphStepContext view{&context.parameters};
+        AeGraphStep step{};
+        step.structSize = sizeof(step);
+        step.deltaSeconds = context.deltaSeconds;
+        step.playingClip = context.playingClip.value;
+        step.playingTimeSeconds = context.playingTimeSeconds;
+        step.playing = context.playing ? 1 : 0;
+        AeGraphPlayback out{};
+        out.structSize = sizeof(out);
+        if (m_binding->type.step(m_binding->type.user, m_handle, &view, &step, &out) == 0) {
+            return std::nullopt;
+        }
+        Scene::AnimationExternalPlayback playback;
+        playback.clip = Asset::AssetGuid{out.clip};
+        playback.timeSeconds = out.timeSeconds;
+        playback.speed = out.speed;
+        playback.loop = out.loop != 0;
+        playback.fadeSeconds = out.fadeSeconds;
+        return playback;
+    }
+
+    [[nodiscard]] std::string Explain() const override {
+        if (!m_binding->alive.load() || m_binding->type.explain == nullptr) {
+            return {};
+        }
+        struct Call {
+            const Binding* binding;
+            void* handle;
+        } call{m_binding.get(), m_handle};
+        return TextOut(
+            [](void* raw, char* buffer, const std::uint32_t capacity) {
+                const auto* c = static_cast<Call*>(raw);
+                return c->binding->type.explain(c->binding->type.user, c->handle, buffer, capacity);
+            },
+            &call);
+    }
+
+private:
+    std::shared_ptr<Binding> m_binding;
+    void* m_handle;
+};
+
+class NodeType final : public Scene::IAnimationExternalNodeType {
+public:
+    explicit NodeType(std::shared_ptr<Binding> binding) : m_binding(std::move(binding)) {}
+
+    [[nodiscard]] std::string_view TypeName() const noexcept override {
+        return m_binding->name;
+    }
+    [[nodiscard]] std::string Validate(const Scene::AnimationGraphNode& node) const override {
+        if (!m_binding->alive.load()) {
+            return {};
+        }
+        struct Call {
+            const Binding* binding;
+            AeGraphNodeView view;
+        } call{m_binding.get(), AeGraphNodeView{&node}};
+        return TextOut(
+            [](void* raw, char* buffer, const std::uint32_t capacity) {
+                const auto* c = static_cast<Call*>(raw);
+                return c->binding->type.validate(c->binding->type.user, &c->view, buffer, capacity);
+            },
+            &call);
+    }
+    [[nodiscard]] std::unique_ptr<Scene::IAnimationExternalNodeInstance> Create(const Scene::AnimationGraphNode& node) const override {
+        if (!m_binding->alive.load()) {
+            return nullptr;
+        }
+        const AeGraphNodeView view{&node};
+        void* const handle = m_binding->Adopt(m_binding->type.create(m_binding->type.user, &view));
+        return handle != nullptr ? std::make_unique<Instance>(m_binding, handle) : nullptr;
+    }
+
+private:
+    std::shared_ptr<Binding> m_binding;
+};
+
+AeResult RegisterNodeType(const AeHost* host, const AeGraphNodeType* type) {
+    Plugins::PluginHostContext* const context = Plugins::PluginHostContext::From(host);
+    if (context == nullptr || !context->HasCapability(AE_CAPABILITY_RUNTIME_GRAPH)) {
+        return AE_ERR_DENIED;
+    }
+    if (context->IsShuttingDown()) {
+        return AE_ERR_SHUTTING_DOWN;
+    }
+    if (type == nullptr || type->structSize < sizeof(AeGraphNodeType) || type->typeName == nullptr || *type->typeName == '\0' ||
+        type->validate == nullptr || type->create == nullptr || type->clone == nullptr || type->destroy == nullptr ||
+        type->step == nullptr) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    auto binding = std::make_shared<Binding>();
+    binding->type = *type;
+    binding->name = type->typeName;
+    // Whatever the plugin passed by pointer stays its own; the name is ours.
+    binding->type.typeName = binding->name.c_str();
+    if (!Scene::AnimationExternalNodes().Register(std::make_shared<NodeType>(binding))) {
+        return AE_ERR_BUSY;
+    }
+    // Before the library goes: the type leaves the registry and every instance still alive is destroyed by the plugin.
+    context->OnUnload([binding] {
+        Scene::AnimationExternalNodes().Unregister(binding->name);
+        binding->Retire();
+    });
+    return AE_OK;
+}
+
+const Scene::AnimationGraphNode* NodeOf(const AeGraphNodeView* view) {
+    return view != nullptr ? view->node : nullptr;
+}
+
+const Scene::AnimationParameter* ParameterOf(const AeGraphStepContext* context, const char* name) {
+    if (context == nullptr || context->parameters == nullptr || name == nullptr) {
+        return nullptr;
+    }
+    const auto it = std::ranges::find_if(*context->parameters, [name](const Scene::AnimationParameter& parameter) {
+        return parameter.name == name;
+    });
+    return it == context->parameters->end() ? nullptr : &*it;
+}
+
+const Scene::AnimationExternalParameter* SettingOf(const AeGraphNodeView* view, const char* name) {
+    const Scene::AnimationGraphNode* node = NodeOf(view);
+    if (node == nullptr || name == nullptr) {
+        return nullptr;
+    }
+    const auto it = std::ranges::find_if(node->externalParameters,
+                                         [name](const Scene::AnimationExternalParameter& setting) { return setting.name == name; });
+    return it == node->externalParameters.end() ? nullptr : &*it;
+}
+
+std::uint32_t SettingCount(const AeGraphNodeView* view) {
+    const Scene::AnimationGraphNode* node = NodeOf(view);
+    return node != nullptr ? static_cast<std::uint32_t>(node->externalParameters.size()) : 0U;
+}
+
+std::uint32_t SettingName(const AeGraphNodeView* view, const std::uint32_t index, char* buffer, const std::uint32_t capacity,
+                          std::int32_t* kind) {
+    const Scene::AnimationGraphNode* node = NodeOf(view);
+    if (node == nullptr || index >= node->externalParameters.size()) {
+        return 0U;
+    }
+    const Scene::AnimationExternalParameter& setting = node->externalParameters[index];
+    if (kind != nullptr) {
+        switch (setting.kind) {
+        case Scene::AnimationExternalValueKind::Bool:
+            *kind = AE_GRAPH_SETTING_BOOL;
+            break;
+        case Scene::AnimationExternalValueKind::Text:
+            *kind = AE_GRAPH_SETTING_TEXT;
+            break;
+        default:
+            *kind = AE_GRAPH_SETTING_FLOAT;
+            break;
+        }
+    }
+    return CopyOut(setting.name, buffer, capacity);
+}
+
+AeResult SettingNumber(const AeGraphNodeView* view, const char* name, double* value) {
+    const Scene::AnimationExternalParameter* setting = SettingOf(view, name);
+    if (value == nullptr) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    if (setting == nullptr || setting->kind == Scene::AnimationExternalValueKind::Text) {
+        return AE_ERR_NOT_FOUND;
+    }
+    *value = setting->kind == Scene::AnimationExternalValueKind::Bool ? (setting->value >= 0.5F ? 1.0 : 0.0) : setting->value;
+    return AE_OK;
+}
+
+std::uint32_t SettingText(const AeGraphNodeView* view, const char* name, char* buffer, const std::uint32_t capacity) {
+    const Scene::AnimationExternalParameter* setting = SettingOf(view, name);
+    if (setting == nullptr || setting->kind != Scene::AnimationExternalValueKind::Text) {
+        return 0U;
+    }
+    return CopyOut(setting->text, buffer, capacity);
+}
+
+std::uint32_t NodeName(const AeGraphNodeView* view, char* buffer, const std::uint32_t capacity) {
+    const Scene::AnimationGraphNode* node = NodeOf(view);
+    return node != nullptr ? CopyOut(node->name, buffer, capacity) : 0U;
+}
+
+AeResult ParameterNumber(const AeGraphStepContext* context, const char* name, double* value) {
+    const Scene::AnimationParameter* parameter = ParameterOf(context, name);
+    if (value == nullptr) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    if (parameter == nullptr || parameter->type == Scene::AnimationParameterType::Vector3) {
+        return AE_ERR_NOT_FOUND;
+    }
+    *value = parameter->value;
+    return AE_OK;
+}
+
+AeResult ParameterVector(const AeGraphStepContext* context, const char* name, float* xyz) {
+    const Scene::AnimationParameter* parameter = ParameterOf(context, name);
+    if (xyz == nullptr) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    if (parameter == nullptr || parameter->type != Scene::AnimationParameterType::Vector3) {
+        return AE_ERR_NOT_FOUND;
+    }
+    xyz[0] = parameter->vector.x;
+    xyz[1] = parameter->vector.y;
+    xyz[2] = parameter->vector.z;
+    return AE_OK;
+}
+
+const AeGraphService kTable{
+    {static_cast<std::uint32_t>(sizeof(AeGraphService)), 1U},
+    &RegisterNodeType,
+    &SettingCount,
+    &SettingName,
+    &SettingNumber,
+    &SettingText,
+    &NodeName,
+    &ParameterNumber,
+    &ParameterVector,
+};
+
+} // namespace
+
+const AeGraphService* GraphServiceTable() noexcept {
+    return &kTable;
+}
+
+} // namespace AE::PluginRuntime

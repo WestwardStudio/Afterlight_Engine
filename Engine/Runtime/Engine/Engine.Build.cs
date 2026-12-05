@@ -38,7 +38,8 @@ public class EngineModule : ModuleRules
             "Blueprint",
             "Networking",
             "VFX",
-            "PluginSDK"
+            "PluginSDK",
+            "PluginRuntime"
         });
 
         PublicDefinitions.AddRange(new string[] {

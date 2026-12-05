@@ -11,6 +11,7 @@
 
 
 #include "engine_core.h"
+#include "plugin_services_runtime.h"
 
 #include "blueprint_asset.h"
 #include "blueprint_graph_lowering.h"
@@ -1272,6 +1273,9 @@ void EngineCore::InitPlugins() {
             AE_INFO("plugin {} [{}]: {}", name, area, text);
         }
     });
+    // What the runtime offers plugins is registered before any of them loads. Registered by an earlier engine of this
+    // process already: the same tables, so nothing to do.
+    static_cast<void>(PluginRuntime::RegisterRuntimePluginServices(Plugins::GlobalPluginServices()));
     m_pluginManager->LoadAll();
     for (const Plugins::PluginInfo& plugin : m_pluginManager->Plugins()) {
         if (plugin.state == Plugins::PluginState::Loaded) {
