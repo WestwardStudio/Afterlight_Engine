@@ -655,7 +655,8 @@ prism::Ref<prism::Widget> EditorEntityEditor::BuildComponents() {
     auto page = prism::vbox(4.0F);
     page->setPadding(prism::Margin(4.0F));
     auto bar = prism::hbox(4.0F);
-    m_addButton = ToolButton(prism::Icon::Plus, m_widgetMode ? "Palette: add a widget" : "Add an object to the entity");
+    m_addButton = prism::make<prism::Button>("Add", prism::Icon::Plus, prism::ButtonStyle::Primary);
+    m_addButton->setTooltip(m_widgetMode ? "Palette: add a widget" : "Add an object to the entity");
     m_addButton->onClick = [this] {
         if (m_widgetMode && m_stageMode) {
             ShowStageAddMenu();
@@ -672,8 +673,9 @@ prism::Ref<prism::Widget> EditorEntityEditor::BuildComponents() {
         }
     };
     bar->add(m_addButton, Centre());
-    bar->add(m_componentsSearch, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
+    bar->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
     page->add(bar);
+    page->add(m_componentsSearch);
 
     m_components = prism::make<prism::TreeView>();
     m_components->setShowGuides(true);
