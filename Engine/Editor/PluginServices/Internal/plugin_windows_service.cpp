@@ -188,10 +188,12 @@ public:
         }
     }
 
-    void Render(Editor::Editor&, Editor::EditorHost& host) override {
+    void Render(Editor::Editor& editor, Editor::EditorHost& host) override {
         for (const auto& window : Windows()) {
             if (window->os != 0 && window->Live()) {
-                host.RenderWindow(window->os, {});
+                std::vector<Editor::EditorHost::ViewImage> views;
+                CollectPluginViews(editor, host, window->os, window->body.get(), views);
+                host.RenderWindow(window->os, views);
             }
         }
     }
@@ -213,8 +215,8 @@ std::shared_ptr<PluginWindowHost> g_windowHost;
 
 class PluginWorkspace final : public Editor::IEntityWorkspace {
 public:
-    PluginWorkspace(AeWorkspace id, Alive alive, const AeWorkspaceDesc& desc)
-        : m_handle(id), m_alive(std::move(alive)), m_id(Safe(desc.id)), m_name(Safe(desc.name)),
+    PluginWorkspace(AeWorkspace id, Alive alive, Editor::EditorHost* host, const AeWorkspaceDesc& desc)
+        : m_handle(id), m_alive(std::move(alive)), m_host(host), m_id(Safe(desc.id)), m_name(Safe(desc.name)),
           m_icon(IconNamed(Safe(desc.icon))), m_body(WidgetOfHandle(desc.body)), m_onFrame(desc.onFrame),
           m_onSave(desc.onSave), m_onClose(desc.onCloseRequested), m_user(desc.user) {}
 
@@ -248,7 +250,12 @@ public:
             m_onFrame(m_user, shown ? 1 : 0);
         }
     }
-    void CollectViews(const int, std::vector<Editor::EditorHost::ViewImage>&) override {}
+    void CollectViews(const int window, std::vector<Editor::EditorHost::ViewImage>& views) override {
+        Editor::Editor* const editor = BoundEditor();
+        if (editor != nullptr && m_host != nullptr && Live() && m_body) {
+            CollectPluginViews(*editor, *m_host, window, m_body.get(), views);
+        }
+    }
     void Save() override {
         if (Live() && m_onSave != nullptr) {
             m_onSave(m_user);
@@ -275,6 +282,7 @@ private:
 
     AeWorkspace m_handle;
     Alive m_alive;
+    Editor::EditorHost* m_host;
     std::string m_id;
     std::string m_name;
     prism::Icon m_icon;
@@ -289,8 +297,8 @@ private:
 
 class PluginEntitySession final : public Editor::IEntityEditorSession {
 public:
-    PluginEntitySession(AeEntitySession id, Alive alive, const AeEntitySessionDesc& desc)
-        : m_handle(id), m_alive(std::move(alive)), m_onClosed(desc.onClosed), m_user(desc.user) {}
+    PluginEntitySession(AeEntitySession id, Alive alive, Editor::EditorHost* host, const AeEntitySessionDesc& desc)
+        : m_handle(id), m_alive(std::move(alive)), m_host(host), m_onClosed(desc.onClosed), m_user(desc.user) {}
     ~PluginEntitySession() override;
 
     [[nodiscard]] AeEntitySession Handle() const noexcept {
@@ -309,7 +317,7 @@ public:
                 return workspace;
             }
         }
-        auto workspace = std::make_shared<PluginWorkspace>(id, m_alive, desc);
+        auto workspace = std::make_shared<PluginWorkspace>(id, m_alive, m_host, desc);
         m_workspaces.push_back(workspace);
         m_activation = workspace;
         return workspace;
@@ -329,6 +337,7 @@ public:
 private:
     AeEntitySession m_handle;
     Alive m_alive;
+    Editor::EditorHost* m_host;
     void (*m_onClosed)(void*, AeEntitySession);
     void* m_user;
     prism::Ref<prism::Widget> m_slot;
@@ -515,8 +524,8 @@ AeResult RegisterEntitySessions(const AeHost* host, const AeEntitySessionDesc* d
     }
     plugin->sessions = *desc;
     const bool added = Editor::EditorAssetTypes().RegisterEntitySessions(
-        context, [id = context->PluginId()](Editor::Editor&, Editor::EditorHost&, const std::filesystem::path& entity) {
-            return MakePluginEntitySession(id, entity);
+        context, [id = context->PluginId()](Editor::Editor&, Editor::EditorHost& host, const std::filesystem::path& entity) {
+            return MakePluginEntitySession(id, entity, &host);
         });
     if (!added) {
         return AE_ERR_BUSY;
@@ -644,14 +653,15 @@ const AeWindowsService* WindowsServiceTable() noexcept {
 }
 
 std::shared_ptr<Editor::IEntityEditorSession> MakePluginEntitySession(const std::string_view pluginId,
-                                                                      const std::filesystem::path& entity) {
+                                                                      const std::filesystem::path& entity,
+                                                                      Editor::EditorHost* host) {
     for (const auto& [context, plugin] : PluginStates()) {
         if (plugin->id != pluginId || !plugin->sessionsRegistered || !plugin->alive->load()) {
             continue;
         }
         const AeEntitySessionDesc desc = plugin->sessions;
         const AeEntitySession id = g_nextId++;
-        auto session = std::make_shared<PluginEntitySession>(id, plugin->alive, desc);
+        auto session = std::make_shared<PluginEntitySession>(id, plugin->alive, host, desc);
         Sessions().emplace(id, session);
         const std::u8string path = entity.generic_u8string();
         desc.onOpened(desc.user, id, std::string(path.begin(), path.end()).c_str());

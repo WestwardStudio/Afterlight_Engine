@@ -7,10 +7,18 @@
 namespace AE::PluginRuntime {
 
 bool RegisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
-    return registry.Register(AE_SERVICE_GRAPH, GraphServiceTable(), AE_CAPABILITY_RUNTIME_GRAPH);
+    if (!registry.Register(AE_SERVICE_GRAPH, GraphServiceTable(), AE_CAPABILITY_RUNTIME_GRAPH)) {
+        return false;
+    }
+    if (!registry.Register(AE_SERVICE_ANIMATION, AnimationServiceTable(), AE_CAPABILITY_RUNTIME_ANIMATION)) {
+        registry.Unregister(AE_SERVICE_GRAPH);
+        return false;
+    }
+    return true;
 }
 
 void UnregisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
+    registry.Unregister(AE_SERVICE_ANIMATION);
     registry.Unregister(AE_SERVICE_GRAPH);
 }
 

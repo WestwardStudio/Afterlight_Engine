@@ -2,11 +2,13 @@
 
 #pragma once
 
+#include "ae_animation.h"
 #include "ae_graph.h"
 
 namespace AE::PluginRuntime {
 
 /// The service table; lives for the whole run.
 [[nodiscard]] const AeGraphService* GraphServiceTable() noexcept;
+[[nodiscard]] const AeAnimationService* AnimationServiceTable() noexcept;
 
 } // namespace AE::PluginRuntime

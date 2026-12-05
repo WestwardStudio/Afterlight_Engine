@@ -1084,6 +1084,27 @@ prism::Ref<prism::Widget> WidgetOfHandle(const AeWidget handle) {
     return nullptr;
 }
 
+AeWidget AdoptWidget(const AeHost* host, prism::Ref<prism::Widget> widget, const AeWidgetKind kind) {
+    const auto ui = UiOf(host);
+    if (!ui || !widget) {
+        return 0U;
+    }
+    Entry entry;
+    entry.kind = kind;
+    entry.widget = std::move(widget);
+    entry.listeners = std::make_shared<Listeners>();
+    entry.listeners->alive = ui->alive;
+    entry.listeners->id = g_nextHandle++;
+    const AeWidget handle = entry.listeners->id;
+    ui->entries.emplace(handle, std::move(entry));
+    return handle;
+}
+
+Alive PluginAlive(const AeHost* host) {
+    const auto ui = UiOf(host);
+    return ui ? ui->alive : nullptr;
+}
+
 const AeUiService* UiServiceTable() noexcept {
     return &kTable;
 }

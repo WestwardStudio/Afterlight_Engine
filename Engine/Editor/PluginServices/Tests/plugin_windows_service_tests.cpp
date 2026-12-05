@@ -55,7 +55,7 @@ TEST(PluginWindowsService, APluginOpensEntityTabsAndMenuEntriesAndTheyGoWithIt) 
 
     // An Entity Editor opens: the plugin hears of it, sets its slot and adds a tab (twice with one id: one tab).
     Notes().clear();
-    const auto session = MakePluginEntitySession("ae.test-windows", "/p/a.aeentity");
+    const auto session = MakePluginEntitySession("ae.test-windows", "/p/a.aeentity", nullptr);
     ASSERT_NE(session, nullptr);
     EXPECT_TRUE(Noted("entity opened /p/a.aeentity"));
     EXPECT_TRUE(Noted("same id, same tab"));
@@ -79,14 +79,26 @@ TEST(PluginWindowsService, APluginOpensEntityTabsAndMenuEntriesAndTheyGoWithIt) 
     EXPECT_TRUE(tabs[0]->Closed()) << "no close callback: the tab closes";
     EXPECT_TRUE(session->Workspaces().empty());
 
-    EXPECT_EQ(MakePluginEntitySession("ae.other", "/p/a.aeentity"), nullptr);
+    EXPECT_EQ(MakePluginEntitySession("ae.other", "/p/a.aeentity", nullptr), nullptr);
 
     Notes().clear();
     host.UnloadAll();
-    EXPECT_EQ(MakePluginEntitySession("ae.test-windows", "/p/b.aeentity"), nullptr) << "gone with the plugin";
+    EXPECT_EQ(MakePluginEntitySession("ae.test-windows", "/p/b.aeentity", nullptr), nullptr) << "gone with the plugin";
     EXPECT_TRUE(tabs[0]->Closed());
     EXPECT_FALSE(Noted("entity closed")) << "the unloaded plugin is not called again";
     EXPECT_EQ(prism::MenuExtensions::global().size(), 0U) << "the menu entry goes with the plugin";
+    UnregisterEditorPluginServices(services);
+}
+
+TEST(PluginViewportService, IsRegisteredWithItsCapabilityAndMakesNoViewWithoutAnEditor) {
+    BindEditor(nullptr);
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(RegisterEditorPluginServices(services));
+    const Plugins::PluginServiceEntry entry = services.Find(AE_SERVICE_VIEWPORT);
+    ASSERT_NE(entry.table, nullptr);
+    EXPECT_EQ(entry.requiredCapability, AE_CAPABILITY_EDITOR_VIEWPORT);
+    const auto* table = static_cast<const AeViewportService*>(entry.table);
+    EXPECT_EQ(table->createView(nullptr), 0U) << "not a plugin's host table";
     UnregisterEditorPluginServices(services);
 }
 
