@@ -49,9 +49,15 @@ TEST(PluginAssetsService, APluginRegistersAnAssetTypeTheEditorListsAndRemovesOnU
     EXPECT_EQ(type.addGroup, "Tests");
 
     Notes().clear();
-    EXPECT_TRUE(type.create("/project/new.aetest"));
-    EXPECT_TRUE(type.open("/project/new.aetest"));
-    EXPECT_EQ(Notes(), (std::vector<std::string>{"create", "/project/new.aetest", "open", "/project/new.aetest"}));
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "ae_plugin_assets_test";
+    std::filesystem::create_directories(directory);
+    const std::string file = (directory / "new.aetest").generic_string();
+    EXPECT_TRUE(type.create(file));
+    EXPECT_TRUE(type.open(file));
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"create", file, "write own: ok", "write other: denied", "open", file,
+                                                  "read: 5 hello", "read wrong kind: nothing"}));
+    EXPECT_FALSE(std::filesystem::exists(file + ".other"));
+    std::filesystem::remove_all(directory);
 
     Notes().clear();
     EXPECT_TRUE(host.Unload("ae.test-assets"));

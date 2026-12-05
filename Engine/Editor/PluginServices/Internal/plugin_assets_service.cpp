@@ -2,6 +2,7 @@
 
 #include "plugin_services_internal.h"
 
+#include "ae_file_envelope.h"
 #include "editor.h"
 #include "editor_asset_type_extension.h"
 #include "i_asset_database.h"
@@ -11,6 +12,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <set>
 #include <string>
 
 namespace AE::PluginServices {
@@ -37,6 +41,13 @@ std::filesystem::path FromUtf8(const char* text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text)));
 }
 
+/// The extensions each plugin registered: the files it may write.
+std::mutex g_ownedMutex;
+std::map<const Plugins::PluginHostContext*, std::set<std::string>>& Owned() {
+    static std::map<const Plugins::PluginHostContext*, std::set<std::string>> owned;
+    return owned;
+}
+
 AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
     Plugins::PluginHostContext* const context = Plugins::PluginHostContext::From(host);
     if (context == nullptr || type == nullptr || type->structSize < sizeof(AeAssetTypeDesc) || type->extension == nullptr ||
@@ -60,7 +71,15 @@ AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
         return Editor::EditorAssetTypes().Find(extension).extension.empty() ? AE_ERR_INVALID_ARGUMENT : AE_ERR_BUSY;
     }
     // The type belongs to the plugin: it goes with it, before the library (and the callbacks in it) is unmapped.
-    context->OnUnload([extension] { Editor::EditorAssetTypes().Unregister(extension); });
+    {
+        std::lock_guard lock(g_ownedMutex);
+        Owned()[context].insert(extension);
+    }
+    context->OnUnload([context, extension] {
+        Editor::EditorAssetTypes().Unregister(extension);
+        std::lock_guard lock(g_ownedMutex);
+        Owned().erase(context);
+    });
     return AE_OK;
 }
 
@@ -102,12 +121,52 @@ std::uint32_t ResolveGuid(const AeHost*, const std::uint64_t guid, char* buffer,
     return path.empty() ? 0U : CopyOut(Utf8(path), buffer, capacity);
 }
 
+std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::uint32_t kind, std::uint8_t* data,
+                            const std::uint32_t capacity) {
+    if (absolutePath == nullptr) {
+        return 0U;
+    }
+    const auto file = Asset::ReadAeFile(FromUtf8(absolutePath));
+    if (!file.has_value() || static_cast<std::uint32_t>(file->first.assetType) != kind || file->second.empty() ||
+        file->second.size() > 0xFFFFFFFFU) {
+        return 0U;
+    }
+    if (data != nullptr) {
+        std::memcpy(data, file->second.data(), std::min<std::size_t>(capacity, file->second.size()));
+    }
+    return static_cast<std::uint32_t>(file->second.size());
+}
+
+AeResult WriteAssetFile(const AeHost* host, const char* absolutePath, const std::uint32_t kind, const std::uint8_t* data,
+                        const std::uint32_t size) {
+    Plugins::PluginHostContext* const context = Plugins::PluginHostContext::From(host);
+    if (context == nullptr || absolutePath == nullptr || (data == nullptr && size > 0U) || size == 0U) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    const std::filesystem::path path = FromUtf8(absolutePath);
+    {
+        std::lock_guard lock(g_ownedMutex);
+        const auto owned = Owned().find(context);
+        if (owned == Owned().end() || !owned->second.contains(path.extension().string())) {
+            return AE_ERR_DENIED;
+        }
+    }
+    if (!Asset::IsAeFilePayloadSizeValid(size)) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    const auto* const bytes = reinterpret_cast<const std::byte*>(data);
+    return Asset::WriteAeFile(path, static_cast<Asset::AssetKind>(kind), std::vector<std::byte>(bytes, bytes + size)) ? AE_OK
+                                                                                                                      : AE_ERR_FAILED;
+}
+
 const AeAssetsService kTable{
     {static_cast<std::uint32_t>(sizeof(AeAssetsService)), 1U},
     &RegisterAssetType,
     &CopyContentRoot,
     &ListFiles,
     &ResolveGuid,
+    &ReadAssetFile,
+    &WriteAssetFile,
 };
 
 } // namespace

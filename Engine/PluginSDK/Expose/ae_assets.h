@@ -59,7 +59,19 @@ typedef struct AeAssetsService {
 
     /* The file of an asset, by its GUID: copied like `copyContentRoot`; 0 when the GUID is unknown. */
     uint32_t (*resolveGuid)(const AeHost* host, uint64_t guid, char* buffer, uint32_t capacity);
+
+    /* The payload of an engine asset file (a `.ae*` envelope: `.aeanimlib`, or the plugin's own type), copied to
+     * `data`. Returns the payload's size; 0 when the file is missing, is not an envelope of `kind`, or is empty. Only
+     * what fits in `capacity` is copied: call again with a bigger buffer when the size is larger. */
+    uint32_t (*readAssetFile)(const AeHost* host, const char* absolutePath, uint32_t kind, uint8_t* data, uint32_t capacity);
+    /* Writes `data` as the payload of an envelope of `kind` at `absolutePath` (whole, or not at all). Only a file of
+     * an asset type this plugin registered may be written: AE_ERR_DENIED for any other. */
+    AeResult (*writeAssetFile)(const AeHost* host, const char* absolutePath, uint32_t kind, const uint8_t* data, uint32_t size);
 } AeAssetsService;
+
+/* The kind numbers of asset files a plugin meets (the `kind` of read/writeAssetFile). */
+#define AE_ASSET_KIND_ANIMATION_LIBRARY 14u /* `.aeanimlib`: JSON payload "ae-animation-library-v1" */
+#define AE_ASSET_KIND_POSE_DATABASE 20u     /* `.aeposedb` */
 
 #ifdef __cplusplus
 } /* extern "C" */

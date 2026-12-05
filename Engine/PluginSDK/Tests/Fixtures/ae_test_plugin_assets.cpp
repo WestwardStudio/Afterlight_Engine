@@ -5,6 +5,8 @@
 
 #include "ae_assets.h"
 
+#include <string>
+
 namespace {
 
 struct ReportService {
@@ -13,6 +15,8 @@ struct ReportService {
 };
 
 const ReportService* g_report = nullptr;
+const AeAssetsService* g_assets = nullptr;
+const AeHost* g_host = nullptr;
 
 void Note(const char* what) {
     if (g_report != nullptr && g_report->note != nullptr) {
@@ -20,15 +24,29 @@ void Note(const char* what) {
     }
 }
 
+const uint8_t kPayload[] = {'h', 'e', 'l', 'l', 'o'};
+
 AeResult Create(void*, const char* path) {
     Note("create");
     Note(path);
+    // The plugin writes its own type's file; any other file is not its to write.
+    Note(g_assets->writeAssetFile(g_host, path, AE_ASSET_KIND_POSE_DATABASE, kPayload, sizeof(kPayload)) == AE_OK ? "write own: ok"
+                                                                                                                    : "write own: failed");
+    const std::string other = std::string(path) + ".other";
+    Note(g_assets->writeAssetFile(g_host, other.c_str(), AE_ASSET_KIND_POSE_DATABASE, kPayload, sizeof(kPayload)) == AE_ERR_DENIED
+             ? "write other: denied"
+             : "write other: allowed");
     return AE_OK;
 }
 
 AeResult Open(void*, const char* path) {
     Note("open");
     Note(path);
+    uint8_t data[16] = {};
+    const uint32_t size = g_assets->readAssetFile(g_host, path, AE_ASSET_KIND_POSE_DATABASE, data, sizeof(data));
+    Note(("read: " + std::to_string(size) + " " + std::string(reinterpret_cast<const char*>(data), size)).c_str());
+    Note(g_assets->readAssetFile(g_host, path, AE_ASSET_KIND_ANIMATION_LIBRARY, data, sizeof(data)) == 0U ? "read wrong kind: nothing"
+                                                                                                          : "read wrong kind: got it");
     return AE_OK;
 }
 
@@ -40,6 +58,8 @@ int32_t Initialize(const AeHost* host) {
     if (assets == nullptr) {
         return 1;
     }
+    g_assets = assets;
+    g_host = host;
     AeAssetTypeDesc type{};
     type.structSize = sizeof(type);
     type.extension = ".aetest";
