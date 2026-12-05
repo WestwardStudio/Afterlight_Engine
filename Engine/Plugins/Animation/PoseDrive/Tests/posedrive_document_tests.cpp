@@ -1,0 +1,283 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_document.h"
+
+#include "posedrive_database_builder.h"
+#include "thread_pool.h"
+
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+
+#include <gtest/gtest.h>
+
+#include "Support/test_scratch.h"
+
+namespace AE::PoseDrive {
+namespace {
+
+using Asset::AnimationAssetBoneTrack;
+using Asset::AnimationAssetPose;
+using Asset::AnimationAssetRestBone;
+using Asset::AnimationClipAsset;
+using Asset::AssetGuid;
+
+#define SKIP_WITHOUT_RUST()                                  \
+    if (!Native::IsAvailable()) {                            \
+        GTEST_SKIP() << "the Rust core is not in this build"; \
+    }
+
+AnimationClipAsset MakeClip(const std::string& id, const float speed) {
+    AnimationClipAsset clip;
+    clip.clipId = id;
+    clip.durationSeconds = 2.0;
+    clip.conformed = true;
+    clip.rest = {AnimationAssetRestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
+                 AnimationAssetRestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
+    const AnimationAssetPose start{{0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}};
+    const AnimationAssetPose end{{0.0F, 1.0F, 2.0F * speed}, {}, {1.0F, 1.0F, 1.0F}};
+    clip.bones = {AnimationAssetBoneTrack{"Hips", {{0.0, start}, {2.0, end}}}};
+    return clip;
+}
+
+PoseSchema SmallSchema() {
+    PoseSchema schema;
+    schema.id = "doc-schema";
+    schema.sampleRate = 30.0F;
+    schema.rootJoint = "Hips";
+    schema.tags = {"walk", "run"};
+    FeatureChannel foot;
+    foot.id = "foot";
+    foot.kind = ChannelKind::JointPosition;
+    foot.joint = "LeftFoot";
+    FeatureChannel velocity;
+    velocity.id = "velocity";
+    velocity.kind = ChannelKind::RootVelocity;
+    schema.channels = {foot, velocity};
+    return schema;
+}
+
+class PoseDatabaseDocumentTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        root = ::AE::Tests::ScratchRoot() / "posedrive_document";
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        Asset::AnimationLibraryAsset library;
+        library.libraryId = "moves";
+        const float speeds[] = {0.5F, 1.0F, 2.0F};
+        for (std::uint64_t i = 0U; i < 3U; ++i) {
+            const AssetGuid guid{100U + i};
+            const std::filesystem::path file = root / ("clip" + std::to_string(i) + ".aeanim");
+            ASSERT_TRUE(Asset::SaveAnimationClipAsset(MakeClip("clip" + std::to_string(i), speeds[i]), file));
+            files[guid.value] = file;
+            library.entries.push_back(Asset::AnimationLibraryEntry{guid, "Clip" + std::to_string(i)});
+        }
+        libraryPath = root / "moves.aeanimlib";
+        ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(library, libraryPath));
+        files[kLibrary.value] = libraryPath;
+        assetPath = root / "Moves.aeposedb";
+        ASSERT_TRUE(CreateStarterPoseDatabase(assetPath));
+    }
+    DocumentResolver Resolver() const {
+        return [this](const AssetGuid guid) {
+            const auto found = files.find(guid.value);
+            return found == files.end() ? std::filesystem::path{} : found->second;
+        };
+    }
+    void UseSmallSchema(PoseDatabaseDocument& document) {
+        document.EditSchema([](PoseSchema& s) { s = SmallSchema(); });
+    }
+
+    static constexpr AssetGuid kLibrary{500U};
+    std::filesystem::path root;
+    std::filesystem::path libraryPath;
+    std::filesystem::path assetPath;
+    std::map<std::uint64_t, std::filesystem::path> files;
+};
+
+TEST_F(PoseDatabaseDocumentTest, AStarterDatabaseIsValidAndOpens) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    EXPECT_TRUE(document.IsOpen());
+    EXPECT_EQ(document.Id(), "Moves");
+    EXPECT_EQ(document.SchemaProblem(), "");
+    EXPECT_EQ(document.Schema(), MakeStarterSchema());
+    EXPECT_TRUE(document.Clips().empty());
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_EQ(document.OutputPath().extension(), ".pddb");
+}
+
+TEST_F(PoseDatabaseDocumentTest, OpeningANonDatabaseFails) {
+    PoseDatabaseDocument document(Resolver());
+    EXPECT_EQ(document.Open(libraryPath).code, DocumentCode::CannotRead);
+    EXPECT_FALSE(document.IsOpen());
+}
+
+TEST_F(PoseDatabaseDocumentTest, ALibraryGivesItsClipsAndEditsAreRemembered) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_EQ(document.Clips().size(), 3U);
+    EXPECT_EQ(document.Clips()[1].name, "Clip1");
+    EXPECT_TRUE(document.Clips()[0].enabled);
+    EXPECT_FALSE(document.Clips()[0].missing);
+    EXPECT_TRUE(document.IsDirty());
+
+    ASSERT_TRUE(document.SetClipEnabled(AssetGuid{101U}, false));
+    ASSERT_TRUE(document.SetClipLooping(AssetGuid{100U}, true));
+    ASSERT_TRUE(document.SetClipTags(AssetGuid{102U}, {"turn", "idle", "turn"}));
+    EXPECT_EQ(document.EnabledClipCount(), 2U);
+    EXPECT_EQ(document.Clips()[2].tags, (std::vector<std::string>{"idle", "turn"})) << "sorted, without repeats";
+    EXPECT_FALSE(document.SetClipTags(AssetGuid{102U}, {"sprint"})) << "the schema has no such tag";
+    EXPECT_FALSE(document.SetClipEnabled(AssetGuid{999U}, true));
+
+    ASSERT_TRUE(document.Save().IsOk());
+    EXPECT_FALSE(document.IsDirty());
+    PoseDatabaseDocument again(Resolver());
+    ASSERT_TRUE(again.Open(assetPath).IsOk());
+    ASSERT_EQ(again.Clips().size(), 3U);
+    EXPECT_FALSE(again.Clips()[1].enabled);
+    EXPECT_TRUE(again.Clips()[0].looping);
+    EXPECT_EQ(again.Clips()[2].tags, (std::vector<std::string>{"idle", "turn"}));
+    EXPECT_EQ(again.AnimationLibrary(), kLibrary);
+}
+
+TEST_F(PoseDatabaseDocumentTest, AnUnreadableLibraryChangesNothing) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    EXPECT_EQ(document.SetAnimationLibrary(kLibrary, root / "nope.aeanimlib").code, DocumentCode::LibraryUnreadable);
+    EXPECT_EQ(document.AnimationLibrary(), Asset::kInvalidAssetGuid);
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_FALSE(document.CanUndo());
+}
+
+TEST_F(PoseDatabaseDocumentTest, UndoAndRedoWalkTheEdits) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipEnabled(AssetGuid{100U}, false));
+    ASSERT_TRUE(document.SetQuantization("float16"));
+    EXPECT_EQ(document.Quantization(), "float16");
+    EXPECT_TRUE(document.Undo());
+    EXPECT_EQ(document.Quantization(), "float32");
+    EXPECT_TRUE(document.Undo());
+    EXPECT_TRUE(document.Clips()[0].enabled);
+    EXPECT_TRUE(document.Redo());
+    EXPECT_FALSE(document.Clips()[0].enabled);
+    ASSERT_TRUE(document.SetIndex("vp"));
+    EXPECT_FALSE(document.CanRedo()) << "a new edit drops the redo steps";
+    EXPECT_TRUE(document.Undo());
+    EXPECT_TRUE(document.Undo());
+    EXPECT_TRUE(document.Undo());
+    EXPECT_FALSE(document.Undo());
+    EXPECT_FALSE(document.IsDirty()) << "back at the saved state";
+}
+
+TEST_F(PoseDatabaseDocumentTest, RefusesAnUnknownQuantizationOrIndex) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    EXPECT_FALSE(document.SetQuantization("double"));
+    EXPECT_FALSE(document.SetIndex("hnsw"));
+    EXPECT_FALSE(document.IsDirty());
+}
+
+TEST_F(PoseDatabaseDocumentTest, ASchemaEditIsKeptEvenWhenItIsNotValidYetButIsNotSaved) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    document.EditSchema([](PoseSchema& s) { s.channels.clear(); });
+    EXPECT_NE(document.SchemaProblem(), "");
+    EXPECT_TRUE(document.IsDirty());
+    EXPECT_EQ(document.Save().code, DocumentCode::InvalidSchema);
+    PoseDatabaseDocument disk(Resolver());
+    ASSERT_TRUE(disk.Open(assetPath).IsOk());
+    EXPECT_EQ(disk.Schema(), MakeStarterSchema()) << "the file is untouched";
+    EXPECT_TRUE(document.Undo());
+    EXPECT_EQ(document.SchemaProblem(), "");
+}
+
+TEST_F(PoseDatabaseDocumentTest, RemovingATagTakesItOffTheClips) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipTags(AssetGuid{100U}, {"idle", "turn"}));
+    document.EditSchema([](PoseSchema& s) { std::erase(s.tags, std::string{"idle"}); });
+    EXPECT_EQ(document.Clips()[0].tags, (std::vector<std::string>{"turn"}));
+    EXPECT_TRUE(document.Undo());
+    EXPECT_EQ(document.Clips()[0].tags, (std::vector<std::string>{"idle", "turn"}));
+}
+
+TEST_F(PoseDatabaseDocumentTest, ABuildNeedsALibrarySomeClipsAndAValidSchema) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    DocumentBuildPlan plan;
+    EXPECT_EQ(document.PrepareBuild(plan).code, DocumentCode::NoLibrary);
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetAllClipsEnabled(false));
+    EXPECT_EQ(document.PrepareBuild(plan).code, DocumentCode::NoClips);
+    ASSERT_TRUE(document.SetAllClipsEnabled(true));
+    document.EditSchema([](PoseSchema& s) { s.rootJoint.clear(); });
+    EXPECT_EQ(document.PrepareBuild(plan).code, DocumentCode::InvalidSchema);
+    EXPECT_TRUE(document.Undo());
+    EXPECT_TRUE(document.PrepareBuild(plan).IsOk());
+    EXPECT_EQ(plan.clips.size(), 3U);
+}
+
+TEST_F(PoseDatabaseDocumentTest, AMissingClipFileIsReportedWhenBuilding) {
+    files.erase(101U);
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    EXPECT_TRUE(document.Clips()[1].missing);
+    DocumentBuildPlan plan;
+    const DocumentResult result = document.PrepareBuild(plan);
+    EXPECT_EQ(result.code, DocumentCode::ClipUnreadable);
+    EXPECT_NE(result.message.find("Clip1"), std::string::npos);
+    ASSERT_TRUE(document.SetClipEnabled(AssetGuid{101U}, false));
+    EXPECT_TRUE(document.PrepareBuild(plan).IsOk()) << "a switched off clip is not read";
+}
+
+TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
+    SKIP_WITHOUT_RUST();
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    UseSmallSchema(document);
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipTags(AssetGuid{100U}, {"walk"}));
+    ASSERT_TRUE(document.SetClipTags(AssetGuid{102U}, {"run"}));
+    ASSERT_TRUE(document.SetClipLooping(AssetGuid{102U}, true));
+    ASSERT_TRUE(document.SetIndex("vp"));
+    ASSERT_TRUE(document.SetQuantization("float16"));
+    DocumentBuildPlan plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+
+    Threading::ThreadPool pool(2U);
+    const auto job = DatabaseBuildJob::StartBuild(pool, plan.schema, std::move(plan.clips), plan.options);
+    job->Wait();
+    BuildResult result;
+    PoseDatabase database;
+    ASSERT_TRUE(job->Take(result, database));
+    ASSERT_TRUE(result.IsOk()) << result.message;
+    EXPECT_EQ(database.Info().quantization, Native::Quantization::Float16);
+    EXPECT_EQ(database.Clips().size(), 3U);
+    EXPECT_TRUE(database.Clips()[2].looping);
+    bool sawWalk = false;
+    bool sawRun = false;
+    for (std::uint32_t row = 0U; row < database.SampleCount(); ++row) {
+        const DatabaseSample sample = database.Sample(row);
+        sawWalk = sawWalk || (sample.clip == 0U && sample.tags == 1U);
+        sawRun = sawRun || (sample.clip == 2U && sample.tags == 2U);
+    }
+    EXPECT_TRUE(sawWalk);
+    EXPECT_TRUE(sawRun);
+
+    ASSERT_TRUE(document.WriteBuilt(database).IsOk());
+    PoseDatabase reloaded;
+    ASSERT_TRUE(PoseDatabase::Load(document.OutputPath(), reloaded).IsOk());
+    EXPECT_EQ(reloaded.SampleCount(), database.SampleCount());
+    EXPECT_FALSE(std::filesystem::exists(document.OutputPath().string() + ".tmp"));
+}
+
+} // namespace
+} // namespace AE::PoseDrive
