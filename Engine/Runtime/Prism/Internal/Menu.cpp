@@ -9,7 +9,7 @@ namespace {
 
 // A menu row is the theme's row height plus a little air, so it grows with the Touch density.
 constexpr float kSepH = 7.f, kPadY = 3.f;
-inline float menuRowH() { return std::max(22.f, theme().rowH + 2.f); }
+inline float menuRowH() { return std::max(26.f, theme().rowH + 6.f); }
 
 class MenuPopup : public Widget {
 public:
@@ -27,7 +27,7 @@ public:
     const float iconPad = compact ? 26.f : 30.f;
     const float trailPad = compact ? 24.f : 30.f;
     float w = iconPad + lw + trailPad + 12.f + (sw > 0 ? 22.f + sw : 0.f);
-    w = std::max(w, compact ? 156.f : 184.f);
+    w = std::max(w, compact ? 200.f : 220.f);
     const Vec2 ws = Application::exists() ? Application::get().windowSize() : avail;
     if (ws.x > 0.f) w = std::min(w, std::max(140.f, ws.x - 16.f));
     const float contentH = totalContentHeight();
