@@ -1,0 +1,22 @@
+[package]
+name = "posedrive_plugin_core"
+version = "0.1.0"
+edition = "2021"
+description = "PoseDrive's Rust core as the static library of the PoseDrive plugin (its own copy of the Rust runtime)."
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+posedrive_core = { path = ".." }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+lto = true
+codegen-units = 1

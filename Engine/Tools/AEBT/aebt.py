@@ -269,6 +269,8 @@ class ModuleInfo:
         # Windows resource scripts (.rc): icons and version data, compiled and linked on Windows only.
         self.resource_files = []
         self.excluded_files = []
+        # A Plugin module's own Rust crate (a directory relative to the module, built as a static library).
+        self.rust_crate = None
 
     def __repr__(self):
         return f"<Module {self.name} ({self.module_type}) @ {self.directory}>"
@@ -309,6 +311,9 @@ class CSharpParser:
             mod_type = match_type.group(1)
 
         mod = ModuleInfo(mod_name, mod_dir, mod_type)
+        match_rust = re.search(r'RustCrate\s*=\s*"([^"]+)"', text)
+        if match_rust:
+            mod.rust_crate = match_rust.group(1)
 
         def extract_strings(field_name):
             pattern = re.compile(rf"{field_name}\s*\.\s*(?:AddRange|Add)\s*\(\s*(?:new\s*(?:string\[\]|List<string>)\s*\{{)?([^}};\)]+)", re.DOTALL)
@@ -802,6 +807,69 @@ class EngineBuilder:
             shutil.copyfile(built, installed)
         return True
 
+    def plugin_root_of(self, module):
+        """The folder of the plugin that owns `module`: the nearest one up the tree holding a plugin.json."""
+        for folder in [module.directory, *module.directory.parents]:
+            if (folder / PLUGIN_ROOT_MARKER).is_file():
+                return folder
+        raise RuntimeError(f"[AEBT] Plugin module {module.name} is not inside a plugin folder (no {PLUGIN_ROOT_MARKER}).")
+
+    def build_plugin_rust(self, module, toolchain, configuration):
+        """Builds the module's own Rust crate as a static library and returns its path (None without a crate).
+
+        Each plugin carries its own Rust runtime inside its shared library, so the engine's never has to share one."""
+        if not module.rust_crate:
+            return None
+        crate = (module.directory / module.rust_crate).resolve()
+        if not (crate / "Cargo.toml").is_file():
+            raise RuntimeError(f"[AEBT] {module.name}: RustCrate '{module.rust_crate}' has no Cargo.toml.")
+        cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
+        triple = ANDROID_ABI_TRIPLES[toolchain.abi] if toolchain.is_android else RUST_PLATFORM_TRIPLES.get(toolchain.platform)
+        if triple is None or not Path(cargo).is_file():
+            raise RuntimeError(f"[AEBT] {module.name} needs Rust but cargo or the target for {toolchain.platform} is missing.")
+        release = configuration in ("Release", "Shipping")
+        target_dir = self.repo_root / ".aebt" / "rust" / toolchain.output_dir / module.name
+        command = [cargo, "build", "--lib", "--target", triple, "--target-dir", str(target_dir)]
+        if release:
+            command.append("--release")
+        if (crate / "Cargo.lock").is_file():
+            command.append("--locked")
+        env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true")
+        print(f"[AEBT] Building Rust crate of {module.name} ({triple}, {'release' if release else 'dev'})...", flush=True)
+        result = subprocess.run(command, cwd=str(crate), env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            print((result.stderr or result.stdout).strip(), flush=True)
+            raise RuntimeError(f"[AEBT] Rust build of {module.name} failed.")
+        package = re.search(r'^\s*name\s*=\s*"([^"]+)"', (crate / "Cargo.toml").read_text(encoding="utf-8"), re.MULTILINE)
+        built = target_dir / triple / ("release" if release else "debug") / f"lib{package.group(1).replace('-', '_')}.a"
+        if not built.is_file():
+            raise RuntimeError(f"[AEBT] {module.name}: cargo did not produce {built.name} (the crate must be a staticlib).")
+        return built
+
+    def link_plugin_library(self, module, objects, toolchain, configuration, bin_dir, platform):
+        """Links a Plugin module into `<bin>/Plugins/<folder>/<library>`, with its own Rust crate when it has one."""
+        if platform == "Windows":
+            library_name = f"{module.name}.dll"
+        else:
+            library_name = f"lib{module.name}.so"
+        destination = bin_dir / "Plugins" / self.plugin_root_of(module).name
+        destination.mkdir(parents=True, exist_ok=True)
+        output = destination / library_name
+        rust = self.build_plugin_rust(module, toolchain, configuration)
+        command = [toolchain.cxx, *toolchain.target_flags, "-shared", "-fPIC", "-static-libstdc++", "-static-libgcc",
+                   "-Wl,--exclude-libs,ALL", "-Wl,-Bsymbolic", "-Wl,--no-undefined"]
+        command += [str(o) for o in objects]
+        if rust is not None:
+            command.append(str(rust))
+        command += ["-pthread", "-ldl", "-lm"]
+        command += [f"-l{lib}" for lib in module.public_sys_libs + module.private_sys_libs]
+        command += ["-o", str(output)]
+        print(f"[AEBT] Linking plugin library: {output}", flush=True)
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(result.stderr, flush=True)
+            raise RuntimeError(f"[AEBT] Linking plugin {module.name} failed.")
+
     def ship_plugins(self, bin_dir):
         """Copies each plugin's manifest and config to `<bin>/Plugins/<folder>/`, the flat layout the plugin manager
         discovers (a plugin under a category folder, `Plugins/Animation/PoseDrive`, ships as `Plugins/PoseDrive`)."""
@@ -1110,6 +1178,7 @@ class EngineBuilder:
                 f'AE_TEST_PLUGIN_GRAPH_PATH="{bin_dir / "libae_test_plugin_graph.so"}"',
                 f'AE_TEST_PLUGIN_ANIMATION_PATH="{bin_dir / "libae_test_plugin_animation.so"}"',
                 f'AE_TEST_PLUGIN_CPP_PATH="{bin_dir / "libae_test_plugin_cpp.so"}"',
+                f'AE_POSEDRIVE_LIBRARY_PATH="{bin_dir / "Plugins" / "PoseDrive" / "libPoseDriveLibrary.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_PATH="{bin_dir / "libae_test_plugin_hosted.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_DENIED_PATH="{bin_dir / "libae_test_plugin_hosted_denied.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_FAILING_PATH="{bin_dir / "libae_test_plugin_hosted_failing.so"}"',
@@ -1122,6 +1191,11 @@ class EngineBuilder:
         print(f"[AEBT] ================================================================\n")
 
         ordered_modules = self.resolve_dependencies(target.extra_modules)
+        # Plugin modules are libraries of their own, never a dependency: a target that ships plugins builds them too.
+        plugin_modules = []
+        if any(m.name == "PluginSDK" for m in ordered_modules) and target.target_type in ("Editor", "Test"):
+            plugin_modules = [m for m in self.modules.values() if m.module_type == "Plugin"]
+            ordered_modules = ordered_modules + plugin_modules
         print(f"[AEBT] Resolved {len(ordered_modules)} modules in dependency order:")
         for m in ordered_modules:
             print(f"  -> {m.name} ({len(m.source_files)} source files)")
@@ -1253,7 +1327,8 @@ class EngineBuilder:
             # Determine include paths for this module:
             # - Its own public & private includes
             # - Public includes of all direct and transitive dependencies
-            mod_includes = list(global_includes)
+            # A plugin sees only its own folders and the SDK: that is all an outside plugin has.
+            mod_includes = [] if mod.module_type == "Plugin" else list(global_includes)
             mod_includes.extend(mod.public_includes)
             mod_includes.extend(mod.private_includes)
 
@@ -1271,14 +1346,19 @@ class EngineBuilder:
                     clean_includes.append(inc)
 
             inc_flags = [f"-I{inc}" for inc in clean_includes]
-            def_flags = [f"-D{d}" for d in base_defs + mod.public_defs + mod.private_defs + target.global_defs]
+            if mod.module_type == "Plugin":
+                def_flags = [f"-D{d}" for d in mod.public_defs + mod.private_defs]
+                mod_cflags = [f for f in base_cflags if f != "-fPIC"] + ["-fPIC", "-fvisibility=hidden"]
+            else:
+                def_flags = [f"-D{d}" for d in base_defs + mod.public_defs + mod.private_defs + target.global_defs]
+                mod_cflags = base_cflags
 
             for src in mod.source_files:
                 out_obj = mod_obj_dir / (src.stem + ".o")
                 out_dep = mod_obj_dir / (src.stem + ".d")
                 module_objects[mod.name].append(out_obj)
 
-                cmd = launcher + [cxx] + base_cflags + inc_flags + def_flags + [
+                cmd = launcher + [cxx] + mod_cflags + inc_flags + def_flags + [
                     "-MMD", "-MF", str(out_dep),
                     "-c", str(src),
                     "-o", str(out_obj)
@@ -1514,6 +1594,9 @@ class EngineBuilder:
 
         if any(m.name == "PluginSDK" for m in ordered_modules):
             self.ship_plugins(bin_dir)
+            for plugin_module in plugin_modules:
+                self.link_plugin_library(plugin_module, module_objects[plugin_module.name], toolchain, configuration,
+                                         bin_dir, platform)
 
         if any(m.name == "Online" for m in ordered_modules):
             # Where the launcher finds engine releases.

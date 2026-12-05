@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "native_plugin_host.h"
 #include "plugin_manifest_validation.h"
 
 namespace AE::PoseDrive {
@@ -71,4 +72,14 @@ TEST(PoseDrivePluginTest, PluginJsonAgreesWithTheCodeIdentity) {
 }
 
 } // namespace
+TEST(PoseDrivePluginTest, TheShippedLibraryLoadsThroughTheHostAndUnloads) {
+    Plugins::PluginServiceRegistry services;
+    Plugins::NativePluginRegistry registry;
+    Plugins::NativePluginHost host(registry, &services);
+    const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
+    ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+    EXPECT_NE(registry.FindManifest(kPluginId), nullptr);
+    EXPECT_TRUE(host.Unload(std::string(kPluginId)));
+}
+
 } // namespace AE::PoseDrive
