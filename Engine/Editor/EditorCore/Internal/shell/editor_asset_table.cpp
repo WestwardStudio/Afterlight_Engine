@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "editor_asset_table.h"
+#include "editor_asset_type_extension.h"
 #include "editor_folder_kind.h"
 #include "editor_layout_store.h"
 #include <functional>
@@ -256,6 +257,7 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::MotionMontage: return prism::Icon::AnimMontage;
         case ItemType::ParticleSystem: return prism::Icon::Light;
         case ItemType::MontageLibrary: return prism::Icon::MontageLibrary;
+        case ItemType::PoseDatabase: return prism::Icon::PoseDatabase;
         case ItemType::Blueprint: return prism::Icon::BlueprintClass;
         case ItemType::WidgetBlueprint: return prism::Icon::BlueprintClass;
         case ItemType::Audio: return prism::Icon::NodeSound;
@@ -284,6 +286,7 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::MotionMontage: return {"Motion Montage", "MM"};
         case ItemType::ParticleSystem: return {"Particle System", "VFX"};
         case ItemType::MontageLibrary: return {"Motion Montage Library", "ACL"};
+        case ItemType::PoseDatabase: return {"Pose Database", "PDB"};
         case ItemType::Blueprint: return {"Blueprint Class", "BP"};
         case ItemType::WidgetBlueprint: return {"Widget Blueprint", "WBP"};
         case ItemType::Audio: return {"Audio", "AUD"};
@@ -306,6 +309,7 @@ prism::Color EditorAssetTable::TintFor(const ItemType type) {
         case ItemType::Shader: return prism::Color(170, 150, 230);
         case ItemType::Animation:
         case ItemType::AnimationLibrary:
+        case ItemType::PoseDatabase:
         case ItemType::MotionMontage:
         case ItemType::MontageLibrary: return prism::Color(90, 200, 200);
         case ItemType::ParticleSystem: return prism::Color(240, 130, 70);
@@ -1810,11 +1814,24 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     items.push_back(item("Material", "material", prism::Icon::Material, "Material"));
     items.push_back(item("Motion Montage", "animation-montage", prism::Icon::AnimMontage, "Motion Montage"));
     items.push_back(prism::MenuItem::Sep());
-    items.push_back(prism::MenuItem::Sub("Animation", {
+    std::vector<prism::MenuItem> animationItems{
         item("Animation Library", "animation-library", prism::Icon::AnimLibrary, "Animation Library"),
         item("Motion Montage", "animation-montage", prism::Icon::AnimMontage, "Motion Montage"),
         item("Motion Montage Library", "montage-library", prism::Icon::MontageLibrary, "Motion Montage Library"),
-    }));
+    };
+    // Asset types a plugin registered go under the submenu they name (Pose Database sits with the libraries).
+    std::vector<prism::MenuItem> pluginGroups;
+    for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
+        prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension] { CreateExtensionAsset(ext); },
+                                                      "", prism::Icon::PoseDatabase);
+        if (const EditorIcons::Image image = m_icons.ContentType(extension.label, 16, prism::Icon::PoseDatabase); image) {
+            entry.withImage(image.pixels, image.size);
+        }
+        if (extension.addGroup == "Animation") {
+            animationItems.push_back(std::move(entry));
+        }
+    }
+    items.push_back(prism::MenuItem::Sub("Animation", std::move(animationItems)));
     // A Blueprint Class: gameplay as nodes (what an object's Script slot runs).
     prism::MenuItem blueprintClass =
         prism::MenuItem::Item("Blueprint Class", [this] { CreateBlueprint(); }, "", prism::Icon::BlueprintClass);
@@ -1876,6 +1893,34 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
         item("Level", "viewport_3d", prism::Icon::SceneAsset, "Viewport3D"),
     }));
     return items;
+}
+
+void EditorAssetTable::CreateExtensionAsset(const std::string& extension) {
+    const EditorAssetTypeExtension handler = EditorAssetTypes().Find(extension);
+    if (!handler.create) {
+        m_editor.m_contentStatusMessage = "That asset type is not available.";
+        return;
+    }
+    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    std::string stem;
+    for (const char c : handler.label) {
+        if (c != ' ') {
+            stem.push_back(c);
+        }
+    }
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, extension);
+    if (!handler.create(path)) {
+        m_editor.m_contentStatusMessage = "Could not make the " + handler.label + " here.";
+        return;
+    }
+    static_cast<void>(m_editor.m_services->GetAssetDatabase().Register(path));
+    m_editor.m_contentStatusMessage.clear();
+    m_editor.RefreshProjectFileIndex();
+    m_folderSignature = 0;
+    Changed();
 }
 
 void EditorAssetTable::CreateGeneratedTexture(const std::string& stem, const std::function<bool(Asset::TextureAsset&)>& make) {
@@ -2390,6 +2435,9 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::AnimationLibrary) {
         add(prism::MenuItem::Item("Open Library", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::AnimLibrary));
     }
+    if (type == ItemType::PoseDatabase) {
+        add(prism::MenuItem::Item("Open Pose Database", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseDatabase));
+    }
     if (type == ItemType::ParticleSystem) {
         add(prism::MenuItem::Item("Open in Particle System Editor", [this, entryIndex] { OpenEntry(entryIndex); }, "",
                                   prism::Icon::Light));
@@ -2896,6 +2944,11 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
         case ItemType::ParticleSystem:
             if (!m_editor.RequestOpenVfxEditor(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Particle System Editor.";
+            }
+            break;
+        case ItemType::PoseDatabase:
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeposedb"); !handler.open || !handler.open(full)) {
+                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Database Editor.";
             }
             break;
         case ItemType::AnimationLibrary:

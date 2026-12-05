@@ -332,6 +332,7 @@ void drawIcon(Canvas& c, Icon icon, Rect box, Color color, float stroke) {
   case Icon::AnimClip: { p.rrect(2, 3.5f, 12, 9, 1.5f); for (float x : {3.6f, 6.8f, 10.0f, 12.4f}) { p.fillRect(x, 4.6f, 1.1f, 1.1f); p.fillRect(x, 10.3f, 1.1f, 1.1f); } p.fillPoly({{6.6f, 6.4f}, {9.8f, 8}, {6.6f, 9.6f}}); } break;
   case Icon::AnimMontage: { p.rrect(1.5f, 5.5f, 9, 8, 1.2f); p.poly({{4, 5.5f}, {4, 2.5f}, {14.5f, 2.5f}, {14.5f, 10.5f}, {10.5f, 10.5f}}); p.fillPoly({{4.6f, 7.6f}, {7.8f, 9.5f}, {4.6f, 11.4f}}); } break;
   case Icon::AnimLibrary: { p.rect(2, 3, 3, 10.5f); p.rect(6.2f, 3, 3, 10.5f); p.poly({{10.5f, 3.6f}, {13.2f, 3}, {15, 12.8f}, {12.3f, 13.4f}}, true); p.dot(3.5f, 5, 0.7f); p.dot(7.7f, 5, 0.7f); } break;
+  case Icon::PoseDatabase: { p.arc(8, 4, 5.5f, 2, 0, 360); p.line(2.5f, 4, 2.5f, 12); p.line(13.5f, 4, 13.5f, 12); p.arc(8, 8, 5.5f, 2, 0, 180); p.arc(8, 12, 5.5f, 2, 0, 180); p.dot(8, 4, 0.9f); } break;
   case Icon::MontageLibrary: { p.line(1.5f, 13.5f, 14.5f, 13.5f); p.rrect(2, 3, 5, 8, 1); p.rrect(9, 3, 5, 8, 1); p.fillPoly({{3.6f, 5.4f}, {5.6f, 7}, {3.6f, 8.6f}}); p.fillPoly({{10.6f, 5.4f}, {12.6f, 7}, {10.6f, 8.6f}}); } break;
   case Icon::AnimSequencer: { p.rrect(2, 2.5f, 12, 8, 1.5f); p.fillPoly({{6.5f, 4.5f}, {10, 6.5f}, {6.5f, 8.5f}}); p.line(2, 13.2f, 14, 13.2f); p.dot(6, 13.2f, 1.5f); } break;
   case Icon::MontageSequencer: { p.circle(8, 8, 6); p.fillPoly({{6.6f, 5.2f}, {11, 8}, {6.6f, 10.8f}}); p.line(3.8f, 3.8f, 2.2f, 2.2f); } break;

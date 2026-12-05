@@ -177,6 +177,9 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     if (extension == ".aeanimlib") {
         return AssetTableItemType::AnimationLibrary;
     }
+    if (extension == ".aeposedb") {
+        return AssetTableItemType::PoseDatabase;
+    }
     if (extension == ".aefx") {
         return AssetTableItemType::ParticleSystem;
     }
@@ -251,6 +254,8 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Animation";
         case AssetTableItemType::AnimationLibrary:
             return "Animation Library";
+        case AssetTableItemType::PoseDatabase:
+            return "Pose Database";
         case AssetTableItemType::ParticleSystem:
             return "Particle System";
         case AssetTableItemType::MotionMontage:

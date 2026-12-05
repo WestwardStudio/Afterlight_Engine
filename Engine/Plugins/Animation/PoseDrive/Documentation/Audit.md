@@ -178,7 +178,7 @@ The Pose Database editor and its entry points. Specified from the user's referen
 
 **Slices** (each commits with tests; the exit criteria above close at 3b.6)
 1. 3b.1 Asset: `.aeposedb` (`PoseDatabaseAsset`: animation library GUID, schema text, per-clip rules, quantization, index) with registry, cooker dependency check and tests. *Done.*
-2. 3b.2 S3: editor extension registry in EditorCore (asset type, Add entry, open handler, window host) with tests; the Asset Table, Add menu and double click use it.
+2. 3b.2 S3: `EditorAssetTypes()` registry in EditorCore (extension, label, Add submenu, create and open handlers) with tests; the Asset Table lists `.aeposedb` as the Pose Database type with its own icon, the +Add > Animation submenu shows the registered types beside Animation Library, and a double click or Open calls the handler. *Done (the handlers are registered by the PoseDrive editor in 3b.3, so the menu entry appears with it).*
 3. 3b.3 PoseDrive editor module: the window and panels (clips + tags, schema/channels, build with progress and cancel, search/debug, animation-library slot).
 4. 3b.4 Preview viewport with the ground mesh floor, preview character, clip playback and the query/match overlay.
 5. 3b.5 Multi-tab document row (X, `<` `>` overflow, switch swaps the workspace) and the entity editor's database slot beside the entity name; opening it adds the tab.

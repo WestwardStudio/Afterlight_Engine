@@ -2325,6 +2325,8 @@ private:
         MotionMontage,
         /// A named list of montages (`.aemontagelib`) MontageSequencers link to.
         MontageLibrary,
+        /// A Pose Database (`.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
+        PoseDatabase,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
