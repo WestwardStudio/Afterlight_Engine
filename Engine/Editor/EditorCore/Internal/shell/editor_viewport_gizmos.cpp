@@ -830,27 +830,29 @@ bool EditorViewportGizmos::ApplyTerrainBrushAt(const prism::Vec2 p, const float 
     }
     Scene::IEntityManager& em = m_editor.m_services->GetEntityManager();
     const Scene::Entity selected = m_editor.GetSelectedEntity();
-    if (!em.IsAlive(selected) || !em.HasComponent<Scene::Terrain3DComponent>(selected)) {
-        return false;
-    }
     const std::optional<std::array<float, 3>> hit = WorldPointUnder(p);
     if (!hit.has_value()) {
         return false;
     }
-    float localX = (*hit)[0];
-    float localZ = (*hit)[2];
-    if (em.HasComponent<Scene::WorldTransformComponent>(selected)) {
-        const auto& wt = em.GetComponent<Scene::WorldTransformComponent>(selected);
-        localX -= wt.worldPosition.x;
-        localZ -= wt.worldPosition.z;
-    } else if (em.HasComponent<Scene::TransformComponent>(selected)) {
-        const auto& lt = em.GetComponent<Scene::TransformComponent>(selected);
-        localX -= lt.localPosition.x;
-        localZ -= lt.localPosition.z;
+    const EditorTerrainBrushTarget target = ResolveEditorTerrainBrushTarget(em, selected, *hit);
+    if (target.status != EditorTerrainBrushStatus::Ready && target.status != EditorTerrainBrushStatus::ConvertsPlane) {
+        // Say why nothing happens, once per press (a drag over the edge stays quiet).
+        if (m_dragging != Drag::TerrainBrush && prism::Application::exists() && target.status != EditorTerrainBrushStatus::OutsideTerrain) {
+            prism::Application::get().notify(DescribeEditorTerrainBrushStatus(target.status), prism::ToastLevel::Warning);
+        }
+        return false;
+    }
+    if (target.status == EditorTerrainBrushStatus::ConvertsPlane) {
+        if (!ConvertEditorPlaneToTerrain(em, selected)) {
+            return false;
+        }
+        if (prism::Application::exists()) {
+            prism::Application::get().notify("The Plane is now a Terrain", prism::ToastLevel::Info);
+        }
     }
     auto& terrain = em.GetComponent<Scene::Terrain3DComponent>(selected);
     Scene::Terrain3D::InitializeHeightData(terrain);
-    ApplyEditorTerrainBrushStroke(terrain, localX, localZ, m_terrainBrushSettings, deltaSeconds);
+    ApplyEditorTerrainBrushStroke(terrain, target.localX, target.localZ, m_terrainBrushSettings, deltaSeconds);
     m_editor.m_sceneDirty = true;
     invalidate();
     return true;
@@ -980,7 +982,15 @@ void EditorViewportGizmos::paint(prism::Canvas& c) {
                 const float cx = (*hit)[0];
                 const float cy = (*hit)[1] + 0.05F;
                 const float cz = (*hit)[2];
-                const prism::Color ringColor = prism::theme().highlight;
+                const prism::Theme& ringTheme = prism::theme();
+                const EditorTerrainBrushTarget ringTarget = m_editor.m_services != nullptr
+                    ? ResolveEditorTerrainBrushTarget(m_editor.m_services->GetEntityManager(), m_editor.GetSelectedEntity(), *hit)
+                    : EditorTerrainBrushTarget{};
+                // The ring says what a stroke here would do: the highlight colour when it sculpts, the warning colour
+                // when it turns a Plane into a Terrain, the error colour when it does nothing (past the edge, not a Terrain).
+                const prism::Color ringColor = ringTarget.status == EditorTerrainBrushStatus::Ready          ? ringTheme.highlight
+                                               : ringTarget.status == EditorTerrainBrushStatus::ConvertsPlane ? ringTheme.warning
+                                                                                                              : ringTheme.error;
                 for (int i = 0; i < kSegments; ++i) {
                     const float a0 = (static_cast<float>(i) / static_cast<float>(kSegments)) * kTwoPi;
                     const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSegments)) * kTwoPi;
@@ -995,8 +1005,9 @@ void EditorViewportGizmos::paint(prism::Canvas& c) {
                 if (m_camera.project(prism::Vec3{cx, cy, cz}, center2D)) {
                     c.strokeCircle(center2D, 4.0F, ringColor, 1.5F);
                 }
-                char label[32];
-                std::snprintf(label, sizeof(label), "R: %.1f m", static_cast<double>(r));
+                char label[96];
+                const char* const why = DescribeEditorTerrainBrushStatus(ringTarget.status);
+                std::snprintf(label, sizeof(label), why[0] != '\0' ? "R: %.1f m   %s" : "R: %.1f m", static_cast<double>(r), why);
                 const prism::Theme& t = prism::theme();
                 const prism::Rect tag{cursor.x + 14.0F, cursor.y - 22.0F, t.small->width(label) + 12.0F, 18.0F};
                 c.fillRoundRect(tag, 3.0F, t.panel);

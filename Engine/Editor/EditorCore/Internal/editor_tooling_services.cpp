@@ -10,6 +10,11 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "collider_component.h"
+#include "primitive_mesh_component.h"
+#include "rigid_3d_component.h"
+#include "solid_body_component.h"
+#include "world_transform_component.h"
 #include "collider_3d.h"
 #include "mesh_component.h"
 #include "rigid_3d.h"
@@ -267,6 +272,122 @@ std::uint64_t EditorFrameDebugSnapshot::TotalTrackedMemoryBytes() const noexcept
 // ---------------------------------------------------------------------------
 // 5. Terrain Brush Tool
 // ---------------------------------------------------------------------------
+namespace {
+
+[[nodiscard]] bool HasPhysics(Scene::IEntityManager& entityManager, const Scene::Entity entity) {
+    return entityManager.HasComponent<Scene::ColliderComponent>(entity) ||
+           entityManager.HasComponent<Scene::SolidBodyComponent>(entity) ||
+           entityManager.HasComponent<Scene::Rigid3DComponent>(entity);
+}
+
+[[nodiscard]] bool IsPlainPlane(Scene::IEntityManager& entityManager, const Scene::Entity entity) {
+    return entityManager.HasComponent<Scene::PrimitiveMeshComponent>(entity) &&
+           entityManager.GetComponent<Scene::PrimitiveMeshComponent>(entity).kind == Scene::PrimitiveMeshKind::Plane &&
+           !entityManager.HasComponent<Scene::Terrain3DComponent>(entity);
+}
+
+} // namespace
+
+EditorTerrainBrushTarget ResolveEditorTerrainBrushTarget(Scene::IEntityManager& entityManager, const Scene::Entity selected,
+                                                           const std::array<float, 3>& worldPoint) {
+    EditorTerrainBrushTarget target{};
+    if (!entityManager.IsAlive(selected)) {
+        target.status = EditorTerrainBrushStatus::NothingSelected;
+        return target;
+    }
+    const bool isTerrain = entityManager.HasComponent<Scene::Terrain3DComponent>(selected);
+    const bool isPlane = !isTerrain && IsPlainPlane(entityManager, selected);
+    if (!isTerrain && !isPlane) {
+        target.status = EditorTerrainBrushStatus::NotATerrain;
+        return target;
+    }
+    if (isPlane && HasPhysics(entityManager, selected)) {
+        target.status = EditorTerrainBrushStatus::PlaneHasPhysics;
+        return target;
+    }
+    // Into the entity's own space, whatever its position, rotation and scale (and its parents').
+    Math::Vector3 local{worldPoint[0], worldPoint[1], worldPoint[2]};
+    if (entityManager.HasComponent<Scene::WorldTransformComponent>(selected)) {
+        const auto& world = entityManager.GetComponent<Scene::WorldTransformComponent>(selected);
+        if (!Scene::TryInverseTransformWorldPoint(world, local, local)) {
+            target.status = EditorTerrainBrushStatus::OutsideTerrain;
+            return target;
+        }
+    } else if (entityManager.HasComponent<Scene::TransformComponent>(selected)) {
+        local = local - entityManager.GetComponent<Scene::TransformComponent>(selected).localPosition;
+    }
+    // A Plane is one metre across before its scale; the converted Terrain will be as big as the plane is now.
+    float halfX = 0.5F;
+    float halfZ = 0.5F;
+    if (isTerrain) {
+        const auto& terrain = entityManager.GetComponent<Scene::Terrain3DComponent>(selected);
+        halfX = terrain.size.x * 0.5F;
+        halfZ = terrain.size.y * 0.5F;
+    }
+    if (!std::isfinite(local.x) || !std::isfinite(local.z) || std::abs(local.x) > halfX || std::abs(local.z) > halfZ) {
+        target.status = EditorTerrainBrushStatus::OutsideTerrain;
+        return target;
+    }
+    if (isPlane) {
+        // The plane's own scale turns into the Terrain's metres: report the point in those metres.
+        const Math::Vector3 scale = entityManager.HasComponent<Scene::TransformComponent>(selected)
+                                        ? entityManager.GetComponent<Scene::TransformComponent>(selected).localScale
+                                        : Math::Vector3{1.0F, 1.0F, 1.0F};
+        local.x *= std::abs(scale.x);
+        local.z *= std::abs(scale.z);
+    }
+    target.status = isPlane ? EditorTerrainBrushStatus::ConvertsPlane : EditorTerrainBrushStatus::Ready;
+    target.localX = local.x;
+    target.localZ = local.z;
+    return target;
+}
+
+const char* DescribeEditorTerrainBrushStatus(const EditorTerrainBrushStatus status) noexcept {
+    switch (status) {
+        case EditorTerrainBrushStatus::Ready:
+            return "";
+        case EditorTerrainBrushStatus::ConvertsPlane:
+            return "Plane: the first stroke turns it into a Terrain";
+        case EditorTerrainBrushStatus::NothingSelected:
+            return "Select a Terrain or a Plane to sculpt";
+        case EditorTerrainBrushStatus::NotATerrain:
+            return "This is not a Terrain or a Plane";
+        case EditorTerrainBrushStatus::PlaneHasPhysics:
+            return "This Plane has a collider: remove it to make a Terrain";
+        case EditorTerrainBrushStatus::OutsideTerrain:
+            return "Outside the Terrain";
+    }
+    return "";
+}
+
+bool ConvertEditorPlaneToTerrain(Scene::IEntityManager& entityManager, const Scene::Entity entity) {
+    if (!entityManager.IsAlive(entity) || !IsPlainPlane(entityManager, entity) || HasPhysics(entityManager, entity)) {
+        return false;
+    }
+    Math::Vector3 scale{1.0F, 1.0F, 1.0F};
+    if (entityManager.HasComponent<Scene::TransformComponent>(entity)) {
+        scale = entityManager.GetComponent<Scene::TransformComponent>(entity).localScale;
+    }
+    Scene::Terrain3DComponent terrain{};
+    terrain.size = Math::Vector2{std::max(1.0F, std::abs(scale.x)), std::max(1.0F, std::abs(scale.z))};
+    terrain.materialGuid = entityManager.GetComponent<Scene::PrimitiveMeshComponent>(entity).materialGuid;
+    // Enough points that a 4 m brush has several under it, however big the plane is.
+    terrain.resolution = std::clamp(static_cast<std::uint32_t>(std::ceil(std::max(terrain.size.x, terrain.size.y))) * 2U + 1U,
+                                    Scene::kDefaultTerrainResolution, 257U);
+    Scene::Terrain3D::InitializeHeightData(terrain);
+    entityManager.RemoveComponent<Scene::PrimitiveMeshComponent>(entity);
+    entityManager.AddComponent<Scene::Terrain3DComponent>(entity, terrain);
+    if (entityManager.HasComponent<Scene::TransformComponent>(entity)) {
+        auto& transform = entityManager.GetComponent<Scene::TransformComponent>(entity);
+        transform.localScale = Math::Vector3{1.0F, 1.0F, 1.0F};
+    }
+    // The scene graph recomputes the world scale (and every child's) on its next update.
+    if (entityManager.HasComponent<Scene::WorldTransformComponent>(entity)) {
+        entityManager.GetComponent<Scene::WorldTransformComponent>(entity).dirty = true;
+    }
+    return true;
+}
+
 void ApplyEditorTerrainBrushStroke(Scene::Terrain3DComponent& terrain, const float localX,
                                       const float localZ, const EditorTerrainBrushSettings& brush,
                                       const float deltaTimeSeconds) {
