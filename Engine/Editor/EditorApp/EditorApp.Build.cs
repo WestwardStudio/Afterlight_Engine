@@ -13,7 +13,8 @@ public class EditorAppModule : ModuleRules
             "Viewport",
             "Engine",
             "World",
-            "Pack"
+            "Pack",
+            "PoseDriveEditor"
         });
 
         // The product editor entry point lives at Engine/App/Internal/editor/

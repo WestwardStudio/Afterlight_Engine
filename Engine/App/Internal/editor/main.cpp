@@ -47,6 +47,7 @@
 #include "application_runtime.h"
 #include "editor_main.h"
 #include "editor_host.h"
+#include "posedrive_editor.h"
 #include "process_launcher.h"
 
 namespace {
@@ -509,6 +510,8 @@ int AE::App::RunEditor(const int argc, char** argv, const EditorPlatform& platfo
         }
 
         AE::Editor::Editor editor(engine.GetServices(), options.scenePath, 100U, &engine);
+        // PoseDrive adds its Pose Database editor only while the plugin is switched on.
+        (void)AE::PoseDrive::RegisterPoseDriveEditor(engine.GetServices().TryGetPluginManager());
         if (project.has_value()) {
             editor.SetProjectFilePath(project->projectFile);
         }

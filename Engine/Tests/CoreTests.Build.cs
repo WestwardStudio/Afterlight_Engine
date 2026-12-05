@@ -46,6 +46,7 @@ public class CoreTestsModule : ModuleRules
             "Networking",
             "Plugins",
             "PoseDriveRuntime",
+            "PoseDriveEditor",
             "ProjectCheck",
             "Blueprint",
             "World",
