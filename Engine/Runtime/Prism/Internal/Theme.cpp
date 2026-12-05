@@ -53,8 +53,10 @@ Theme Theme::dark() {
 void Theme::setDensity(Density d) {
   density = d;
   if (d == Density::Touch) {
-    controlH = 36; rowH = 32; menuBarH = 36; toolbarH = 28; tabH = 36; statusH = 28;
-    pad = 8; gap = 6; splitter = 6; minTarget = 40;
+    // Looks like the pointer density (same bars, rows, tabs and spacing) so a phone is not bloated;
+    // only the splitter grip and the scroll bar hit area stay wider for a finger.
+    controlH = 22; rowH = 20; menuBarH = 20; toolbarH = 28; tabH = 22; statusH = 20;
+    pad = 6; gap = 4; splitter = 6; minTarget = 0;
   } else {
     controlH = 22; rowH = 20; menuBarH = 20; toolbarH = 28; tabH = 22; statusH = 20;
     pad = 6; gap = 4; splitter = 4; minTarget = 0;
