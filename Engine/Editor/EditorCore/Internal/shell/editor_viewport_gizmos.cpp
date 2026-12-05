@@ -454,6 +454,20 @@ void EditorViewportGizmos::Sync() {
             m_outlineSize = {box[2], box[3]};
         }
     }
+    // The thin hover outline of the mesh under the pointer (not drawn for what is already selected).
+    m_hoverPixels.clear();
+    if (!state.hoverMask.empty() && state.hoverMaskWidth > 0 && state.hoverMaskHeight > 0) {
+        int box[4] = {0, 0, 0, 0};
+        if (prism::buildSelectionOutline(state.hoverMask.data(), state.hoverMaskWidth, state.hoverMaskHeight,
+                                         std::max(1, state.hoverOutlineRadius), Color(state.hoverOutlineRgb),
+                                         m_hoverPixels, box)) {
+            const float sx = r.w / static_cast<float>(state.hoverMaskWidth);
+            const float sy = r.h / static_cast<float>(state.hoverMaskHeight);
+            m_hoverRect = prism::Rect{r.x + static_cast<float>(box[0]) * sx, r.y + static_cast<float>(box[1]) * sy,
+                                      static_cast<float>(box[2]) * sx, static_cast<float>(box[3]) * sy};
+            m_hoverSize = {box[2], box[3]};
+        }
+    }
     m_nav.setArea(prism::Rect{r.x + r.w - kNavSize - kNavMargin, r.y + kNavMargin, kNavSize, kNavSize});
 
     // Billboards for objects with no surface of their own, at their world position.
@@ -526,6 +540,9 @@ void EditorViewportGizmos::Sync() {
     mix(&state.gizmoMode, sizeof(state.gizmoMode));
     const std::size_t counts[4] = {m_lines.size(), m_triangles.size(), m_billboards.size(), m_outlinePixels.size()};
     mix(counts, sizeof(counts));
+    const std::size_t hoverCount = m_hoverPixels.size();
+    mix(&hoverCount, sizeof(hoverCount));
+    mix(&m_hoverRect, sizeof(m_hoverRect));
     for (const Billboard& board : m_billboards) {
         mix(&board.position, sizeof(board.position));
     }
@@ -877,6 +894,10 @@ void EditorViewportGizmos::paint(prism::Canvas& c) {
         prism::drawWorldLine(c, m_camera, at - prism::Vec3{kArm, 0.0F, 0.0F}, at + prism::Vec3{kArm, 0.0F, 0.0F}, mark, 2.0F);
         prism::drawWorldLine(c, m_camera, at - prism::Vec3{0.0F, 0.0F, kArm}, at + prism::Vec3{0.0F, 0.0F, kArm}, mark, 2.0F);
         prism::drawWorldLine(c, m_camera, at, at + prism::Vec3{0.0F, kArm * 2.0F, 0.0F}, mark, 2.0F);
+    }
+    // The hover outline sits under the selection outline.
+    if (!m_hoverPixels.empty()) {
+        c.blitBlend(m_hoverPixels.data(), m_hoverSize[0], m_hoverSize[1], m_hoverSize[0], m_hoverRect);
     }
     // The selection outline, over the scene and the grid.
     if (!m_outlinePixels.empty()) {

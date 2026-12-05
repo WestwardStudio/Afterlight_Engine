@@ -82,6 +82,8 @@ std::uint64_t EntityViewport::Render(const Math::Vector2& availableSize,
 
     overlayState.selectionMask.clear();
     overlayState.selectionMaskWidth = overlayState.selectionMaskHeight = 0;
+    overlayState.hoverMask.clear();
+    overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
     m_interaction.ExportGridForHost(m_surface, overlayState, false);
     if (overlayState.hostDrawsGizmos && !lookThroughCamera.has_value()) {
         m_interaction.ExportSceneDepthForHost(m_surface, overlayState, width, height);

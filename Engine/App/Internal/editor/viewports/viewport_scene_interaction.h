@@ -152,6 +152,17 @@ private:
     [[nodiscard]] std::optional<CameraFlightPose> CameraEntityPose(Scene::Entity entity) const;
 
     void UpdateSelectionGizmo();
+    /// The mesh under the pointer (not selected, not locked), found with a throttled pick;
+    /// kInvalidEntity while dragging, navigating or over the overlay.
+    void UpdateHoverEntity(const Editor::Editor::ViewportOverlayState& overlayState, int width, int height);
+    void RenderSelectedOutline(ViewportSurface& surface,
+                               const Editor::Editor::ViewportOverlayState& overlayState,
+                               int width,
+                               int height);
+    void RenderHoverOutline(ViewportSurface& surface,
+                            const Editor::Editor::ViewportOverlayState& overlayState,
+                            int width,
+                            int height);
     void UpdateSelectionFromMouse(const Editor::Editor::ViewportOverlayState& overlayState,
                                      int width,
                                      int height,
@@ -223,6 +234,14 @@ private:
     Scene::Entity m_lastSelectedEntity = Scene::kInvalidEntity;
     std::vector<ae::render::SelectionOutlineVertex> m_cachedSelectionTriangles;
     std::vector<std::uint8_t> m_lastMask;
+    Scene::Entity m_hoverEntity = Scene::kInvalidEntity;
+    std::vector<ae::render::SelectionOutlineVertex> m_hoverTriangles;
+    std::vector<std::uint8_t> m_hoverMaskCache;
+    std::uint64_t m_hoverMaskKey = 0U;
+    float m_hoverPickX = -1000.0F;
+    float m_hoverPickY = -1000.0F;
+    float m_hoverPickAge = 0.0F;
+    std::size_t m_hoverPickEntityCount = 0U;
     std::uint64_t m_lastMaskKey = 0U;
     std::vector<SelectedEntitySnapshot> m_lastSelectedSnapshots;
 

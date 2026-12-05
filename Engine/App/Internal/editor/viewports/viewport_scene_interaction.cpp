@@ -735,6 +735,114 @@ void ViewportSceneInteraction::RenderSelectionOutlineOrMask(
     const Editor::Editor::ViewportOverlayState& overlayState,
     const int width,
     const int height) {
+    overlayState.hoverMask.clear();
+    overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
+    UpdateHoverEntity(overlayState, width, height);
+    RenderHoverOutline(surface, overlayState, width, height);
+    RenderSelectedOutline(surface, overlayState, width, height);
+}
+
+void ViewportSceneInteraction::UpdateHoverEntity(const Editor::Editor::ViewportOverlayState& overlayState,
+                                                 const int width,
+                                                 const int height) {
+    const Editor::EditorViewportInput& input = overlayState.input;
+    const bool busy = !overlayState.selectionOutlineVisible || !input.hovered || m_pointerOverOverlay || input.alt ||
+                      input.touchNavigation || m_selectionPressActive || m_marqueeActive ||
+                      input.IsDown(VpBtn::Left) || input.IsDown(VpBtn::Middle) || input.IsDown(VpBtn::Right) ||
+                      m_editor.IsPrimaryPointerToolActive() || std::fabs(input.wheel) > 1e-4F || width <= 0 ||
+                      height <= 0;
+    if (busy) {
+        m_hoverEntity = Scene::kInvalidEntity;
+        m_hoverPickX = m_hoverPickY = -1000.0F;
+        return;
+    }
+    const float localX = std::clamp(input.mousePos.x - input.imageOrigin.x, 0.0F, static_cast<float>(width));
+    const float localY = std::clamp(input.mousePos.y - input.imageOrigin.y, 0.0F, static_cast<float>(height));
+    m_hoverPickAge += input.deltaTime;
+    const std::size_t entityCount = m_entityManager.GetEntityCount();
+    const bool moved = std::fabs(localX - m_hoverPickX) + std::fabs(localY - m_hoverPickY) >= 2.0F;
+    if (!moved && m_hoverPickAge < 0.25F && entityCount == m_hoverPickEntityCount) {
+        return;
+    }
+    m_hoverPickX = localX;
+    m_hoverPickY = localY;
+    m_hoverPickAge = 0.0F;
+    m_hoverPickEntityCount = entityCount;
+    const ae::integration::EntityPickResult pick =
+        ae::integration::PickEntityAtPixel(m_entityManager, m_camera, width, height, localX, localY);
+    Scene::Entity hovered = pick.hit ? pick.entity : Scene::kInvalidEntity;
+    if (hovered != Scene::kInvalidEntity) {
+        const auto& selected = m_editor.GetSelectedEntities();
+        if (std::find(selected.begin(), selected.end(), hovered) != selected.end() || m_editor.IsEntityLocked(hovered)) {
+            hovered = Scene::kInvalidEntity;
+        }
+    }
+    m_hoverEntity = hovered;
+}
+
+void ViewportSceneInteraction::RenderHoverOutline(ViewportSurface& surface,
+                                                  const Editor::Editor::ViewportOverlayState& overlayState,
+                                                  const int width,
+                                                  const int height) {
+    if (m_hoverEntity == Scene::kInvalidEntity || !m_entityManager.IsAlive(m_hoverEntity)) {
+        return;
+    }
+    // One entity's triangles: cheap enough to collect every frame, so a moving mesh keeps its outline.
+    m_hoverTriangles = ae::integration::CollectSelectionOutlineTriangles(
+        m_entityManager, std::vector<Scene::Entity>{m_hoverEntity}, m_hoverEntity);
+    if (m_hoverTriangles.empty()) {
+        return;
+    }
+    auto& renderPass = surface.RenderPass();
+    const ae::render::SelectionOutlineSettings selectionSettings = renderPass.SelectionOutlineSettings();
+    ae::render::SelectionOutlineSettings hover = selectionSettings;
+    hover.r = overlayState.hoverOutlineRgb[0];
+    hover.g = overlayState.hoverOutlineRgb[1];
+    hover.b = overlayState.hoverOutlineRgb[2];
+    hover.thicknessPixels = std::max(1.0F, selectionSettings.thicknessPixels * 0.5F);
+    if (overlayState.hostDrawsGizmos && !surface.PreferGpuSelectionOutline()) {
+        std::uint64_t key = 1469598103934665603ULL;
+        const auto mix = [&key](const void* data, const std::size_t size) {
+            const auto* p = static_cast<const unsigned char*>(data);
+            for (std::size_t i = 0U; i < size; ++i) {
+                key = (key ^ p[i]) * 1099511628211ULL;
+            }
+        };
+        const ae::math::Mat4 viewProjection =
+            m_camera.ViewProjection(static_cast<float>(width) / static_cast<float>(std::max(height, 1)));
+        mix(&viewProjection, sizeof(viewProjection));
+        const int sizes[2] = {width, height};
+        mix(sizes, sizeof(sizes));
+        mix(m_hoverTriangles.data(), m_hoverTriangles.size() * sizeof(m_hoverTriangles.front()));
+        bool maskRead = false;
+        if (key == m_hoverMaskKey && !m_hoverMaskCache.empty()) {
+            overlayState.hoverMask = m_hoverMaskCache;
+            maskRead = true;
+        } else if (renderPass.ReadSelectionMask(m_camera, width, height, m_hoverTriangles, overlayState.hoverMask)) {
+            m_hoverMaskCache = overlayState.hoverMask;
+            m_hoverMaskKey = key;
+            maskRead = true;
+        }
+        if (maskRead) {
+            const float coordScale = std::max(0.25F, overlayState.input.dpiScale);
+            overlayState.hoverMaskWidth = width;
+            overlayState.hoverMaskHeight = height;
+            overlayState.hoverOutlineRadius = std::max(1, static_cast<int>(std::lround(hover.thicknessPixels * coordScale)));
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, surface.ActiveDrawFbo());
+        glViewport(0, 0, width, height);
+    } else {
+        renderPass.SetSelectionOutline(hover);
+        renderPass.RenderSelectionOutline(m_camera, width, height, m_hoverTriangles);
+        renderPass.SetSelectionOutline(selectionSettings);
+    }
+}
+
+void ViewportSceneInteraction::RenderSelectedOutline(
+    ViewportSurface& surface,
+    const Editor::Editor::ViewportOverlayState& overlayState,
+    const int width,
+    const int height) {
     const auto& selected = m_editor.GetSelectedEntities();
     const auto active = m_editor.GetSelectedEntity();
     if (selected.empty()) {

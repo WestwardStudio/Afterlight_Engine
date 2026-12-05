@@ -136,6 +136,9 @@ private:
     std::vector<std::uint32_t> m_outlinePixels;
     prism::Rect m_outlineRect{};
     std::array<int, 2> m_outlineSize{0, 0};
+    std::vector<std::uint32_t> m_hoverPixels;
+    prism::Rect m_hoverRect{};
+    std::array<int, 2> m_hoverSize{0, 0};
     Math::Vector3 m_baselineScale{1.0F, 1.0F, 1.0F};
 
     // Marquee box-selection overlay (Desktop LMB hold+drag & Android non-controller hold+drag).
