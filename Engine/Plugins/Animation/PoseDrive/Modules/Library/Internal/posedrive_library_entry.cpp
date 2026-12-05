@@ -2,22 +2,29 @@
 
 #include "ae_plugin.hpp"
 #include "posedrive_api.h"
+#include "posedrive_editor.h"
 #include "posedrive_graph_node.h"
 
 namespace {
 
-const char* const kCapabilities[] = {"ae.runtime.graph", "ae.runtime.animation"};
+const char* const kCapabilities[] = {"ae.runtime.graph",  "ae.runtime.animation", "ae.editor.assets",
+                                     "ae.editor.ui",      "ae.editor.windows",    "ae.editor.viewport"};
 
 int Initialize() {
     if (!AE::PoseDrive::RegisterPoseSearchGraphNode()) {
         ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Pose Search graph node could not be registered.");
         return 1;
     }
+    // The editor's part: only where there is an editor (a game has no asset service to register with).
+    if (ae::Plugin::Assets() != nullptr && !AE::PoseDrive::RegisterEditor()) {
+        ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "The Pose Database editor could not be registered.");
+    }
     ae::Plugin::Log(AE_LOG_INFO, "PoseDrive", "PoseDrive loaded.");
     return 0;
 }
 
 void Shutdown() {
+    AE::PoseDrive::ShutdownEditor();
     // A build's thread runs this library's code: none may be left when it unmaps.
     AE::PoseDrive::Api::WaitForBuilds();
 }

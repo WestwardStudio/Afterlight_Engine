@@ -2,6 +2,11 @@
 
 #include "posedrive_document.h"
 
+#include "ae_file_envelope.h"
+#include "animation_clip_asset.h"
+#include "animation_library_asset.h"
+#include "posedrive_asset_clip_support.h"
+
 #include "posedrive_database_builder.h"
 
 #include <filesystem>
@@ -21,6 +26,35 @@ using Asset::AnimationAssetPose;
 using Asset::AnimationAssetRestBone;
 using Asset::AnimationClipAsset;
 using Asset::AssetGuid;
+
+/// The document's view of the project: `.ae*` files read and written through the engine's envelope, a guid's file from a
+/// table, and clips made from the engine's clip assets.
+DocumentIo MakeIo(const std::map<std::uint64_t, std::filesystem::path>& files) {
+    DocumentIo io;
+    io.read = [](const std::string& path, const std::uint32_t kind) -> std::optional<std::string> {
+        const auto file = Asset::ReadAeFile(PathFromUtf8(path));
+        if (!file.has_value() || static_cast<std::uint32_t>(file->first.assetType) != kind) {
+            return std::nullopt;
+        }
+        return std::string(reinterpret_cast<const char*>(file->second.data()), file->second.size());
+    };
+    io.write = [](const std::string& path, const std::uint32_t kind, const std::string& payload) {
+        const auto* bytes = reinterpret_cast<const std::byte*>(payload.data());
+        return Asset::WriteAeFile(PathFromUtf8(path), static_cast<Asset::AssetKind>(kind), std::vector<std::byte>(bytes, bytes + payload.size()));
+    };
+    io.resolve = [&files](const AssetId guid) {
+        const auto found = files.find(guid);
+        return found == files.end() ? std::string{} : PathToUtf8(found->second);
+    };
+    io.loadClip = [](const std::string& path) -> std::shared_ptr<const PoseClip> {
+        auto clip = std::make_shared<AnimationClipAsset>();
+        if (!Asset::LoadAnimationClipAsset(PathFromUtf8(path), *clip)) {
+            return nullptr;
+        }
+        return MakeAssetClip(std::move(clip));
+    };
+    return io;
+}
 
 #define SKIP_WITHOUT_RUST()                                  \
     if (!Native::IsAvailable()) {                            \
@@ -75,21 +109,18 @@ protected:
         }
         libraryPath = root / "moves.aeanimlib";
         ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(library, libraryPath));
-        files[kLibrary.value] = libraryPath;
+        files[kLibrary] = libraryPath;
         assetPath = root / "Moves.aeposedb";
-        ASSERT_TRUE(CreateStarterPoseDatabase(assetPath));
+        ASSERT_TRUE(CreateStarterPoseDatabase(MakeIo(files), assetPath));
     }
-    DocumentResolver Resolver() const {
-        return [this](const AssetGuid guid) {
-            const auto found = files.find(guid.value);
-            return found == files.end() ? std::filesystem::path{} : found->second;
-        };
+    DocumentIo Resolver() const {
+        return MakeIo(files);
     }
     void UseSmallSchema(PoseDatabaseDocument& document) {
         document.EditSchema([](PoseSchema& s) { s = SmallSchema(); });
     }
 
-    static constexpr AssetGuid kLibrary{500U};
+    static constexpr AssetId kLibrary = 500U;
     std::filesystem::path root;
     std::filesystem::path libraryPath;
     std::filesystem::path assetPath;
@@ -124,13 +155,13 @@ TEST_F(PoseDatabaseDocumentTest, ALibraryGivesItsClipsAndEditsAreRemembered) {
     EXPECT_FALSE(document.Clips()[0].missing);
     EXPECT_TRUE(document.IsDirty());
 
-    ASSERT_TRUE(document.SetClipEnabled(AssetGuid{101U}, false));
-    ASSERT_TRUE(document.SetClipLooping(AssetGuid{100U}, true));
-    ASSERT_TRUE(document.SetClipTags(AssetGuid{102U}, {"turn", "idle", "turn"}));
+    ASSERT_TRUE(document.SetClipEnabled(101U, false));
+    ASSERT_TRUE(document.SetClipLooping(100U, true));
+    ASSERT_TRUE(document.SetClipTags(102U, {"turn", "idle", "turn"}));
     EXPECT_EQ(document.EnabledClipCount(), 2U);
     EXPECT_EQ(document.Clips()[2].tags, (std::vector<std::string>{"idle", "turn"})) << "sorted, without repeats";
-    EXPECT_FALSE(document.SetClipTags(AssetGuid{102U}, {"sprint"})) << "the schema has no such tag";
-    EXPECT_FALSE(document.SetClipEnabled(AssetGuid{999U}, true));
+    EXPECT_FALSE(document.SetClipTags(102U, {"sprint"})) << "the schema has no such tag";
+    EXPECT_FALSE(document.SetClipEnabled(999U, true));
 
     ASSERT_TRUE(document.Save().IsOk());
     EXPECT_FALSE(document.IsDirty());
@@ -147,7 +178,7 @@ TEST_F(PoseDatabaseDocumentTest, AnUnreadableLibraryChangesNothing) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());
     EXPECT_EQ(document.SetAnimationLibrary(kLibrary, root / "nope.aeanimlib").code, DocumentCode::LibraryUnreadable);
-    EXPECT_EQ(document.AnimationLibrary(), Asset::kInvalidAssetGuid);
+    EXPECT_EQ(document.AnimationLibrary(), 0U);
     EXPECT_FALSE(document.IsDirty());
     EXPECT_FALSE(document.CanUndo());
 }
@@ -156,7 +187,7 @@ TEST_F(PoseDatabaseDocumentTest, UndoAndRedoWalkTheEdits) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());
     ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
-    ASSERT_TRUE(document.SetClipEnabled(AssetGuid{100U}, false));
+    ASSERT_TRUE(document.SetClipEnabled(100U, false));
     ASSERT_TRUE(document.SetQuantization("float16"));
     EXPECT_EQ(document.Quantization(), "float16");
     EXPECT_TRUE(document.Undo());
@@ -200,7 +231,7 @@ TEST_F(PoseDatabaseDocumentTest, RemovingATagTakesItOffTheClips) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());
     ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
-    ASSERT_TRUE(document.SetClipTags(AssetGuid{100U}, {"idle", "turn"}));
+    ASSERT_TRUE(document.SetClipTags(100U, {"idle", "turn"}));
     document.EditSchema([](PoseSchema& s) { std::erase(s.tags, std::string{"idle"}); });
     EXPECT_EQ(document.Clips()[0].tags, (std::vector<std::string>{"turn"}));
     EXPECT_TRUE(document.Undo());
@@ -233,7 +264,7 @@ TEST_F(PoseDatabaseDocumentTest, AMissingClipFileIsReportedWhenBuilding) {
     const DocumentResult result = document.PrepareBuild(plan);
     EXPECT_EQ(result.code, DocumentCode::ClipUnreadable);
     EXPECT_NE(result.message.find("Clip1"), std::string::npos);
-    ASSERT_TRUE(document.SetClipEnabled(AssetGuid{101U}, false));
+    ASSERT_TRUE(document.SetClipEnabled(101U, false));
     EXPECT_TRUE(document.PrepareBuild(plan).IsOk()) << "a switched off clip is not read";
 }
 
@@ -243,9 +274,9 @@ TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
     ASSERT_TRUE(document.Open(assetPath).IsOk());
     UseSmallSchema(document);
     ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
-    ASSERT_TRUE(document.SetClipTags(AssetGuid{100U}, {"walk"}));
-    ASSERT_TRUE(document.SetClipTags(AssetGuid{102U}, {"run"}));
-    ASSERT_TRUE(document.SetClipLooping(AssetGuid{102U}, true));
+    ASSERT_TRUE(document.SetClipTags(100U, {"walk"}));
+    ASSERT_TRUE(document.SetClipTags(102U, {"run"}));
+    ASSERT_TRUE(document.SetClipLooping(102U, true));
     ASSERT_TRUE(document.SetIndex("vp"));
     ASSERT_TRUE(document.SetQuantization("float16"));
     Api::BuildRequest plan;

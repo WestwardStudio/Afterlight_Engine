@@ -24,15 +24,19 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
 - Threading: the host is called from the thread that called `initialize` (the editor's UI thread) unless a function says otherwise. `log`, `allocate`, `deallocate`, `monotonicTimeNs` are safe from any thread.
 - Platforms that cannot load a library at run time (iOS, consoles) link the plugin in and register its descriptor through the same entry; the ABI is the same.
 
-## Services (planned order)
+## Services
 
 1. **Core** (done): `AeHost` with log, memory, time, `getService`, `onUnload`; descriptor ABI 3; per-plugin context with capability checks and cleanups; the engine's service registry.
-2. **ae.assets.v1**: register an asset type (extension, label, Add-menu group, icon, create, open), query the project's files, resolve an asset's file from its GUID.
-3. **ae.ui.v1**: retained widgets by handle (box, label, button, table, text input, combo, slider, splitter, property grid, scroll area, tabs, 3D view) with callbacks, drawn by the engine's UI so a plugin looks like the editor.
-4. **ae.windows.v1**: open an OS window, add a dockable panel, add a tab to an entity editor's tab row, add an entry to a menu.
-5. **ae.graph.v1** (runtime): register an animation graph node type (pins, settings, evaluate, palette entry).
-6. **ae.viewport.v1 / ae.project.v1**: a studio preview view (lines, bones, meshes), the thread pool, settings, the project's content root.
-7. **PoseDrive** moves onto the SDK as a real plugin library; the seams it needed in the engine are replaced by the services above.
+2. **ae.assets.v1** (done): register an asset type (extension, label, Add-menu group, create, open), query the project's files, resolve an asset's file from its GUID, read an `.ae*` file's payload by kind and write one of the plugin's own registered types (`readAssetFile`, `writeAssetFile`; a write to any other extension is `AE_ERR_DENIED`).
+3. **ae.ui.v1** (done): retained widgets by handle (boxes, panel, splitters, scroll, stack, label, buttons, text input, check box, combo, slider, progress, segmented, table), menus, search menus and dialogs, with callbacks drawn by the engine's UI so a plugin looks like the editor.
+4. **ae.windows.v1** (done): open an OS window (title bar, menus, toolbar, document tab, dirty mark), add a slot and tabs to an entity editor, add an entry to the menu bar.
+5. **ae.graph.v1** (done, runtime): register an animation graph node type (settings, validate, step).
+6. **ae.viewport.v1 / ae.animation.v1** (done): a studio preview view (bones), animation clips read only (rest pose, sampling).
+7. **PoseDrive** is a real plugin library on the SDK (`Plugins/Animation/PoseDrive`): its runtime core, its graph node and its editor (asset type, windows, entity tab) use these services and nothing of the engine's internals.
+
+## The C++ wrapper
+
+`ae_plugin.hpp` (header only, on top of the C headers) wraps the services in small classes: `ae::Widget`, `ae::Table`, menus and dialogs, `ae::Window`, `ae::EntitySession`, `ae::RegisterAssetType`, `ae::ReadAssetFile` / `ae::WriteAssetFile`, `ae::View`, `ae::Clip`, `ae::RegisterGraphNodeType`, and `AE_DEFINE_PLUGIN`. A plugin written with it still crosses the boundary with plain C only.
 
 ## Capabilities
 

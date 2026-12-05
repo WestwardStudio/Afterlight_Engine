@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
-#include "posedrive_asset_clip.h"
+#pragma once
 
+#include "posedrive_clip.h"
+
+#include <memory>
 #include "animation_clip_asset.h"
 #include "animation_sequencer.h"
 
@@ -12,7 +15,7 @@
 
 namespace AE::PoseDrive {
 
-namespace {
+namespace test_support {
 
 class AssetClip final : public PoseClip {
 public:
@@ -79,13 +82,14 @@ private:
     std::vector<const std::vector<Asset::AnimationAssetSample>*> m_tracks;
 };
 
-} // namespace
+} // namespace test_support
 
-std::shared_ptr<const PoseClip> MakeAssetClip(std::shared_ptr<const Asset::AnimationClipAsset> asset) {
+// An engine animation clip as PoseDrive's runtime sees a clip (the tests make their clips with the engine's assets).
+inline std::shared_ptr<const PoseClip> MakeAssetClip(std::shared_ptr<const Asset::AnimationClipAsset> asset) {
     if (asset == nullptr) {
         return nullptr;
     }
-    return std::make_shared<AssetClip>(std::move(asset));
+    return std::make_shared<test_support::AssetClip>(std::move(asset));
 }
 
 } // namespace AE::PoseDrive

@@ -48,7 +48,6 @@
 #include "editor_main.h"
 #include "editor_host.h"
 #include "plugin_services_editor.h"
-#include "posedrive_editor.h"
 #include "process_launcher.h"
 
 namespace {
@@ -517,8 +516,6 @@ int AE::App::RunEditor(const int argc, char** argv, const EditorPlatform& platfo
         struct UnbindEditor final {
             ~UnbindEditor() { AE::PluginServices::BindEditor(nullptr); }
         } unbindEditor;
-        // PoseDrive adds its Pose Database editor only while the plugin is switched on.
-        (void)AE::PoseDrive::RegisterPoseDriveEditor(engine.GetServices().TryGetPluginManager());
         if (project.has_value()) {
             editor.SetProjectFilePath(project->projectFile);
         }

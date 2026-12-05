@@ -1,0 +1,342 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_editor.h"
+
+#include "ae_plugin.hpp"
+#include "posedrive_database_editor.h"
+#include "posedrive_editor_io.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace AE::PoseDrive {
+
+namespace {
+
+// ------------------------------------------------------------------------------------------------ windows
+
+/// A Pose Database in a window of its own. One window per database; opening one that is open brings its window forward.
+struct OpenWindow final {
+    std::shared_ptr<DatabaseEditor> editor;
+    ae::Window window;
+};
+
+std::map<std::string, OpenWindow>& Windows() {
+    static std::map<std::string, OpenWindow> windows;
+    return windows;
+}
+
+/// Editors that were closed from inside one of their own callbacks: they go at the next opening or at shutdown.
+std::vector<std::shared_ptr<DatabaseEditor>>& Closed() {
+    static std::vector<std::shared_ptr<DatabaseEditor>> closed;
+    return closed;
+}
+
+void CloseWindow(const std::string& path) {
+    const auto found = Windows().find(path);
+    if (found == Windows().end()) {
+        return;
+    }
+    found->second.window.Close();
+    Closed().push_back(std::move(found->second.editor));
+    Windows().erase(found);
+}
+
+bool OpenInWindow(const std::string& path) {
+    if (const auto open = Windows().find(path); open != Windows().end()) {
+        open->second.window.Focus();
+        return true;
+    }
+    Closed().clear();
+    auto editor = std::make_shared<DatabaseEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return false;
+    }
+    ae::WindowSpec spec;
+    spec.title = "Pose Database - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
+    spec.icon = "pose_database";
+    spec.width = 1280;
+    spec.height = 760;
+    spec.body = editor->Body(false);
+    spec.toolbar = editor->Toolbar();
+    spec.menus = editor->Menus();
+    const std::weak_ptr<DatabaseEditor> weak = editor;
+    spec.onFrame = [weak] {
+        if (const auto self = weak.lock()) {
+            self->Frame();
+        }
+    };
+    spec.onCloseRequested = [weak, path] {
+        if (const auto self = weak.lock()) {
+            self->RequestClose([path] { CloseWindow(path); });
+        }
+    };
+    ae::Window window = ae::Window::Open(std::move(spec));
+    if (!window) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Pose Database window could not be opened.");
+        return false;
+    }
+    editor->OnDirtyChanged([weak, path](const bool dirty) {
+        if (const auto self = weak.lock()) {
+            const auto found = Windows().find(path);
+            if (found != Windows().end()) {
+                found->second.window.SetDirty(dirty);
+            }
+        }
+    });
+    Windows()[path] = OpenWindow{std::move(editor), window};
+    window.Focus();
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------ entity editors
+
+std::string LinkFile(const std::string& entityAsset) {
+    return entityAsset + ".posedrive";
+}
+
+/// What PoseDrive adds to one open Entity Editor: a slot beside the entity's tab to pick the database, and the
+/// database's workspace as a tab of the row.
+struct EntityState final {
+    ae::EntitySession session;
+    ae::Widget slot;
+    std::shared_ptr<DatabaseEditor> editor;
+    ae::Widget body;      // the editor's widgets, made once
+    ae::Workspace workspace;
+    std::string linked;   // absolute
+};
+
+std::map<AeEntitySession, std::shared_ptr<EntityState>>& Entities() {
+    static std::map<AeEntitySession, std::shared_ptr<EntityState>> entities;
+    return entities;
+}
+
+std::string ContentPath(const std::string& relative) {
+    return ae::ContentRoot() + "/" + relative;
+}
+
+void UpdateLabel(EntityState& state) {
+    state.slot.Text(state.linked.empty() ? "Pose Database" : "Pose Database: " + PathToUtf8(PathFromUtf8(state.linked).stem()));
+}
+
+void ShowInTab(const std::shared_ptr<EntityState>& state) {
+    ae::WorkspaceSpec spec;
+    spec.id = state->linked;
+    spec.name = PathToUtf8(PathFromUtf8(state->linked).stem());
+    spec.icon = "pose_database";
+    if (!state->body) {
+        state->body = state->editor->Body(true);
+    }
+    spec.body = state->body;
+    const std::weak_ptr<EntityState> weak = state;
+    const std::weak_ptr<DatabaseEditor> weakEditor = state->editor;
+    spec.onFrame = [weakEditor](const bool shown) {
+        if (shown) {
+            if (const auto editor = weakEditor.lock()) {
+                editor->Frame();
+            }
+        }
+    };
+    spec.onSave = [weakEditor] {
+        if (const auto editor = weakEditor.lock()) {
+            editor->Save();
+        }
+    };
+    spec.onCloseRequested = [weak, weakEditor] {
+        const auto editor = weakEditor.lock();
+        if (!editor) {
+            return;
+        }
+        editor->RequestClose([weak] {
+            if (const auto state = weak.lock()) {
+                state->workspace.Close();
+                Closed().push_back(std::move(state->editor));
+                state->body = ae::Widget{};
+                state->workspace = ae::Workspace{};
+                UpdateLabel(*state);
+            }
+        });
+    };
+    state->workspace = state->session.AddWorkspace(std::move(spec));
+    state->editor->OnDirtyChanged([weak](const bool dirty) {
+        if (const auto s = weak.lock()) {
+            s->workspace.SetDirty(dirty);
+        }
+    });
+}
+
+/// Shows the database as a tab. `link` writes the choice beside the entity.
+void OpenInEntity(const std::shared_ptr<EntityState>& state, const std::string& path, const bool link) {
+    if (state->editor && state->editor->Path() == path) {
+        ShowInTab(state);   // an id that is open already shows that tab
+        return;
+    }
+    if (state->editor && state->editor->Dirty()) {
+        // Its own prompt: save, discard or keep it. The pick is made again afterwards.
+        const std::weak_ptr<EntityState> weak = state;
+        state->editor->RequestClose([weak] {
+            if (const auto s = weak.lock()) {
+                s->workspace.Close();
+                Closed().push_back(std::move(s->editor));
+                s->body = ae::Widget{};
+                s->workspace = ae::Workspace{};
+            }
+        });
+        return;
+    }
+    if (state->editor) {
+        state->workspace.Close();
+        Closed().push_back(std::move(state->editor));
+        state->body = ae::Widget{};
+    }
+    auto editor = std::make_shared<DatabaseEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return;
+    }
+    state->editor = std::move(editor);
+    state->linked = path;
+    if (link) {
+        std::error_code ec;
+        const std::filesystem::path relative = std::filesystem::relative(PathFromUtf8(path), PathFromUtf8(ae::ContentRoot()), ec);
+        WriteEntityDatabaseLink(state->session.Path(), ec ? std::string{} : PathToUtf8(relative));
+    }
+    ShowInTab(state);
+    UpdateLabel(*state);
+}
+
+void Unlink(const std::shared_ptr<EntityState>& state) {
+    if (state->editor && state->editor->Dirty()) {
+        const std::weak_ptr<EntityState> weak = state;
+        state->editor->RequestClose([weak] {
+            if (const auto s = weak.lock()) {
+                s->workspace.Close();
+                Closed().push_back(std::move(s->editor));
+                s->body = ae::Widget{};
+                s->workspace = ae::Workspace{};
+            }
+        });
+        return;
+    }
+    if (state->editor) {
+        state->workspace.Close();
+        Closed().push_back(std::move(state->editor));
+    }
+    state->body = ae::Widget{};
+    state->workspace = ae::Workspace{};
+    state->linked.clear();
+    WriteEntityDatabaseLink(state->session.Path(), {});
+    UpdateLabel(*state);
+}
+
+void ShowEntityMenu(const std::shared_ptr<EntityState>& state) {
+    std::vector<ae::MenuItem> items;
+    if (!state->linked.empty()) {
+        items.push_back(ae::MenuItem::Item("Open " + PathToUtf8(PathFromUtf8(state->linked).filename()),
+                                           [state] {
+                                               const std::string path = state->linked;
+                                               OpenInEntity(state, path, true);
+                                           }, "", "pose_database"));
+        items.push_back(ae::MenuItem::Item("Clear", [state] { Unlink(state); }, "", "close"));
+        items.push_back(ae::MenuItem::Sep());
+    }
+    bool any = false;
+    for (const ae::ProjectFile& file : ae::ListFiles(std::string(kPoseDatabaseExtension))) {
+        any = true;
+        const std::string absolute = ContentPath(file.path);
+        items.push_back(ae::MenuItem::Item(file.path, [state, absolute] { OpenInEntity(state, absolute, true); }, "", "pose_database"));
+    }
+    if (!any) {
+        items.push_back(ae::MenuItem::Item("No Pose Database in the project. Create one from + Add > Animation.", {}).Disabled());
+    }
+    ae::ShowSearchMenu(items, state->slot, "Search pose databases");
+}
+
+void EntityOpened(ae::EntitySession& session) {
+    auto state = std::make_shared<EntityState>(EntityState{session, ae::Button("", "pose_database"), nullptr, {}, {}, {}});
+    state->slot.Style(3).Tooltip("The Pose Database this entity searches: pick one, or open the linked one");
+    Entities()[session.Id()] = state;
+    state->slot.OnClick([weak = std::weak_ptr<EntityState>(state)] {
+        if (const auto s = weak.lock()) {
+            ShowEntityMenu(s);
+        }
+    });
+    const std::string link = ReadEntityDatabaseLink(session.Path());
+    UpdateLabel(*state);
+    session.SetSlot(state->slot);
+    if (!link.empty()) {
+        const std::string absolute = ContentPath(link);
+        std::error_code ec;
+        if (std::filesystem::exists(PathFromUtf8(absolute), ec)) {
+            OpenInEntity(state, absolute, false);
+        }
+    }
+}
+
+} // namespace
+
+// ------------------------------------------------------------------------------------------------ the entity link file
+
+std::string EntityDatabaseLinkPath(const std::string& entityAsset) {
+    return LinkFile(entityAsset);
+}
+
+std::string ReadEntityDatabaseLink(const std::string& entityAsset) {
+    std::ifstream in(PathFromUtf8(LinkFile(entityAsset)));
+    std::string line;
+    if (!in || !std::getline(in, line)) {
+        return {};
+    }
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+        line.pop_back();
+    }
+    return line;
+}
+
+bool WriteEntityDatabaseLink(const std::string& entityAsset, const std::string& relative) {
+    const std::filesystem::path file = PathFromUtf8(LinkFile(entityAsset));
+    std::error_code ec;
+    if (relative.empty()) {
+        std::filesystem::remove(file, ec);
+        return !ec;
+    }
+    std::ofstream out(file, std::ios::trunc);
+    out << relative << '\n';
+    return static_cast<bool>(out);
+}
+
+// ------------------------------------------------------------------------------------------------ registration
+
+bool RegisterEditor() {
+    ae::AssetType type;
+    type.extension = std::string(kPoseDatabaseExtension);
+    type.label = "Pose Database";
+    type.group = "Animation";
+    type.create = [](const std::string& path) { return CreateStarterPoseDatabase(MakeEditorIo(), PathFromUtf8(path)); };
+    type.open = [](const std::string& path) { return OpenInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(type))) {
+        return false;
+    }
+    // The entity's session ends with its Entity Editor; the tab and the slot go with it.
+    return ae::RegisterEntitySessions([](ae::EntitySession& session) { EntityOpened(session); },
+                                      [](const AeEntitySession id) { Entities().erase(id); });
+}
+
+void ShutdownEditor() {
+    for (auto& [path, open] : Windows()) {
+        open.window.Close();
+    }
+    Windows().clear();
+    Entities().clear();
+    Closed().clear();
+}
+
+} // namespace AE::PoseDrive

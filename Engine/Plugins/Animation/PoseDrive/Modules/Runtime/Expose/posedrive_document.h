@@ -2,10 +2,6 @@
 
 #pragma once
 
-#include "animation_clip_asset.h"
-#include "animation_library_asset.h"
-#include "asset_guid.h"
-#include "pose_database_asset.h"
 #include "posedrive_api.h"
 #include "posedrive_schema.h"
 
@@ -24,12 +20,65 @@ namespace AE::PoseDrive {
 // its animation library with the rule each has, an undo history, and building the search database from them. The editor
 // window shows and drives this; tests drive it directly.
 
+/// The asset kinds of the files the document reads and writes (the engine's `.ae*` envelope kinds, ae_assets.h).
+inline constexpr std::uint32_t kAnimationLibraryKind = 14U;
+inline constexpr std::uint32_t kPoseDatabaseKind = 20U;
+
+/// Paths cross the plugin boundary as UTF-8 text.
+[[nodiscard]] inline std::filesystem::path PathFromUtf8(const std::string& text) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+[[nodiscard]] inline std::string PathToUtf8(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
+/// An asset's id: the 64-bit guid the engine's asset registry knows it by (0 is none).
+using AssetId = std::uint64_t;
+
+/// Where the document finds and keeps things. The editor plugin fills it from the engine's services; a test fills it
+/// with files of its own. Every member is needed except `resolve` and `loadClip` for a document that is never built.
+struct DocumentIo final {
+    /// The payload of the `.ae*` file at `path` when it is of `kind`, or nothing.
+    std::function<std::optional<std::string>(const std::string& path, std::uint32_t kind)> read;
+    /// Writes `payload` as a `.ae*` file of `kind` at `path`.
+    std::function<bool(const std::string& path, std::uint32_t kind, const std::string& payload)> write;
+    /// An asset's file from its id (empty when unknown).
+    std::function<std::string(AssetId)> resolve;
+    /// A clip file as PoseDrive's runtime sees a clip (null when it cannot be read).
+    std::function<std::shared_ptr<const PoseClip>(const std::string& path)> loadClip;
+};
+
 /// A new, valid `.aeposedb` at `path`: the id taken from the file name, the starter schema, no library yet.
-[[nodiscard]] bool CreateStarterPoseDatabase(const std::filesystem::path& path);
+[[nodiscard]] bool CreateStarterPoseDatabase(const DocumentIo& io, const std::filesystem::path& path);
+
+/// What a Pose Database stores (the engine's `.aeposedb` payload, "ae-pose-database-v1").
+struct ClipRule final {
+    AssetId clip = 0U;
+    bool enabled = true;
+    bool looping = false;
+    std::vector<std::string> tags;
+    [[nodiscard]] bool operator==(const ClipRule&) const noexcept = default;
+};
+
+struct PoseDatabaseFile final {
+    std::string databaseId;
+    AssetId animationLibrary = 0U;
+    std::string schemaJson;
+    std::vector<ClipRule> clipRules;
+    std::string quantization = "float32";
+    std::string index = "auto";
+    [[nodiscard]] bool operator==(const PoseDatabaseFile&) const noexcept = default;
+};
+
+/// Whether the file's content is storable (the same rules the engine checks when it cooks the asset).
+[[nodiscard]] bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept;
+[[nodiscard]] std::string SerializePoseDatabaseFile(const PoseDatabaseFile& file);
+[[nodiscard]] bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out);
 
 /// One clip of the animation library as the database sees it.
 struct DocumentClip final {
-    Asset::AssetGuid clip{};
+    AssetId clip = 0U;
     std::string name;
     bool enabled = true;
     bool looping = false;
@@ -58,12 +107,9 @@ struct DocumentResult final {
     }
 };
 
-/// Where the document finds files: an asset's file from its GUID (empty when unknown).
-using DocumentResolver = std::function<std::filesystem::path(Asset::AssetGuid)>;
-
 class PoseDatabaseDocument final {
 public:
-    explicit PoseDatabaseDocument(DocumentResolver resolver);
+    explicit PoseDatabaseDocument(DocumentIo io);
 
     [[nodiscard]] DocumentResult Open(const std::filesystem::path& path);
     [[nodiscard]] DocumentResult Save();
@@ -82,7 +128,7 @@ public:
     [[nodiscard]] const std::string& Id() const noexcept {
         return m_asset.databaseId;
     }
-    [[nodiscard]] Asset::AssetGuid AnimationLibrary() const noexcept {
+    [[nodiscard]] AssetId AnimationLibrary() const noexcept {
         return m_asset.animationLibrary;
     }
     [[nodiscard]] const PoseSchema& Schema() const noexcept {
@@ -107,11 +153,11 @@ public:
     // Edits. Each one is a single undo step, makes the document dirty, and returns false (changing nothing) when it
     // refers to something that is not there or would store something invalid.
     /// Takes the clips from the library asset at `libraryPath` (`guid` is its asset id).
-    [[nodiscard]] DocumentResult SetAnimationLibrary(Asset::AssetGuid guid, const std::filesystem::path& libraryPath);
+    [[nodiscard]] DocumentResult SetAnimationLibrary(AssetId guid, const std::filesystem::path& libraryPath);
     void ClearAnimationLibrary();
-    [[nodiscard]] bool SetClipEnabled(Asset::AssetGuid clip, bool enabled);
-    [[nodiscard]] bool SetClipLooping(Asset::AssetGuid clip, bool looping);
-    [[nodiscard]] bool SetClipTags(Asset::AssetGuid clip, std::vector<std::string> tags);
+    [[nodiscard]] bool SetClipEnabled(AssetId clip, bool enabled);
+    [[nodiscard]] bool SetClipLooping(AssetId clip, bool looping);
+    [[nodiscard]] bool SetClipTags(AssetId clip, std::vector<std::string> tags);
     [[nodiscard]] bool SetAllClipsEnabled(bool enabled);
     [[nodiscard]] bool SetQuantization(const std::string& quantization);
     [[nodiscard]] bool SetIndex(const std::string& index);
@@ -134,7 +180,7 @@ public:
 
 private:
     struct Snapshot final {
-        Asset::PoseDatabaseAsset asset;
+        PoseDatabaseFile asset;
         PoseSchema schema;
         std::vector<DocumentClip> clips;
     };
@@ -144,13 +190,13 @@ private:
     void Revalidate();
     /// Rewrites the rules in `m_asset` from `m_clips` (only the clips that differ from the default are kept).
     void StoreRules();
-    [[nodiscard]] DocumentClip* Find(Asset::AssetGuid clip);
+    [[nodiscard]] DocumentClip* Find(AssetId clip);
 
-    DocumentResolver m_resolver;
+    DocumentIo m_io;
     bool m_open = false;
     std::filesystem::path m_path;
-    Asset::PoseDatabaseAsset m_asset;
-    Asset::PoseDatabaseAsset m_saved;
+    PoseDatabaseFile m_asset;
+    PoseDatabaseFile m_saved;
     PoseSchema m_schema;
     std::string m_schemaProblem;
     std::vector<DocumentClip> m_clips;

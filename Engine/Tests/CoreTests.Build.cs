@@ -48,7 +48,6 @@ public class CoreTestsModule : ModuleRules
             "PluginServices",
             "PluginRuntime",
             "PoseDriveRuntime",
-            "PoseDriveEditor",
             "ProjectCheck",
             "Blueprint",
             "World",

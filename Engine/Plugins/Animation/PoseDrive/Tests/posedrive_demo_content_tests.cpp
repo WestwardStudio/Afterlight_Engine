@@ -7,7 +7,8 @@
 #include "animation_clip_asset.h"
 #include "animation_library_asset.h"
 #include "asset_database.h"
-#include "posedrive_document.h"
+#include "pose_database_asset.h"
+#include "posedrive_api.h"
 #include "quaternion.h"
 
 #include <gtest/gtest.h>
@@ -111,7 +112,10 @@ TEST(PoseDriveDemoContent, WritesAProjectToLookAt) {
     ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(library, libraryFile));
     (void)database.Register(libraryFile);
     const std::filesystem::path databaseFile = std::filesystem::path("assets") / "Locomotion.aeposedb";
-    ASSERT_TRUE(CreateStarterPoseDatabase(databaseFile));
+    Asset::PoseDatabaseAsset starter;
+    starter.databaseId = "Locomotion";
+    starter.schemaJson = SerializePoseSchema(Api::MakeStarterSchema());
+    ASSERT_TRUE(Asset::SavePoseDatabaseAsset(starter, databaseFile));
     (void)database.Register(databaseFile);
     ASSERT_TRUE(database.Save(".aeassetdb"));
     std::filesystem::current_path(previous);

@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
-#include "posedrive_plugin.h"
 #include "posedrive_pose_search_node.h"
 
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -14,50 +14,18 @@
 #include "animation_graph_component.h"
 #include "native_plugin_host.h"
 #include "plugin_services_runtime.h"
-#include "plugin_manifest_validation.h"
 
 namespace AE::PoseDrive {
 namespace {
 
+// PoseDrive's identity: what plugin.json and the library's descriptor both say.
+constexpr std::string_view kPluginId = "ae.posedrive";
+constexpr std::string_view kPluginDisplayName = "PoseDrive";
+constexpr Plugins::NativePluginVersion kPluginVersion{0U, 1U, 0U};
+
 // The plugin root, found from this file: <root>/Tests/posedrive_plugin_tests.cpp.
 std::filesystem::path PluginRoot() {
     return std::filesystem::path(__FILE__).parent_path().parent_path();
-}
-
-TEST(PoseDrivePluginTest, ManifestPassesTheEnginesOwnValidation) {
-    const Plugins::NativePluginManifest manifest = MakePluginManifest();
-    EXPECT_EQ(manifest.pluginId, "ae.posedrive");
-    EXPECT_EQ(manifest.displayName, "PoseDrive");
-    EXPECT_EQ(manifest.requiredEngineProtocol, Plugins::kNativePluginProtocolVersion);
-    EXPECT_TRUE(Plugins::ValidateNativePluginManifest(manifest, Plugins::NativePluginCapabilityPolicy{}).IsValid());
-}
-
-TEST(PoseDrivePluginTest, RegistersOnceAndUnregisters) {
-    Plugins::NativePluginRegistry registry;
-    ASSERT_TRUE(RegisterPlugin(registry).IsAccepted());
-    ASSERT_NE(registry.FindManifest(kPluginId), nullptr);
-    EXPECT_EQ(registry.FindManifest(kPluginId)->version, kPluginVersion);
-
-    const Plugins::NativePluginRegistryResult duplicate = RegisterPlugin(registry);
-    EXPECT_FALSE(duplicate.IsAccepted());
-    EXPECT_EQ(registry.GetManifestCount(), 1U);
-
-    EXPECT_TRUE(UnregisterPlugin(registry).IsAccepted());
-    EXPECT_EQ(registry.FindManifest(kPluginId), nullptr);
-    EXPECT_EQ(UnregisterPlugin(registry).code, Plugins::NativePluginRegistryCode::NotFound);
-}
-
-TEST(PoseDrivePluginTest, AnOpenScopeBlocksUnregistering) {
-    Plugins::NativePluginRegistry registry;
-    ASSERT_TRUE(RegisterPlugin(registry).IsAccepted());
-    const auto scope = registry.OpenScope(kPluginId);
-    ASSERT_TRUE(scope.has_value());
-
-    EXPECT_EQ(UnregisterPlugin(registry).code, Plugins::NativePluginRegistryCode::Busy);
-    EXPECT_NE(registry.FindManifest(kPluginId), nullptr);
-
-    ASSERT_TRUE(registry.CloseScope(*scope).IsAccepted());
-    EXPECT_TRUE(UnregisterPlugin(registry).IsAccepted());
 }
 
 TEST(PoseDrivePluginTest, PluginJsonAgreesWithTheCodeIdentity) {

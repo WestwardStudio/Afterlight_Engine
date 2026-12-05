@@ -25,6 +25,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -845,6 +846,9 @@ private:
 class EntitySession final {
 public:
     EntitySession(const AeEntitySession id, std::string path) : m_id(id), m_path(std::move(path)) {}
+    [[nodiscard]] AeEntitySession Id() const noexcept {
+        return m_id;
+    }
     [[nodiscard]] const std::string& Path() const noexcept {
         return m_path;
     }
@@ -1018,6 +1022,32 @@ struct ProjectFile final {
     }
     text.resize(std::strlen(text.c_str()));
     return text;
+}
+
+/// The payload of a `.ae*` asset file of `kind` (AE_ASSET_KIND_*), or nothing when it is missing or of another kind.
+[[nodiscard]] inline std::optional<std::string> ReadAssetFile(const std::string& absolutePath, const std::uint32_t kind) {
+    if (Plugin::Assets() == nullptr || Plugin::Assets()->readAssetFile == nullptr) {
+        return std::nullopt;
+    }
+    const std::uint32_t size = Plugin::Assets()->readAssetFile(Plugin::Host(), absolutePath.c_str(), kind, nullptr, 0U);
+    if (size == 0U) {
+        return std::nullopt;
+    }
+    std::string payload(size, '\0');
+    const std::uint32_t got =
+        Plugin::Assets()->readAssetFile(Plugin::Host(), absolutePath.c_str(), kind, reinterpret_cast<std::uint8_t*>(payload.data()), size);
+    if (got != size) {
+        return std::nullopt;
+    }
+    return payload;
+}
+
+/// Writes `payload` as an asset file of `kind`. Only the extensions the plugin registered as its own asset types.
+inline bool WriteAssetFile(const std::string& absolutePath, const std::uint32_t kind, const std::string& payload) {
+    return Plugin::Assets() != nullptr && Plugin::Assets()->writeAssetFile != nullptr &&
+           Plugin::Assets()->writeAssetFile(Plugin::Host(), absolutePath.c_str(), kind,
+                                            reinterpret_cast<const std::uint8_t*>(payload.data()),
+                                            static_cast<std::uint32_t>(payload.size())) == AE_OK;
 }
 
 // ------------------------------------------------------------------------------------------------ viewport
