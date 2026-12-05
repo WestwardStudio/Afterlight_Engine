@@ -11,6 +11,7 @@ public class PluginsModule : ModuleRules
         PublicDependencyModuleNames.AddRange(new string[] {
             "Asset",
             "Blueprint",
+            "PluginSDK",
         });
 
         PrivateDependencyModuleNames.AddRange(new string[] {

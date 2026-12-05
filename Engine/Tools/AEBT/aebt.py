@@ -674,9 +674,24 @@ class EngineBuilder:
                 (plugin_fixtures_dir / "ae_test_plugin_no_entry.cpp", bin_dir / "libae_test_plugin_no_entry.so"),
             ]
             plugin_inc = self.repo_root / "Engine" / "Plugins" / "Expose"
+            sdk_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
             for src, dst in plugin_fixtures:
                 if src.exists() and (not dst.exists() or src.stat().st_mtime > dst.stat().st_mtime):
-                    cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{plugin_inc}", str(src), "-o", str(dst)]
+                    cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{plugin_inc}", f"-I{sdk_inc}", str(src), "-o", str(dst)]
+                    subprocess.run(cmd, check=True)
+            # ABI 3 fixtures: one source, built three ways. Plain C ABI, so they include only the SDK header.
+            hosted_src = plugin_fixtures_dir / "ae_test_plugin_hosted.cpp"
+            for suffix, plugin_id, define in (
+                ("hosted", "ae.test-hosted", None),
+                ("hosted_denied", "ae.test-hosted-denied", "AE_FIXTURE_DENIED"),
+                ("hosted_failing", "ae.test-hosted-failing", "AE_FIXTURE_FAILING"),
+            ):
+                dst = bin_dir / f"libae_test_plugin_{suffix}.so"
+                if hosted_src.exists() and (not dst.exists() or hosted_src.stat().st_mtime > dst.stat().st_mtime):
+                    cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{sdk_inc}", f'-DAE_FIXTURE_ID="{plugin_id}"']
+                    if define:
+                        cmd.append(f"-D{define}")
+                    cmd += [str(hosted_src), "-o", str(dst)]
                     subprocess.run(cmd, check=True)
 
             # Build Blueprint native compiler tool
@@ -1081,6 +1096,9 @@ class EngineBuilder:
                 f'AE_TEST_PLUGIN_VALID_PATH="{bin_dir / "libae_test_plugin_valid.so"}"',
                 f'AE_TEST_PLUGIN_BAD_PROTOCOL_PATH="{bin_dir / "libae_test_plugin_bad_protocol.so"}"',
                 f'AE_TEST_PLUGIN_NO_ENTRY_PATH="{bin_dir / "libae_test_plugin_no_entry.so"}"',
+                f'AE_TEST_PLUGIN_HOSTED_PATH="{bin_dir / "libae_test_plugin_hosted.so"}"',
+                f'AE_TEST_PLUGIN_HOSTED_DENIED_PATH="{bin_dir / "libae_test_plugin_hosted_denied.so"}"',
+                f'AE_TEST_PLUGIN_HOSTED_FAILING_PATH="{bin_dir / "libae_test_plugin_hosted_failing.so"}"',
                 f'AE_BLUEPRINT_NATIVE_DIR="{self.repo_root / "Engine" / "Editor" / "EditorCore" / "Blueprint" / "Testing" / "Compiler" / "native"}"',
             ])
 

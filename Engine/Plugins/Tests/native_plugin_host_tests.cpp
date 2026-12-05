@@ -2,9 +2,11 @@
 
 #include "native_plugin_host.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <mutex>
 
 #include <gtest/gtest.h>
 
@@ -14,6 +16,9 @@ namespace {
 const std::filesystem::path kValidPluginPath{AE_TEST_PLUGIN_VALID_PATH};
 const std::filesystem::path kBadProtocolPluginPath{AE_TEST_PLUGIN_BAD_PROTOCOL_PATH};
 const std::filesystem::path kNoEntryPluginPath{AE_TEST_PLUGIN_NO_ENTRY_PATH};
+const std::filesystem::path kHostedPluginPath{AE_TEST_PLUGIN_HOSTED_PATH};
+const std::filesystem::path kHostedDeniedPluginPath{AE_TEST_PLUGIN_HOSTED_DENIED_PATH};
+const std::filesystem::path kHostedFailingPluginPath{AE_TEST_PLUGIN_HOSTED_FAILING_PATH};
 
 NativePluginDescriptor MakeDescriptor() {
     static const char* const capabilities[] = {"test.objects", "test.window"};
@@ -189,49 +194,119 @@ TEST(NativePluginHostTest, LoadExpectedIdMismatch_RejectsWithoutRegistering) {
     EXPECT_TRUE(host.Unload("ae.test-plugin"));
 }
 
-TEST(NativePluginHostTest, HostApiV2ValidationAndDescriptorV2) {
-    const AeEngineHostApi api = MakeDefaultEngineHostApi();
-    EXPECT_TRUE(ValidateNativePluginHostApi(&api));
-    EXPECT_FALSE(ValidateNativePluginHostApi(nullptr));
+// ---- ABI 3: the host table, services by id, cleanups ----------------------------------------------------------
 
-    AeEngineHostApi badVersion = api;
-    badVersion.apiVersion = 1U;
-    EXPECT_FALSE(ValidateNativePluginHostApi(&badVersion));
+/// A service the engine offers in the tests: the plugin calls `note` and the test reads what it was told.
+struct TestService final {
+    AeServiceHeader header{sizeof(TestService), 1U};
+    void (*note)(const char* what) = nullptr;
+};
 
-    AeEngineHostApi badSize = api;
-    badSize.structSize = 8U;
-    EXPECT_FALSE(ValidateNativePluginHostApi(&badSize));
+std::vector<std::string>& Notes() {
+    static std::vector<std::string> notes;
+    return notes;
+}
 
-    AeEngineHostApi missingFn = api;
-    missingFn.allocate = nullptr;
-    EXPECT_FALSE(ValidateNativePluginHostApi(&missingFn));
+void RecordNote(const char* what) {
+    Notes().emplace_back(what);
+}
 
-    void* mem = api.allocate(64U, 16U);
-    ASSERT_NE(mem, nullptr);
-    api.deallocate(mem, 16U);
-    EXPECT_GT(api.monotonicTimeNs(), 0U);
+TestService& Service() {
+    static TestService service{{sizeof(TestService), 1U}, &RecordNote};
+    return service;
+}
 
-    const char* caps[] = {"ae.render"};
-    NativePluginDescriptorV2 desc{};
-    desc.abiVersion = kNativePluginHostApiVersion;
-    desc.pluginId = "ae.v2-sample";
-    desc.displayName = "V2 Sample";
-    desc.versionMajor = 2U;
-    desc.versionMinor = 1U;
-    desc.versionPatch = 0U;
-    desc.requiredEngineProtocol = kNativePluginProtocolVersion;
-    desc.capabilityIds = caps;
-    desc.capabilityCount = 1U;
-    desc.initializeV2 = [](const AeEngineHostApi* hostApi) -> int {
-        return ValidateNativePluginHostApi(hostApi) ? 0 : -1;
-    };
+/// The service every fixture reports through; it needs no capability.
+void RegisterServices(PluginServiceRegistry& services) {
+    ASSERT_TRUE(services.Register("ae.report.v1", &Service()));
+    ASSERT_TRUE(services.Register("ae.test.v1", &Service(), "ae.test.service"));
+}
 
+TEST(NativePluginDescriptorV3Test, ValidDescriptorCopiesTheManifest) {
+    static const char* const capabilities[] = {"ae.test.service"};
+    AePluginDescriptor descriptor{};
+    descriptor.abiVersion = AE_PLUGIN_ABI_VERSION;
+    descriptor.structSize = sizeof(AePluginDescriptor);
+    descriptor.pluginId = "vendor.sample";
+    descriptor.displayName = "Sample";
+    descriptor.versionMajor = 1U;
+    descriptor.requiredEngineProtocol = AE_ENGINE_PROTOCOL_VERSION;
+    descriptor.capabilityIds = capabilities;
+    descriptor.capabilityCount = 1U;
     NativePluginManifest manifest;
-    const NativePluginDescriptorResult res = ValidateNativePluginDescriptorV2(&desc, manifest);
-    EXPECT_TRUE(res.IsValid()) << res.message;
-    EXPECT_EQ(manifest.pluginId, "ae.v2-sample");
-    EXPECT_EQ(manifest.capabilityIds.size(), 1U);
-    EXPECT_EQ(desc.initializeV2(&api), 0);
+    EXPECT_TRUE(ValidateNativePluginDescriptorV3(&descriptor, manifest).IsValid());
+    EXPECT_EQ(manifest.pluginId, "vendor.sample");
+    EXPECT_EQ(manifest.capabilityIds, (std::vector<std::string>{"ae.test.service"}));
+
+    descriptor.structSize = 8U;
+    EXPECT_EQ(ValidateNativePluginDescriptorV3(&descriptor, manifest).code, NativePluginDescriptorCode::UnsupportedAbi);
+    EXPECT_EQ(ValidateNativePluginDescriptorV3(nullptr, manifest).code, NativePluginDescriptorCode::NullDescriptor);
+}
+
+TEST(PluginServiceRegistryTest, RegistersFindsAndRefusesBadEntries) {
+    PluginServiceRegistry services;
+    EXPECT_TRUE(services.Register("ae.test.v1", &Service(), "ae.test.service"));
+    EXPECT_FALSE(services.Register("ae.test.v1", &Service())) << "an id is taken once";
+    EXPECT_FALSE(services.Register("ae.test", &Service())) << "an id names its major version";
+    EXPECT_FALSE(services.Register("Ae.Test.v2", &Service())) << "lower case only";
+    EXPECT_FALSE(services.Register("ae.null.v1", nullptr));
+    const AeServiceHeader tiny{2U, 1U};
+    EXPECT_FALSE(services.Register("ae.tiny.v1", &tiny)) << "the header must hold a header";
+    EXPECT_EQ(services.Find("ae.test.v1").requiredCapability, "ae.test.service");
+    EXPECT_EQ(services.Find("ae.absent.v1").table, nullptr);
+    EXPECT_TRUE(services.Unregister("ae.test.v1"));
+    EXPECT_EQ(services.Count(), 0U);
+}
+
+TEST(NativePluginHostTest, V3PluginFindsAServiceItDeclaredAndCleansUpOnUnload) {
+    Notes().clear();
+    PluginServiceRegistry services;
+    RegisterServices(services);
+    NativePluginRegistry registry;
+    NativePluginHost host(registry, &services);
+    std::vector<std::string> logged;
+    host.SetLogSink([&](int, std::string_view plugin, std::string_view, std::string_view message) {
+        logged.push_back(std::string(plugin) + ": " + std::string(message));
+    });
+    const NativePluginLoadResult loaded = host.Load(kHostedPluginPath);
+    ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"initialize: service found", "initialize: abi 3"}));
+    ASSERT_FALSE(logged.empty());
+    EXPECT_NE(logged.front().find("ae.test-hosted"), std::string::npos);
+
+    Notes().clear();
+    EXPECT_TRUE(host.Unload("ae.test-hosted"));
+    // The plugin's shutdown, then its cleanups last added first, all while the library was still mapped.
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"shutdown", "cleanup 2", "cleanup 1"}));
+}
+
+TEST(NativePluginHostTest, V3PluginWithoutTheCapabilityIsRefusedTheService) {
+    Notes().clear();
+    PluginServiceRegistry services;
+    RegisterServices(services);
+    NativePluginRegistry registry;
+    NativePluginHost host(registry, &services);
+    std::vector<std::string> logged;
+    host.SetLogSink([&](int, std::string_view, std::string_view, std::string_view message) { logged.emplace_back(message); });
+    ASSERT_TRUE(host.Load(kHostedDeniedPluginPath).IsLoaded());
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"initialize: service missing"}));
+    EXPECT_TRUE(std::any_of(logged.begin(), logged.end(),
+                            [](const std::string& line) { return line.find("ae.test.service") != std::string::npos; }))
+        << "the log names the capability that was missing";
+    EXPECT_TRUE(host.Unload("ae.test-hosted-denied"));
+}
+
+TEST(NativePluginHostTest, V3InitializeFailureRollsBackWhatWasRegistered) {
+    Notes().clear();
+    PluginServiceRegistry services;
+    RegisterServices(services);
+    NativePluginRegistry registry;
+    NativePluginHost host(registry, &services);
+    const NativePluginLoadResult loaded = host.Load(kHostedFailingPluginPath);
+    EXPECT_EQ(loaded.code, NativePluginLoadCode::InitializeFailed);
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"initialize: failing", "cleanup 1"})) << "its cleanup ran at once";
+    EXPECT_EQ(registry.GetManifestCount(), 0U);
+    EXPECT_FALSE(host.IsLoaded("ae.test-hosted-failing"));
 }
 
 } // namespace AE::Plugins::Tests

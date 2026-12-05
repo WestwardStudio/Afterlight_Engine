@@ -2,12 +2,16 @@
 
 #pragma once
 
+#include "ae_plugin_abi.h"
+#include "plugin_host_context.h"
 #include "plugin_manifest_validation.h"
 #include "plugin_registry.h"
+#include "plugin_service_registry.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -77,41 +81,17 @@ struct NativePluginDescriptorResult final {
 [[nodiscard]] NativePluginDescriptorResult ValidateNativePluginDescriptor(
     const NativePluginDescriptor* descriptor, NativePluginManifest& outManifest);
 
-inline constexpr std::uint32_t kNativePluginHostApiVersion = 2U;
+// ---- The plugin side: ABI 3 ---------------------------------------------------------
+//
+// The contract a plugin outside this repository builds against is the C header `ae_plugin_abi.h` (Engine/PluginSDK):
+// an `AePluginDescriptor` with an `initialize(const AeHost*)`, and the `AeHost` table - log, memory, time, services by
+// id, unload cleanups. The host copies the descriptor the same way it copies a protocol-1 one, and accepts either:
+// protocol 1 (`NativePluginDescriptor`, no host table) keeps loading as before.
 
-/// Plain C ABI host service table passed to Native C++ Plugin SDK ABI v2 plugins.
-struct AeEngineHostApi final {
-    std::uint32_t apiVersion = kNativePluginHostApiVersion;
-    std::uint32_t structSize = 0U;
-    void (*logMessage)(int level, const char* category, const char* message) = nullptr;
-    void* (*allocate)(std::size_t size, std::size_t alignment) = nullptr;
-    void (*deallocate)(void* ptr, std::size_t alignment) = nullptr;
-    int (*registerService)(const char* serviceId, const void* serviceTable) = nullptr;
-    const void* (*findService)(const char* serviceId) = nullptr;
-    std::uint64_t (*monotonicTimeNs)() = nullptr;
-};
-
-using NativePluginInitializeV2Fn = int (*)(const AeEngineHostApi* hostApi);
-
-/// ABI v2 entry descriptor receiving `const AeEngineHostApi*` during initialization.
-struct NativePluginDescriptorV2 final {
-    std::uint32_t abiVersion = kNativePluginHostApiVersion;
-    const char* pluginId = nullptr;
-    const char* displayName = nullptr;
-    std::uint16_t versionMajor = 0U;
-    std::uint16_t versionMinor = 0U;
-    std::uint16_t versionPatch = 0U;
-    std::uint32_t requiredEngineProtocol = 0U;
-    const char* const* capabilityIds = nullptr;
-    std::uint32_t capabilityCount = 0U;
-    NativePluginInitializeV2Fn initializeV2 = nullptr;
-    NativePluginShutdownFn shutdown = nullptr;
-};
-
-[[nodiscard]] bool ValidateNativePluginHostApi(const AeEngineHostApi* hostApi) noexcept;
-[[nodiscard]] AeEngineHostApi MakeDefaultEngineHostApi() noexcept;
-[[nodiscard]] NativePluginDescriptorResult ValidateNativePluginDescriptorV2(
-    const NativePluginDescriptorV2* descriptor, NativePluginManifest& outManifest);
+/// Reads a foreign ABI 3 descriptor defensively (every pointer checked, every string NUL-bounded) and copies the
+/// manifest out of it. `outManifest` is reset on failure.
+[[nodiscard]] NativePluginDescriptorResult ValidateNativePluginDescriptorV3(
+    const AePluginDescriptor* descriptor, NativePluginManifest& outManifest);
 
 // ---- The host side -----------------------------------------------------------------
 //
@@ -146,7 +126,8 @@ struct NativePluginLoadResult final {
 
 class NativePluginHost final {
 public:
-    explicit NativePluginHost(NativePluginRegistry& registry) noexcept;
+    /// `services` (optional, must outlive the host) is what `AeHost::getService` answers from.
+    explicit NativePluginHost(NativePluginRegistry& registry, PluginServiceRegistry* services = nullptr) noexcept;
     ~NativePluginHost();
 
     NativePluginHost(const NativePluginHost&) = delete;
@@ -168,6 +149,9 @@ public:
     /// stay loaded; destruction calls this once, best effort.
     void UnloadAll();
 
+    /// Where what plugins log goes (any thread may call it). Set it before loading.
+    void SetLogSink(PluginLogSink sink);
+
     [[nodiscard]] bool IsLoaded(std::string_view pluginId) const noexcept;
     [[nodiscard]] std::size_t LoadedCount() const noexcept;
 
@@ -175,9 +159,14 @@ private:
     struct LoadedPlugin final {
         void* handle = nullptr;
         NativePluginShutdownFn shutdown = nullptr;
+        void (*shutdownV3)(const AeHost*) = nullptr;
+        /// ABI 3 only: the host table and what the plugin and the engine's services registered against it.
+        std::unique_ptr<PluginHostContext> context;
     };
 
     NativePluginRegistry& m_registry;
+    PluginServiceRegistry* m_services = nullptr;
+    PluginLogSink m_sink;
     std::unordered_map<std::string, LoadedPlugin> m_loaded;
     std::vector<std::string> m_loadOrder;
 };
