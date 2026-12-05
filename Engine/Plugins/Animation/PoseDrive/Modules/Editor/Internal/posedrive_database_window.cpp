@@ -10,8 +10,7 @@
 #include "i_asset_database.h"
 #include "i_project_file_index.h"
 #include "animation_clip_asset.h"
-#include "posedrive_async_build.h"
-#include "posedrive_database_builder.h"
+#include "posedrive_api.h"
 #include "prism/Application.h"
 #include "prism/Containers.h"
 #include "prism/Controls.h"
@@ -175,7 +174,7 @@ public:
 };
 
 struct PoseDatabaseWindow::Job {
-    std::shared_ptr<DatabaseBuildJob> job;
+    std::shared_ptr<Api::IBuild> job;
     std::string name;
 };
 
@@ -314,10 +313,10 @@ void PoseDatabaseWindow::LoadPreviewClip() {
     }
     m_previewClip = std::move(clip);
     // Frame the character from its first pose: its height decides how far the camera stands back.
-    const std::vector<PosedJoint> pose = SampleClipPose(*m_previewClip, 0.0, true);
+    const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClip, 0.0, true);
     float top = 1.0F;
     float bottom = 0.0F;
-    for (const PosedJoint& joint : pose) {
+    for (const Api::PosedJoint& joint : pose) {
         top = std::max(top, joint.y);
         bottom = std::min(bottom, joint.y);
     }
@@ -380,14 +379,14 @@ std::vector<Editor::Editor::ViewportBone> PoseDatabaseWindow::PreviewBones() con
     if (!m_previewClip) {
         return bones;
     }
-    const std::vector<PosedJoint> pose = SampleClipPose(*m_previewClip, m_time, m_previewLooping);
+    const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClip, m_time, m_previewLooping);
     if (pose.empty()) {
         return bones;
     }
     // The character stays where it is: the root's ground position is taken out, so it plays in place.
     float originX = 0.0F;
     float originZ = 0.0F;
-    for (const PosedJoint& joint : pose) {
+    for (const Api::PosedJoint& joint : pose) {
         if (joint.parent < 0) {
             originX = joint.x;
             originZ = joint.z;
@@ -403,11 +402,11 @@ std::vector<Editor::Editor::ViewportBone> PoseDatabaseWindow::PreviewBones() con
     }
     bones.reserve(pose.size());
     for (std::size_t i = 0U; i < pose.size(); ++i) {
-        const PosedJoint& joint = pose[i];
+        const Api::PosedJoint& joint = pose[i];
         if (joint.parent < 0 || static_cast<std::size_t>(joint.parent) >= pose.size()) {
             continue;
         }
-        const PosedJoint& parent = pose[static_cast<std::size_t>(joint.parent)];
+        const Api::PosedJoint& parent = pose[static_cast<std::size_t>(joint.parent)];
         Editor::Editor::ViewportBone bone;
         bone.head = {parent.x - originX, parent.y, parent.z - originZ};
         bone.tail = {joint.x - originX, joint.y, joint.z - originZ};
@@ -991,15 +990,14 @@ void PoseDatabaseWindow::StartBuild() {
     if (IsBuilding()) {
         return;
     }
-    DocumentBuildPlan plan;
+    Api::BuildRequest plan;
     const DocumentResult prepared = m_document.PrepareBuild(plan);
     if (!prepared.IsOk()) {
         SetStatus(prepared.message, true);
         return;
     }
     auto job = std::make_shared<Job>();
-    job->job = DatabaseBuildJob::StartBuild(m_editor.GetActiveServices().GetThreadPool(), std::move(plan.schema),
-                                            std::move(plan.clips), plan.options);
+    job->job = Api::StartBuild(m_editor.GetActiveServices().GetThreadPool(), std::move(plan));
     if (!job->job) {
         SetStatus("The build could not be started.", true);
         return;
@@ -1023,7 +1021,7 @@ void PoseDatabaseWindow::FollowBuild() {
         }
         return;
     }
-    const JobProgress progress = m_job->job->Progress();
+    const Api::BuildProgress progress = m_job->job->Progress();
     if (m_progress) {
         m_progress->setValue(progress.clipsTotal == 0U ? 0.0F : static_cast<float>(progress.clipsDone) / static_cast<float>(progress.clipsTotal));
     }
@@ -1033,9 +1031,8 @@ void PoseDatabaseWindow::FollowBuild() {
     if (!m_job->job->IsFinished()) {
         return;
     }
-    BuildResult result;
-    PoseDatabase database;
-    const bool taken = m_job->job->Take(result, database);
+    Api::BuildReport report;
+    const bool taken = m_job->job->Finish(report);
     m_job.reset();
     if (m_progressText) {
         m_progressText->setText("");
@@ -1044,21 +1041,16 @@ void PoseDatabaseWindow::FollowBuild() {
         SetStatus("The build produced nothing.", true);
         return;
     }
-    if (!result.IsOk()) {
-        SetStatus(result.message.empty() ? "The build failed." : result.message, true);
+    if (!report.ok) {
+        SetStatus(report.message.empty() ? "The build failed." : report.message, true);
         return;
     }
-    const DocumentResult written = m_document.WriteBuilt(database);
-    if (!written.IsOk()) {
-        SetStatus(written.message, true);
-        return;
-    }
-    const std::string summary = std::to_string(database.SampleCount()) + " poses, " + std::to_string(database.Dimensions()) +
+    const std::string summary = std::to_string(report.poses) + " poses, " + std::to_string(report.dimensions) +
                                 " dimensions, written to " + Utf8(m_document.OutputPath().filename());
     ++m_revision;
     SetStatus("Built: " + summary + ".");
     if (m_buildSummary) {
-        m_buildSummary->setText("Last build: " + summary + (result.droppedSamples != 0U ? ", " + std::to_string(result.droppedSamples) + " left out at clip ends" : ""));
+        m_buildSummary->setText("Last build: " + summary + (report.droppedSamples != 0U ? ", " + std::to_string(report.droppedSamples) + " left out at clip ends" : ""));
     }
 }
 

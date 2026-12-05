@@ -6,7 +6,7 @@
 #include "animation_library_asset.h"
 #include "asset_guid.h"
 #include "pose_database_asset.h"
-#include "posedrive_async_build.h"
+#include "posedrive_api.h"
 #include "posedrive_schema.h"
 
 #include <cstddef>
@@ -24,8 +24,6 @@ namespace AE::PoseDrive {
 // its animation library with the rule each has, an undo history, and building the search database from them. The editor
 // window shows and drives this; tests drive it directly.
 
-/// A schema to start from: the locomotion schema the plugin ships (feet, head, velocities, a trajectory).
-[[nodiscard]] PoseSchema MakeStarterSchema();
 /// A new, valid `.aeposedb` at `path`: the id taken from the file name, the starter schema, no library yet.
 [[nodiscard]] bool CreateStarterPoseDatabase(const std::filesystem::path& path);
 
@@ -62,13 +60,6 @@ struct DocumentResult final {
 
 /// Where the document finds files: an asset's file from its GUID (empty when unknown).
 using DocumentResolver = std::function<std::filesystem::path(Asset::AssetGuid)>;
-
-/// What a build needs, taken from the document on the main thread: the clips are read now so the job owns them.
-struct DocumentBuildPlan final {
-    PoseSchema schema;
-    std::vector<AsyncClip> clips;
-    BuildOptions options;
-};
 
 class PoseDatabaseDocument final {
 public:
@@ -138,10 +129,8 @@ public:
     bool Undo();
     bool Redo();
 
-    /// Reads the enabled clips' files and gathers the schema and options for a build.
-    [[nodiscard]] DocumentResult PrepareBuild(DocumentBuildPlan& outPlan) const;
-    /// Writes a finished database to `OutputPath()`.
-    [[nodiscard]] DocumentResult WriteBuilt(const PoseDatabase& database) const;
+    /// Reads the enabled clips' files and gathers what a build needs; its output is `OutputPath()`.
+    [[nodiscard]] DocumentResult PrepareBuild(Api::BuildRequest& outRequest) const;
 
 private:
     struct Snapshot final {

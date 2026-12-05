@@ -2,8 +2,6 @@
 
 #include "posedrive_document.h"
 
-#include "posedrive_database_builder.h"
-
 #include <algorithm>
 #include <system_error>
 #include <utility>
@@ -28,61 +26,7 @@ namespace {
     return clip.enabled && !clip.looping && clip.tags.empty();
 }
 
-[[nodiscard]] Native::Quantization QuantizationOf(const std::string& name) noexcept {
-    if (name == "float16") {
-        return Native::Quantization::Float16;
-    }
-    return name == "uint8" ? Native::Quantization::UInt8 : Native::Quantization::Float32;
-}
-
-[[nodiscard]] IndexChoice IndexOf(const std::string& name) noexcept {
-    if (name == "linear") {
-        return IndexChoice::Linear;
-    }
-    if (name == "kd") {
-        return IndexChoice::KdTree;
-    }
-    return name == "vp" ? IndexChoice::VpTree : IndexChoice::Auto;
-}
-
 } // namespace
-
-PoseSchema MakeStarterSchema() {
-    PoseSchema schema;
-    schema.id = "humanoid-locomotion";
-    schema.sampleRate = 30.0F;
-    schema.rootJoint = "Hips";
-    schema.tags = {"locomotion", "idle", "turn", "start", "stop", "loop"};
-    const auto joint = [](const char* id, const ChannelKind kind, const char* name, const float weight) {
-        FeatureChannel channel;
-        channel.id = id;
-        channel.kind = kind;
-        channel.joint = name;
-        channel.weight = weight;
-        return channel;
-    };
-    const auto trajectory = [](const char* id, const ChannelKind kind, const float weight) {
-        FeatureChannel channel;
-        channel.id = id;
-        channel.kind = kind;
-        channel.offsetsSeconds = {0.2F, 0.4F, 0.6F};
-        channel.weight = weight;
-        return channel;
-    };
-    FeatureChannel rootVelocity;
-    rootVelocity.id = "root-velocity";
-    rootVelocity.kind = ChannelKind::RootVelocity;
-    rootVelocity.weight = 1.5F;
-    schema.channels = {joint("left-foot-position", ChannelKind::JointPosition, "LeftFoot", 1.0F),
-                       joint("right-foot-position", ChannelKind::JointPosition, "RightFoot", 1.0F),
-                       joint("head-position", ChannelKind::JointPosition, "Head", 0.5F),
-                       joint("left-foot-velocity", ChannelKind::JointVelocity, "LeftFoot", 0.75F),
-                       joint("right-foot-velocity", ChannelKind::JointVelocity, "RightFoot", 0.75F),
-                       rootVelocity,
-                       trajectory("future-position", ChannelKind::TrajectoryPosition, 2.0F),
-                       trajectory("future-facing", ChannelKind::TrajectoryFacing, 1.0F)};
-    return schema;
-}
 
 bool CreateStarterPoseDatabase(const std::filesystem::path& path) {
     Asset::PoseDatabaseAsset asset;
@@ -90,7 +34,7 @@ bool CreateStarterPoseDatabase(const std::filesystem::path& path) {
     if (asset.databaseId.empty()) {
         return false;
     }
-    asset.schemaJson = SerializePoseSchema(MakeStarterSchema());
+    asset.schemaJson = SerializePoseSchema(Api::MakeStarterSchema());
     return Asset::SavePoseDatabaseAsset(asset, path);
 }
 
@@ -206,7 +150,7 @@ DocumentResult PoseDatabaseDocument::Open(const std::filesystem::path& path) {
     PoseSchema schema;
     std::string problem;
     if (asset.schemaJson.empty()) {
-        schema = MakeStarterSchema();
+        schema = Api::MakeStarterSchema();
     } else if (const SchemaResult parsed = ParsePoseSchema(asset.schemaJson, schema); !parsed.IsValid()) {
         schema = PoseSchema{};
         problem = parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message;
@@ -367,17 +311,18 @@ void PoseDatabaseDocument::EditSchema(const std::function<void(PoseSchema&)>& ed
     Revalidate();
 }
 
-DocumentResult PoseDatabaseDocument::PrepareBuild(DocumentBuildPlan& outPlan) const {
+DocumentResult PoseDatabaseDocument::PrepareBuild(Api::BuildRequest& outRequest) const {
     if (m_asset.animationLibrary == Asset::kInvalidAssetGuid) {
         return Fail(DocumentCode::NoLibrary, "Choose an animation library to build from.");
     }
     if (!m_schemaProblem.empty()) {
         return Fail(DocumentCode::InvalidSchema, "The schema is not valid: " + m_schemaProblem);
     }
-    DocumentBuildPlan plan;
+    Api::BuildRequest plan;
     plan.schema = m_schema;
-    plan.options.quantization = QuantizationOf(m_asset.quantization);
-    plan.options.index = IndexOf(m_asset.index);
+    plan.quantization = m_asset.quantization;
+    plan.index = m_asset.index;
+    plan.output = OutputPath();
     for (const DocumentClip& clip : m_clips) {
         if (!clip.enabled) {
             continue;
@@ -395,30 +340,12 @@ DocumentResult PoseDatabaseDocument::PrepareBuild(DocumentBuildPlan& outPlan) co
             }
             mask |= 1U << static_cast<std::uint32_t>(at - m_schema.tags.begin());
         }
-        plan.clips.push_back(AsyncClip{std::move(asset), clip.looping, mask, {}});
+        plan.clips.push_back(Api::BuildClip{std::move(asset), clip.looping, mask});
     }
     if (plan.clips.empty()) {
         return Fail(DocumentCode::NoClips, "No clip is switched on.");
     }
-    outPlan = std::move(plan);
-    return {};
-}
-
-DocumentResult PoseDatabaseDocument::WriteBuilt(const PoseDatabase& database) const {
-    const std::filesystem::path output = OutputPath();
-    std::filesystem::path temporary = output;
-    temporary += ".tmp";
-    if (const DatabaseResult saved = database.Save(temporary); !saved.IsOk()) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return Fail(DocumentCode::CannotWrite, saved.message);
-    }
-    std::error_code error;
-    std::filesystem::rename(temporary, output, error);
-    if (error) {
-        std::filesystem::remove(temporary, error);
-        return Fail(DocumentCode::CannotWrite, "Could not write " + Utf8(output.filename()) + ".");
-    }
+    outRequest = std::move(plan);
     return {};
 }
 

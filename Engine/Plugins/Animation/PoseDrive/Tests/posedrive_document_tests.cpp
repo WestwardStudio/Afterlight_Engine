@@ -103,7 +103,7 @@ TEST_F(PoseDatabaseDocumentTest, AStarterDatabaseIsValidAndOpens) {
     EXPECT_TRUE(document.IsOpen());
     EXPECT_EQ(document.Id(), "Moves");
     EXPECT_EQ(document.SchemaProblem(), "");
-    EXPECT_EQ(document.Schema(), MakeStarterSchema());
+    EXPECT_EQ(document.Schema(), Api::MakeStarterSchema());
     EXPECT_TRUE(document.Clips().empty());
     EXPECT_FALSE(document.IsDirty());
     EXPECT_EQ(document.OutputPath().extension(), ".pddb");
@@ -192,7 +192,7 @@ TEST_F(PoseDatabaseDocumentTest, ASchemaEditIsKeptEvenWhenItIsNotValidYetButIsNo
     EXPECT_EQ(document.Save().code, DocumentCode::InvalidSchema);
     PoseDatabaseDocument disk(Resolver());
     ASSERT_TRUE(disk.Open(assetPath).IsOk());
-    EXPECT_EQ(disk.Schema(), MakeStarterSchema()) << "the file is untouched";
+    EXPECT_EQ(disk.Schema(), Api::MakeStarterSchema()) << "the file is untouched";
     EXPECT_TRUE(document.Undo());
     EXPECT_EQ(document.SchemaProblem(), "");
 }
@@ -211,7 +211,7 @@ TEST_F(PoseDatabaseDocumentTest, RemovingATagTakesItOffTheClips) {
 TEST_F(PoseDatabaseDocumentTest, ABuildNeedsALibrarySomeClipsAndAValidSchema) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());
-    DocumentBuildPlan plan;
+    Api::BuildRequest plan;
     EXPECT_EQ(document.PrepareBuild(plan).code, DocumentCode::NoLibrary);
     ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
     ASSERT_TRUE(document.SetAllClipsEnabled(false));
@@ -230,7 +230,7 @@ TEST_F(PoseDatabaseDocumentTest, AMissingClipFileIsReportedWhenBuilding) {
     ASSERT_TRUE(document.Open(assetPath).IsOk());
     ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
     EXPECT_TRUE(document.Clips()[1].missing);
-    DocumentBuildPlan plan;
+    Api::BuildRequest plan;
     const DocumentResult result = document.PrepareBuild(plan);
     EXPECT_EQ(result.code, DocumentCode::ClipUnreadable);
     EXPECT_NE(result.message.find("Clip1"), std::string::npos);
@@ -249,16 +249,19 @@ TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
     ASSERT_TRUE(document.SetClipLooping(AssetGuid{102U}, true));
     ASSERT_TRUE(document.SetIndex("vp"));
     ASSERT_TRUE(document.SetQuantization("float16"));
-    DocumentBuildPlan plan;
+    Api::BuildRequest plan;
     ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
 
     Threading::ThreadPool pool(2U);
-    const auto job = DatabaseBuildJob::StartBuild(pool, plan.schema, std::move(plan.clips), plan.options);
+    const auto job = Api::StartBuild(pool, std::move(plan));
+    ASSERT_NE(job, nullptr);
     job->Wait();
-    BuildResult result;
+    Api::BuildReport report;
+    ASSERT_TRUE(job->Finish(report));
+    ASSERT_TRUE(report.ok) << report.message;
     PoseDatabase database;
-    ASSERT_TRUE(job->Take(result, database));
-    ASSERT_TRUE(result.IsOk()) << result.message;
+    ASSERT_TRUE(PoseDatabase::Load(document.OutputPath(), database).IsOk());
+    EXPECT_EQ(report.poses, database.SampleCount());
     EXPECT_EQ(database.Info().quantization, Native::Quantization::Float16);
     EXPECT_EQ(database.Clips().size(), 3U);
     EXPECT_TRUE(database.Clips()[2].looping);
@@ -272,10 +275,6 @@ TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
     EXPECT_TRUE(sawWalk);
     EXPECT_TRUE(sawRun);
 
-    ASSERT_TRUE(document.WriteBuilt(database).IsOk());
-    PoseDatabase reloaded;
-    ASSERT_TRUE(PoseDatabase::Load(document.OutputPath(), reloaded).IsOk());
-    EXPECT_EQ(reloaded.SampleCount(), database.SampleCount());
     EXPECT_FALSE(std::filesystem::exists(document.OutputPath().string() + ".tmp"));
 }
 
