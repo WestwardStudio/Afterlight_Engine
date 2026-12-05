@@ -34,6 +34,18 @@ namespace AE::PoseDrive {
 //   predict.current      Text   the parameter with the velocity now (without it the character is taken to move as asked)
 //   predict.facing       Text   the parameter with the way to face (without it: toward the velocity)
 //   predict.halflife     Float  seconds for the velocity and facing to cover half the way to what is asked (default 0.3)
+//   category.<id>        Text   a category of what the character is doing, as data: "speed=0.2..1.6; direction=-45..45;
+//                               param.sliding=1; param.height=0.5..2; tags=walk,jog". speed (m/s) and direction (degrees from
+//                               where the character faces, a range like 150..-150 goes through 180) read the wanted velocity;
+//                               param.<name> reads a number of the graph (one number or min..max); at least one is needed; tags
+//                               are the schema tags that serve the category. It can be locomotion, a jump phase, a traversal, an
+//                               interaction, a transition: the node only selects poses by tag. With any category each search
+//                               is limited to the poses of the most specific category that fits (the one in use is kept while
+//                               the state is within the margins). Do not combine with requireAnyTags.
+//   movement.velocity    Text   the Vector3 parameter with the wanted velocity (x, z); without it predict.velocity
+//   movement.speedMargin Float  m/s a velocity may leave the current category before it changes (default 0.1)
+//   movement.directionMargin Float  the same in degrees (default 10)
+//   movement.parameterMargin Float  the same for param ranges (default 0)
 //   searchInterval       Float  seconds between searches while a clip plays (default 0.1)
 //   minimumImprovement   Float  how much better (0..1, a fraction of the continuing pose's cost) a candidate must be
 //                               to switch (default 0.1)
@@ -62,6 +74,9 @@ enum class PoseSearchReason : std::uint8_t {
     ClipEnded,
     /// A candidate beat the playing pose by the required margin.
     BetterMatch,
+    /// The playing pose no longer passes the tag filter (for example its movement category changed): took the best
+    /// match at once, without the improvement margin.
+    FilterExcludesPlaying,
     /// Nothing beat the playing pose by enough, or it switched too recently.
     KeepCurrent,
     /// The playing pose was the best there was (every candidate was in its neighborhood).
@@ -113,6 +128,8 @@ struct StepInput final {
     double playingTimeSeconds = 0.0;
     /// The graph's Vector3 parameter of that name, or false when it has none.
     std::function<bool(const std::string& name, Math::Vector3& out)> vectorParameter;
+    /// The graph's number parameter of that name (a switch is 0 or 1), or false when it has none.
+    std::function<bool(const std::string& name, double& out)> numberParameter;
 };
 
 /// What the node asks the graph to play.
@@ -135,6 +152,8 @@ public:
     [[nodiscard]] virtual const PoseSearchDecision& LastDecision() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t Searches() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t CacheHits() const noexcept = 0;
+    /// The movement category the last search used (empty when the node has none or none fit).
+    [[nodiscard]] virtual std::string MovementCategoryId() const = 0;
 };
 
 /// Why `settings` cannot be used (empty: they can). Names that need the database are checked once it is in `library`.

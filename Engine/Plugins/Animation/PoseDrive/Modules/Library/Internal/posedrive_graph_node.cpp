@@ -50,6 +50,9 @@ public:
             value = Math::Vector3{xyz[0], xyz[1], xyz[2]};
             return true;
         };
+        input.numberParameter = [&context](const std::string& name, double& value) {
+            return context.Number(name.c_str(), value);
+        };
         const std::optional<Playback> change = m_node->Step(input);
         if (!change) {
             return false;

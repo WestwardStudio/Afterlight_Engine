@@ -2,6 +2,7 @@
 
 #include "posedrive_pose_search_node.h"
 
+#include "posedrive_movement.h"
 #include "posedrive_trajectory.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@ namespace AE::PoseDrive {
 namespace {
 
 constexpr std::string_view kBindPrefix = "bind.";
+constexpr std::string_view kCategoryPrefix = "category.";
 
 /// A node's settings, read from its parameter bag.
 struct Settings final {
@@ -40,6 +42,13 @@ struct Settings final {
     std::string predictCurrent;
     std::string predictFacing;
     float predictHalflife = 0.3F;
+    /// Movement categories (data): with any, each search is limited to the poses tagged for the category the wanted
+    /// velocity falls in. `movementVelocity` names the Vector3 parameter (it falls back to `predictVelocity`).
+    MovementSelector movement;
+    std::string movementVelocity;
+    float movementSpeedMargin = 0.1F;
+    float movementDirectionMargin = 10.0F;
+    float movementParameterMargin = 0.0F;
 };
 
 [[nodiscard]] bool InRange(const float value, const float low, const float high) noexcept {
@@ -115,6 +124,30 @@ struct Settings final {
         } else if (name == "predict.halflife") {
             problem = needFloat(0.0F, 5.0F);
             settings.predictHalflife = parameter.value;
+        } else if (name == "movement.velocity") {
+            problem = needText();
+            if (problem.empty() && parameter.text.empty()) {
+                problem = "\"" + name + "\" names no parameter";
+            }
+            settings.movementVelocity = parameter.text;
+        } else if (name == "movement.speedMargin") {
+            problem = needFloat(0.0F, 5.0F);
+            settings.movementSpeedMargin = parameter.value;
+        } else if (name == "movement.directionMargin") {
+            problem = needFloat(0.0F, 90.0F);
+            settings.movementDirectionMargin = parameter.value;
+        } else if (name == "movement.parameterMargin") {
+            problem = needFloat(0.0F, 100.0F);
+            settings.movementParameterMargin = parameter.value;
+        } else if (name.rfind(kCategoryPrefix, 0U) == 0U && name.size() > kCategoryPrefix.size()) {
+            problem = needText();
+            if (problem.empty()) {
+                MovementParseResult parsed = ParseMovementCategory(name.substr(kCategoryPrefix.size()), parameter.text);
+                problem = parsed.problem;
+                if (problem.empty()) {
+                    static_cast<void>(settings.movement.Add(std::move(parsed.category), problem));
+                }
+            }
         } else if (name.rfind(kBindPrefix, 0U) == 0U && name.size() > kBindPrefix.size()) {
             problem = needText();
             if (problem.empty() && parameter.text.empty()) {
@@ -133,6 +166,16 @@ struct Settings final {
     }
     if (settings.predictVelocity.empty() && (!settings.predictCurrent.empty() || !settings.predictFacing.empty())) {
         return "\"predict.current\" and \"predict.facing\" need \"predict.velocity\"";
+    }
+    const bool categories = !settings.movement.Categories().empty();
+    if (categories && settings.movement.UsesVelocity() && settings.movementVelocity.empty() && settings.predictVelocity.empty()) {
+        return "movement categories with a speed or direction need \"movement.velocity\" (or \"predict.velocity\")";
+    }
+    if (categories && !settings.requireAnyTags.empty()) {
+        return "movement categories choose the tags to require; do not also set \"requireAnyTags\"";
+    }
+    if (!categories && !settings.movementVelocity.empty()) {
+        return "\"movement.velocity\" needs at least one \"category.<id>\"";
     }
     out = std::move(settings);
     return {};
@@ -182,6 +225,16 @@ struct Settings final {
             return problem;
         }
     }
+    for (const MovementCategory& category : settings.movement.Categories()) {
+        if (category.tags.empty()) {
+            return "the category \"" + category.id + "\" names no tags";
+        }
+        for (const std::string& tag : category.tags) {
+            if (std::find(schema.tags.begin(), schema.tags.end(), tag) == schema.tags.end()) {
+                return "the category \"" + category.id + "\": the schema has no tag \"" + tag + "\"";
+            }
+        }
+    }
     for (const auto& [channel, parameter] : settings.bindings) {
         const bool exists = std::any_of(schema.channels.begin(), schema.channels.end(),
                                         [&](const FeatureChannel& c) { return c.id == channel; });
@@ -211,6 +264,9 @@ public:
     }
     [[nodiscard]] std::uint64_t CacheHits() const noexcept override {
         return m_cache.Hits();
+    }
+    [[nodiscard]] std::string MovementCategoryId() const override {
+        return m_category >= 0 ? m_settings.movement.Categories()[static_cast<std::size_t>(m_category)].id : std::string{};
     }
 
     [[nodiscard]] std::string Explain() const override {
@@ -297,6 +353,30 @@ public:
         }
         std::string notes;
         FillBound(*entry, context, query, notes);
+        Native::SearchFilter filter = m_filter;
+        if (!m_categoryMasks.empty()) {
+            MovementState state;
+            const std::string& source = m_settings.movementVelocity.empty() ? m_settings.predictVelocity : m_settings.movementVelocity;
+            Math::Vector3 wanted;
+            if (!source.empty() && context.vectorParameter && context.vectorParameter(source, wanted)) {
+                const MovementInput input = MovementInputOf(wanted.x, wanted.z);
+                state.hasVelocity = true;
+                state.speed = input.speed;
+                state.directionDegrees = input.directionDegrees;
+            } else if (m_settings.movement.UsesVelocity()) {
+                notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + source + "\"";
+            }
+            state.number = context.numberParameter;
+            m_category = m_settings.movement.Select(state, m_category,
+                                                     MovementMargins{m_settings.movementSpeedMargin, m_settings.movementDirectionMargin,
+                                                                     m_settings.movementParameterMargin});
+            if (m_category < 0) {
+                notes += (notes.empty() ? "" : "; ") + std::string{"no movement category fits"};
+            }
+            if (m_category >= 0) {
+                filter.requireAny = m_categoryMasks[static_cast<std::size_t>(m_category)];
+            }
+        }
 
         float currentCost = -1.0F;
         if (playingRow >= 0) {
@@ -311,11 +391,19 @@ public:
             }
         }
 
+        // A pose the filter now refuses (the category changed) is left at once, whatever it would cost to switch.
+        bool playingAllowed = true;
+        if (playingRow >= 0) {
+            const std::uint32_t tags = database.Sample(static_cast<std::uint32_t>(playingRow)).tags;
+            playingAllowed = (tags & filter.requireAll) == filter.requireAll &&
+                             (filter.requireAny == 0U || (tags & filter.requireAny) != 0U) && (tags & filter.forbid) == 0U;
+        }
+
         std::array<SearchHit, Native::kMaximumNeighbours> hits{};
         SearchQuery request;
         request.features = query;
         request.k = m_settings.candidates;
-        request.filter = m_filter;
+        request.filter = filter;
         request.normalized = true;
         const SearchOutcome outcome = m_cache.Search(database, request, hits, m_frame);
         if (!outcome.IsOk()) {
@@ -367,6 +455,9 @@ public:
             take = true;
         } else if (clipEnded) {
             decision.reason = PoseSearchReason::ClipEnded;
+            take = true;
+        } else if (!playingAllowed) {
+            decision.reason = PoseSearchReason::FilterExcludesPlaying;
             take = true;
         } else if (m_sinceSwitch >= m_settings.minimumSwitch &&
                    best->distance < currentCost * (1.0F - m_settings.minimumImprovement)) {
@@ -426,6 +517,16 @@ private:
         m_filter.requireAny = mask;
         (void)TagMask(m_settings.forbidTags, schema, mask);
         m_filter.forbid = mask;
+        m_categoryMasks.clear();
+        for (const MovementCategory& category : m_settings.movement.Categories()) {
+            std::uint32_t categoryMask = 0U;
+            for (const std::string& tag : category.tags) {
+                categoryMask |= 1U << static_cast<std::uint32_t>(std::find(schema.tags.begin(), schema.tags.end(), tag) -
+                                                                  schema.tags.begin());
+            }
+            m_categoryMasks.push_back(categoryMask);
+        }
+        m_category = -1;
         return {};
     }
 
@@ -512,6 +613,8 @@ private:
     SearchCache m_cache;
     std::shared_ptr<const LibraryEntry> m_entry;
     Native::SearchFilter m_filter;
+    std::vector<std::uint32_t> m_categoryMasks;
+    int m_category = -1;
     bool m_prepared = false;
     std::uint64_t m_frame = 0U;
     std::uint64_t m_searches = 0U;
@@ -532,6 +635,8 @@ std::string_view PoseSearchReasonName(const PoseSearchReason reason) noexcept {
         return "clip ended";
     case PoseSearchReason::BetterMatch:
         return "better match";
+    case PoseSearchReason::FilterExcludesPlaying:
+        return "the playing pose no longer passes the filter";
     case PoseSearchReason::KeepCurrent:
         return "keeping the playing pose";
     case PoseSearchReason::AlreadyBest:

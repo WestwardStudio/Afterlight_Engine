@@ -5,6 +5,7 @@
 #include "posedrive_database_builder.h"
 #include "posedrive_test_clip.h"
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -211,6 +212,14 @@ protected:
             }
             return false;
         };
+        input.numberParameter = [this](const std::string& name, double& out) {
+            const auto found = numbers.find(name);
+            if (found == numbers.end()) {
+                return false;
+            }
+            out = found->second;
+            return true;
+        };
         if (const std::optional<Playback> change = node->Step(input)) {
             playing = true;
             playingClip = change->clip;
@@ -231,6 +240,7 @@ protected:
     std::unique_ptr<PoseSearchNode> node;
     Math::Vector3 move;
     Math::Vector3 current;
+    std::map<std::string, double> numbers;
     bool playing = false;
     ClipGuid playingClip = 0U;
     double playingTime = 0.0;
@@ -398,6 +408,81 @@ TEST_F(PredictedPathTest, ValidationRefusesAHalflifeOrAFacingWithoutAVelocity) {
     EXPECT_NE(problem({Text("database", "moves"), Text("predict.facing", "face")}), "");
     EXPECT_NE(problem(Predicting({Number("predict.halflife", -1.0F)})), "");
     EXPECT_NE(problem(Predicting({Number("predict.halflife", 6.0F)})), "");
+}
+
+// Movement categories ------------------------------------------------------------------------------------------
+
+class MovementCategoryTest : public PoseSearchNodeTest {
+protected:
+    static std::vector<NodeSetting> Categorized(std::vector<NodeSetting> extra = {}) {
+        std::vector<NodeSetting> settings{Text("database", "moves"), Text("movement.velocity", "move"),
+                                          Text("category.walk", "speed=0..1.0; tags=walk"),
+                                          Text("category.run", "speed=1.0..6; tags=run"),
+                                          Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F),
+                                          Number("blend", 0.0F)};
+        settings.insert(settings.end(), extra.begin(), extra.end());
+        return settings;
+    }
+};
+
+TEST_F(MovementCategoryTest, TheCategoryOfTheWantedVelocityChoosesWhichPosesServe) {
+    Load();
+    MakeNode(Categorized());   // nothing is bound: only the category decides
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+    EXPECT_EQ(Node().MovementCategoryId(), "walk");
+    SetMove(2.0F);
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_EQ(playingClip, kFastGuid);
+    EXPECT_EQ(Node().MovementCategoryId(), "run");
+}
+
+TEST_F(MovementCategoryTest, AStateOfTheGraphCanChooseTheCategoryAsWellAsTheVelocity) {
+    Load();
+    MakeNode({Text("database", "moves"), Text("category.walk", "param.mode=0; tags=walk"),
+              Text("category.run", "param.mode=1; tags=run"), Number("searchInterval", 0.1F),
+              Number("minimumSwitch", 0.0F), Number("blend", 0.0F)});
+    numbers["mode"] = 1.0;
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kFastGuid) << "no velocity anywhere: a graph number alone picks the poses";
+    EXPECT_EQ(Node().MovementCategoryId(), "run");
+    numbers["mode"] = 0.0;
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::FilterExcludesPlaying);
+    numbers.clear();
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(Node().MovementCategoryId(), "") << "the parameter went away";
+}
+
+TEST_F(MovementCategoryTest, AVelocityNoCategoryFitsIsSaidAndKeepsTheSearchOpen) {
+    Load();
+    MakeNode(Categorized());
+    SetMove(50.0F);
+    ASSERT_TRUE(Step()) << "still plays something: no category, no restriction";
+    EXPECT_EQ(Node().MovementCategoryId(), "");
+    EXPECT_NE(Node().LastDecision().message.find("no movement category fits"), std::string::npos);
+}
+
+TEST_F(MovementCategoryTest, ValidationNamesWhatIsWrongWithTheCategories) {
+    Load();
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    EXPECT_EQ(problem(Categorized()), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("category.walk", "speed=0..1;tags=walk")}), "")
+        << "no velocity parameter to read";
+    EXPECT_EQ(problem({Text("database", "moves"), Text("category.walk", "param.mode=0;tags=walk")}), "")
+        << "a category about a parameter needs no velocity";
+    EXPECT_NE(problem({Text("database", "moves"), Text("movement.velocity", "move")}), "") << "no category";
+    EXPECT_NE(problem(Categorized({Text("category.walk", "speed=0..1;tags=walk")})), "") << "declared twice";
+    EXPECT_NE(problem(Categorized({Text("category.bad", "speed=0..1;tags=walk;colour=red")})), "");
+    EXPECT_NE(problem(Categorized({Text("requireAnyTags", "run")})), "") << "categories choose the tags";
+    EXPECT_NE(problem(Categorized({Text("category.ghost", "speed=0..1;tags=nope")})), "") << "the schema has no such tag";
+    EXPECT_NE(problem(Categorized({Text("category.none", "speed=0..1")})), "") << "a category needs tags";
 }
 
 TEST_F(PoseSearchNodeTest, ASwitchNeedsTheConfiguredImprovement) {
