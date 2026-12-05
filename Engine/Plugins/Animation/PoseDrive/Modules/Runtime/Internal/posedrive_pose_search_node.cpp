@@ -2,6 +2,8 @@
 
 #include "posedrive_pose_search_node.h"
 
+#include "posedrive_trajectory.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -32,6 +34,12 @@ struct Settings final {
     std::uint32_t cacheMaxAgeFrames = 0U;
     /// Channel id to the graph parameter that feeds it.
     std::vector<std::pair<std::string, std::string>> bindings;
+    /// The graph's Vector3 parameters that say what the player asks for (x and z, in the character's frame). With
+    /// `predictVelocity` set, trajectory channels nobody bound are filled from the predicted path.
+    std::string predictVelocity;
+    std::string predictCurrent;
+    std::string predictFacing;
+    float predictHalflife = 0.3F;
 };
 
 [[nodiscard]] bool InRange(const float value, const float low, const float high) noexcept {
@@ -97,6 +105,16 @@ struct Settings final {
         } else if (name == "cacheMaxAgeFrames") {
             problem = needFloat(0.0F, static_cast<float>(SearchSettings::kMaximumCacheAgeFrames));
             settings.cacheMaxAgeFrames = static_cast<std::uint32_t>(std::lround(parameter.value));
+        } else if (name == "predict.velocity" || name == "predict.current" || name == "predict.facing") {
+            problem = needText();
+            if (problem.empty() && parameter.text.empty()) {
+                problem = "\"" + name + "\" names no parameter";
+            }
+            (name == "predict.velocity" ? settings.predictVelocity : name == "predict.current" ? settings.predictCurrent : settings.predictFacing) =
+                parameter.text;
+        } else if (name == "predict.halflife") {
+            problem = needFloat(0.0F, 5.0F);
+            settings.predictHalflife = parameter.value;
         } else if (name.rfind(kBindPrefix, 0U) == 0U && name.size() > kBindPrefix.size()) {
             problem = needText();
             if (problem.empty() && parameter.text.empty()) {
@@ -112,6 +130,9 @@ struct Settings final {
     }
     if (settings.database.empty()) {
         return "the node needs a \"database\" setting";
+    }
+    if (settings.predictVelocity.empty() && (!settings.predictCurrent.empty() || !settings.predictFacing.empty())) {
+        return "\"predict.current\" and \"predict.facing\" need \"predict.velocity\"";
     }
     out = std::move(settings);
     return {};
@@ -412,6 +433,7 @@ private:
     void FillBound(const LibraryEntry& entry, const StepInput& context, std::vector<float>& query,
                    std::string& notes) const {
         const PoseDatabase& database = *entry.database;
+        FillPredicted(entry, context, query, notes);
         for (const auto& [channel, binding] : m_settings.bindings) {
             for (const ChannelSpan& span : entry.spans) {
                 if (span.channelId != channel) {
@@ -431,6 +453,56 @@ private:
                     const DatabaseDimension dimension = database.Dimension(at);
                     query[at] = ((raw[d] - dimension.mean) / dimension.std) * dimension.weight;
                 }
+            }
+        }
+    }
+
+    /// The trajectory channels nobody bound, from what the player asks for.
+    void FillPredicted(const LibraryEntry& entry, const StepInput& context, std::vector<float>& query, std::string& notes) const {
+        if (m_settings.predictVelocity.empty()) {
+            return;
+        }
+        const auto read = [&](const std::string& name, PlanarVector& out) {
+            Math::Vector3 vector;
+            if (name.empty() || !context.vectorParameter || !context.vectorParameter(name, vector)) {
+                return false;
+            }
+            out = PlanarVector{vector.x, vector.z};
+            return true;
+        };
+        TrajectoryInput input;
+        input.halflifeSeconds = m_settings.predictHalflife;
+        if (!read(m_settings.predictVelocity, input.desiredVelocity)) {
+            notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + m_settings.predictVelocity + "\"";
+            return;
+        }
+        // Without a current velocity the character is taken to be moving as asked already.
+        if (!read(m_settings.predictCurrent, input.currentVelocity)) {
+            input.currentVelocity = input.desiredVelocity;
+        }
+        static_cast<void>(read(m_settings.predictFacing, input.desiredFacing));
+        const PoseDatabase& database = *entry.database;
+        for (const ChannelSpan& span : entry.spans) {
+            if (span.kind != ChannelKind::TrajectoryPosition && span.kind != ChannelKind::TrajectoryFacing) {
+                continue;
+            }
+            const bool bound = std::any_of(m_settings.bindings.begin(), m_settings.bindings.end(),
+                                           [&](const auto& binding) { return binding.first == span.channelId; });
+            if (bound) {
+                continue;
+            }
+            const auto& channels = database.Schema().channels;
+            const auto channel = std::find_if(channels.begin(), channels.end(), [&](const FeatureChannel& c) { return c.id == span.channelId; });
+            if (channel == channels.end() || span.offsetIndex >= channel->offsetsSeconds.size()) {
+                continue;
+            }
+            const TrajectoryPoint point = PredictTrajectory(input, channel->offsetsSeconds[span.offsetIndex]);
+            const PlanarVector value = span.kind == ChannelKind::TrajectoryPosition ? point.position : point.facing;
+            const std::array<float, 2> raw{value.x, value.z};
+            for (std::uint32_t d = 0U; d < span.dimensions && d < raw.size(); ++d) {
+                const std::uint32_t at = span.firstDimension + d;
+                const DatabaseDimension dimension = database.Dimension(at);
+                query[at] = ((raw[d] - dimension.mean) / dimension.std) * dimension.weight;
             }
         }
     }

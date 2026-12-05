@@ -51,18 +51,30 @@ PoseSchema MoveSchema() {
     return schema;
 }
 
+/// Where the root will be one second from now: 0.5 m ahead in the slow clip, 2 m in the fast one.
+PoseSchema TrajectorySchema() {
+    PoseSchema schema = MoveSchema();
+    FeatureChannel path;
+    path.id = "path";
+    path.kind = ChannelKind::TrajectoryPosition;
+    path.offsetsSeconds = {1.0F};
+    schema.channels = {path};
+    return schema;
+}
+
 struct Fixture final {
     std::shared_ptr<PlainClip> slow = MakeClip("slow", 0.5F);
     std::shared_ptr<PlainClip> fast = MakeClip("fast", 2.0F);
     std::shared_ptr<PoseDatabase> database;
     std::vector<LibraryClip> bindings{{"slow", kSlowGuid}, {"fast", kFastGuid}};
+    PoseSchema schema = MoveSchema();
 
     bool Build() {
         const std::vector<BuildClip> clips{BuildClip{slow.get(), true, 1U, {}}, BuildClip{fast.get(), true, 2U, {}}};
         BuildOptions options;
         options.index = IndexChoice::VpTree;
         database = std::make_shared<PoseDatabase>();
-        return BuildPoseDatabase(MoveSchema(), clips, options, *database).IsOk();
+        return BuildPoseDatabase(schema, clips, options, *database).IsOk();
     }
 };
 
@@ -189,11 +201,15 @@ protected:
         input.playingClip = playingClip;
         input.playingTimeSeconds = playingTime;
         input.vectorParameter = [this](const std::string& name, Math::Vector3& out) {
-            if (name != "move") {
-                return false;
+            if (name == "move" || name == "want") {
+                out = move;
+                return true;
             }
-            out = move;
-            return true;
+            if (name == "now") {
+                out = current;
+                return true;
+            }
+            return false;
         };
         if (const std::optional<Playback> change = node->Step(input)) {
             playing = true;
@@ -214,6 +230,7 @@ protected:
     std::shared_ptr<PoseDatabaseLibrary> library;
     std::unique_ptr<PoseSearchNode> node;
     Math::Vector3 move;
+    Math::Vector3 current;
     bool playing = false;
     ClipGuid playingClip = 0U;
     double playingTime = 0.0;
@@ -321,6 +338,66 @@ TEST_F(PoseSearchNodeTest, AnUnboundChannelKeepsTheContinuingPose) {
         ASSERT_TRUE(Step());
     }
     EXPECT_EQ(playingClip, first) << "with no demand there is nothing to pull it away";
+}
+
+// Trajectory prediction -----------------------------------------------------------------------------------------
+
+class PredictedPathTest : public PoseSearchNodeTest {
+protected:
+    void LoadTrajectoryDatabase() {
+        fixture.schema = TrajectorySchema();
+        ASSERT_TRUE(fixture.Build());
+        library = std::make_shared<PoseDatabaseLibrary>();
+        Load();
+    }
+    static std::vector<NodeSetting> Predicting(std::vector<NodeSetting> extra = {}) {
+        std::vector<NodeSetting> settings{Text("database", "moves"), Text("predict.velocity", "want"),
+                                          Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F),
+                                          Number("blend", 0.0F)};
+        settings.insert(settings.end(), extra.begin(), extra.end());
+        return settings;
+    }
+};
+
+TEST_F(PredictedPathTest, TheCharacterLooksForTheClipThatLeadsWhereThePlayerIsGoing) {
+    LoadTrajectoryDatabase();
+    MakeNode(Predicting({Number("predict.halflife", 0.0F)}));
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+    SetMove(2.0F);
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_EQ(playingClip, kFastGuid) << "a player who asks for 2 m/s gets the clip that covers 2 m in a second";
+}
+
+TEST_F(PredictedPathTest, ASlowResponseKeepsTheCharacterOnTheClipItIsIn) {
+    LoadTrajectoryDatabase();
+    MakeNode(Predicting({Number("predict.halflife", 5.0F), Text("predict.current", "now")}));
+    current = Math::Vector3{0.0F, 0.0F, 0.5F};
+    SetMove(2.0F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid) << "with a long halflife the next second is still nearly the current speed";
+}
+
+TEST_F(PredictedPathTest, AnExplicitBindingWinsOverThePrediction) {
+    LoadTrajectoryDatabase();
+    MakeNode(Predicting({Text("bind.path", "now")}));
+    current = Math::Vector3{0.0F, 0.0F, 0.5F};   // 0.5 m ahead one second from now: the slow clip
+    SetMove(2.0F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+}
+
+TEST_F(PredictedPathTest, ValidationRefusesAHalflifeOrAFacingWithoutAVelocity) {
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    EXPECT_EQ(problem(Predicting()), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("predict.facing", "face")}), "");
+    EXPECT_NE(problem(Predicting({Number("predict.halflife", -1.0F)})), "");
+    EXPECT_NE(problem(Predicting({Number("predict.halflife", 6.0F)})), "");
 }
 
 TEST_F(PoseSearchNodeTest, ASwitchNeedsTheConfiguredImprovement) {

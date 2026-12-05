@@ -27,6 +27,13 @@ namespace AE::PoseDrive {
 //                               Position and velocity channels read (x, y, z); trajectory channels read (x, z).
 //                               A channel without a binding keeps the values of the pose being played (the
 //                               "continuing pose"), so it never pulls a switch.
+//   predict.velocity     Text   the graph's Vector3 parameter with the velocity the player asks for (x and z, metres per
+//                               second, in the character's frame). With it, every trajectory channel without a binding is
+//                               filled from the path the character will take (see posedrive_trajectory.h), so a character
+//                               asked to run forward looks for the poses that lead to running forward.
+//   predict.current      Text   the parameter with the velocity now (without it the character is taken to move as asked)
+//   predict.facing       Text   the parameter with the way to face (without it: toward the velocity)
+//   predict.halflife     Float  seconds for the velocity and facing to cover half the way to what is asked (default 0.3)
 //   searchInterval       Float  seconds between searches while a clip plays (default 0.1)
 //   minimumImprovement   Float  how much better (0..1, a fraction of the continuing pose's cost) a candidate must be
 //                               to switch (default 0.1)
