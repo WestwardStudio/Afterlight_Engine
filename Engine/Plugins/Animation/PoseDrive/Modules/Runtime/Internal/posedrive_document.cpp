@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <limits>
 #include <string_view>
 #include <system_error>
 #include <unordered_set>
@@ -26,6 +27,34 @@ namespace {
 [[nodiscard]] std::string Utf8(const std::filesystem::path& path) {
     return PathToUtf8(path);
 }
+
+/// A clip under the id it has in a built database.
+class BuiltClip final : public PoseClip {
+public:
+    BuiltClip(std::shared_ptr<const PoseClip> source, std::string id) : m_source(std::move(source)), m_id(std::move(id)) {}
+    [[nodiscard]] const std::string& Id() const noexcept override {
+        return m_id;
+    }
+    [[nodiscard]] double Duration() const noexcept override {
+        return m_source->Duration();
+    }
+    [[nodiscard]] bool Skeletal() const noexcept override {
+        return m_source->Skeletal();
+    }
+    [[nodiscard]] bool Conformed() const noexcept override {
+        return m_source->Conformed();
+    }
+    [[nodiscard]] const std::vector<ClipBone>& Bones() const noexcept override {
+        return m_source->Bones();
+    }
+    [[nodiscard]] bool SampleLocal(const double timeSeconds, const bool looping, std::vector<LocalTransform>& out) const override {
+        return m_source->SampleLocal(timeSeconds, looping, out);
+    }
+
+private:
+    std::shared_ptr<const PoseClip> m_source;
+    std::string m_id;
+};
 
 [[nodiscard]] bool IsDefaultRule(const DocumentClip& clip) noexcept {
     return clip.enabled && !clip.looping && clip.tags.empty();
@@ -449,6 +478,26 @@ void PoseDatabaseDocument::EditSchema(const std::function<void(PoseSchema&)>& ed
     Revalidate();
 }
 
+std::string MakeBuiltClipId(const std::string& name, const AssetId clip) {
+    return name + "@" + std::to_string(clip);
+}
+
+std::optional<AssetId> ParseBuiltClipId(const std::string& id) {
+    const std::size_t at = id.rfind('@');
+    if (at == std::string::npos || at + 1U >= id.size()) {
+        return std::nullopt;
+    }
+    AssetId value = 0U;
+    for (std::size_t i = at + 1U; i < id.size(); ++i) {
+        const char c = id[i];
+        if (c < '0' || c > '9' || value > (std::numeric_limits<AssetId>::max() - static_cast<AssetId>(c - '0')) / 10U) {
+            return std::nullopt;
+        }
+        value = value * 10U + static_cast<AssetId>(c - '0');
+    }
+    return value == 0U ? std::nullopt : std::optional<AssetId>{value};
+}
+
 DocumentResult PoseDatabaseDocument::PrepareBuild(Api::BuildRequest& outRequest) const {
     if (m_asset.animationLibrary == 0U) {
         return Fail(DocumentCode::NoLibrary, "Choose an animation library to build from.");
@@ -478,7 +527,8 @@ DocumentResult PoseDatabaseDocument::PrepareBuild(Api::BuildRequest& outRequest)
             }
             mask |= 1U << static_cast<std::uint32_t>(at - m_schema.tags.begin());
         }
-        plan.clips.push_back(Api::BuildClip{std::move(loaded), clip.looping, mask});
+        plan.clips.push_back(
+            Api::BuildClip{std::make_shared<BuiltClip>(std::move(loaded), MakeBuiltClipId(clip.name, clip.clip)), clip.looping, mask});
     }
     if (plan.clips.empty()) {
         return Fail(DocumentCode::NoClips, "No clip is switched on.");

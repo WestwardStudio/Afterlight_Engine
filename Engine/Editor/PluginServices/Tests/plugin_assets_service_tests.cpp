@@ -54,8 +54,7 @@ TEST(PluginAssetsService, APluginRegistersAnAssetTypeTheEditorListsAndRemovesOnU
     const std::string file = (directory / "new.aetest").generic_string();
     EXPECT_TRUE(type.create(file));
     EXPECT_TRUE(type.open(file));
-    EXPECT_EQ(Notes(), (std::vector<std::string>{"create", file, "write own: ok", "write other: denied", "open", file,
-                                                  "read: 5 hello", "read wrong kind: nothing"}));
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"create", file, "write own: ok", "write other: denied", "open", file}));
     EXPECT_FALSE(std::filesystem::exists(file + ".other"));
     std::filesystem::remove_all(directory);
 
@@ -64,19 +63,6 @@ TEST(PluginAssetsService, APluginRegistersAnAssetTypeTheEditorListsAndRemovesOnU
     EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aetest").extension.empty()) << "the type goes with the plugin";
     EXPECT_EQ(Notes(), (std::vector<std::string>{"shutdown"}));
     UnregisterEditorPluginServices(services);
-}
-
-TEST(PluginAssetsService, WithoutAnEditorTheProjectQueriesAnswerNothing) {
-    BindEditor(nullptr);
-    const AeAssetsService* table = nullptr;
-    Plugins::PluginServiceRegistry services;
-    ASSERT_TRUE(RegisterEditorPluginServices(services));
-    table = static_cast<const AeAssetsService*>(services.Find(AE_SERVICE_ASSETS).table);
-    ASSERT_NE(table, nullptr);
-    char buffer[16];
-    EXPECT_EQ(table->copyContentRoot(nullptr, buffer, sizeof(buffer)), 0U);
-    EXPECT_EQ(table->resolveGuid(nullptr, 5U, buffer, sizeof(buffer)), 0U);
-    EXPECT_EQ(table->listFiles(nullptr, ".aeanim", nullptr, nullptr), 0U);
 }
 
 } // namespace

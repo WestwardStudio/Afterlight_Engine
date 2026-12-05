@@ -4,6 +4,7 @@
 
 #include "posedrive_ae_clip.h"
 #include "posedrive_editor_io.h"
+#include "posedrive_runtime_databases.h"
 
 #include <algorithm>
 #include <array>
@@ -844,6 +845,8 @@ void DatabaseEditor::FollowBuild() {
     const std::string summary = std::to_string(report.poses) + " poses, " + std::to_string(report.dimensions) + " dimensions, written to " +
                                 PathToUtf8(m_document.OutputPath().filename());
     Changed();
+    // The graph nodes of the running editor use the database just built.
+    static_cast<void>(LoadProjectDatabases());
     SetStatus("Built: " + summary + ".");
     m_buildSummary.Text("Last build: " + summary +
                         (report.droppedSamples != 0U ? ", " + std::to_string(report.droppedSamples) + " left out at clip ends" : ""));

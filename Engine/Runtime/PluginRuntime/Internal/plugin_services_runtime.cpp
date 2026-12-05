@@ -14,10 +14,16 @@ bool RegisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
         registry.Unregister(AE_SERVICE_GRAPH);
         return false;
     }
+    if (!registry.Register(AE_SERVICE_PROJECT, ProjectServiceTable(), AE_CAPABILITY_PROJECT_READ)) {
+        registry.Unregister(AE_SERVICE_ANIMATION);
+        registry.Unregister(AE_SERVICE_GRAPH);
+        return false;
+    }
     return true;
 }
 
 void UnregisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
+    registry.Unregister(AE_SERVICE_PROJECT);
     registry.Unregister(AE_SERVICE_ANIMATION);
     registry.Unregister(AE_SERVICE_GRAPH);
 }

@@ -42,11 +42,6 @@ AeResult Create(void*, const char* path) {
 AeResult Open(void*, const char* path) {
     Note("open");
     Note(path);
-    uint8_t data[16] = {};
-    const uint32_t size = g_assets->readAssetFile(g_host, path, AE_ASSET_KIND_POSE_DATABASE, data, sizeof(data));
-    Note(("read: " + std::to_string(size) + " " + std::string(reinterpret_cast<const char*>(data), size)).c_str());
-    Note(g_assets->readAssetFile(g_host, path, AE_ASSET_KIND_ANIMATION_LIBRARY, data, sizeof(data)) == 0U ? "read wrong kind: nothing"
-                                                                                                          : "read wrong kind: got it");
     return AE_OK;
 }
 

@@ -14,6 +14,7 @@
 #include "ae_assets.h"
 #include "ae_graph.h"
 #include "ae_plugin_abi.h"
+#include "ae_project.h"
 #include "ae_ui.h"
 #include "ae_viewport.h"
 #include "ae_windows.h"
@@ -50,6 +51,9 @@ public:
     [[nodiscard]] static const AeAssetsService* Assets() noexcept {
         return State().assets;
     }
+    [[nodiscard]] static const AeProjectService* Project() noexcept {
+        return State().project;
+    }
     [[nodiscard]] static const AeViewportService* Viewport() noexcept {
         return State().viewport;
     }
@@ -73,6 +77,7 @@ public:
         state.ui = Find<AeUiService>(host, AE_SERVICE_UI);
         state.windows = Find<AeWindowsService>(host, AE_SERVICE_WINDOWS);
         state.assets = Find<AeAssetsService>(host, AE_SERVICE_ASSETS);
+        state.project = Find<AeProjectService>(host, AE_SERVICE_PROJECT);
         state.viewport = Find<AeViewportService>(host, AE_SERVICE_VIEWPORT);
         state.graph = Find<AeGraphService>(host, AE_SERVICE_GRAPH);
         state.animation = Find<AeAnimationService>(host, AE_SERVICE_ANIMATION);
@@ -125,6 +130,7 @@ private:
         const AeUiService* ui = nullptr;
         const AeWindowsService* windows = nullptr;
         const AeAssetsService* assets = nullptr;
+        const AeProjectService* project = nullptr;
         const AeViewportService* viewport = nullptr;
         const AeGraphService* graph = nullptr;
         const AeAnimationService* animation = nullptr;
@@ -973,17 +979,17 @@ inline bool RegisterAssetType(AssetType type) {
 }
 
 [[nodiscard]] inline std::string ContentRoot() {
-    if (Plugin::Assets() == nullptr) {
+    if (Plugin::Project() == nullptr) {
         return {};
     }
     std::string text(512U, '\0');
-    const std::uint32_t needed = Plugin::Assets()->copyContentRoot(Plugin::Host(), text.data(), static_cast<std::uint32_t>(text.size()));
+    const std::uint32_t needed = Plugin::Project()->copyContentRoot(Plugin::Host(), text.data(), static_cast<std::uint32_t>(text.size()));
     if (needed == 0U) {
         return {};
     }
     if (needed > text.size()) {
         text.assign(needed, '\0');
-        Plugin::Assets()->copyContentRoot(Plugin::Host(), text.data(), static_cast<std::uint32_t>(text.size()));
+        Plugin::Project()->copyContentRoot(Plugin::Host(), text.data(), static_cast<std::uint32_t>(text.size()));
     }
     text.resize(std::strlen(text.c_str()));
     return text;
@@ -996,8 +1002,8 @@ struct ProjectFile final {
 
 [[nodiscard]] inline std::vector<ProjectFile> ListFiles(const std::string& extension) {
     std::vector<ProjectFile> files;
-    if (Plugin::Assets() != nullptr) {
-        Plugin::Assets()->listFiles(
+    if (Plugin::Project() != nullptr) {
+        Plugin::Project()->listFiles(
             Plugin::Host(), extension.c_str(),
             [](void* user, const char* path, const std::uint64_t guid) {
                 static_cast<std::vector<ProjectFile>*>(user)->push_back(ProjectFile{path, guid});
@@ -1008,17 +1014,17 @@ struct ProjectFile final {
 }
 
 [[nodiscard]] inline std::string ResolveGuid(const std::uint64_t guid) {
-    if (Plugin::Assets() == nullptr) {
+    if (Plugin::Project() == nullptr) {
         return {};
     }
     std::string text(512U, '\0');
-    const std::uint32_t needed = Plugin::Assets()->resolveGuid(Plugin::Host(), guid, text.data(), static_cast<std::uint32_t>(text.size()));
+    const std::uint32_t needed = Plugin::Project()->resolveGuid(Plugin::Host(), guid, text.data(), static_cast<std::uint32_t>(text.size()));
     if (needed == 0U) {
         return {};
     }
     if (needed > text.size()) {
         text.assign(needed, '\0');
-        Plugin::Assets()->resolveGuid(Plugin::Host(), guid, text.data(), static_cast<std::uint32_t>(text.size()));
+        Plugin::Project()->resolveGuid(Plugin::Host(), guid, text.data(), static_cast<std::uint32_t>(text.size()));
     }
     text.resize(std::strlen(text.c_str()));
     return text;
@@ -1026,16 +1032,16 @@ struct ProjectFile final {
 
 /// The payload of a `.ae*` asset file of `kind` (AE_ASSET_KIND_*), or nothing when it is missing or of another kind.
 [[nodiscard]] inline std::optional<std::string> ReadAssetFile(const std::string& absolutePath, const std::uint32_t kind) {
-    if (Plugin::Assets() == nullptr || Plugin::Assets()->readAssetFile == nullptr) {
+    if (Plugin::Project() == nullptr || Plugin::Project()->readAssetFile == nullptr) {
         return std::nullopt;
     }
-    const std::uint32_t size = Plugin::Assets()->readAssetFile(Plugin::Host(), absolutePath.c_str(), kind, nullptr, 0U);
+    const std::uint32_t size = Plugin::Project()->readAssetFile(Plugin::Host(), absolutePath.c_str(), kind, nullptr, 0U);
     if (size == 0U) {
         return std::nullopt;
     }
     std::string payload(size, '\0');
     const std::uint32_t got =
-        Plugin::Assets()->readAssetFile(Plugin::Host(), absolutePath.c_str(), kind, reinterpret_cast<std::uint8_t*>(payload.data()), size);
+        Plugin::Project()->readAssetFile(Plugin::Host(), absolutePath.c_str(), kind, reinterpret_cast<std::uint8_t*>(payload.data()), size);
     if (got != size) {
         return std::nullopt;
     }

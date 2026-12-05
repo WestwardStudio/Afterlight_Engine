@@ -6,6 +6,7 @@
 #include "animation_clip_asset.h"
 #include "animation_library_asset.h"
 #include "posedrive_asset_clip_support.h"
+#include "posedrive_document_io_support.h"
 
 #include "posedrive_database_builder.h"
 
@@ -26,35 +27,6 @@ using Asset::AnimationAssetPose;
 using Asset::AnimationAssetRestBone;
 using Asset::AnimationClipAsset;
 using Asset::AssetGuid;
-
-/// The document's view of the project: `.ae*` files read and written through the engine's envelope, a guid's file from a
-/// table, and clips made from the engine's clip assets.
-DocumentIo MakeIo(const std::map<std::uint64_t, std::filesystem::path>& files) {
-    DocumentIo io;
-    io.read = [](const std::string& path, const std::uint32_t kind) -> std::optional<std::string> {
-        const auto file = Asset::ReadAeFile(PathFromUtf8(path));
-        if (!file.has_value() || static_cast<std::uint32_t>(file->first.assetType) != kind) {
-            return std::nullopt;
-        }
-        return std::string(reinterpret_cast<const char*>(file->second.data()), file->second.size());
-    };
-    io.write = [](const std::string& path, const std::uint32_t kind, const std::string& payload) {
-        const auto* bytes = reinterpret_cast<const std::byte*>(payload.data());
-        return Asset::WriteAeFile(PathFromUtf8(path), static_cast<Asset::AssetKind>(kind), std::vector<std::byte>(bytes, bytes + payload.size()));
-    };
-    io.resolve = [&files](const AssetId guid) {
-        const auto found = files.find(guid);
-        return found == files.end() ? std::string{} : PathToUtf8(found->second);
-    };
-    io.loadClip = [](const std::string& path) -> std::shared_ptr<const PoseClip> {
-        auto clip = std::make_shared<AnimationClipAsset>();
-        if (!Asset::LoadAnimationClipAsset(PathFromUtf8(path), *clip)) {
-            return nullptr;
-        }
-        return MakeAssetClip(std::move(clip));
-    };
-    return io;
-}
 
 #define SKIP_WITHOUT_RUST()                                  \
     if (!Native::IsAvailable()) {                            \
@@ -293,6 +265,8 @@ TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
     EXPECT_EQ(report.poses, database.SampleCount());
     EXPECT_EQ(database.Info().quantization, Native::Quantization::Float16);
     EXPECT_EQ(database.Clips().size(), 3U);
+    EXPECT_EQ(database.Clips()[0].id, "Clip0@100") << "a built clip is known by its name and its asset";
+    EXPECT_EQ(ParseBuiltClipId(database.Clips()[2].id), std::optional<AssetId>{102U});
     EXPECT_TRUE(database.Clips()[2].looping);
     bool sawWalk = false;
     bool sawRun = false;

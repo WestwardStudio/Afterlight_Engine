@@ -4,6 +4,7 @@
 
 #include "ae_plugin.hpp"
 #include "posedrive_pose_search_node.h"
+#include "posedrive_runtime_databases.h"
 
 namespace AE::PoseDrive {
 
@@ -68,15 +69,25 @@ private:
     std::unique_ptr<PoseSearchNode> m_node;
 };
 
+/// A node names its database by id; the project's built databases are loaded on the first node that asks.
+void EnsureDatabase(const ae::GraphNode& node) {
+    std::string id;
+    if (node.Text("database", id) && !id.empty()) {
+        static_cast<void>(LoadProjectDatabaseIfMissing(id));
+    }
+}
+
 class NodeType final : public ae::GraphNodeType {
 public:
     [[nodiscard]] std::string Name() const override {
         return std::string(kPoseSearchNodeType);
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
+        EnsureDatabase(node);
         return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{});
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
+        EnsureDatabase(node);
         std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{});
         if (!made) {
             return nullptr;

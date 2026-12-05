@@ -1,0 +1,132 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "plugin_runtime_internal.h"
+
+#include "ae_file_envelope.h"
+#include "i_asset_database.h"
+#include "i_project_file_index.h"
+#include "plugin_services_runtime.h"
+
+#include <algorithm>
+#include <cstring>
+#include <mutex>
+#include <string>
+
+namespace AE::PluginRuntime {
+
+namespace {
+
+struct Bound final {
+    const Asset::IProjectFileIndex* index = nullptr;
+    const Asset::IAssetDatabase* database = nullptr;
+};
+
+std::mutex g_mutex;
+Bound g_bound;
+
+Bound Current() {
+    std::scoped_lock lock(g_mutex);
+    return g_bound;
+}
+
+/// Copies `text` to `buffer` (NUL-terminated, cut to `capacity`); the size it needs, NUL included.
+std::uint32_t CopyOut(const std::string& text, char* buffer, const std::uint32_t capacity) {
+    const std::uint32_t needed = static_cast<std::uint32_t>(text.size() + 1U);
+    if (buffer != nullptr && capacity > 0U) {
+        const std::uint32_t count = std::min<std::uint32_t>(capacity - 1U, static_cast<std::uint32_t>(text.size()));
+        std::memcpy(buffer, text.data(), count);
+        buffer[count] = '\0';
+    }
+    return needed;
+}
+
+std::string Utf8(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return std::string(text.begin(), text.end());
+}
+
+std::filesystem::path FromUtf8(const char* text) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text)));
+}
+
+std::uint32_t CopyContentRoot(const AeHost*, char* buffer, const std::uint32_t capacity) {
+    const Bound bound = Current();
+    if (bound.index == nullptr) {
+        return 0U;
+    }
+    const std::filesystem::path root = bound.index->GetSnapshot().contentRoot;
+    return root.empty() ? 0U : CopyOut(Utf8(root), buffer, capacity);
+}
+
+std::uint32_t ListFiles(const AeHost*, const char* extension, AeProjectFileFn callback, void* user) {
+    const Bound bound = Current();
+    if (bound.index == nullptr || callback == nullptr) {
+        return 0U;
+    }
+    const Asset::ProjectFileSnapshot snapshot = bound.index->GetSnapshot();
+    std::uint32_t count = 0U;
+    for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
+        if (entry.kind != Asset::ProjectFileEntryKind::File) {
+            continue;
+        }
+        if (extension != nullptr && entry.relativePath.extension() != extension) {
+            continue;
+        }
+        callback(user, Utf8(entry.relativePath).c_str(), entry.registeredAssetGuid.has_value() ? entry.registeredAssetGuid->value : 0U);
+        ++count;
+    }
+    return count;
+}
+
+std::uint32_t ResolveGuid(const AeHost*, const std::uint64_t guid, char* buffer, const std::uint32_t capacity) {
+    const Bound bound = Current();
+    if (bound.database == nullptr || guid == 0U) {
+        return 0U;
+    }
+    const std::filesystem::path path = bound.database->Resolve(Asset::AssetGuid{guid});
+    return path.empty() ? 0U : CopyOut(Utf8(path), buffer, capacity);
+}
+
+std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::uint32_t kind, std::uint8_t* data,
+                            const std::uint32_t capacity) {
+    if (absolutePath == nullptr) {
+        return 0U;
+    }
+    const auto file = Asset::ReadAeFile(FromUtf8(absolutePath));
+    if (!file.has_value() || static_cast<std::uint32_t>(file->first.assetType) != kind || file->second.empty() ||
+        file->second.size() > 0xFFFFFFFFU) {
+        return 0U;
+    }
+    if (data != nullptr) {
+        std::memcpy(data, file->second.data(), std::min<std::size_t>(capacity, file->second.size()));
+    }
+    return static_cast<std::uint32_t>(file->second.size());
+}
+
+const AeProjectService kTable{
+    {static_cast<std::uint32_t>(sizeof(AeProjectService)), 1U},
+    &CopyContentRoot,
+    &ListFiles,
+    &ResolveGuid,
+    &ReadAssetFile,
+};
+
+} // namespace
+
+const AeProjectService* ProjectServiceTable() noexcept {
+    return &kTable;
+}
+
+void BindProject(const Asset::IProjectFileIndex* index, const Asset::IAssetDatabase* database) {
+    std::scoped_lock lock(g_mutex);
+    g_bound = Bound{index, database};
+}
+
+void UnbindProject(const Asset::IProjectFileIndex* index) {
+    std::scoped_lock lock(g_mutex);
+    if (g_bound.index == index) {
+        g_bound = Bound{};
+    }
+}
+
+} // namespace AE::PluginRuntime

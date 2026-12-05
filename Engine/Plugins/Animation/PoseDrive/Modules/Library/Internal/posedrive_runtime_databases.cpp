@@ -1,0 +1,169 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_runtime_databases.h"
+
+#include "ae_plugin.hpp"
+#include "posedrive_document.h"
+#include "posedrive_graph_node.h"
+
+#include <chrono>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <set>
+#include <system_error>
+#include <vector>
+
+namespace AE::PoseDrive {
+
+namespace {
+
+/// What a database was loaded from, to tell when it needs loading again.
+struct Stamp final {
+    std::filesystem::file_time_type written{};
+    std::uintmax_t size = 0U;
+    bool operator==(const Stamp&) const noexcept = default;
+};
+
+struct State final {
+    std::mutex mutex;
+    /// By database id: the file it came from and what that file looked like.
+    std::map<std::string, std::pair<std::filesystem::path, Stamp>> loaded;
+    /// Files that could not be used, and what they looked like then: said once, not at every scan.
+    std::map<std::filesystem::path, Stamp> refused;
+    std::chrono::steady_clock::time_point lastScan{};
+    bool scanned = false;
+};
+
+State& Shared() {
+    static State state;
+    return state;
+}
+
+bool StampOf(const std::filesystem::path& path, Stamp& out) {
+    std::error_code error;
+    out.written = std::filesystem::last_write_time(path, error);
+    if (error) {
+        return false;
+    }
+    out.size = std::filesystem::file_size(path, error);
+    return !error;
+}
+
+void Warn(const std::filesystem::path& file, const std::string& why) {
+    ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "The database " + PathToUtf8(file.filename()) + " was not loaded: " + why);
+}
+
+/// Loads one database; false (and a warning, once per state of the file) when it cannot be used.
+bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string& databaseId, const Stamp& stamp) {
+    PoseDatabase database;
+    const DatabaseResult read = PoseDatabase::Load(pddb, database);
+    if (!read.IsOk()) {
+        if (state.refused[pddb] != stamp) {
+            Warn(pddb, read.message);
+        }
+        state.refused[pddb] = stamp;
+        return false;
+    }
+    std::vector<LibraryClip> clips;
+    for (const DatabaseClip& clip : database.Clips()) {
+        const std::optional<AssetId> guid = ParseBuiltClipId(clip.id);
+        if (!guid) {
+            if (state.refused[pddb] != stamp) {
+                Warn(pddb, "it was built without clip assets (\"" + clip.id + "\"); build it again in the editor.");
+            }
+            state.refused[pddb] = stamp;
+            return false;
+        }
+        clips.push_back(LibraryClip{clip.id, *guid});
+    }
+    const std::shared_ptr<PoseDatabaseLibrary> library = LoadedDatabases();
+    auto shared = std::make_shared<const PoseDatabase>(std::move(database));
+    const LibraryResult result = library->Find(databaseId) != nullptr ? library->Replace(databaseId, shared, clips)
+                                                                      : library->Add(databaseId, shared, clips);
+    if (!result.IsOk()) {
+        if (state.refused[pddb] != stamp) {
+            Warn(pddb, result.message);
+        }
+        state.refused[pddb] = stamp;
+        return false;
+    }
+    state.refused.erase(pddb);
+    state.loaded[databaseId] = {pddb, stamp};
+    return true;
+}
+
+std::size_t Scan(State& state) {
+    state.scanned = true;
+    state.lastScan = std::chrono::steady_clock::now();
+    const std::string root = ae::ContentRoot();
+    std::set<std::string> present;
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeposedb")) {
+        const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
+        const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), kPoseDatabaseKind);
+        PoseDatabaseFile asset;
+        if (!payload || !ParsePoseDatabaseFile(*payload, asset)) {
+            continue;
+        }
+        std::filesystem::path pddb = absolute;
+        pddb.replace_extension(".pddb");
+        Stamp stamp;
+        if (!StampOf(pddb, stamp)) {
+            continue; // not built yet
+        }
+        present.insert(asset.databaseId);
+        const auto known = state.loaded.find(asset.databaseId);
+        if (known != state.loaded.end() && known->second.first == pddb && known->second.second == stamp) {
+            continue;
+        }
+        const auto refused = state.refused.find(pddb);
+        if (refused != state.refused.end() && refused->second == stamp) {
+            continue;
+        }
+        static_cast<void>(LoadOne(state, pddb, asset.databaseId, stamp));
+    }
+    // A database whose file is gone (or no longer names that id) is dropped.
+    for (auto it = state.loaded.begin(); it != state.loaded.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+        } else {
+            LoadedDatabases()->Remove(it->first);
+            it = state.loaded.erase(it);
+        }
+    }
+    return state.loaded.size();
+}
+
+} // namespace
+
+std::size_t LoadProjectDatabases() {
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    return Scan(state);
+}
+
+bool LoadProjectDatabaseIfMissing(const std::string& databaseId) {
+    if (LoadedDatabases()->Find(databaseId) != nullptr) {
+        return true;
+    }
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    if (state.scanned && std::chrono::steady_clock::now() - state.lastScan < std::chrono::seconds(1)) {
+        return false;
+    }
+    static_cast<void>(Scan(state));
+    return LoadedDatabases()->Find(databaseId) != nullptr;
+}
+
+void UnloadProjectDatabases() {
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    for (const auto& entry : state.loaded) {
+        LoadedDatabases()->Remove(entry.first);
+    }
+    state.loaded.clear();
+    state.refused.clear();
+    state.scanned = false;
+}
+
+} // namespace AE::PoseDrive

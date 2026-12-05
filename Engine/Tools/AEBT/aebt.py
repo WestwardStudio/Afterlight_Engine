@@ -686,6 +686,7 @@ class EngineBuilder:
                 (plugin_fixtures_dir / "ae_test_plugin_windows.cpp", bin_dir / "libae_test_plugin_windows.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_graph.cpp", bin_dir / "libae_test_plugin_graph.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_animation.cpp", bin_dir / "libae_test_plugin_animation.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_project.cpp", bin_dir / "libae_test_plugin_project.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_cpp.cpp", bin_dir / "libae_test_plugin_cpp.so"),
             ]
             plugin_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
@@ -1189,6 +1190,7 @@ class EngineBuilder:
                 f'AE_TEST_PLUGIN_WINDOWS_PATH="{bin_dir / "libae_test_plugin_windows.so"}"',
                 f'AE_TEST_PLUGIN_GRAPH_PATH="{bin_dir / "libae_test_plugin_graph.so"}"',
                 f'AE_TEST_PLUGIN_ANIMATION_PATH="{bin_dir / "libae_test_plugin_animation.so"}"',
+                f'AE_TEST_PLUGIN_PROJECT_PATH="{bin_dir / "libae_test_plugin_project.so"}"',
                 f'AE_TEST_PLUGIN_CPP_PATH="{bin_dir / "libae_test_plugin_cpp.so"}"',
                 f'AE_POSEDRIVE_LIBRARY_PATH="{bin_dir / "Plugins" / "PoseDrive" / "libPoseDriveLibrary.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_PATH="{bin_dir / "libae_test_plugin_hosted.so"}"',

@@ -3,15 +3,10 @@
 #include "plugin_services_internal.h"
 
 #include "ae_file_envelope.h"
-#include "editor.h"
 #include "editor_asset_type_extension.h"
-#include "i_asset_database.h"
-#include "i_project_file_index.h"
 #include "plugin_host_context.h"
 #include "plugin_services_editor.h"
 
-#include <algorithm>
-#include <cstring>
 #include <map>
 #include <mutex>
 #include <set>
@@ -20,17 +15,6 @@
 namespace AE::PluginServices {
 
 namespace {
-
-/// Copies `text` to `buffer` (NUL-terminated, cut to `capacity`); the size it needs, NUL included.
-std::uint32_t CopyOut(const std::string& text, char* buffer, const std::uint32_t capacity) {
-    const std::uint32_t needed = static_cast<std::uint32_t>(text.size() + 1U);
-    if (buffer != nullptr && capacity > 0U) {
-        const std::uint32_t count = std::min<std::uint32_t>(capacity - 1U, static_cast<std::uint32_t>(text.size()));
-        std::memcpy(buffer, text.data(), count);
-        buffer[count] = '\0';
-    }
-    return needed;
-}
 
 std::string Utf8(const std::filesystem::path& path) {
     const std::u8string text = path.generic_u8string();
@@ -83,60 +67,6 @@ AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
     return AE_OK;
 }
 
-std::uint32_t CopyContentRoot(const AeHost*, char* buffer, const std::uint32_t capacity) {
-    Editor::Editor* const editor = BoundEditor();
-    if (editor == nullptr) {
-        return 0U;
-    }
-    const std::filesystem::path root = editor->GetActiveServices().GetProjectFileIndex().GetSnapshot().contentRoot;
-    return root.empty() ? 0U : CopyOut(Utf8(root), buffer, capacity);
-}
-
-std::uint32_t ListFiles(const AeHost*, const char* extension, AeProjectFileFn callback, void* user) {
-    Editor::Editor* const editor = BoundEditor();
-    if (editor == nullptr || callback == nullptr) {
-        return 0U;
-    }
-    const Asset::ProjectFileSnapshot snapshot = editor->GetActiveServices().GetProjectFileIndex().GetSnapshot();
-    std::uint32_t count = 0U;
-    for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-        if (entry.kind != Asset::ProjectFileEntryKind::File) {
-            continue;
-        }
-        if (extension != nullptr && entry.relativePath.extension() != extension) {
-            continue;
-        }
-        callback(user, Utf8(entry.relativePath).c_str(), entry.registeredAssetGuid.has_value() ? entry.registeredAssetGuid->value : 0U);
-        ++count;
-    }
-    return count;
-}
-
-std::uint32_t ResolveGuid(const AeHost*, const std::uint64_t guid, char* buffer, const std::uint32_t capacity) {
-    Editor::Editor* const editor = BoundEditor();
-    if (editor == nullptr || guid == 0U) {
-        return 0U;
-    }
-    const std::filesystem::path path = editor->GetActiveServices().GetAssetDatabase().Resolve(Asset::AssetGuid{guid});
-    return path.empty() ? 0U : CopyOut(Utf8(path), buffer, capacity);
-}
-
-std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::uint32_t kind, std::uint8_t* data,
-                            const std::uint32_t capacity) {
-    if (absolutePath == nullptr) {
-        return 0U;
-    }
-    const auto file = Asset::ReadAeFile(FromUtf8(absolutePath));
-    if (!file.has_value() || static_cast<std::uint32_t>(file->first.assetType) != kind || file->second.empty() ||
-        file->second.size() > 0xFFFFFFFFU) {
-        return 0U;
-    }
-    if (data != nullptr) {
-        std::memcpy(data, file->second.data(), std::min<std::size_t>(capacity, file->second.size()));
-    }
-    return static_cast<std::uint32_t>(file->second.size());
-}
-
 AeResult WriteAssetFile(const AeHost* host, const char* absolutePath, const std::uint32_t kind, const std::uint8_t* data,
                         const std::uint32_t size) {
     Plugins::PluginHostContext* const context = Plugins::PluginHostContext::From(host);
@@ -162,10 +92,6 @@ AeResult WriteAssetFile(const AeHost* host, const char* absolutePath, const std:
 const AeAssetsService kTable{
     {static_cast<std::uint32_t>(sizeof(AeAssetsService)), 1U},
     &RegisterAssetType,
-    &CopyContentRoot,
-    &ListFiles,
-    &ResolveGuid,
-    &ReadAssetFile,
     &WriteAssetFile,
 };
 

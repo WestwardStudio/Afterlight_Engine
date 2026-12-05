@@ -76,6 +76,12 @@ struct PoseDatabaseFile final {
 [[nodiscard]] std::string SerializePoseDatabaseFile(const PoseDatabaseFile& file);
 [[nodiscard]] bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out);
 
+/// The id a clip has in a built database: "<name>@<guid>". The engine plays clips by asset guid, so a database built by
+/// the editor says which asset each of its clips is in the clip's id, and the runtime reads it back from there.
+[[nodiscard]] std::string MakeBuiltClipId(const std::string& name, AssetId clip);
+/// The guid in an id made by `MakeBuiltClipId`, or nothing (an id from another source).
+[[nodiscard]] std::optional<AssetId> ParseBuiltClipId(const std::string& id);
+
 /// One clip of the animation library as the database sees it.
 struct DocumentClip final {
     AssetId clip = 0U;
