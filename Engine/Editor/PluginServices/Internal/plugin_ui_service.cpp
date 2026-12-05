@@ -28,8 +28,6 @@ namespace AE::PluginServices {
 
 namespace {
 
-using Alive = std::shared_ptr<std::atomic<bool>>;
-
 /// What a widget answers to: the plugin's callbacks. The widget's own events hold it, so they keep firing after the
 /// plugin released its handle, and stop (silently) once the plugin unloads.
 struct Listeners final {
@@ -134,6 +132,8 @@ std::vector<std::string> SplitLines(const std::string& text) {
 
 // ---------------------------------------------------------------- names
 
+} // namespace
+
 prism::Icon IconNamed(const std::string& name) {
     static const std::unordered_map<std::string, prism::Icon> kIcons{
         {"close", prism::Icon::Close},       {"plus", prism::Icon::Plus},         {"minus", prism::Icon::Minus},
@@ -152,6 +152,8 @@ prism::Icon IconNamed(const std::string& name) {
     const auto it = kIcons.find(name);
     return it == kIcons.end() ? prism::Icon::None : it->second;
 }
+
+namespace {
 
 bool ColorNamed(const std::string& name, prism::Color prism::Theme::*& role) {
     static const std::unordered_map<std::string, prism::Color prism::Theme::*> kColors{
@@ -935,6 +937,8 @@ AeResult TableRefresh(const AeHost* host, const AeWidget handle) {
 
 // ---------------------------------------------------------------- popups
 
+} // namespace
+
 std::vector<prism::MenuItem> ToMenu(const AeUiMenuItem* items, const std::uint32_t count, const Alive& alive) {
     std::vector<prism::MenuItem> out;
     for (std::uint32_t i = 0U; i < count; ++i) {
@@ -961,6 +965,8 @@ std::vector<prism::MenuItem> ToMenu(const AeUiMenuItem* items, const std::uint32
     }
     return out;
 }
+
+namespace {
 
 bool PopupArgsValid(const AeUiMenuItem* items, const std::uint32_t count) {
     if (items == nullptr || count == 0U) {

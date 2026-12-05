@@ -32,10 +32,18 @@ bool RegisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
         registry.Unregister(AE_SERVICE_ASSETS);
         return false;
     }
+    if (!registry.Register(AE_SERVICE_WINDOWS, WindowsServiceTable(), AE_CAPABILITY_EDITOR_WINDOWS)) {
+        registry.Unregister(AE_SERVICE_UI);
+        registry.Unregister(AE_SERVICE_ASSETS);
+        return false;
+    }
+    RegisterPluginWindowHost();
     return true;
 }
 
 void UnregisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
+    UnregisterPluginWindowHost();
+    registry.Unregister(AE_SERVICE_WINDOWS);
     registry.Unregister(AE_SERVICE_UI);
     registry.Unregister(AE_SERVICE_ASSETS);
 }
