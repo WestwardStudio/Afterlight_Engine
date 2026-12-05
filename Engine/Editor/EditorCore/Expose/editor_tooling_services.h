@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -145,6 +146,42 @@ struct EditorTerrainBrushSettings final {
     float flattenTargetHeight = 0.5F;
     std::uint8_t splatLayerIndex = 0U;
 };
+
+/// What the Terrain brush can do at one point of the viewport, so the user is told instead of nothing happening.
+enum class EditorTerrainBrushStatus : std::uint8_t {
+    /// The selected entity is a Terrain and the point is on it: a stroke sculpts it.
+    Ready = 0,
+    /// The selected entity is a Basic Mesh Plane: the first stroke turns it into a Terrain, then sculpts.
+    ConvertsPlane = 1,
+    NothingSelected = 2,
+    /// Selected, but neither a Terrain nor a plain Plane (a Cube, an imported model ...).
+    NotATerrain = 3,
+    /// A Plane that cannot become a Terrain because it has a collider or a rigid body.
+    PlaneHasPhysics = 4,
+    /// The point is past the edge of the Terrain (or Plane): nothing is sculpted there.
+    OutsideTerrain = 5,
+};
+
+struct EditorTerrainBrushTarget final {
+    EditorTerrainBrushStatus status = EditorTerrainBrushStatus::NothingSelected;
+    /// The brush centre in the entity's own space (metres along its X and Z), when the status is Ready or ConvertsPlane.
+    float localX = 0.0F;
+    float localZ = 0.0F;
+};
+
+/// Decides what a stroke at `worldPoint` does to `selected`. The point is carried into the entity's own space
+/// through its full world transform, so a rotated or scaled terrain is sculpted where the cursor is.
+[[nodiscard]] EditorTerrainBrushTarget ResolveEditorTerrainBrushTarget(Scene::IEntityManager& entityManager,
+                                                                         Scene::Entity selected,
+                                                                         const std::array<float, 3>& worldPoint);
+
+/// The sentence shown to the user for a status ("Select a Terrain or a Plane first" ...); empty when Ready.
+[[nodiscard]] const char* DescribeEditorTerrainBrushStatus(EditorTerrainBrushStatus status) noexcept;
+
+/// Turns a Basic Mesh Plane into a Terrain of the same size in the world: the plane's size becomes the Terrain's
+/// size in metres (so the entity's scale goes back to 1), its material stays, its heights start flat.
+/// False when `entity` is not a Plane, is already a Terrain, or has physics.
+bool ConvertEditorPlaneToTerrain(Scene::IEntityManager& entityManager, Scene::Entity entity);
 
 void ApplyEditorTerrainBrushStroke(Scene::Terrain3DComponent& terrain, float localX,
                                       float localZ, const EditorTerrainBrushSettings& brush,

@@ -924,6 +924,13 @@ public:
         mutable int selectionMaskHeight = 0;
         mutable int selectionOutlineRadius = 0;
         mutable std::array<float, 3> selectionOutlineRgb{};
+        /// Output: the thin outline of the mesh under the pointer (same layout as the selection
+        /// mask, empty when nothing is hovered).
+        mutable std::vector<std::uint8_t> hoverMask;
+        mutable int hoverMaskWidth = 0;
+        mutable int hoverMaskHeight = 0;
+        mutable int hoverOutlineRadius = 0;
+        mutable std::array<float, 3> hoverOutlineRgb{0.95F, 0.95F, 1.0F};
     };
 
     /// Render callback for an individual editor 3D viewport: given the view's current available

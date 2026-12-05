@@ -14,7 +14,7 @@ namespace AE::App::Viewports {
 
 struct ViewportObjectGizmoBuildResult final {
     ae::gizmo::GizmoMesh mesh;
-    /// Index in `mesh.lines` where depth-occluded collider wireframes begin.
+    /// Index in `mesh.lines` where depth-occluded collider wireframes begin (collision is drawn only by Show Collision, so this equals the line count).
     std::size_t colliderLinesStart = 0U;
 };
 
@@ -33,7 +33,6 @@ public:
     [[nodiscard]] static ae::gizmo::GizmoMesh BuildWorldPartitionMesh(Scene::IEntityManager& entityManager);
     [[nodiscard]] static ae::gizmo::GizmoMesh BuildVisibilityRegionMesh(Scene::IEntityManager& entityManager);
     [[nodiscard]] static ae::gizmo::GizmoMesh BuildOccluderMesh(Scene::IEntityManager& entityManager);
-    [[nodiscard]] static ae::gizmo::GizmoMesh BuildColliderMesh(Scene::IEntityManager& entityManager);
     [[nodiscard]] static ae::gizmo::GizmoMesh BuildSpatialObjectGizmosMesh(
         Scene::IEntityManager& entityManager,
         bool includeSpotCones);

@@ -911,8 +911,8 @@ static void testDesignTokens(Application& app) {
   CHECK(d.density == Density::Compact && near(d.minTarget, 0));
   CHECK(d.controlH <= d.toolbarH - 2 + 0.01f);                            // a 26 px toolbar button fits its bar
   d.setDensity(Density::Touch);
-  CHECK(d.density == Density::Touch && near(d.minTarget, 40));
-  CHECK(d.controlH >= d.minTarget - 4 && d.rowH >= 32);
+  CHECK(d.density == Density::Touch && near(d.minTarget, 0));
+  CHECK(near(d.controlH, 22) && near(d.rowH, 20) && near(d.tabH, 22));   // a phone is not bloated: same rows as a desk
   CHECK(near(d.toolbarH, Theme::dark().toolbarH));                        // the bars are as tall on a phone as on a desk
   d.setDensity(Density::Compact);
   CHECK(near(d.controlH, 22) && near(d.rowH, 20) && near(d.minTarget, 0));
@@ -1048,18 +1048,16 @@ static void testAdaptive(Application& app) {
   CHECK(compactH < 30.f);
   app.setPointerKind(PointerKind::Touch);
   CHECK(app.pointerKind() == PointerKind::Touch && theme().density == Density::Touch);
-  // Every pressable control is at least the minimum target high in the Touch density.
-  const float minT = theme().minTarget;
-  CHECK(minT >= 40.f);
-  CHECK(b->measure({300, 300}).y >= minT && cb->measure({300, 300}).y >= minT && sg->measure({300, 300}).y >= minT);
-  CHECK(cmb->measure({300, 300}).y >= minT && sl->measure({300, 300}).y >= minT);
-  // Lists, tables and menus grow with the density too, and small glyphs and scroll bars get bigger hit areas.
+  // The Touch density keeps the pointer density's sizes (a phone is not bloated); no minimum target.
+  CHECK(near(theme().minTarget, 0));
+  CHECK(near(b->measure({300, 300}).y, compactH));
+  // Small glyphs and scroll bars still get bigger hit areas for a finger.
   {
     auto tree = make<TreeView>();
     tree->addNode(nullptr, "one", Icon::Cube, 1);
     app.setRoot(tree);
     app.tick();
-    CHECK(tree->rowHeight() >= 32.f);
+    CHECK(tree->rowHeight() < 24.f);
     CHECK(theme().glyphBox() >= 22.f && theme().scrollHitW() >= 24.f);
     CHECK(cb->measure({300, 300}).x >= theme().glyphBox());
   }

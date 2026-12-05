@@ -874,24 +874,28 @@ prism::Ref<prism::Widget> EditorShell::BuildOutliner() {
     auto page = prism::vbox(4.0F);
     page->setPadding(prism::Margin(4.0F));
 
-    auto bar = prism::hbox(4.0F);
-    // A folder in one click, and the level's objects (Basic, Lights, Shapes, ...) under one button.
-    m_addButton = ToolButton(prism::Icon::Folder, "New Folder");
+    // The create row first, with words on the buttons so a finger finds them (the same "+ Add" as the
+    // asset table); the search gets its own full-width row below.
+    auto createRow = prism::hbox(4.0F);
+    m_filterButton = prism::make<prism::Button>("Add", prism::Icon::Plus, prism::ButtonStyle::Primary);
+    m_filterButton->setTooltip("Place an object in the level");
+    m_filterButton->onClick = [this] { ShowAddMenu(); };
+    m_addButton = prism::make<prism::Button>("Folder", prism::Icon::Folder, prism::ButtonStyle::Toolbar);
+    m_addButton->setTooltip("New Folder");
     m_addButton->onClick = [this] {
         static_cast<void>(m_editor.CreateDocumentSceneObject(SceneObjectKind::Folder));
     };
-    m_filterButton = ToolButton(prism::Icon::Cube, "Place an object in the level");
-    m_filterButton->onClick = [this] { ShowAddMenu(); };
     m_outlinerSearch = prism::makeSearchField("Search");
     m_outlinerSearch->onChanged = [this](const std::string& text) {
         if (m_outliner) {
             m_outliner->setFilter(text);
         }
     };
-    bar->add(m_addButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
-    bar->add(m_filterButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
-    bar->add(m_outlinerSearch, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
-    page->add(bar);
+    createRow->add(m_filterButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
+    createRow->add(m_addButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
+    createRow->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+    page->add(createRow);
+    page->add(m_outlinerSearch);
 
     m_outliner = prism::make<prism::TreeView>();
     m_outliner->setShowGuides(true);

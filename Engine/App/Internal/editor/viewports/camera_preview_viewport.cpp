@@ -43,6 +43,8 @@ std::uint64_t CameraPreviewViewport::Render(const Math::Vector2& availableSize,
     overlayState.gizmoTriangles.clear();
     overlayState.selectionMask.clear();
     overlayState.selectionMaskWidth = overlayState.selectionMaskHeight = 0;
+    overlayState.hoverMask.clear();
+    overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
     overlayState.sceneDepth.clear();
     overlayState.sceneDepthWidth = overlayState.sceneDepthHeight = 0;
     overlayState.hostGrid.visible = false;
