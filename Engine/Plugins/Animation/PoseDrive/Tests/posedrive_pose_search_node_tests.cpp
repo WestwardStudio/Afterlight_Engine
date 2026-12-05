@@ -3,6 +3,7 @@
 #include "posedrive_pose_search_node.h"
 
 #include "posedrive_database_builder.h"
+#include "posedrive_fake_world.h"
 #include "posedrive_test_clip.h"
 
 #include <map>
@@ -217,6 +218,10 @@ protected:
             out = at->second;
             return true;
         };
+        if (fakeWorld != nullptr) {
+            input.raycast = [this](const Math::Vector3& origin, const Math::Vector3& direction, const float range,
+                                   std::uint32_t, ProbeHit& hit) { return fakeWorld->Cast(origin, direction, range, hit); };
+        }
         input.numberParameter = [this](const std::string& name, double& out) {
             const auto found = numbers.find(name);
             if (found == numbers.end()) {
@@ -246,6 +251,7 @@ protected:
     Math::Vector3 move;
     Math::Vector3 current;
     std::map<std::string, double> numbers;
+    const Testing::FakeWorld* fakeWorld = nullptr;
     std::map<std::string, Math::Vector3> positions;
     bool playing = false;
     ClipGuid playingClip = 0U;
@@ -499,6 +505,58 @@ TEST_F(MovementCategoryTest, AStateOfTheGraphCanChooseTheCategoryAsWellAsTheVelo
     numbers.clear();
     ASSERT_TRUE(Step());
     EXPECT_EQ(Node().MovementCategoryId(), "") << "the parameter went away";
+}
+
+TEST_F(MovementCategoryTest, WhatTheRaysFindAroundTheCharacterCanChooseTheCategory) {
+    Load();
+    Testing::FakeWorld world;
+    world.Add({-50.0F, -1.0F, -50.0F}, {50.0F, 0.0F, 50.0F});
+    fakeWorld = &world;
+    MakeNode({Text("database", "moves"), Text("probe.position", "me"), Text("probe.heading", "yaw"),
+              Text("category.clear", "param.env.wallDistance=1.0..2.0; tags=walk"),
+              Text("category.blocked", "param.env.wallDistance=0..1.0; tags=run"), Number("searchInterval", 0.1F),
+              Number("minimumSwitch", 0.0F), Number("blend", 0.0F), Number("movement.parameterMargin", 0.0F)});
+    positions["me"] = Math::Vector3{0.0F, 0.0F, 0.0F};
+    numbers["yaw"] = 0.0;
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(Node().MovementCategoryId(), "clear") << "open ground ahead";
+    EXPECT_EQ(playingClip, kSlowGuid);
+    world.Add({-2.0F, 0.0F, 0.6F}, {2.0F, 1.0F, 1.0F});   // a wall 0.6 m ahead
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(Node().MovementCategoryId(), "blocked");
+    EXPECT_EQ(playingClip, kFastGuid);
+    numbers["yaw"] = 3.14159265;   // turn round: the wall is behind
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(Node().MovementCategoryId(), "clear");
+}
+
+TEST_F(MovementCategoryTest, TheEnvironmentNeedsAHostThatCanCastRays) {
+    Load();
+    MakeNode({Text("database", "moves"), Text("probe.position", "me"),
+              Text("category.blocked", "param.env.wallDistance=0..1.0; tags=run"), Number("searchInterval", 0.1F)});
+    positions["me"] = Math::Vector3{0.0F, 0.0F, 0.0F};
+    fakeWorld = nullptr;
+    ASSERT_TRUE(Step()) << "still plays: no category, no restriction";
+    EXPECT_EQ(Node().MovementCategoryId(), "");
+    EXPECT_NE(Node().LastDecision().message.find("no physics"), std::string::npos);
+}
+
+TEST_F(MovementCategoryTest, EnvironmentSettingsAreValidated) {
+    Load();
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    EXPECT_EQ(problem({Text("database", "moves"), Text("probe.position", "me"),
+                       Text("category.a", "param.env.wallDistance=0..1;tags=walk")}),
+              "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("category.a", "param.env.wallDistance=0..1;tags=walk")}), "")
+        << "no probe.position";
+    EXPECT_NE(problem({Text("database", "moves"), Text("probe.position", "me"),
+                       Text("category.a", "param.env.nothing=0..1;tags=walk")}),
+              "")
+        << "no such environment number";
+    EXPECT_NE(problem({Text("database", "moves"), Text("probe.heading", "yaw")}), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("probe.position", "me"), Number("probe.wallRange", 0.0F)}), "");
 }
 
 TEST_F(MovementCategoryTest, AVelocityNoCategoryFitsIsSaidAndKeepsTheSearchOpen) {

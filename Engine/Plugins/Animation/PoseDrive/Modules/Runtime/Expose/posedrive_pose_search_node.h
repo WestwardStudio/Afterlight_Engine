@@ -9,6 +9,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include "posedrive_environment.h"
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +33,15 @@ namespace AE::PoseDrive {
 //                               second, in the character's frame). With it, every trajectory channel without a binding is
 //                               filled from the path the character will take (see posedrive_trajectory.h), so a character
 //                               asked to run forward looks for the poses that lead to running forward.
+//   probe.position      Text   the Vector3 parameter with where the character stands (world, its feet); with it the node
+//   probe.heading       Text   measures its surroundings with rays (the host's physics) and a category can read them as
+//                              numbers: param.env.groundHeight, env.slope, env.wallDistance, env.obstacleHeight,
+//                              env.headClearance, env.dropAhead (see posedrive_environment.h). probe.heading is the number
+//                              parameter with the yaw in radians (0 along +Z, positive toward +X; default 0). The rays
+//                              also hit the character's own collider unless probe.layerMask leaves its layer out.
+//   probe.layerMask      Float  which collision layers the rays hit (default all)
+//   probe.stepUp, probe.groundRange, probe.waistHeight, probe.wallRange, probe.maxObstacleHeight, probe.ceilingRange,
+//   probe.ledgeDistance, probe.ledgeRange   Float  the probe's distances in metres (defaults in ProbeSettings)
 //   path.target          Text   instead of predict.velocity: the Vector3 parameter with a place to go (world x, z). The wanted
 //   path.position        Text   velocity is then the one that takes the character from the Vector3 parameter with where it is
 //                               (world x, z) to the target, in its own frame, at path.speed (default 1.5 m/s), slowing inside
@@ -135,6 +146,11 @@ struct StepInput final {
     double playingTimeSeconds = 0.0;
     /// The graph's Vector3 parameter of that name, or false when it has none.
     std::function<bool(const std::string& name, Math::Vector3& out)> vectorParameter;
+    /// Casts a ray into the world (unit direction, layer mask), for the node's probes; empty when the host has no
+    /// physics. False when it hits nothing.
+    std::function<bool(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance,
+                       std::uint32_t layerMask, ProbeHit& hit)>
+        raycast;
     /// The graph's number parameter of that name (a switch is 0 or 1), or false when it has none.
     std::function<bool(const std::string& name, double& out)> numberParameter;
 };

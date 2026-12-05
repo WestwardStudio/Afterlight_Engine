@@ -2,6 +2,7 @@
 
 #include "posedrive_pose_search_node.h"
 
+#include "posedrive_environment.h"
 #include "posedrive_movement.h"
 #include "posedrive_trajectory.h"
 
@@ -57,6 +58,12 @@ struct Settings final {
     float movementSpeedMargin = 0.1F;
     float movementDirectionMargin = 10.0F;
     float movementParameterMargin = 0.0F;
+    /// Where the character stands (a Vector3 parameter, world space, its feet) and which way it faces (a number
+    /// parameter, yaw in radians): with them, rays measure the surroundings and categories can read `env.*` numbers.
+    std::string probePosition;
+    std::string probeHeading;
+    std::uint32_t probeLayerMask = 0xFFFFFFFFU;
+    ProbeSettings probe;
 };
 
 [[nodiscard]] bool InRange(const float value, const float low, const float high) noexcept {
@@ -139,6 +146,39 @@ struct Settings final {
             }
             (name == "path.position" ? settings.pathPosition : name == "path.target" ? settings.pathTarget : settings.pathHeading) =
                 parameter.text;
+        } else if (name == "probe.position" || name == "probe.heading") {
+            problem = needText();
+            if (problem.empty() && parameter.text.empty()) {
+                problem = "\"" + name + "\" names no parameter";
+            }
+            (name == "probe.position" ? settings.probePosition : settings.probeHeading) = parameter.text;
+        } else if (name == "probe.layerMask") {
+            problem = needFloat(0.0F, 4294967040.0F);
+            settings.probeLayerMask = static_cast<std::uint32_t>(parameter.value);
+        } else if (name == "probe.stepUp") {
+            problem = needFloat(0.0F, 2.0F);
+            settings.probe.stepUp = parameter.value;
+        } else if (name == "probe.groundRange") {
+            problem = needFloat(0.1F, 50.0F);
+            settings.probe.groundRange = parameter.value;
+        } else if (name == "probe.waistHeight") {
+            problem = needFloat(0.05F, 3.0F);
+            settings.probe.waistHeight = parameter.value;
+        } else if (name == "probe.wallRange") {
+            problem = needFloat(0.1F, 20.0F);
+            settings.probe.wallRange = parameter.value;
+        } else if (name == "probe.maxObstacleHeight") {
+            problem = needFloat(0.1F, 10.0F);
+            settings.probe.maxObstacleHeight = parameter.value;
+        } else if (name == "probe.ceilingRange") {
+            problem = needFloat(0.1F, 20.0F);
+            settings.probe.ceilingRange = parameter.value;
+        } else if (name == "probe.ledgeDistance") {
+            problem = needFloat(0.05F, 5.0F);
+            settings.probe.ledgeDistance = parameter.value;
+        } else if (name == "probe.ledgeRange") {
+            problem = needFloat(0.1F, 50.0F);
+            settings.probe.ledgeRange = parameter.value;
         } else if (name == "path.speed") {
             problem = needFloat(0.0F, 100.0F);
             settings.pathSpeed = parameter.value;
@@ -207,6 +247,22 @@ struct Settings final {
     }
     if (categories && !settings.requireAnyTags.empty()) {
         return "movement categories choose the tags to require; do not also set \"requireAnyTags\"";
+    }
+    if (settings.probePosition.empty() && !settings.probeHeading.empty()) {
+        return "\"probe.heading\" needs \"probe.position\"";
+    }
+    for (const MovementCategory& category : settings.movement.Categories()) {
+        for (const MovementCondition& condition : category.conditions) {
+            if (condition.parameter.rfind("env.", 0U) != 0U) {
+                continue;
+            }
+            if (!IsEnvironmentName(condition.parameter)) {
+                return "the category \"" + category.id + "\": there is no environment number \"" + condition.parameter + "\"";
+            }
+            if (settings.probePosition.empty()) {
+                return "the category \"" + category.id + "\" reads \"" + condition.parameter + "\", which needs \"probe.position\"";
+            }
+        }
     }
     if (!categories && !settings.movementVelocity.empty()) {
         return "\"movement.velocity\" needs at least one \"category.<id>\"";
@@ -399,6 +455,15 @@ public:
                 state.directionDegrees = input.directionDegrees;
             }
             state.number = context.numberParameter;
+            if (!m_settings.probePosition.empty()) {
+                MeasureEnvironment(context, notes);
+                state.number = [this, &context](const std::string& name, double& out) {
+                    if (EnvironmentValue(m_environment, name, out)) {
+                        return m_environmentKnown;
+                    }
+                    return context.numberParameter && context.numberParameter(name, out);
+                };
+            }
             m_category = m_settings.movement.Select(state, m_category,
                                                      MovementMargins{m_settings.movementSpeedMargin, m_settings.movementDirectionMargin,
                                                                      m_settings.movementParameterMargin});
@@ -590,6 +655,32 @@ private:
         }
     }
 
+    /// Casts the probe rays from where the character is.
+    void MeasureEnvironment(const StepInput& context, std::string& notes) {
+        m_environmentKnown = false;
+        Math::Vector3 position;
+        if (!context.raycast) {
+            notes += (notes.empty() ? "" : "; ") + std::string{"this host has no physics to probe with"};
+            return;
+        }
+        if (!context.vectorParameter || !context.vectorParameter(m_settings.probePosition, position)) {
+            notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + m_settings.probePosition + "\"";
+            return;
+        }
+        double heading = 0.0;
+        if (!m_settings.probeHeading.empty() &&
+            !(context.numberParameter && context.numberParameter(m_settings.probeHeading, heading))) {
+            notes += (notes.empty() ? "" : "; ") + std::string{"no number parameter \""} + m_settings.probeHeading + "\"";
+            return;
+        }
+        const std::uint32_t mask = m_settings.probeLayerMask;
+        m_environment = ProbeEnvironment(position, static_cast<float>(heading), m_settings.probe,
+                                         [&](const Math::Vector3& origin, const Math::Vector3& direction, const float range, ProbeHit& hit) {
+                                             return context.raycast(origin, direction, range, mask, hit);
+                                         });
+        m_environmentKnown = true;
+    }
+
     static bool ReadPlanar(const StepInput& context, const std::string& name, PlanarVector& out, std::string& notes) {
         Math::Vector3 vector;
         if (name.empty() || !context.vectorParameter || !context.vectorParameter(name, vector)) {
@@ -682,6 +773,8 @@ private:
     Native::SearchFilter m_filter;
     std::vector<std::uint32_t> m_categoryMasks;
     int m_category = -1;
+    EnvironmentSample m_environment;
+    bool m_environmentKnown = false;
     bool m_prepared = false;
     std::uint64_t m_frame = 0U;
     std::uint64_t m_searches = 0U;

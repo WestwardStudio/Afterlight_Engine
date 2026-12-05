@@ -9,7 +9,7 @@
 namespace {
 
 const char* const kCapabilities[] = {"ae.runtime.graph", "ae.runtime.animation", "ae.project.read", "ae.editor.assets",
-                                     "ae.editor.ui",     "ae.editor.windows",    "ae.editor.viewport"};
+                                     "ae.editor.ui",     "ae.editor.windows",    "ae.editor.viewport",   "ae.physics.query"};
 
 int Initialize() {
     if (!AE::PoseDrive::RegisterPoseSearchGraphNode()) {

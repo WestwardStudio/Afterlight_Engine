@@ -53,6 +53,21 @@ public:
         input.numberParameter = [&context](const std::string& name, double& value) {
             return context.Number(name.c_str(), value);
         };
+        if (ae::Plugin::Physics() != nullptr) {
+            input.raycast = [](const Math::Vector3& origin, const Math::Vector3& direction, const float range,
+                               const std::uint32_t layerMask, ProbeHit& hit) {
+                const float from[3] = {origin.x, origin.y, origin.z};
+                const float along[3] = {direction.x, direction.y, direction.z};
+                const std::optional<ae::PhysicsHit> found = ae::Raycast(from, along, range, layerMask);
+                if (!found) {
+                    return false;
+                }
+                hit.distance = found->distance;
+                hit.point = Math::Vector3{found->point[0], found->point[1], found->point[2]};
+                hit.normal = Math::Vector3{found->normal[0], found->normal[1], found->normal[2]};
+                return true;
+            };
+        }
         const std::optional<Playback> change = m_node->Step(input);
         if (!change) {
             return false;
