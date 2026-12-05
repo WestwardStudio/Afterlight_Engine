@@ -210,7 +210,12 @@ protected:
                 out = current;
                 return true;
             }
-            return false;
+            const auto at = positions.find(name);
+            if (at == positions.end()) {
+                return false;
+            }
+            out = at->second;
+            return true;
         };
         input.numberParameter = [this](const std::string& name, double& out) {
             const auto found = numbers.find(name);
@@ -241,6 +246,7 @@ protected:
     Math::Vector3 move;
     Math::Vector3 current;
     std::map<std::string, double> numbers;
+    std::map<std::string, Math::Vector3> positions;
     bool playing = false;
     ClipGuid playingClip = 0U;
     double playingTime = 0.0;
@@ -398,6 +404,43 @@ TEST_F(PredictedPathTest, AnExplicitBindingWinsOverThePrediction) {
     SetMove(2.0F);
     ASSERT_TRUE(Step());
     EXPECT_EQ(playingClip, kSlowGuid);
+}
+
+TEST_F(PredictedPathTest, ACharacterToldWhereToGoLooksForTheClipThatGetsThere) {
+    LoadTrajectoryDatabase();
+    MakeNode({Text("database", "moves"), Text("path.position", "me"), Text("path.target", "goal"),
+              Text("path.heading", "yaw"), Number("path.speed", 2.0F), Number("path.arrivalRadius", 0.5F),
+              Number("predict.halflife", 0.0F), Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F),
+              Number("blend", 0.0F)});
+    positions["me"] = Math::Vector3{5.0F, 0.0F, 5.0F};
+    numbers["yaw"] = 1.57079633;   // facing +X
+    positions["goal"] = Math::Vector3{25.0F, 0.0F, 5.0F};   // far ahead of it
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kFastGuid);
+    positions["goal"] = Math::Vector3{5.25F, 0.0F, 5.0F};   // a quarter metre ahead: it slows to arrive
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_EQ(playingClip, kSlowGuid);
+    positions.erase("goal");
+    ASSERT_TRUE(Step());
+    EXPECT_NE(Node().LastDecision().message.find("no Vector3 parameter \"goal\""), std::string::npos);
+}
+
+TEST_F(PredictedPathTest, ValidationRefusesHalfAPathOrTwoWaysToSayWhereToGo) {
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    EXPECT_EQ(problem({Text("database", "moves"), Text("path.position", "me"), Text("path.target", "goal")}), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("path.target", "goal")}), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("path.position", "me")}), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("path.heading", "yaw")}), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("path.position", "me"), Text("path.target", "goal"),
+                       Text("predict.velocity", "want")}),
+              "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("path.position", "me"), Text("path.target", "goal"),
+                       Number("path.speed", -1.0F)}),
+              "");
 }
 
 TEST_F(PredictedPathTest, ValidationRefusesAHalflifeOrAFacingWithoutAVelocity) {

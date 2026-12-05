@@ -31,6 +31,13 @@ namespace AE::PoseDrive {
 //                               second, in the character's frame). With it, every trajectory channel without a binding is
 //                               filled from the path the character will take (see posedrive_trajectory.h), so a character
 //                               asked to run forward looks for the poses that lead to running forward.
+//   path.target          Text   instead of predict.velocity: the Vector3 parameter with a place to go (world x, z). The wanted
+//   path.position        Text   velocity is then the one that takes the character from the Vector3 parameter with where it is
+//                               (world x, z) to the target, in its own frame, at path.speed (default 1.5 m/s), slowing inside
+//                               path.arrivalRadius (0.5 m) and stopping inside path.stopRadius (0.05 m). Both are needed.
+//   path.heading         Text   the number parameter with the character's yaw in radians (0 along +Z, positive toward +X);
+//                               without it the character is taken to face +Z. Movement categories and the predicted
+//                               trajectory then follow the path too.
 //   predict.current      Text   the parameter with the velocity now (without it the character is taken to move as asked)
 //   predict.facing       Text   the parameter with the way to face (without it: toward the velocity)
 //   predict.halflife     Float  seconds for the velocity and facing to cover half the way to what is asked (default 0.3)

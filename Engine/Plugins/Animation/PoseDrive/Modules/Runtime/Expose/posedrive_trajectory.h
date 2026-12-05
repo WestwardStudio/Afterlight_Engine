@@ -35,6 +35,30 @@ struct TrajectoryPoint final {
     PlanarVector facing{0.0F, 1.0F};
 };
 
+// Following a path: the player (or the game's AI) gives a place to go, and the velocity the character should have is
+// worked out from where it is. World space is planar too (x, z); the heading is the yaw of the character's facing in
+// radians, 0 along +Z and positive toward +X.
+
+struct PathInput final {
+    PlanarVector position;
+    PlanarVector target;
+    /// Yaw of the character's facing, radians.
+    float headingRadians = 0.0F;
+    /// Metres per second while far from the target.
+    float speed = 1.5F;
+    /// Metres from the target inside which the speed falls off in proportion to the distance, so the character
+    /// arrives instead of overshooting. Zero: full speed up to the target.
+    float arrivalRadius = 0.5F;
+    /// Metres from the target at which it counts as reached (zero velocity).
+    float stopRadius = 0.05F;
+};
+
+/// A world vector in the character's frame (+Z where it faces, +X to its side).
+[[nodiscard]] PlanarVector ToCharacterFrame(const PlanarVector& world, float headingRadians) noexcept;
+
+/// The velocity, in the character's frame, that takes it to the target. Zero when there, or for non-finite input.
+[[nodiscard]] PlanarVector PathVelocity(const PathInput& input) noexcept;
+
 /// The trajectory `seconds` from now (negative: before now). Non-finite input gives the point of a character standing
 /// still.
 [[nodiscard]] TrajectoryPoint PredictTrajectory(const TrajectoryInput& input, float seconds) noexcept;

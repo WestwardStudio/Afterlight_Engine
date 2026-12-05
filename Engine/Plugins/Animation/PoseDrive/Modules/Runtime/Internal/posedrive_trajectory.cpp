@@ -51,4 +51,28 @@ TrajectoryPoint PredictTrajectory(const TrajectoryInput& input, const float seco
     return point;
 }
 
+PlanarVector ToCharacterFrame(const PlanarVector& world, const float headingRadians) noexcept {
+    const float sine = std::sin(headingRadians);
+    const float cosine = std::cos(headingRadians);
+    return PlanarVector{world.x * cosine - world.z * sine, world.x * sine + world.z * cosine};
+}
+
+PlanarVector PathVelocity(const PathInput& input) noexcept {
+    if (!Finite(input.position) || !Finite(input.target) || !std::isfinite(input.headingRadians) ||
+        !std::isfinite(input.speed) || !std::isfinite(input.arrivalRadius) || !std::isfinite(input.stopRadius)) {
+        return PlanarVector{};
+    }
+    const PlanarVector toTarget{input.target.x - input.position.x, input.target.z - input.position.z};
+    const float distance = Length(toTarget);
+    if (distance <= input.stopRadius || distance <= kEpsilon || input.speed <= 0.0F) {
+        return PlanarVector{};
+    }
+    float speed = input.speed;
+    if (input.arrivalRadius > kEpsilon && distance < input.arrivalRadius) {
+        speed *= distance / input.arrivalRadius;
+    }
+    const float scale = speed / distance;
+    return ToCharacterFrame(PlanarVector{toTarget.x * scale, toTarget.z * scale}, input.headingRadians);
+}
+
 } // namespace AE::PoseDrive

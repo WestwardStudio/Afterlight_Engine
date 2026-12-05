@@ -39,6 +39,14 @@ struct Settings final {
     /// The graph's Vector3 parameters that say what the player asks for (x and z, in the character's frame). With
     /// `predictVelocity` set, trajectory channels nobody bound are filled from the predicted path.
     std::string predictVelocity;
+    /// Instead of a velocity parameter, a place to go: the graph's Vector3 parameters of the character's world
+    /// position and of the target (x, z), and optionally a number parameter with its yaw in radians.
+    std::string pathPosition;
+    std::string pathTarget;
+    std::string pathHeading;
+    float pathSpeed = 1.5F;
+    float pathArrival = 0.5F;
+    float pathStop = 0.05F;
     std::string predictCurrent;
     std::string predictFacing;
     float predictHalflife = 0.3F;
@@ -124,6 +132,22 @@ struct Settings final {
         } else if (name == "predict.halflife") {
             problem = needFloat(0.0F, 5.0F);
             settings.predictHalflife = parameter.value;
+        } else if (name == "path.position" || name == "path.target" || name == "path.heading") {
+            problem = needText();
+            if (problem.empty() && parameter.text.empty()) {
+                problem = "\"" + name + "\" names no parameter";
+            }
+            (name == "path.position" ? settings.pathPosition : name == "path.target" ? settings.pathTarget : settings.pathHeading) =
+                parameter.text;
+        } else if (name == "path.speed") {
+            problem = needFloat(0.0F, 100.0F);
+            settings.pathSpeed = parameter.value;
+        } else if (name == "path.arrivalRadius") {
+            problem = needFloat(0.0F, 100.0F);
+            settings.pathArrival = parameter.value;
+        } else if (name == "path.stopRadius") {
+            problem = needFloat(0.0F, 10.0F);
+            settings.pathStop = parameter.value;
         } else if (name == "movement.velocity") {
             problem = needText();
             if (problem.empty() && parameter.text.empty()) {
@@ -164,12 +188,22 @@ struct Settings final {
     if (settings.database.empty()) {
         return "the node needs a \"database\" setting";
     }
-    if (settings.predictVelocity.empty() && (!settings.predictCurrent.empty() || !settings.predictFacing.empty())) {
-        return "\"predict.current\" and \"predict.facing\" need \"predict.velocity\"";
+    const bool path = !settings.pathTarget.empty();
+    if (path != !settings.pathPosition.empty()) {
+        return "\"path.position\" and \"path.target\" go together";
+    }
+    if (!path && !settings.pathHeading.empty()) {
+        return "\"path.heading\" needs \"path.target\"";
+    }
+    if (path && !settings.predictVelocity.empty()) {
+        return "\"path.target\" and \"predict.velocity\" both say where the character is going; use one";
+    }
+    if (settings.predictVelocity.empty() && !path && (!settings.predictCurrent.empty() || !settings.predictFacing.empty())) {
+        return "\"predict.current\" and \"predict.facing\" need \"predict.velocity\" or \"path.target\"";
     }
     const bool categories = !settings.movement.Categories().empty();
-    if (categories && settings.movement.UsesVelocity() && settings.movementVelocity.empty() && settings.predictVelocity.empty()) {
-        return "movement categories with a speed or direction need \"movement.velocity\" (or \"predict.velocity\")";
+    if (categories && settings.movement.UsesVelocity() && settings.movementVelocity.empty() && settings.predictVelocity.empty() && !path) {
+        return "movement categories with a speed or direction need \"movement.velocity\" (or \"predict.velocity\" or \"path.target\")";
     }
     if (categories && !settings.requireAnyTags.empty()) {
         return "movement categories choose the tags to require; do not also set \"requireAnyTags\"";
@@ -356,15 +390,13 @@ public:
         Native::SearchFilter filter = m_filter;
         if (!m_categoryMasks.empty()) {
             MovementState state;
-            const std::string& source = m_settings.movementVelocity.empty() ? m_settings.predictVelocity : m_settings.movementVelocity;
-            Math::Vector3 wanted;
-            if (!source.empty() && context.vectorParameter && context.vectorParameter(source, wanted)) {
+            PlanarVector wanted;
+            if (m_settings.movementVelocity.empty() ? WantedVelocity(context, wanted, notes)
+                                                    : ReadPlanar(context, m_settings.movementVelocity, wanted, notes)) {
                 const MovementInput input = MovementInputOf(wanted.x, wanted.z);
                 state.hasVelocity = true;
                 state.speed = input.speed;
                 state.directionDegrees = input.directionDegrees;
-            } else if (m_settings.movement.UsesVelocity()) {
-                notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + source + "\"";
             }
             state.number = context.numberParameter;
             m_category = m_settings.movement.Select(state, m_category,
@@ -558,9 +590,45 @@ private:
         }
     }
 
+    static bool ReadPlanar(const StepInput& context, const std::string& name, PlanarVector& out, std::string& notes) {
+        Math::Vector3 vector;
+        if (name.empty() || !context.vectorParameter || !context.vectorParameter(name, vector)) {
+            notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + name + "\"";
+            return false;
+        }
+        out = PlanarVector{vector.x, vector.z};
+        return true;
+    }
+
+    /// What the character is asked to do, as a velocity in its frame: the velocity parameter, or the one that takes
+    /// it from where it is to the path's target.
+    bool WantedVelocity(const StepInput& context, PlanarVector& out, std::string& notes) const {
+        if (m_settings.pathTarget.empty()) {
+            return ReadPlanar(context, m_settings.predictVelocity, out, notes);
+        }
+        PathInput path;
+        path.speed = m_settings.pathSpeed;
+        path.arrivalRadius = m_settings.pathArrival;
+        path.stopRadius = m_settings.pathStop;
+        if (!ReadPlanar(context, m_settings.pathPosition, path.position, notes) ||
+            !ReadPlanar(context, m_settings.pathTarget, path.target, notes)) {
+            return false;
+        }
+        if (!m_settings.pathHeading.empty()) {
+            double heading = 0.0;
+            if (!context.numberParameter || !context.numberParameter(m_settings.pathHeading, heading)) {
+                notes += (notes.empty() ? "" : "; ") + std::string{"no number parameter \""} + m_settings.pathHeading + "\"";
+                return false;
+            }
+            path.headingRadians = static_cast<float>(heading);
+        }
+        out = PathVelocity(path);
+        return true;
+    }
+
     /// The trajectory channels nobody bound, from what the player asks for.
     void FillPredicted(const LibraryEntry& entry, const StepInput& context, std::vector<float>& query, std::string& notes) const {
-        if (m_settings.predictVelocity.empty()) {
+        if (m_settings.predictVelocity.empty() && m_settings.pathTarget.empty()) {
             return;
         }
         const auto read = [&](const std::string& name, PlanarVector& out) {
@@ -573,8 +641,7 @@ private:
         };
         TrajectoryInput input;
         input.halflifeSeconds = m_settings.predictHalflife;
-        if (!read(m_settings.predictVelocity, input.desiredVelocity)) {
-            notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + m_settings.predictVelocity + "\"";
+        if (!WantedVelocity(context, input.desiredVelocity, notes)) {
             return;
         }
         // Without a current velocity the character is taken to be moving as asked already.

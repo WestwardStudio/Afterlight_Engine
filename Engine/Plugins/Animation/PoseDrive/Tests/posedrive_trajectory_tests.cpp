@@ -92,5 +92,48 @@ TEST(PoseDriveTrajectory, NonFiniteInputIsACharacterStandingStill) {
     EXPECT_EQ(PredictTrajectory(TrajectoryInput{}, std::numeric_limits<float>::infinity()).position.z, 0.0F);
 }
 
+TEST(PoseDrivePath, TheVelocityPointsAtTheTargetInTheCharactersFrame) {
+    PathInput input;
+    input.position = {1.0F, 1.0F};
+    input.target = {1.0F, 11.0F};
+    input.speed = 2.0F;
+    PlanarVector velocity = PathVelocity(input);
+    EXPECT_NEAR(velocity.x, 0.0F, 1.0e-5F);
+    EXPECT_NEAR(velocity.z, 2.0F, 1.0e-5F);
+
+    input.headingRadians = 1.57079633F;   // facing +X: a target along +Z is on its left (-X side)
+    velocity = PathVelocity(input);
+    EXPECT_NEAR(velocity.x, -2.0F, 1.0e-4F);
+    EXPECT_NEAR(velocity.z, 0.0F, 1.0e-4F);
+
+    input.target = {11.0F, 1.0F};   // along +X is straight ahead
+    velocity = PathVelocity(input);
+    EXPECT_NEAR(velocity.x, 0.0F, 1.0e-4F);
+    EXPECT_NEAR(velocity.z, 2.0F, 1.0e-4F);
+}
+
+TEST(PoseDrivePath, TheCharacterSlowsToArriveAndStopsThere) {
+    PathInput input;
+    input.target = {0.0F, 0.25F};
+    input.speed = 2.0F;
+    input.arrivalRadius = 0.5F;
+    input.stopRadius = 0.05F;
+    EXPECT_NEAR(PathVelocity(input).z, 1.0F, 1.0e-5F) << "half way into the radius, half the speed";
+    input.target = {0.0F, 0.04F};
+    EXPECT_EQ(PathVelocity(input).z, 0.0F) << "inside the stop radius";
+    input.target = {0.0F, 0.25F};
+    input.arrivalRadius = 0.0F;
+    EXPECT_NEAR(PathVelocity(input).z, 2.0F, 1.0e-5F) << "no radius, full speed until the stop";
+    input.speed = 0.0F;
+    EXPECT_EQ(PathVelocity(input).z, 0.0F);
+}
+
+TEST(PoseDrivePath, NonFiniteInputIsStandingStill) {
+    PathInput input;
+    input.target = {std::numeric_limits<float>::infinity(), 0.0F};
+    EXPECT_EQ(PathVelocity(input).x, 0.0F);
+    EXPECT_EQ(PathVelocity(input).z, 0.0F);
+}
+
 } // namespace
 } // namespace AE::PoseDrive

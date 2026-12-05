@@ -215,3 +215,11 @@ Node (`posedrive.pose_search`): settings `category.<id>`, `movement.velocity` (o
 Tests: `PoseDriveMovement` (text, strictness, wrap-around directions, specificity, hysteresis, parameter-only categories), `MovementCategoryTest` (a velocity picks the poses; a graph number alone picks them; nothing fits; validation).
 
 How the rest of the user's list maps onto this, honestly: jump, slide, interaction and transitions are authored as clips tagged in the database plus categories keyed on the graph's own state; that part works now. Traversal needs knowing the obstacle (height, gap, ledge), which is the environment analysis of Phase 5/6; its output will arrive as graph parameters, which categories already read. Not done: the Movement and Trajectory editors, trajectory correction toward a path, the Locomotion/Speed/Direction/State graph nodes (they would be this node with presets), paired interaction clips (Phase 7), environment analysis (Phase 5).
+
+## 13. P4.3 Path following (2026-12-05)
+
+`PathVelocity` (posedrive_trajectory.h, engine-free) turns "go there" into a velocity: from the character's world position (x, z) to a target, at `speed`, falling off in proportion to the distance inside `arrivalRadius` (so it arrives rather than overshoots), zero inside `stopRadius`, rotated into the character's frame by its yaw (`ToCharacterFrame`; yaw in radians, 0 along +Z, positive toward +X). Non-finite input is standing still.
+
+Node settings: `path.position` and `path.target` (Vector3 graph parameters, both or neither), `path.heading` (number parameter with the yaw; without it the character is taken to face +Z), `path.speed` (default 1.5), `path.arrivalRadius` (0.5), `path.stopRadius` (0.05). The velocity it gives is what `predict.velocity` would have given: it feeds the predicted trajectory channels and the movement categories. Setting both `path.target` and `predict.velocity` is refused. Tests: `PoseDrivePath`, and `PredictedPathTest` (far target picks the fast clip, a target a quarter metre ahead picks the slow one, a missing parameter is reported, validation).
+
+Limits, stated plainly: a path is one target at a time; a game that walks a list of waypoints advances the target parameter itself. There is no obstacle avoidance or navigation (Phase 5/6 territory), and the Trajectory Editor is not built.
