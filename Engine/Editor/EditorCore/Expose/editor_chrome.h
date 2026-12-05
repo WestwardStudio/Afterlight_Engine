@@ -78,6 +78,58 @@ private:
     bool m_compact = false;
 };
 
+/// The tabs a window adds beside its own document tab (an Entity Editor's Pose Database, say): each with an icon, a
+/// name, a dot while it has unsaved changes and an X. When they do not all fit, `<` and `>` arrows scroll the row.
+/// `selected` is the tab whose workspace the window shows; -1 means the window's own document.
+class DocumentTabStrip final : public prism::Widget {
+public:
+    struct Tab {
+        std::string id;
+        std::string name;
+        prism::Icon icon = prism::Icon::Dot;
+        bool dirty = false;
+    };
+    void setTabs(std::vector<Tab> tabs);
+    [[nodiscard]] const std::vector<Tab>& tabs() const noexcept { return m_tabs; }
+    void setSelected(int index);
+    [[nodiscard]] int selected() const noexcept { return m_selected; }
+    /// A click on a tab, and on its X.
+    std::function<void(int index)> onSelect;
+    std::function<void(int index)> onClose;
+    /// How far the row has scrolled, in tabs (the first one shown).
+    [[nodiscard]] int firstVisible() const noexcept { return m_first; }
+    [[nodiscard]] bool overflows() const noexcept { return m_overflow; }
+    /// The rectangles the row hit-tests, for tests: tab `i`, its X, and the two arrows (empty when there are none).
+    [[nodiscard]] prism::Rect tabRect(int index) const;
+    [[nodiscard]] prism::Rect closeRect(int index) const;
+    [[nodiscard]] prism::Rect leftArrowRect() const;
+    [[nodiscard]] prism::Rect rightArrowRect() const;
+    prism::Vec2 measure(prism::Vec2 available) override;
+    void arrange(prism::Rect r) override;
+    void paint(prism::Canvas& c) override;
+    bool onMouseDown(const prism::MouseEvent& e) override;
+    bool onMouseWheel(const prism::MouseEvent& e) override;
+    bool onMouseMove(const prism::MouseEvent& e) override;
+    void onMouseLeave() override;
+    bool hitSelf() const override { return !m_tabs.empty(); }
+
+private:
+    [[nodiscard]] float tabWidth(int index) const;
+    [[nodiscard]] float contentWidth() const;
+    void layout();
+    void ensureSelectedVisible();
+    std::vector<Tab> m_tabs;
+    int m_selected = -1;
+    int m_first = 0;
+    int m_hot = -1;
+    int m_hotClose = -1;
+    bool m_overflow = false;
+    float m_reserve = 360.0F;
+    // Laid out by layout(): the x of each tab's left edge from the strip's left, in strip space.
+    std::vector<float> m_x;
+    int m_lastVisible = -1;
+};
+
 /// #15: a drag strip. Reports itself to the host as caption area of the window it is in (the
 /// host moves the window from it); a double click toggles maximize.
 class DragStrip final : public prism::Widget {
@@ -131,6 +183,8 @@ struct EditorHeaderDesc final {
     /// (for example: separator + "Return to Hub").
     std::function<std::vector<prism::MenuItem>()> compactMenuTail;
     prism::Ref<DocumentTab> documentTab;
+    /// Optional: widgets shown after the document tab - a plugin's slot, and its tab strip.
+    std::vector<prism::Ref<prism::Widget>> afterDocumentTab;
     /// Optional toolbar / Play row. Integrated alongside the 2-row LogoBox on mobile, or stacked below on desktop.
     prism::Ref<prism::Widget> toolbarRow;
     std::function<void()> onClose;
