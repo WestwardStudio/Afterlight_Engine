@@ -184,6 +184,9 @@ private:
     };
     std::vector<AxisLive> m_axisLive;
     [[nodiscard]] float AxisValue(const Graph& graph, const Node& node, bool y) const;
+    /// Moves one axis the way the Preview Position field does: the parameter that drives it (a Vector3's x or y,
+    /// or a Float), else the node's own value. Live, committed by CommitLive.
+    void SetAxisValue(const Node& node, bool y, float value);
     [[nodiscard]] prism::Ref<prism::NumberField> AxisField(const Node& node, bool y, bool side);
     /// Montage slots read from their files, by GUID (empty: unreadable).
     mutable std::unordered_map<std::uint64_t, std::string> m_montageSlots;
