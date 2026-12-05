@@ -211,6 +211,9 @@ void EditorEntityEditor::Sync() {
         m_host.CloseWindow(m_window);
         m_window = 0;
         m_openPath.clear();
+        m_workspaces.clear();
+        m_sessions.clear();
+        m_activeWorkspace = -1;
     }
     if (open && m_window == 0) {
         m_treeEntities.clear();
@@ -251,7 +254,7 @@ void EditorEntityEditor::RequestClose() {
     if (m_window == 0 || m_closeAsked) {
         return;
     }
-    if (!m_editor.HasEntityEditorUnsavedChanges()) {
+    if (!m_editor.HasEntityEditorUnsavedChanges() && !WorkspacesDirty()) {
         static_cast<void>(m_editor.CloseEntityEditor(false));
         return;
     }
@@ -264,6 +267,11 @@ void EditorEntityEditor::RequestClose() {
             {prism::DialogButton{"Save", true,
                                  [this] {
                                      m_closeAsked = false;
+                                     for (const auto& workspace : m_workspaces) {
+                                         if (workspace->Dirty()) {
+                                             workspace->Save();
+                                         }
+                                     }
                                      static_cast<void>(m_editor.CloseEntityEditor(true));
                                  }},
              prism::DialogButton{"Don't Save", false,
@@ -441,7 +449,14 @@ prism::Ref<prism::Widget> EditorEntityEditor::Build() {
     columns->add(m_centreStack, prism::Splitter::Pane{860.0F, 320.0F, 1e9F, true});
     columns->add(m_detailsPanel, prism::Splitter::Pane{360.0F, 240.0F, 900.0F, false});
     layoutStore.BindSplitter(m_widgetMode ? "widget.columns3" : "entity.columns3", *columns);
-    window->add(columns, prism::Slot{1.0F});
+    // The body is the entity's panels, or - behind a plugin's tab in the row above - that plugin's workspace.
+    m_workspaceHost = prism::make<prism::Border>();
+    m_bodyStack = prism::make<prism::StackSwitcher>();
+    m_bodyStack->addPage(columns);
+    m_bodyStack->addPage(m_workspaceHost);
+    m_bodyStack->setActiveIndex(0);
+    m_activeWorkspace = -1;
+    window->add(m_bodyStack, prism::Slot{1.0F});
     m_dockBar = BuildDockBar();
     window->add(m_dockBar);
     // Only use default dock visibility on first open; restore the user's last panel state thereafter.
@@ -485,10 +500,20 @@ prism::Ref<prism::Widget> EditorEntityEditor::BuildTitleBar() {
         return item;
     };
 
+    m_workspaces.clear();
+    m_sessions = EditorAssetTypes().MakeEntitySessions(m_editor, m_host, m_editor.GetEntityEditorAssetPath());
+    m_tabStrip = prism::make<DocumentTabStrip>();
+    m_tabStrip->onSelect = [this](const int index) { ShowWorkspace(index); };
+    m_tabStrip->onClose = [this](const int index) {
+        if (index >= 0 && index < static_cast<int>(m_workspaces.size())) {
+            m_workspaces[static_cast<std::size_t>(index)]->RequestClose();
+        }
+    };
     m_tab = prism::make<DocumentTab>();
     m_tab->setFallbackIcon(prism::Icon::EntityAsset);
     m_tab->setName(m_editor.GetEntityEditorAssetPath().stem().string());
     m_tab->onClick = [this] {
+        ShowWorkspace(-1);
         const Scene::Entity root = m_editor.GetEntityEditorRoot();
         if (root != Scene::kInvalidEntity) {
             m_editor.SelectEntity(root);
@@ -497,6 +522,12 @@ prism::Ref<prism::Widget> EditorEntityEditor::BuildTitleBar() {
 
     EditorHeaderDesc desc;
     desc.documentTab = m_tab;
+    for (const auto& session : m_sessions) {
+        if (prism::Ref<prism::Widget> slot = session->SlotWidget()) {
+            desc.afterDocumentTab.push_back(std::move(slot));
+        }
+    }
+    desc.afterDocumentTab.push_back(m_tabStrip);
     desc.toolbarRow = BuildToolbarRow();
     desc.onClose = [this] { RequestClose(); };
     desc.menus.push_back({"File", [this] {
@@ -1632,7 +1663,94 @@ void EditorEntityEditor::SaveAll() {
     if (m_blueprintPanel.Dirty()) {
         static_cast<void>(m_blueprintPanel.Save());
     }
+    for (const auto& workspace : m_workspaces) {
+        if (workspace->Dirty()) {
+            workspace->Save();
+        }
+    }
     static_cast<void>(m_editor.SaveEntityEditor());
+}
+
+bool EditorEntityEditor::WorkspacesDirty() const {
+    return std::any_of(m_workspaces.begin(), m_workspaces.end(), [](const auto& workspace) { return workspace->Dirty(); });
+}
+
+void EditorEntityEditor::ShowWorkspace(const int index) {
+    const int count = static_cast<int>(m_workspaces.size());
+    const int target = index >= 0 && index < count ? index : -1;
+    m_activeWorkspace = target;
+    if (m_workspaceHost) {
+        m_workspaceHost->setChild(target >= 0 ? m_workspaces[static_cast<std::size_t>(target)]->Root() : nullptr);
+    }
+    if (m_bodyStack) {
+        m_bodyStack->setActiveIndex(target >= 0 ? 1 : 0);
+    }
+    if (m_dockBar) {
+        m_dockBar->setVisible(target < 0);
+    }
+    if (m_tab) {
+        m_tab->setActive(target < 0);
+    }
+    if (m_tabStrip) {
+        m_tabStrip->setSelected(target);
+    }
+    if (prism::Application::exists()) {
+        prism::Application::get().invalidateLayout();
+    }
+}
+
+void EditorEntityEditor::SyncWorkspaces() {
+    if (m_sessions.empty()) {
+        return;
+    }
+    // The tabs: what the sessions hold now, less the ones that closed.
+    std::shared_ptr<IEntityWorkspace> shown = m_activeWorkspace >= 0 && m_activeWorkspace < static_cast<int>(m_workspaces.size())
+                                                  ? m_workspaces[static_cast<std::size_t>(m_activeWorkspace)]
+                                                  : nullptr;
+    std::vector<std::shared_ptr<IEntityWorkspace>> next;
+    for (const auto& session : m_sessions) {
+        for (const auto& workspace : session->Workspaces()) {
+            if (workspace && !workspace->Closed()) {
+                next.push_back(workspace);
+            }
+        }
+    }
+    const bool changed = next != m_workspaces;
+    m_workspaces = std::move(next);
+    std::shared_ptr<IEntityWorkspace> activate;
+    for (const auto& session : m_sessions) {
+        if (std::shared_ptr<IEntityWorkspace> opened = session->TakeActivation()) {
+            activate = std::move(opened);
+        }
+    }
+    if (changed || activate) {
+        std::vector<DocumentTabStrip::Tab> tabs;
+        for (const auto& workspace : m_workspaces) {
+            tabs.push_back({workspace->Id(), workspace->Name(), workspace->TabIcon(), workspace->Dirty()});
+        }
+        m_tabStrip->setTabs(std::move(tabs));
+        const auto find = [this](const std::shared_ptr<IEntityWorkspace>& wanted) {
+            const auto it = std::find(m_workspaces.begin(), m_workspaces.end(), wanted);
+            return it == m_workspaces.end() ? -1 : static_cast<int>(it - m_workspaces.begin());
+        };
+        ShowWorkspace(activate ? find(activate) : find(shown));
+    } else {
+        // Only a name or a dirty dot may have changed.
+        std::vector<DocumentTabStrip::Tab> tabs;
+        bool differs = false;
+        for (std::size_t i = 0; i < m_workspaces.size(); ++i) {
+            DocumentTabStrip::Tab tab{m_workspaces[i]->Id(), m_workspaces[i]->Name(), m_workspaces[i]->TabIcon(), m_workspaces[i]->Dirty()};
+            const auto& old = m_tabStrip->tabs();
+            differs = differs || i >= old.size() || old[i].name != tab.name || old[i].dirty != tab.dirty;
+            tabs.push_back(std::move(tab));
+        }
+        if (differs) {
+            m_tabStrip->setTabs(std::move(tabs));
+        }
+    }
+    for (std::size_t i = 0; i < m_workspaces.size(); ++i) {
+        m_workspaces[i]->Update(m_window, static_cast<int>(i) == m_activeWorkspace);
+    }
 }
 
 void EditorEntityEditor::SyncBlueprintTab() {
@@ -3411,6 +3529,7 @@ void EditorEntityEditor::Refresh() {
             RefreshDesigner();
         }
         m_dockPanels.Refresh(m_dockVisible && m_dockPages && m_dockPages->activeIndex() == kConsolePage, false);
+        SyncWorkspaces();
         if (m_contentFrame && (m_drawerPopup || (m_contentDocked && m_dockVisible && m_dockPages && m_dockPages->activeIndex() == kContentPage))) {
             m_assetTable.Refresh();
         }
@@ -3424,6 +3543,12 @@ void EditorEntityEditor::Render() {
         return;
     }
     std::vector<EditorHost::ViewImage> views;
+    if (m_activeWorkspace >= 0 && m_activeWorkspace < static_cast<int>(m_workspaces.size())) {
+        // A plugin's workspace is shown in place of the entity's panels: its views only.
+        m_workspaces[static_cast<std::size_t>(m_activeWorkspace)]->CollectViews(m_window, views);
+        m_host.RenderWindow(m_window, views);
+        return;
+    }
     if (m_viewport && m_viewport->visible() && m_editor.m_viewports.entity) {
         const prism::Rect rect = m_viewport->rect();
         if (rect.w >= 1.0F && rect.h >= 1.0F) {

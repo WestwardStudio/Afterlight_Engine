@@ -5,6 +5,7 @@
 #include "editor_asset_type_extension.h"
 #include "posedrive_database_window.h"
 #include "posedrive_document.h"
+#include "posedrive_entity_session.h"
 
 #include <algorithm>
 #include <memory>
@@ -98,6 +99,14 @@ bool RegisterPoseDriveEditor(const Plugins::PluginManager* manager) {
         registry.Unregister(std::string(kPoseDatabaseExtension));
         return false;
     }
+    if (!registry.RegisterEntitySessions(&g_host, [](Editor::Editor& editor, Editor::EditorHost& host,
+                                                         const std::filesystem::path& entity) {
+            return MakePoseDriveEntitySession(editor, host, entity);
+        })) {
+        registry.UnregisterWindowHost(host.get());
+        registry.Unregister(std::string(kPoseDatabaseExtension));
+        return false;
+    }
     g_host = std::move(host);
     return true;
 }
@@ -107,6 +116,7 @@ bool UnregisterPoseDriveEditor() {
         return false;
     }
     Editor::EditorAssetTypeRegistry& registry = Editor::EditorAssetTypes();
+    registry.UnregisterEntitySessions(&g_host);
     registry.UnregisterWindowHost(g_host.get());
     registry.Unregister(std::string(kPoseDatabaseExtension));
     g_host.reset();

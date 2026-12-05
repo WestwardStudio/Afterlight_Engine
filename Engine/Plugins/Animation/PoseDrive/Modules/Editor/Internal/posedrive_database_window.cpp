@@ -190,7 +190,7 @@ PoseDatabaseWindow::~PoseDatabaseWindow() {
         m_job->job->Cancel();
         m_job->job->Wait();
     }
-    if (m_window != 0 && m_host.IsReady()) {
+    if (m_window != 0 && !m_embedded && m_host.IsReady()) {
         m_host.CloseWindow(m_window);
     }
     m_editor.EndStudioPreview(m_studio);
@@ -203,6 +203,22 @@ bool PoseDatabaseWindow::Start() {
         return false;
     }
     return true;
+}
+
+bool PoseDatabaseWindow::StartEmbedded() {
+    m_embedded = true;
+    return Start();
+}
+
+prism::Ref<prism::Widget> PoseDatabaseWindow::BuildEmbedded() {
+    return Build();
+}
+
+void PoseDatabaseWindow::Update(const int window) {
+    m_window = window;
+    FollowBuild();
+    Refresh();
+    TickPreview();
 }
 
 bool PoseDatabaseWindow::IsBuilding() const noexcept {
@@ -252,29 +268,35 @@ void PoseDatabaseWindow::Render() {
         return;
     }
     std::vector<Editor::EditorHost::ViewImage> views;
-    if (m_viewport && m_viewport->visible()) {
-        const prism::Rect rect = m_viewport->rect();
-        if (rect.w >= 1.0F && rect.h >= 1.0F) {
-            const Editor::EditorViewportInput input = m_host.CaptureViewInput(m_window, rect);
-            const float scale = std::isfinite(input.dpiScale) && input.dpiScale > 0.0F ? std::clamp(input.dpiScale, 0.25F, 8.0F) : 1.0F;
-            Math::Vector2 used{0.0F, 0.0F};
-            const std::uint64_t texture = m_editor.RenderStudioPreview(
-                m_studio, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
-                used, input, PreviewBones());
-            m_host.ApplyViewCursor(m_window, input);
-            if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
-                Editor::EditorHost::ViewImage view{};
-                view.rect = prism::Rect{std::floor(rect.x), std::floor(rect.y), used.x / scale, used.y / scale};
-                view.texture = static_cast<std::uint32_t>(texture);
-                view.usedWidth = used.x;
-                view.usedHeight = used.y;
-                view.textureWidth = used.x;
-                view.textureHeight = used.y;
-                views.push_back(view);
-            }
-        }
-    }
+    CollectViews(m_window, views);
     m_host.RenderWindow(m_window, views);
+}
+
+void PoseDatabaseWindow::CollectViews(const int window, std::vector<Editor::EditorHost::ViewImage>& views) {
+    if (window == 0 || m_gone || !m_viewport || !m_viewport->visible()) {
+        return;
+    }
+    const prism::Rect rect = m_viewport->rect();
+    if (rect.w < 1.0F || rect.h < 1.0F) {
+        return;
+    }
+    const Editor::EditorViewportInput input = m_host.CaptureViewInput(window, rect);
+    const float scale = std::isfinite(input.dpiScale) && input.dpiScale > 0.0F ? std::clamp(input.dpiScale, 0.25F, 8.0F) : 1.0F;
+    Math::Vector2 used{0.0F, 0.0F};
+    const std::uint64_t texture = m_editor.RenderStudioPreview(
+        m_studio, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
+        used, input, PreviewBones());
+    m_host.ApplyViewCursor(window, input);
+    if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
+        Editor::EditorHost::ViewImage view{};
+        view.rect = prism::Rect{std::floor(rect.x), std::floor(rect.y), used.x / scale, used.y / scale};
+        view.texture = static_cast<std::uint32_t>(texture);
+        view.usedWidth = used.x;
+        view.usedHeight = used.y;
+        view.textureWidth = used.x;
+        view.textureHeight = used.y;
+        views.push_back(view);
+    }
 }
 
 // ----------------------------------------------------------------------------------------------- preview
@@ -409,7 +431,15 @@ void PoseDatabaseWindow::SetStatus(const std::string& text, const bool problem) 
 
 prism::Ref<prism::Widget> PoseDatabaseWindow::Build() {
     auto window = prism::vbox();
-    window->add(BuildHeader());
+    if (m_embedded) {
+        // In an Entity Editor the tab row above is the header; the toolbar still sits over the body.
+        auto bar = prism::make<prism::Border>();
+        bar->setBackground(prism::ThemeColor(&prism::Theme::header));
+        bar->setChild(BuildToolbar());
+        window->add(bar);
+    } else {
+        window->add(BuildHeader());
+    }
 
     auto body = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
     auto left = prism::make<prism::Splitter>(prism::Orientation::Vertical);
@@ -425,11 +455,14 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::Build() {
     footer->add(m_status, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
     window->add(Editor::WindowFooter(footer));
 
+    m_shownRevision = 0U;
+    if (m_embedded) {
+        return window;
+    }
     auto frame = prism::make<prism::Border>();
     frame->setBackground(prism::ThemeColor(&prism::Theme::window));
     frame->setBorder(prism::ThemeColor(&prism::Theme::border), prism::Margin(1.0F));
     frame->setChild(window);
-    m_shownRevision = 0U;
     return frame;
 }
 

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "editor.h"
+#include "editor_host.h"
 #include "posedrive_document.h"
 #include "prism/Widget.h"
 
@@ -58,6 +59,18 @@ public:
 
     /// Opens the file and the window. False (with `Error()`) when the file cannot be opened.
     [[nodiscard]] bool Start();
+    /// The window is another's (an Entity Editor's tab): no window of its own, no header; `BuildEmbedded` is its body.
+    [[nodiscard]] bool StartEmbedded();
+    [[nodiscard]] prism::Ref<prism::Widget> BuildEmbedded();
+    /// Once a frame, inside the host window: follows a build, refreshes the widgets, plays the preview.
+    void Update(int window);
+    /// Draws the preview and appends its image. Only while the body is shown.
+    void CollectViews(int window, std::vector<Editor::EditorHost::ViewImage>& views);
+    void Save();
+    void RequestClose();
+    [[nodiscard]] bool Gone() const noexcept {
+        return m_gone;
+    }
     /// Before the frame: opens or closes the window, follows a running build. False once the window is gone.
     [[nodiscard]] bool Sync();
     void Render();
@@ -95,11 +108,9 @@ private:
     void RefreshStatistics();
     void SetStatus(const std::string& text, bool problem = false);
 
-    void Save();
     void StartBuild();
     void CancelBuild();
     void FollowBuild();
-    void RequestClose();
     void ShowLibraryMenu(prism::Rect anchor);
     void ShowClipMenu(prism::Vec2 at);
     void EditTags(std::vector<std::size_t> clips);
@@ -116,6 +127,7 @@ private:
     int m_window = 0;
     bool m_closeAsked = false;
     bool m_gone = false;
+    bool m_embedded = false;
 
     /// Bumped on every change of the document the widgets must follow.
     std::uint64_t m_revision = 1U;

@@ -109,6 +109,12 @@ void DocumentTab::setFallbackIcon(const prism::Icon icon) {
     }
 }
 
+void DocumentTab::setActive(const bool active) {
+    if (m_active != active) {
+        m_active = active;
+        invalidate();
+    }
+}
 void DocumentTab::setDirty(const bool dirty) {
     if (dirty != m_dirty) {
         m_dirty = dirty;
@@ -143,9 +149,12 @@ void DocumentTab::paint(prism::Canvas& c) {
     const prism::Rect r = rect();
     const float leftPad = m_compact ? 3.0F : 6.0F;
     const prism::Rect tab{r.x + leftPad, r.y + 2.0F, std::max(24.0F, r.w - leftPad), r.h - 2.0F};
-    c.fillRoundRect(tab, 4.0F, t.panel);
-    c.fillRect(prism::Rect{tab.x, tab.bottom() - 4.0F, tab.w, 4.0F}, t.panel);
-    c.fillRect(prism::Rect{tab.x, tab.y, tab.w, 2.0F}, t.highlight);
+    const prism::Color fill = m_active ? t.panel : t.control;
+    c.fillRoundRect(tab, 4.0F, fill);
+    c.fillRect(prism::Rect{tab.x, tab.bottom() - 4.0F, tab.w, 4.0F}, fill);
+    if (m_active) {
+        c.fillRect(prism::Rect{tab.x, tab.y, tab.w, 2.0F}, t.highlight);
+    }
     const float iconSz = m_compact ? 13.0F : 14.0F;
     const prism::Rect iconBox{tab.x + (m_compact ? 7.0F : 9.0F), std::floor(tab.y + (tab.h - iconSz) * 0.5F), iconSz,
                               iconSz};

@@ -64,6 +64,8 @@ public:
     void setFallbackIcon(prism::Icon icon);
     void setDirty(bool dirty);
     void setCompact(bool compact);
+    /// The tab of the workspace being shown paints raised; another workspace's tab being shown dims this one.
+    void setActive(bool active);
     std::function<void()> onClick;
     bool onMouseDown(const prism::MouseEvent& e) override;
     prism::Vec2 measure(prism::Vec2) override;
@@ -76,6 +78,7 @@ private:
     prism::Icon m_fallback = prism::Icon::Globe;
     bool m_dirty = false;
     bool m_compact = false;
+    bool m_active = true;
 };
 
 /// The tabs a window adds beside its own document tab (an Entity Editor's Pose Database, say): each with an icon, a

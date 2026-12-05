@@ -2,6 +2,10 @@
 
 #pragma once
 
+#include "editor_host.h"
+#include "prism/Icons.h"
+#include "prism/Widget.h"
+
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -40,6 +44,43 @@ public:
     virtual void Shutdown(Editor& editor, EditorHost& host) = 0;
 };
 
+/// One tab a plugin adds to an Entity Editor's tab row (a Pose Database, say). Selecting its tab swaps the editor's
+/// workspace for `Root()`; the entity's own tab swaps it back. All calls come on the editor's UI thread, inside the
+/// Entity Editor's window.
+class IEntityWorkspace {
+public:
+    virtual ~IEntityWorkspace() = default;
+    /// What tells this workspace from the others (the asset's path).
+    [[nodiscard]] virtual std::string Id() const = 0;
+    [[nodiscard]] virtual std::string Name() const = 0;
+    [[nodiscard]] virtual prism::Icon TabIcon() const = 0;
+    [[nodiscard]] virtual bool Dirty() const = 0;
+    [[nodiscard]] virtual prism::Ref<prism::Widget> Root() = 0;
+    /// Once a frame while the entity editor is open, shown or not.
+    virtual void Update(int window, bool shown) = 0;
+    /// Appends the 3D views the workspace draws; called only while it is shown.
+    virtual void CollectViews(int window, std::vector<EditorHost::ViewImage>& views) = 0;
+    virtual void Save() = 0;
+    /// Asks to close; the workspace may ask the user first. It is gone once `Closed()`.
+    virtual void RequestClose() = 0;
+    [[nodiscard]] virtual bool Closed() const = 0;
+};
+
+/// What a plugin adds to one open Entity Editor: a widget beside the entity's tab, and the workspaces that become tabs.
+class IEntityEditorSession {
+public:
+    virtual ~IEntityEditorSession() = default;
+    /// A widget placed in the tab row after the entity's tab (null for none).
+    [[nodiscard]] virtual prism::Ref<prism::Widget> SlotWidget() = 0;
+    /// The open workspaces, in tab order.
+    [[nodiscard]] virtual std::vector<std::shared_ptr<IEntityWorkspace>> Workspaces() = 0;
+    /// A workspace to switch to now (one just opened), or null.
+    [[nodiscard]] virtual std::shared_ptr<IEntityWorkspace> TakeActivation() = 0;
+};
+
+using EntityEditorSessionFactory = std::function<std::shared_ptr<IEntityEditorSession>(
+    Editor& editor, EditorHost& host, const std::filesystem::path& entityAsset)>;
+
 /// The asset types plugins have registered. Thread-safe.
 class EditorAssetTypeRegistry final {
 public:
@@ -59,8 +100,17 @@ public:
     /// The hosts, in registration order (copied, so a host may unregister itself while it is called).
     [[nodiscard]] std::vector<std::shared_ptr<IEditorAssetWindowHost>> WindowHosts() const;
 
+    /// Entity Editor sessions: `key` tells the registration (a plugin passes its own address). False for an empty
+    /// factory or a key already registered.
+    [[nodiscard]] bool RegisterEntitySessions(const void* key, EntityEditorSessionFactory factory);
+    bool UnregisterEntitySessions(const void* key);
+    /// A session from every registered factory, for the entity asset being opened.
+    [[nodiscard]] std::vector<std::shared_ptr<IEntityEditorSession>> MakeEntitySessions(
+        Editor& editor, EditorHost& host, const std::filesystem::path& entityAsset) const;
+
 private:
     mutable std::mutex m_mutex;
+    std::vector<std::pair<const void*, EntityEditorSessionFactory>> m_sessionFactories;
     std::vector<EditorAssetTypeExtension> m_entries;
     std::vector<std::shared_ptr<IEditorAssetWindowHost>> m_hosts;
 };

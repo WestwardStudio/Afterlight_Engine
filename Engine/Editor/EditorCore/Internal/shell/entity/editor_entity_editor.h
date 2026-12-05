@@ -13,6 +13,8 @@
 #include "editor_widget_designer.h"
 #include "editor_widget_palette.h"
 #include "editor_asset_table.h"
+#include "editor_asset_type_extension.h"
+#include "editor_chrome.h"
 
 #include "entity.h"
 #include "ui_anchor_component.h"
@@ -114,6 +116,12 @@ private:
     bool m_closeAsked = false;
 
     std::shared_ptr<DocumentTab> m_tab;
+    std::vector<std::shared_ptr<IEntityEditorSession>> m_sessions;
+    std::vector<std::shared_ptr<IEntityWorkspace>> m_workspaces;
+    std::shared_ptr<DocumentTabStrip> m_tabStrip;
+    std::shared_ptr<prism::StackSwitcher> m_bodyStack;
+    std::shared_ptr<prism::Border> m_workspaceHost;
+    int m_activeWorkspace = -1;
     std::shared_ptr<prism::Label> m_compileState;
     std::shared_ptr<prism::Label> m_statusLabel;
     std::shared_ptr<prism::Button> m_revertButton;
@@ -180,6 +188,10 @@ private:
     void SetBlueprintMode(bool on);
     [[nodiscard]] prism::Ref<prism::Widget> BuildBlueprintView();
     void SaveAll();
+    /// Plugin workspaces (a Pose Database) as tabs beside the entity's: follow the sessions, swap the body.
+    void SyncWorkspaces();
+    void ShowWorkspace(int index);
+    [[nodiscard]] bool WorkspacesDirty() const;
     /// The sub row's Blueprint button: the entity's objects (the root and its children), each to
     /// open its Blueprint or make one.
     void ShowBlueprintMenu();
