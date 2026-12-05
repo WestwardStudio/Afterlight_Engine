@@ -301,7 +301,7 @@ void PoseDatabaseWindow::LoadPreviewClip() {
     }
     const float height = std::max(0.5F, top - bottom);
     m_studio.focus = {0.0F, bottom + height * 0.5F, 0.0F};
-    m_studio.radius = height * 0.9F;
+    m_studio.radius = height * 0.62F;
     m_studio.frameRequested = true;
 }
 
@@ -1022,6 +1022,7 @@ void PoseDatabaseWindow::FollowBuild() {
     }
     const std::string summary = std::to_string(database.SampleCount()) + " poses, " + std::to_string(database.Dimensions()) +
                                 " dimensions, written to " + Utf8(m_document.OutputPath().filename());
+    ++m_revision;
     SetStatus("Built: " + summary + ".");
     if (m_buildSummary) {
         m_buildSummary->setText("Last build: " + summary + (result.droppedSamples != 0U ? ", " + std::to_string(result.droppedSamples) + " left out at clip ends" : ""));
