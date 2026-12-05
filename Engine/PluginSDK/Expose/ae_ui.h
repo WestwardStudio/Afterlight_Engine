@@ -48,8 +48,7 @@ typedef int32_t AeWidgetKind;
 #define AE_WIDGET_SEPARATOR 15
 #define AE_WIDGET_SEGMENTED 16 /* a row of exclusive choices */
 #define AE_WIDGET_TABLE 17     /* rows and columns; the plugin answers for the cells */
-#define AE_WIDGET_VIEWPORT 18  /* a 3D view; what it shows is set through ae.viewport.v1 */
-#define AE_WIDGET_STACK 19     /* children on top of each other, one shown (AE_PROP_SELECTED) */
+#define AE_WIDGET_STACK 18     /* children on top of each other, one shown (AE_NUM_SELECTED) */
 
 /* Text properties (setText / getText). */
 typedef int32_t AeTextProp;
@@ -103,7 +102,6 @@ typedef int32_t AeEventKind;
 #define AE_EVENT_SELECT 4   /* table: the selection changed */
 #define AE_EVENT_ACTIVATE 5 /* table: double click / Enter on a row (row) */
 #define AE_EVENT_CONTEXT 6  /* table: right click (row, x, y) */
-#define AE_EVENT_CELL_CLICK 7 /* table: a click on a cell (row, column) */
 
 typedef struct AeUiEvent {
     uint32_t structSize;
@@ -118,17 +116,12 @@ typedef struct AeUiEvent {
 
 typedef void (*AeUiCallback)(void* user, const AeUiEvent* event);
 
-/* Table columns: how a cell shows. */
-#define AE_CELL_TEXT 0
-#define AE_CELL_CHECK 1 /* the text is "1" or "0"; the editor draws a check box and sends AE_EVENT_CELL_CLICK */
-
 typedef struct AeUiColumn {
     uint32_t structSize;
     const char* id;
     const char* title;
     float width;
     float minWidth;
-    int32_t cellKind; /* AE_CELL_* */
     int32_t halign;   /* AE_ALIGN_START / CENTER */
 } AeUiColumn;
 

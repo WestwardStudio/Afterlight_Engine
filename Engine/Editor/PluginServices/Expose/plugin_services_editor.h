@@ -2,7 +2,9 @@
 
 #pragma once
 
+#include "ae_ui.h"
 #include "plugin_service_registry.h"
+#include "prism/Widget.h"
 
 namespace AE::Editor {
 class Editor;
@@ -19,5 +21,9 @@ void UnregisterEditorPluginServices(Plugins::PluginServiceRegistry& registry);
 /// unbound before it goes; a service that needs it answers "nothing" while none is bound. UI thread only.
 void BindEditor(Editor::Editor* editor) noexcept;
 [[nodiscard]] Editor::Editor* BoundEditor() noexcept;
+
+/// The widget behind a handle a plugin made through "ae.ui.v1" (null once it was released or its plugin unloaded).
+/// The editor puts a plugin's panels in its windows with it. UI thread only.
+[[nodiscard]] prism::Ref<prism::Widget> WidgetOfHandle(AeWidget handle);
 
 } // namespace AE::PluginServices

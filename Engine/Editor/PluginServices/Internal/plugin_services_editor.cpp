@@ -8,10 +8,16 @@ namespace AE::PluginServices {
 
 namespace {
 Editor::Editor* g_editor = nullptr;
+std::thread::id g_uiThread{};
 } // namespace
 
 void BindEditor(Editor::Editor* editor) noexcept {
     g_editor = editor;
+    g_uiThread = editor != nullptr ? std::this_thread::get_id() : std::thread::id{};
+}
+
+std::thread::id BoundUiThread() noexcept {
+    return g_uiThread;
 }
 
 Editor::Editor* BoundEditor() noexcept {
@@ -22,10 +28,15 @@ bool RegisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
     if (!registry.Register(AE_SERVICE_ASSETS, AssetsServiceTable(), AE_CAPABILITY_EDITOR_ASSETS)) {
         return false;
     }
+    if (!registry.Register(AE_SERVICE_UI, UiServiceTable(), AE_CAPABILITY_EDITOR_UI)) {
+        registry.Unregister(AE_SERVICE_ASSETS);
+        return false;
+    }
     return true;
 }
 
 void UnregisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
+    registry.Unregister(AE_SERVICE_UI);
     registry.Unregister(AE_SERVICE_ASSETS);
 }
 

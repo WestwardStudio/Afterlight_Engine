@@ -73,6 +73,8 @@ class CheckBox : public Widget {
 public:
   explicit CheckBox(std::string label = "", bool checked = false) : m_label(std::move(label)), m_checked(checked) {}
   bool checked() const { return m_checked; }
+  void setLabel(std::string l) { if (m_label == l) return; m_label = std::move(l); relayout(); }
+  const std::string& label() const { return m_label; }
   AccessRole accessRole() const override { return AccessRole::CheckBox; }
   std::string accessName() const override { return m_accessName.empty() ? m_label : m_accessName; }
   bool accessChecked() const override { return m_checked; }
@@ -100,6 +102,7 @@ public:
   void setSelected(int i, bool notify = false) { if (m_sel == i && !notify) return; if (m_sel != i) { m_sel = i; invalidate(); } if (notify && onSelect) onSelect(i); }
   void setTip(int i, std::string tip) { if (i >= 0 && i < int(m_items.size())) m_items[size_t(i)].tip = std::move(tip); }
   int selected() const { return m_sel; }
+  void clear() { m_items.clear(); m_sel = 0; m_hot = -1; relayout(); }
   Callback<int> onSelect;
   Vec2 measure(Vec2 avail) override;
   void paint(Canvas& c) override;
@@ -120,6 +123,9 @@ class Slider : public Widget {
 public:
   Slider(float min, float max, float value, float step = 0) : m_min(min), m_max(max), m_value(value), m_step(step) {}
   float value() const { return m_value; }
+  float min() const { return m_min; }
+  float max() const { return m_max; }
+  void setRange(float lo, float hi) { if (hi < lo) hi = lo; m_min = lo; m_max = hi; setValue(m_value); invalidate(); }
   AccessRole accessRole() const override { return AccessRole::Slider; }
   std::string accessValue() const override { return std::to_string(m_value); }
   bool accessValueEditable() const override { return true; }
@@ -186,6 +192,7 @@ private:
 class Separator : public Widget {
 public:
   explicit Separator(Orientation o = Orientation::Vertical, Color c = {}) : m_o(o), m_c(c) {}
+  void setOrientation(Orientation o) { if (m_o == o) return; m_o = o; relayout(); }
   Vec2 measure(Vec2) override { return m_desired = constrain(m_o == Orientation::Vertical ? Vec2(1, 0) : Vec2(0, 1)); }
   void paint(Canvas& c) override;
   bool hitSelf() const override { return false; }

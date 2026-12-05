@@ -673,6 +673,7 @@ class EngineBuilder:
                 (plugin_fixtures_dir / "ae_test_plugin_bad_protocol.cpp", bin_dir / "libae_test_plugin_bad_protocol.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_no_entry.cpp", bin_dir / "libae_test_plugin_no_entry.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_assets.cpp", bin_dir / "libae_test_plugin_assets.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_ui.cpp", bin_dir / "libae_test_plugin_ui.so"),
             ]
             plugin_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
             sdk_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
@@ -1098,6 +1099,7 @@ class EngineBuilder:
                 f'AE_TEST_PLUGIN_BAD_PROTOCOL_PATH="{bin_dir / "libae_test_plugin_bad_protocol.so"}"',
                 f'AE_TEST_PLUGIN_NO_ENTRY_PATH="{bin_dir / "libae_test_plugin_no_entry.so"}"',
                 f'AE_TEST_PLUGIN_ASSETS_PATH="{bin_dir / "libae_test_plugin_assets.so"}"',
+                f'AE_TEST_PLUGIN_UI_PATH="{bin_dir / "libae_test_plugin_ui.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_PATH="{bin_dir / "libae_test_plugin_hosted.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_DENIED_PATH="{bin_dir / "libae_test_plugin_hosted_denied.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_FAILING_PATH="{bin_dir / "libae_test_plugin_hosted_failing.so"}"',
