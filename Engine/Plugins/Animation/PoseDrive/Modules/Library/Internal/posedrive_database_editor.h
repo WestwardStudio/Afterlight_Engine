@@ -119,6 +119,7 @@ private:
     [[nodiscard]] std::shared_ptr<const PoseDatabase> BuiltDatabase(std::string& problem);
     [[nodiscard]] std::shared_ptr<const PoseClip> ClipOfAsset(AssetId clip);
     [[nodiscard]] std::vector<AeViewBone> GhostBones() const;
+    [[nodiscard]] std::vector<AeViewBone> TrajectoryBones(const PoseClip& clip, const Match& match, float offsetX, bool picked) const;
 
     std::string m_path;
     PoseDatabaseDocument m_document;

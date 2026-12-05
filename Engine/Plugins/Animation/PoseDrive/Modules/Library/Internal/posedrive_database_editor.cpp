@@ -988,6 +988,60 @@ std::vector<AeViewBone> DatabaseEditor::GhostBones() const {
         const std::vector<AeViewBone> ghost = PoseBones(*found->second, match.time, match.looping,
                                                         kGhostSpacing * static_cast<float>(i + 1U), isPicked ? 2 : 1);
         bones.insert(bones.end(), ghost.begin(), ghost.end());
+        // Where the matched character goes: its root's path a moment before and after the matched pose.
+        const std::vector<AeViewBone> path = TrajectoryBones(*found->second, match, kGhostSpacing * static_cast<float>(i + 1U), isPicked);
+        bones.insert(bones.end(), path.begin(), path.end());
+    }
+    return bones;
+}
+
+std::vector<AeViewBone> DatabaseEditor::TrajectoryBones(const PoseClip& clip, const Match& match, const float offsetX,
+                                                        const bool picked) const {
+    constexpr int kSteps = 10;
+    constexpr double kReach = 0.5;
+    const auto rootOf = [&](const double time, float& x, float& z) {
+        for (const Api::PosedJoint& joint : Api::SamplePose(clip, time, match.looping)) {
+            if (joint.parent < 0) {
+                x = joint.x;
+                z = joint.z;
+                return true;
+            }
+        }
+        return false;
+    };
+    float originX = 0.0F;
+    float originZ = 0.0F;
+    if (!rootOf(match.time, originX, originZ)) {
+        return {};
+    }
+    std::vector<AeViewBone> bones;
+    float lastX = 0.0F;
+    float lastZ = 0.0F;
+    bool have = false;
+    for (int step = 0; step <= kSteps; ++step) {
+        float x = 0.0F;
+        float z = 0.0F;
+        if (!rootOf(match.time - kReach + 2.0 * kReach * static_cast<double>(step) / kSteps, x, z)) {
+            continue;
+        }
+        x -= originX;
+        z -= originZ;
+        if (have) {
+            AeViewBone bone{};
+            bone.head[0] = lastX + offsetX;
+            bone.head[2] = lastZ;
+            bone.tail[0] = x + offsetX;
+            bone.tail[2] = z;
+            bone.head[1] = bone.tail[1] = 0.02F;
+            bone.hasColor = 1;
+            bone.color[0] = picked ? 0.30F : 0.85F;
+            bone.color[1] = picked ? 0.85F : 0.70F;
+            bone.color[2] = picked ? 0.45F : 0.25F;
+            bones.push_back(bone);
+        }
+        lastX = x;
+        lastZ = z;
+        have = true;
     }
     return bones;
 }
