@@ -115,3 +115,39 @@ The scalar f16 row is slow because it decodes every value in software; the AVX2 
 older AVX2 path for f16 (decode to scratch, then the f32 kernel) was not re-measured, so no claim is made against it.
 The NEON build still decodes f16 rows to scratch (the half-float intrinsics are unstable in stable Rust); that path is
 untested on hardware.
+
+
+## Real clips (2026-12-05)
+
+Source: 1,879 FBX animation files (`animations.zip`, 5.85 GB, a 162-bone mannequin: walk, run, sprint, crouch, jump, idle, slide and others), read with the engine's own `ReadFbxAnimations`. Test: `PoseDriveRealClips.ReadsBuildsAndSearchesTheFolder` (off unless `POSEDRIVE_CLIP_DIR` names the folder; `POSEDRIVE_BENCHMARK_OUT` writes the report). Machine: 4 cores, Intel Xeon 2.1 GHz, Release build (AVX2 kernels). The schema is the starter schema with its joints renamed to the mannequin's (`pelvis`, `foot_l`, `foot_r`, `head`); clips with "Loop" in the name are looping; one-frame poses and clips of another skeleton are left out. The pelvis's facing axis was worked out from the feet at the first frame, not guessed.
+
+```
+Real clips (1879 FBX files): 1875 clips used, 0 unreadable, 4 skipped (one-frame poses or another skeleton).
+Read: 40.4621 s (21.5339 ms per file); 7476 s of animation.
+Skeleton: 162 bones; facing axis of the pelvis: (0, -1, 0).
+
+Build float32: 3.08445 s, 194447 poses (31615 left out at clip ends), 30 dimensions, 28 MiB, index chosen: vp-tree.
+  backend linear: median 1486.93 us, 194447 rows evaluated per search, index build 1.31e-07 s, exact.
+  backend kd-tree: median 1540.8 us, 50312.4 rows evaluated per search, index build 0.805265 s, exact.
+  backend vp-tree: median 199.92 us, 5002.5 rows evaluated per search, index build 0.186511 s, exact.
+
+Build float16: 2.84925 s, 194447 poses (31615 left out at clip ends), 30 dimensions, 16 MiB, index chosen: vp-tree.
+  backend linear: median 1279.78 us, 194447 rows evaluated per search, index build 4.5e-08 s, exact.
+  backend kd-tree: median 1650.77 us, 50418.9 rows evaluated per search, index build 0.782829 s, exact.
+  backend vp-tree: median 178.45 us, 4863.47 rows evaluated per search, index build 0.18142 s, exact.
+
+Build uint8: 2.90212 s, 194447 poses (31615 left out at clip ends), 30 dimensions, 10 MiB, index chosen: vp-tree.
+  backend linear: median 2122.11 us, 194447 rows evaluated per search, index build 9.1e-08 s, exact.
+  backend kd-tree: median 2443.63 us, 64887.2 rows evaluated per search, index build 0.771376 s, exact.
+  backend vp-tree: median 188.887 us, 6233.16 rows evaluated per search, index build 0.159598 s, exact.
+Search float16 (k = 8, 2000 queries from the database's own poses): p50 35.033 us, p95 257.181 us, p99 465.426 us; 0 queries whose best hit was not the pose itself.
+Search float32 (k = 8, 2000 queries from the database's own poses): p50 40.132 us, p95 333.938 us, p99 643.018 us; 0 queries whose best hit was not the pose itself.
+Search uint8 (k = 8, 2000 queries from the database's own poses): p50 40.44 us, p95 340.604 us, p99 574.998 us; 0 queries whose best hit was not the pose itself.
+```
+
+What it says:
+- 1,875 clips (7,476 s of animation) make 194,447 poses; reading the files takes 40 s, the build 3 s, in every quantization.
+- The database is 28 MiB (float32), 16 MiB (float16) or 10 MiB (uint8).
+- Auto picks the VP-tree for this data: a median search takes 180-200 us against 1.3-2.1 ms for a linear scan (7-10x), with the same answers (exact). The KD-tree does not beat the linear scan here, as with the 30-dimension synthetic data.
+- Searching with a database's own poses always finds the pose itself first, in all three quantizations.
+- A Debug build is 10-30x slower in the C++ and Rust parts; these numbers are Release only.
