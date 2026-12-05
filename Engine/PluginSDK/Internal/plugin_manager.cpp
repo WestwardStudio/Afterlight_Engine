@@ -58,7 +58,11 @@ void Failure(PluginInfo& info, std::string reason) {
 
 } // namespace
 
-PluginManager::PluginManager() noexcept : m_host(m_registry) {}
+PluginManager::PluginManager() noexcept : m_host(m_registry, &GlobalPluginServices()) {}
+
+void PluginManager::SetLogSink(PluginLogSink sink) {
+    m_host.SetLogSink(std::move(sink));
+}
 
 std::string_view PluginManager::CurrentPlatform() noexcept {
 #if defined(_WIN32)

@@ -110,6 +110,9 @@ public:
     /// recorded on that plugin and does not stop the others.
     void LoadAll(const NativePluginCapabilityPolicy& policy = {});
 
+    /// Where what plugins log goes. Set it before LoadAll.
+    void SetLogSink(PluginLogSink sink);
+
     /// Where the switched-off list is kept (empty: nowhere, SaveSettings does nothing and says false).
     void SetSettingsFile(std::filesystem::path file) { m_settingsFile = std::move(file); }
     [[nodiscard]] const std::filesystem::path& SettingsFile() const noexcept { return m_settingsFile; }

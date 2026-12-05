@@ -70,4 +70,9 @@ std::size_t PluginServiceRegistry::Count() const {
     return m_entries.size();
 }
 
+PluginServiceRegistry& GlobalPluginServices() {
+    static PluginServiceRegistry registry;
+    return registry;
+}
+
 } // namespace AE::Plugins

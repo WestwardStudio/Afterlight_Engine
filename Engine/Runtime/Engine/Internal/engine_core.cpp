@@ -1260,6 +1260,18 @@ void EngineCore::InitPlugins() {
     if (!projectPlugins.empty() && !sameFolder) {
         m_pluginManager->Discover(projectPlugins, "project", platform);
     }
+    m_pluginManager->SetLogSink([](const int level, const std::string_view plugin, const std::string_view category, const std::string_view message) {
+        const std::string text(message);
+        const std::string name(plugin);
+        const std::string area(category);
+        if (level >= AE_LOG_ERROR) {
+            AE_ERROR("plugin {} [{}]: {}", name, area, text);
+        } else if (level == AE_LOG_WARNING) {
+            AE_WARNING("plugin {} [{}]: {}", name, area, text);
+        } else {
+            AE_INFO("plugin {} [{}]: {}", name, area, text);
+        }
+    });
     m_pluginManager->LoadAll();
     for (const Plugins::PluginInfo& plugin : m_pluginManager->Plugins()) {
         if (plugin.state == Plugins::PluginState::Loaded) {

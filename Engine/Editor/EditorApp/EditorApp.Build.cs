@@ -14,6 +14,7 @@ public class EditorAppModule : ModuleRules
             "Engine",
             "World",
             "Pack",
+            "PluginServices",
             "PoseDriveEditor"
         });
 

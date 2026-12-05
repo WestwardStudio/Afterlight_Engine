@@ -37,4 +37,8 @@ private:
     std::vector<PluginServiceEntry> m_entries;
 };
 
+/// The registry the engine's plugin manager answers `getService` from. The editor and the runtime register their
+/// services into it at startup, before plugins load.
+[[nodiscard]] PluginServiceRegistry& GlobalPluginServices();
+
 } // namespace AE::Plugins
