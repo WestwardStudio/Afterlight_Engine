@@ -5,6 +5,7 @@
 #include "posedrive_ae_clip.h"
 #include "posedrive_editor_io.h"
 #include "posedrive_runtime_databases.h"
+#include "posedrive_search.h"
 
 #include <algorithm>
 #include <array>
@@ -457,7 +458,7 @@ ae::Widget DatabaseEditor::BuildCenter() {
 
     // The panels under the preview: one at a time, chosen by the tabs.
     ae::Widget bottom = ae::VBox();
-    m_bottomTabs = ae::Segmented({"Channels", "Statistics"}, 0);
+    m_bottomTabs = ae::Segmented({"Channels", "Statistics", "Search"}, 0);
     m_bottomTabs.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) { self.ShowBottomTab(event.row); }));
     ae::Widget tabRow = ae::HBox();
     tabRow.Padding(6.0);
@@ -466,6 +467,7 @@ ae::Widget DatabaseEditor::BuildCenter() {
     m_bottomStack = ae::Stack();
     m_bottomStack.Add(BuildChannelsPane());
     m_bottomStack.Add(BuildStatisticsPane());
+    m_bottomStack.Add(BuildSearchPane());
     bottom.Add(ae::Panel().Add(m_bottomStack), ae::Slot::Fill());
     ShowBottomTab(0);
 
@@ -732,16 +734,27 @@ void DatabaseEditor::TickPreview() {
     }
     m_playButton.Icon(m_playing ? "pause" : "play");
     if (m_view) {
-        m_view.SetBones(PreviewBones());
+        std::vector<AeViewBone> bones = PreviewBones();
+        for (const Match& match : m_matches) {
+            static_cast<void>(ClipOfAsset(match.clip));
+        }
+        const std::vector<AeViewBone> ghosts = GhostBones();
+        bones.insert(bones.end(), ghosts.begin(), ghosts.end());
+        m_view.SetBones(bones);
     }
 }
 
 std::vector<AeViewBone> DatabaseEditor::PreviewBones() const {
-    std::vector<AeViewBone> bones;
     if (!m_previewClip) {
-        return bones;
+        return {};
     }
-    const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClip, m_time, m_previewLooping);
+    return PoseBones(*m_previewClip, m_time, m_previewLooping, 0.0F, 0);
+}
+
+std::vector<AeViewBone> DatabaseEditor::PoseBones(const PoseClip& clip, const double time, const bool looping, const float offsetX,
+                                                  const int look) const {
+    std::vector<AeViewBone> bones;
+    const std::vector<Api::PosedJoint> pose = Api::SamplePose(clip, time, looping);
     if (pose.empty()) {
         return bones;
     }
@@ -770,18 +783,211 @@ std::vector<AeViewBone> DatabaseEditor::PreviewBones() const {
         }
         const Api::PosedJoint& parent = pose[static_cast<std::size_t>(joint.parent)];
         AeViewBone bone{};
-        bone.head[0] = parent.x - originX;
+        bone.head[0] = parent.x - originX + offsetX;
         bone.head[1] = parent.y;
         bone.head[2] = parent.z - originZ;
-        bone.tail[0] = joint.x - originX;
+        bone.tail[0] = joint.x - originX + offsetX;
         bone.tail[1] = joint.y;
         bone.tail[2] = joint.z - originZ;
         bone.hasColor = 1;
-        const bool read = std::ranges::find(used, m_previewClip->Bones()[i].name) != used.end();
-        bone.color[0] = read ? 1.0F : 0.38F;
-        bone.color[1] = read ? 0.70F : 0.64F;
-        bone.color[2] = read ? 0.20F : 0.96F;
+        if (look == 0) {
+            const bool read = std::ranges::find(used, clip.Bones()[i].name) != used.end();
+            bone.color[0] = read ? 1.0F : 0.38F;
+            bone.color[1] = read ? 0.70F : 0.64F;
+            bone.color[2] = read ? 0.20F : 0.96F;
+        } else if (look == 1) {
+            bone.color[0] = 0.55F;
+            bone.color[1] = 0.58F;
+            bone.color[2] = 0.66F;
+        } else {
+            bone.color[0] = 0.30F;
+            bone.color[1] = 0.85F;
+            bone.color[2] = 0.45F;
+        }
         bones.push_back(bone);
+    }
+    return bones;
+}
+
+// ------------------------------------------------------------------------------------------------ search
+
+namespace {
+std::string Fixed(const double value, const int decimals) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, value);
+    return buffer;
+}
+constexpr float kGhostSpacing = 1.0F;
+constexpr std::size_t kMaximumMatches = 8U;
+/// Seconds either side of the query in its own clip that count as "the same pose", so it is not its own best match.
+constexpr double kQueryNeighborhood = 0.2;
+} // namespace
+
+ae::Widget DatabaseEditor::BuildSearchPane() {
+    const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(4.0);
+    column.Padding(8.0);
+    ae::Widget header = ae::HBox(6.0);
+    header.Add(Heading("Similar poses"), ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    ae::Widget find = ae::ToolButton("search", "Find the poses of the built database that look most like the previewed one", "Find similar");
+    find.OnClick(Guard(weak, [](DatabaseEditor& self) { self.FindSimilar(); }));
+    header.Add(find, Centre());
+    column.Add(header);
+    m_searchSummary = Dim("Pause the preview on a pose, then Find similar. The matches stand beside it as ghosts.", "small");
+    column.Add(m_searchSummary);
+
+    m_matchTable.Columns({{"rank", "#", 30.0F, 24.0F, AE_ALIGN_START},
+                          {"clip", "Clip", 180.0F, 80.0F, AE_ALIGN_START},
+                          {"time", "Time (s)", 80.0F, 50.0F, AE_ALIGN_START},
+                          {"cost", "Cost", 90.0F, 50.0F, AE_ALIGN_START}});
+    m_matchTable.Cells(Guard(weak, [](DatabaseEditor& self, const int row, const int col) -> std::string {
+        if (row < 0 || row >= static_cast<int>(self.m_matches.size())) {
+            return {};
+        }
+        const Match& match = self.m_matches[static_cast<std::size_t>(row)];
+        switch (col) {
+        case 0: return std::to_string(row + 1);
+        case 1: return match.clipName;
+        case 2: return Fixed(match.time, 3);
+        default: return Fixed(match.cost, 3);
+        }
+    }));
+    column.Add(m_matchTable, ae::Slot::Fill());
+    return column;
+}
+
+std::shared_ptr<const PoseDatabase> DatabaseEditor::BuiltDatabase(std::string& problem) {
+    const std::filesystem::path output = m_document.OutputPath();
+    std::error_code error;
+    const auto stamp = std::filesystem::last_write_time(output, error);
+    if (error) {
+        problem = "Build the database first.";
+        return nullptr;
+    }
+    if (m_built == nullptr || stamp != m_builtStamp) {
+        PoseDatabase loaded;
+        const DatabaseResult read = PoseDatabase::Load(output, loaded);
+        if (!read.IsOk()) {
+            problem = "The built database cannot be read: " + read.message;
+            return nullptr;
+        }
+        m_built = std::make_shared<const PoseDatabase>(std::move(loaded));
+        m_builtStamp = stamp;
+    }
+    return m_built;
+}
+
+std::shared_ptr<const PoseClip> DatabaseEditor::ClipOfAsset(const AssetId clip) {
+    const auto found = m_ghostClips.find(clip);
+    if (found != m_ghostClips.end()) {
+        return found->second;
+    }
+    const std::string path = ae::ResolveGuid(clip);
+    std::shared_ptr<const PoseClip> loaded = path.empty() ? nullptr : LoadPoseClip(path);
+    if (loaded != nullptr && !loaded->Skeletal()) {
+        loaded = nullptr;
+    }
+    m_ghostClips[clip] = loaded;
+    return loaded;
+}
+
+void DatabaseEditor::FindSimilar() {
+    m_matches.clear();
+    m_matchTable.Rows(0).Refresh();
+    std::string problem;
+    const std::shared_ptr<const PoseDatabase> database = BuiltDatabase(problem);
+    if (database == nullptr) {
+        m_searchSummary.Text(problem);
+        return;
+    }
+    // The query is the database's own row nearest the previewed pose: the same clip, the same time.
+    std::string queryName;
+    for (const DocumentClip& clip : m_document.Clips()) {
+        if (clip.clip == m_previewGuid) {
+            queryName = MakeBuiltClipId(clip.name, clip.clip);
+        }
+    }
+    const auto& dbClips = database->Clips();
+    const auto queryClip = std::ranges::find_if(dbClips, [&](const DatabaseClip& c) { return c.id == queryName; });
+    if (m_previewGuid == 0U || queryClip == dbClips.end()) {
+        m_searchSummary.Text("The previewed clip is not in the built database. Switch it on and build again.");
+        return;
+    }
+    const std::uint32_t clipIndex = static_cast<std::uint32_t>(queryClip - dbClips.begin());
+    std::int64_t queryRow = -1;
+    double bestGap = 1.0e30;
+    for (std::uint32_t row = 0U; row < database->SampleCount(); ++row) {
+        const DatabaseSample sample = database->Sample(row);
+        const double gap = std::abs(static_cast<double>(sample.time) - m_time);
+        if (sample.clip == clipIndex && gap < bestGap) {
+            bestGap = gap;
+            queryRow = row;
+        }
+    }
+    if (queryRow < 0) {
+        m_searchSummary.Text("The previewed clip has no poses in the built database.");
+        return;
+    }
+    std::vector<float> features(database->Dimensions());
+    if (!database->ReadRow(static_cast<std::uint32_t>(queryRow), features)) {
+        m_searchSummary.Text("The query pose cannot be read.");
+        return;
+    }
+    SearchQuery query;
+    query.features = features;
+    query.k = 32U;
+    query.normalized = true;
+    std::vector<SearchHit> hits(query.k);
+    const SearchOutcome outcome = SearchPoseDatabase(*database, query, hits);
+    if (!outcome.IsOk()) {
+        m_searchSummary.Text("The search failed: " + outcome.message);
+        return;
+    }
+    const double queryTime = static_cast<double>(database->Sample(static_cast<std::uint32_t>(queryRow)).time);
+    for (std::uint32_t i = 0U; i < outcome.found && m_matches.size() < kMaximumMatches; ++i) {
+        const DatabaseSample sample = database->Sample(hits[i].row);
+        if (sample.clip == clipIndex && std::abs(static_cast<double>(sample.time) - queryTime) < kQueryNeighborhood) {
+            continue; // the pose itself, or the frames around it
+        }
+        const DatabaseClip& clip = dbClips[sample.clip];
+        const std::optional<AssetId> guid = ParseBuiltClipId(clip.id);
+        if (!guid) {
+            continue;
+        }
+        Match match;
+        match.row = hits[i].row;
+        match.clipName = clip.id.substr(0U, clip.id.rfind('@'));
+        match.clip = *guid;
+        match.looping = clip.looping;
+        match.time = static_cast<double>(sample.time);
+        match.cost = hits[i].distance;
+        m_matches.push_back(std::move(match));
+    }
+    m_matchTable.Rows(static_cast<int>(m_matches.size())).Refresh();
+    char text[160];
+    std::snprintf(text, sizeof(text), "%zu matches for %.2f s of this clip, searched among %u poses.", m_matches.size(), queryTime,
+                  database->SampleCount());
+    m_searchSummary.Text(text);
+    // Make room for the ghosts in the view.
+    if (!m_matches.empty()) {
+        const float span = kGhostSpacing * static_cast<float>(m_matches.size());
+        m_view.Frame(span * 0.5F, 0.9F, 0.0F, std::max(1.4F, span * 0.62F));
+    }
+}
+
+std::vector<AeViewBone> DatabaseEditor::GhostBones() const {
+    std::vector<AeViewBone> bones;
+    const std::vector<int> picked = m_matchTable.Selection();
+    for (std::size_t i = 0U; i < m_matches.size(); ++i) {
+        const Match& match = m_matches[i];
+        const auto found = m_ghostClips.find(match.clip);
+        if (found == m_ghostClips.end() || found->second == nullptr) {
+            continue;
+        }
+        const bool isPicked = std::ranges::find(picked, static_cast<int>(i)) != picked.end();
+        const std::vector<AeViewBone> ghost = PoseBones(*found->second, match.time, match.looping,
+                                                        kGhostSpacing * static_cast<float>(i + 1U), isPicked ? 2 : 1);
+        bones.insert(bones.end(), ghost.begin(), ghost.end());
     }
     return bones;
 }

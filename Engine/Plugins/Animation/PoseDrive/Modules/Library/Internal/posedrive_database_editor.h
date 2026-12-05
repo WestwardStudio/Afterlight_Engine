@@ -4,11 +4,14 @@
 
 #include "ae_plugin.hpp"
 #include "posedrive_api.h"
+#include "posedrive_database.h"
 #include "posedrive_document.h"
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -72,6 +75,7 @@ private:
     [[nodiscard]] ae::Widget BuildCenter();
     [[nodiscard]] ae::Widget BuildChannelsPane();
     [[nodiscard]] ae::Widget BuildStatisticsPane();
+    [[nodiscard]] ae::Widget BuildSearchPane();
     [[nodiscard]] ae::Widget Field(const std::string& placeholder, std::function<bool(const std::string&)> apply);
 
     void Refresh();
@@ -97,7 +101,24 @@ private:
     void TickPreview();
     void LoadPreviewClip();
     [[nodiscard]] std::vector<AeViewBone> PreviewBones() const;
+    /// `clip` posed at `time` as view bones, standing at `offsetX` with its root's ground position taken out. `look`:
+    /// 0 the preview (joints the schema reads in the accent colour), 1 a ghost, 2 the picked ghost.
+    [[nodiscard]] std::vector<AeViewBone> PoseBones(const PoseClip& clip, double time, bool looping, float offsetX, int look) const;
     void ShowBottomTab(int tab);
+
+    /// One pose the built database found for the query: where it is, and how far it is.
+    struct Match final {
+        std::uint32_t row = 0U;
+        std::string clipName;
+        AssetId clip = 0U;
+        bool looping = false;
+        double time = 0.0;
+        float cost = 0.0F;
+    };
+    void FindSimilar();
+    [[nodiscard]] std::shared_ptr<const PoseDatabase> BuiltDatabase(std::string& problem);
+    [[nodiscard]] std::shared_ptr<const PoseClip> ClipOfAsset(AssetId clip);
+    [[nodiscard]] std::vector<AeViewBone> GhostBones() const;
 
     std::string m_path;
     PoseDatabaseDocument m_document;
@@ -149,6 +170,13 @@ private:
     ae::Widget m_problem;
     ae::Widget m_status;
     ae::Widget m_buildSummary;
+    // The Search tab: the poses of the built database most like the one being previewed, drawn as ghosts.
+    ae::Table m_matchTable;
+    ae::Widget m_searchSummary;
+    std::vector<Match> m_matches;
+    std::shared_ptr<const PoseDatabase> m_built;
+    std::filesystem::file_time_type m_builtStamp{};
+    std::map<AssetId, std::shared_ptr<const PoseClip>> m_ghostClips;
     ae::Widget m_bottomTabs;
     ae::Widget m_bottomStack;
     std::vector<ae::Widget> m_statRows;
