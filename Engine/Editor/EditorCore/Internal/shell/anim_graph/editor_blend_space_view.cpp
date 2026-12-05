@@ -125,45 +125,20 @@ int BlendSpaceView::PointAt(const Node& space, const prism::Vec2 screen) const {
 }
 
 Math::Vector2 BlendSpaceView::Cross(const Node& space) const {
-    Math::Vector2 at{space.value, space.valueY};
-    if (const Scene::AnimationGraphComponent* graph = m_panel.GraphPtr()) {
-        for (const Scene::AnimationParameter& p : graph->parameters) {
-            if (!space.parameter.empty() && p.name == space.parameter) {
-                at.x = p.value;
-            }
-            if (!space.parameterY.empty() && p.name == space.parameterY) {
-                at.y = p.value;
-            }
-        }
+    // The same values the Preview Position fields show: a parameter drives it (a Vector3's x and y, or a Float
+    // per axis), else the node's own value.
+    const Scene::AnimationGraphComponent* graph = m_panel.GraphPtr();
+    if (graph == nullptr) {
+        return Math::Vector2{space.value, space.valueY};
     }
-    return at;
+    return Math::Vector2{m_panel.AxisValue(*graph, space, false),
+                         space.kind == Kind::BlendSpace2D ? m_panel.AxisValue(*graph, space, true) : space.valueY};
 }
 
 void BlendSpaceView::SetCross(const Node& space, const Math::Vector2 at) {
-    // The parameters when they drive it (what a script would set), else the node's own values.
-    const Scene::AnimationGraphComponent* graph = m_panel.GraphPtr();
-    bool xDone = false;
-    bool yDone = space.kind == Kind::BlendSpace1D;
-    if (graph != nullptr) {
-        for (std::size_t i = 0U; i < graph->parameters.size(); ++i) {
-            if (!space.parameter.empty() && graph->parameters[i].name == space.parameter) {
-                m_panel.LiveParameter(i, at.x);
-                xDone = true;
-            } else if (!yDone && !space.parameterY.empty() && graph->parameters[i].name == space.parameterY) {
-                m_panel.LiveParameter(i, at.y);
-                yDone = true;
-            }
-        }
-    }
-    if (!xDone || !yDone) {
-        m_panel.LiveNode(space.id, [at, xDone, yDone](Node& n) {
-            if (!xDone) {
-                n.value = at.x;
-            }
-            if (!yDone) {
-                n.valueY = at.y;
-            }
-        });
+    m_panel.SetAxisValue(space, false, at.x);
+    if (space.kind == Kind::BlendSpace2D) {
+        m_panel.SetAxisValue(space, true, at.y);
     }
 }
 

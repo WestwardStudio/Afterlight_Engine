@@ -281,6 +281,20 @@ float EditorAnimGraphPanel::AxisValue(const Graph& graph, const Node& node, cons
     return y ? node.valueY : node.value;
 }
 
+void EditorAnimGraphPanel::SetAxisValue(const Node& node, const bool y, const float value) {
+    const Graph* graph = GraphPtr();
+    const AxisBinding binding = graph != nullptr ? BindingOf(*graph, node, y) : AxisBinding{};
+    if (graph != nullptr && !binding.parameter.empty()) {
+        for (std::size_t i = 0U; i < graph->parameters.size(); ++i) {
+            if (graph->parameters[i].name == binding.parameter) {
+                LiveParameter(i, value, binding.component);
+                return;
+            }
+        }
+    }
+    LiveNode(node.id, [value, y](Node& n) { (y ? n.valueY : n.value) = value; });
+}
+
 prism::Ref<prism::NumberField> EditorAnimGraphPanel::AxisField(const Node& node, const bool y, const bool side) {
     const Graph* graph = GraphPtr();
     const std::uint32_t id = node.id;
