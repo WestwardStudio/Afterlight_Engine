@@ -157,4 +157,18 @@ struct BuildResult final {
                                              std::span<const std::string> removeClips, const BuildOptions& options,
                                              PoseDatabase& outDatabase);
 
+/// One joint of a clip's skeleton at an instant, in the clip's own space.
+struct PosedJoint final {
+    float x = 0.0F;
+    float y = 0.0F;
+    float z = 0.0F;
+    /// Index of the parent joint in the same list, or -1 for a root.
+    std::int32_t parent = -1;
+};
+
+/// The clip's skeleton posed at `timeSeconds` (clamped to the clip, or wrapped when `looping`): one entry per rest
+/// bone, in the clip's own order. Empty for a clip with no skeleton. The editor draws this as the preview.
+[[nodiscard]] std::vector<PosedJoint> SampleClipPose(const Asset::AnimationClipAsset& clip, double timeSeconds,
+                                                     bool looping);
+
 } // namespace AE::PoseDrive

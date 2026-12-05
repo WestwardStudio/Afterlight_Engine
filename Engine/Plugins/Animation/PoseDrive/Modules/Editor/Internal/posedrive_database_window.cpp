@@ -9,10 +9,13 @@
 #include "engine_services.h"
 #include "i_asset_database.h"
 #include "i_project_file_index.h"
+#include "animation_clip_asset.h"
 #include "posedrive_async_build.h"
+#include "posedrive_database_builder.h"
 #include "prism/Application.h"
 #include "prism/Containers.h"
 #include "prism/Controls.h"
+#include "prism/EngineView.h"
 #include "prism/Layouts.h"
 #include "prism/Menu.h"
 #include "prism/SearchMenu.h"
@@ -25,6 +28,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -189,6 +193,7 @@ PoseDatabaseWindow::~PoseDatabaseWindow() {
     if (m_window != 0 && m_host.IsReady()) {
         m_host.CloseWindow(m_window);
     }
+    m_editor.EndStudioPreview(m_studio);
 }
 
 bool PoseDatabaseWindow::Start() {
@@ -237,14 +242,159 @@ bool PoseDatabaseWindow::Sync() {
     m_host.App().runInWindow(m_window, [this] {
         FollowBuild();
         Refresh();
+        TickPreview();
     });
     return true;
 }
 
 void PoseDatabaseWindow::Render() {
-    if (m_window != 0 && !m_gone) {
-        m_host.RenderWindow(m_window, {});
+    if (m_window == 0 || m_gone) {
+        return;
     }
+    std::vector<Editor::EditorHost::ViewImage> views;
+    if (m_viewport && m_viewport->visible()) {
+        const prism::Rect rect = m_viewport->rect();
+        if (rect.w >= 1.0F && rect.h >= 1.0F) {
+            const Editor::EditorViewportInput input = m_host.CaptureViewInput(m_window, rect);
+            const float scale = std::isfinite(input.dpiScale) && input.dpiScale > 0.0F ? std::clamp(input.dpiScale, 0.25F, 8.0F) : 1.0F;
+            Math::Vector2 used{0.0F, 0.0F};
+            const std::uint64_t texture = m_editor.RenderStudioPreview(
+                m_studio, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
+                used, input, PreviewBones());
+            m_host.ApplyViewCursor(m_window, input);
+            if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
+                Editor::EditorHost::ViewImage view{};
+                view.rect = prism::Rect{std::floor(rect.x), std::floor(rect.y), used.x / scale, used.y / scale};
+                view.texture = static_cast<std::uint32_t>(texture);
+                view.usedWidth = used.x;
+                view.usedHeight = used.y;
+                view.textureWidth = used.x;
+                view.textureHeight = used.y;
+                views.push_back(view);
+            }
+        }
+    }
+    m_host.RenderWindow(m_window, views);
+}
+
+// ----------------------------------------------------------------------------------------------- preview
+
+void PoseDatabaseWindow::LoadPreviewClip() {
+    m_previewClip.reset();
+    m_time = 0.0;
+    if (m_previewGuid == Asset::AssetGuid{}) {
+        return;
+    }
+    const std::filesystem::path path = m_editor.GetActiveServices().GetAssetDatabase().Resolve(m_previewGuid);
+    auto clip = std::make_shared<Asset::AnimationClipAsset>();
+    if (path.empty() || !Asset::LoadAnimationClipAsset(path, *clip) || !clip->IsSkeletal()) {
+        return;
+    }
+    m_previewClip = std::move(clip);
+    // Frame the character from its first pose: its height decides how far the camera stands back.
+    const std::vector<PosedJoint> pose = SampleClipPose(*m_previewClip, 0.0, true);
+    float top = 1.0F;
+    float bottom = 0.0F;
+    for (const PosedJoint& joint : pose) {
+        top = std::max(top, joint.y);
+        bottom = std::min(bottom, joint.y);
+    }
+    const float height = std::max(0.5F, top - bottom);
+    m_studio.focus = {0.0F, bottom + height * 0.5F, 0.0F};
+    m_studio.radius = height * 0.9F;
+    m_studio.frameRequested = true;
+}
+
+void PoseDatabaseWindow::TickPreview() {
+    // The clip the preview shows: the first picked row, else the first clip the database searches.
+    Asset::AssetGuid wanted{};
+    bool looping = false;
+    const std::vector<std::size_t> picked = SelectedClips();
+    const auto& clips = m_document.Clips();
+    if (!picked.empty() && picked.front() < clips.size()) {
+        wanted = clips[picked.front()].clip;
+        looping = clips[picked.front()].looping;
+    } else {
+        for (const DocumentClip& clip : clips) {
+            if (clip.enabled && !clip.missing) {
+                wanted = clip.clip;
+                looping = clip.looping;
+                break;
+            }
+        }
+    }
+    m_previewLooping = looping;
+    if (!(wanted == m_previewGuid)) {
+        m_previewGuid = wanted;
+        LoadPreviewClip();
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double dt = m_lastTickMicros == 0 ? 0.0 : std::min(0.25, static_cast<double>(now - m_lastTickMicros) * 1.0e-6);
+    m_lastTickMicros = now;
+    const double duration = m_previewClip ? m_previewClip->durationSeconds : 0.0;
+    if (duration > 0.0) {
+        if (m_playing && !m_seeking) {
+            m_time += dt;
+        }
+        m_time = std::fmod(std::max(0.0, m_time), duration);
+    } else {
+        m_time = 0.0;
+    }
+    if (m_scrubber && !m_seeking) {
+        m_scrubber->setValue(duration > 0.0 ? static_cast<float>(m_time / duration) : 0.0F);
+    }
+    if (m_clock) {
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "%.2f / %.2f s", m_time, duration);
+        m_clock->setText(buffer);
+    }
+    if (m_playButton) {
+        m_playButton->setIcon(m_playing ? prism::Icon::Pause : prism::Icon::Play);
+    }
+}
+
+std::vector<Editor::Editor::ViewportBone> PoseDatabaseWindow::PreviewBones() const {
+    std::vector<Editor::Editor::ViewportBone> bones;
+    if (!m_previewClip) {
+        return bones;
+    }
+    const std::vector<PosedJoint> pose = SampleClipPose(*m_previewClip, m_time, m_previewLooping);
+    if (pose.empty()) {
+        return bones;
+    }
+    // The character stays where it is: the root's ground position is taken out, so it plays in place.
+    float originX = 0.0F;
+    float originZ = 0.0F;
+    for (const PosedJoint& joint : pose) {
+        if (joint.parent < 0) {
+            originX = joint.x;
+            originZ = joint.z;
+            break;
+        }
+    }
+    // Joints the schema reads are drawn in the accent colour, so what the search sees can be told at a glance.
+    std::vector<std::string> used;
+    for (const FeatureChannel& channel : m_document.Schema().channels) {
+        if (!channel.joint.empty()) {
+            used.push_back(channel.joint);
+        }
+    }
+    bones.reserve(pose.size());
+    for (std::size_t i = 0U; i < pose.size(); ++i) {
+        const PosedJoint& joint = pose[i];
+        if (joint.parent < 0 || static_cast<std::size_t>(joint.parent) >= pose.size()) {
+            continue;
+        }
+        const PosedJoint& parent = pose[static_cast<std::size_t>(joint.parent)];
+        Editor::Editor::ViewportBone bone;
+        bone.head = {parent.x - originX, parent.y, parent.z - originZ};
+        bone.tail = {joint.x - originX, joint.y, joint.z - originZ};
+        bone.hasColour = true;
+        const bool read = std::ranges::find(used, m_previewClip->rest[i].bone) != used.end();
+        bone.colour = read ? std::array<float, 3>{1.0F, 0.70F, 0.20F} : std::array<float, 3>{0.38F, 0.64F, 0.96F};
+        bones.push_back(bone);
+    }
+    return bones;
 }
 
 void PoseDatabaseWindow::SetStatus(const std::string& text, const bool problem) {
@@ -262,8 +412,11 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::Build() {
     window->add(BuildHeader());
 
     auto body = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
-    body->add(Editor::Panel(BuildLeft()), prism::Splitter::Pane{0.0F, 360.0F, 1e9F, true});
-    body->add(Editor::Panel(BuildRight()), prism::Splitter::Pane{520.0F, 380.0F, 900.0F, false});
+    auto left = prism::make<prism::Splitter>(prism::Orientation::Vertical);
+    left->add(Editor::Panel(BuildLeft()), prism::Splitter::Pane{0.0F, 220.0F, 1e9F, true});
+    left->add(Editor::Panel(BuildRight()), prism::Splitter::Pane{300.0F, 160.0F, 700.0F, false});
+    body->add(left, prism::Splitter::Pane{400.0F, 320.0F, 700.0F, false});
+    body->add(BuildCenter(), prism::Splitter::Pane{0.0F, 420.0F, 1e9F, true});
     window->add(body, prism::Slot{1.0F});
 
     auto footer = prism::hbox(8.0F);
@@ -521,7 +674,7 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::BuildRight() {
         return true;
     });
 
-    column->add(Heading("Schema"));
+    column->add(Heading("Database Details"));
     auto grid = prism::make<prism::PropertyGrid>();
     const int category = grid->addCategory("Identity", true);
     grid->addRow(category, "Id", m_idField, "The id nodes and the runtime refer to this database by");
@@ -531,6 +684,108 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::BuildRight() {
     grid->addRow(category, "Tags", m_tagsField, "Names a clip may carry; searches can ask for or avoid them");
     column->add(grid);
 
+
+    column->add(Heading("Build"));
+    auto options = prism::make<prism::PropertyGrid>();
+    const int buildCategory = options->addCategory("Output", true);
+    m_quantization = prism::make<prism::ComboBox>(std::vector<std::string>(kQuantizationNames.begin(), kQuantizationNames.end()));
+    m_quantization->onChange = [this](const int selected) {
+        if (selected >= 0 && selected < static_cast<int>(kQuantizationNames.size()) &&
+            m_document.SetQuantization(kQuantizationNames[static_cast<std::size_t>(selected)])) {
+            ++m_revision;
+        }
+    };
+    options->addRow(buildCategory, "Quantization", m_quantization, "float32 is exact; float16 and uint8 are smaller and faster");
+    m_index = prism::make<prism::ComboBox>(std::vector<std::string>(kIndexNames.begin(), kIndexNames.end()));
+    m_index->onChange = [this](const int selected) {
+        if (selected >= 0 && selected < static_cast<int>(kIndexNames.size()) &&
+            m_document.SetIndex(kIndexNames[static_cast<std::size_t>(selected)])) {
+            ++m_revision;
+        }
+    };
+    options->addRow(buildCategory, "Index", m_index, "auto times each exact index on this database and keeps the fastest");
+    column->add(options);
+    m_buildSummary = Dim("");
+    column->add(m_buildSummary);
+    return column;
+}
+
+prism::Ref<prism::Widget> PoseDatabaseWindow::BuildCenter() {
+    auto column = prism::vbox(0.0F);
+    auto bottom = prism::vbox(0.0F);
+
+    m_viewport = prism::make<prism::EngineView>();
+    m_viewport->mode = prism::EngineView::Mode::Hole;
+    m_viewport->onInput = [](const prism::EngineInput&) {};
+    column->add(m_viewport, prism::Slot{1.0F});
+
+    // Transport: play / pause, the scrubber and the clock.
+    auto transport = prism::hbox(6.0F);
+    transport->setPadding(prism::Margin(8.0F, 4.0F, 8.0F, 4.0F));
+    m_playButton = Editor::ToolButton(prism::Icon::Pause, "Play or pause the preview");
+    m_playButton->onClick = [this] { m_playing = !m_playing; };
+    transport->add(m_playButton, Centre());
+    m_scrubber = prism::make<prism::Slider>(0.0F, 1.0F, 0.0F);
+    m_scrubber->setDecimals(2);
+    m_scrubber->onChange = [this](const float value) {
+        m_seeking = true;
+        m_time = static_cast<double>(value) * (m_previewClip ? m_previewClip->durationSeconds : 0.0);
+    };
+    m_scrubber->onCommit = [this](float) { m_seeking = false; };
+    transport->add(m_scrubber, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
+    m_clock = Dim("0.00 / 0.00 s", prism::FontRole::Mono);
+    transport->add(m_clock, Centre());
+    column->add(transport);
+
+    // The panels under the viewport: one at a time, chosen by the tabs.
+    m_bottomTabs = prism::make<prism::Segmented>();
+    m_bottomTabs->add("Channels", prism::Icon::Layers, "The numbers that describe a pose");
+    m_bottomTabs->add("Statistics", prism::Icon::Info, "What the database holds");
+    m_bottomTabs->onSelect = [this](const int tab) { ShowBottomTab(tab); };
+    auto tabRow = prism::hbox(0.0F);
+    tabRow->setPadding(prism::Margin(8.0F, 2.0F, 8.0F, 2.0F));
+    tabRow->add(m_bottomTabs, Centre());
+    bottom->add(tabRow);
+
+    m_bottomPanes.clear();
+    m_bottomPanes.push_back(BuildChannelsPane());
+    m_bottomPanes.push_back(BuildStatisticsPane());
+    auto stack = prism::make<prism::Overlay>();
+    for (const auto& pane : m_bottomPanes) {
+        stack->add(pane);
+    }
+    bottom->add(Editor::Panel(stack), prism::Slot{1.0F});
+    ShowBottomTab(0);
+    auto split = prism::make<prism::Splitter>(prism::Orientation::Vertical);
+    split->add(column, prism::Splitter::Pane{0.0F, 240.0F, 1e9F, true});
+    split->add(bottom, prism::Splitter::Pane{250.0F, 120.0F, 600.0F, false});
+    return split;
+}
+
+prism::Ref<prism::Widget> PoseDatabaseWindow::BuildStatisticsPane() {
+    auto column = prism::vbox(4.0F);
+    column->setPadding(prism::Margin(10.0F, 8.0F, 10.0F, 8.0F));
+    m_statRows.clear();
+    for (int i = 0; i < 6; ++i) {
+        auto row = prism::make<prism::Label>("", prism::FontRole::Regular);
+        m_statRows.push_back(row);
+        column->add(row);
+    }
+    return column;
+}
+
+void PoseDatabaseWindow::ShowBottomTab(const int tab) {
+    for (std::size_t i = 0U; i < m_bottomPanes.size(); ++i) {
+        m_bottomPanes[i]->setVisible(static_cast<int>(i) == tab);
+    }
+    if (m_bottomTabs) {
+        m_bottomTabs->setSelected(tab);
+    }
+}
+
+prism::Ref<prism::Widget> PoseDatabaseWindow::BuildChannelsPane() {
+    auto column = prism::vbox(4.0F);
+    column->setPadding(prism::Margin(8.0F, 4.0F, 8.0F, 6.0F));
     auto channelsHeader = prism::hbox(4.0F);
     channelsHeader->add(Heading("Channels"), prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
     auto add = Editor::ToolButton(prism::Icon::Plus, "Add a channel", "Add");
@@ -572,29 +827,6 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::BuildRight() {
     m_problem = prism::make<prism::Label>("", prism::FontRole::Small);
     m_problem->setColor(prism::ThemeColor(&prism::Theme::error));
     column->add(m_problem);
-
-    column->add(Heading("Build"));
-    auto options = prism::make<prism::PropertyGrid>();
-    const int buildCategory = options->addCategory("Output", true);
-    m_quantization = prism::make<prism::ComboBox>(std::vector<std::string>(kQuantizationNames.begin(), kQuantizationNames.end()));
-    m_quantization->onChange = [this](const int selected) {
-        if (selected >= 0 && selected < static_cast<int>(kQuantizationNames.size()) &&
-            m_document.SetQuantization(kQuantizationNames[static_cast<std::size_t>(selected)])) {
-            ++m_revision;
-        }
-    };
-    options->addRow(buildCategory, "Quantization", m_quantization, "float32 is exact; float16 and uint8 are smaller and faster");
-    m_index = prism::make<prism::ComboBox>(std::vector<std::string>(kIndexNames.begin(), kIndexNames.end()));
-    m_index->onChange = [this](const int selected) {
-        if (selected >= 0 && selected < static_cast<int>(kIndexNames.size()) &&
-            m_document.SetIndex(kIndexNames[static_cast<std::size_t>(selected)])) {
-            ++m_revision;
-        }
-    };
-    options->addRow(buildCategory, "Index", m_index, "auto times each exact index on this database and keeps the fastest");
-    column->add(options);
-    m_buildSummary = Dim("");
-    column->add(m_buildSummary);
     return column;
 }
 
@@ -657,6 +889,31 @@ void PoseDatabaseWindow::Refresh() {
     }
     RefreshClips();
     RefreshChannels();
+    RefreshStatistics();
+}
+
+void PoseDatabaseWindow::RefreshStatistics() {
+    if (m_statRows.size() < 6U) {
+        return;
+    }
+    const PoseSchema& schema = m_document.Schema();
+    std::uint32_t dimensions = 0U;
+    for (const FeatureChannel& channel : schema.channels) {
+        dimensions += ChannelKindDimensions(channel.kind) * static_cast<std::uint32_t>(channel.offsetsSeconds.size());
+    }
+    std::error_code error;
+    const std::filesystem::path output = m_document.OutputPath();
+    const bool built = std::filesystem::is_regular_file(output, error);
+    const std::uintmax_t bytes = built ? std::filesystem::file_size(output, error) : 0U;
+    m_statRows[0]->setText("Clips searched: " + std::to_string(m_document.EnabledClipCount()) + " of " +
+                           std::to_string(m_document.Clips().size()));
+    m_statRows[1]->setText("Channels: " + std::to_string(schema.channels.size()) + "   Dimensions: " +
+                           std::to_string(dimensions) + " of " + std::to_string(kMaximumFeatureDimensions));
+    m_statRows[2]->setText("Sample rate: " + FormatFloat(schema.sampleRate) + " poses per second");
+    m_statRows[3]->setText("Tags: " + (schema.tags.empty() ? std::string("none") : JoinStrings(schema.tags)));
+    m_statRows[4]->setText("Quantization: " + m_document.Quantization() + "   Index: " + m_document.Index());
+    m_statRows[5]->setText(built ? "Built database: " + Utf8(output.filename()) + ", " + std::to_string(bytes / 1024U) + " KiB"
+                                 : "Built database: not built yet");
 }
 
 void PoseDatabaseWindow::RefreshClips() {

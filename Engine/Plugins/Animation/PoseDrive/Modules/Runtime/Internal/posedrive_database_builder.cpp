@@ -729,4 +729,38 @@ BuildResult UpdatePoseDatabase(const PoseDatabase& existing, const std::span<con
     }
 }
 
+std::vector<PosedJoint> SampleClipPose(const Asset::AnimationClipAsset& clip, const double timeSeconds,
+                                       const bool looping) {
+    std::vector<PosedJoint> out;
+    if (!clip.IsSkeletal() || clip.rest.empty()) {
+        return out;
+    }
+    double time = timeSeconds;
+    if (clip.durationSeconds > 0.0) {
+        time = looping ? std::fmod(std::fmod(time, clip.durationSeconds) + clip.durationSeconds, clip.durationSeconds)
+                       : std::clamp(time, 0.0, clip.durationSeconds);
+    } else {
+        time = 0.0;
+    }
+    std::unordered_map<std::string_view, std::uint32_t> boneByName;
+    for (std::uint32_t i = 0U; i < clip.rest.size(); ++i) {
+        boneByName.emplace(clip.rest[i].bone, i);
+    }
+    ClipRig rig;
+    rig.tracks.assign(clip.rest.size(), nullptr);
+    for (const Asset::AnimationAssetBoneTrack& track : clip.bones) {
+        const auto found = boneByName.find(track.bone);
+        if (found != boneByName.end() && !track.samples.empty()) {
+            rig.tracks[found->second] = &track.samples;
+        }
+    }
+    std::vector<WorldBone> world;
+    PoseSkeleton(clip, rig, time, world);
+    out.reserve(world.size());
+    for (std::size_t i = 0U; i < world.size(); ++i) {
+        out.push_back(PosedJoint{world[i].position.x, world[i].position.y, world[i].position.z, clip.rest[i].parent});
+    }
+    return out;
+}
+
 } // namespace AE::PoseDrive

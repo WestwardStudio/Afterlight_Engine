@@ -88,6 +88,10 @@ void Editor::SetVfxViewportRenderer(ViewportRenderCallback renderer) {
     m_viewports.vfx = std::move(renderer);
 }
 
+void Editor::SetStudioViewportRenderer(ViewportRenderCallback renderer) {
+    m_viewports.studio = std::move(renderer);
+}
+
 void Editor::SetEntityContextToolbarAnchor(const Scene::Entity entity, const float pixelX,
                                                  const float pixelY) {
     m_viewportOverlayState.entityContextToolbarOpen = true;

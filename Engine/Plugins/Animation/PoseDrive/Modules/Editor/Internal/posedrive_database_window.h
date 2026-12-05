@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "editor.h"
 #include "posedrive_document.h"
 #include "prism/Widget.h"
 
@@ -13,6 +14,9 @@
 
 namespace prism {
 class Button;
+class EngineView;
+class Segmented;
+class Slider;
 class CheckBox;
 class ComboBox;
 class Label;
@@ -20,6 +24,10 @@ class ProgressBar;
 class TableView;
 class TextInput;
 } // namespace prism
+
+namespace AE::Asset {
+struct AnimationClipAsset;
+} // namespace AE::Asset
 
 namespace AE::Editor {
 class Editor;
@@ -30,6 +38,7 @@ class DocumentTab;
 namespace AE::PoseDrive {
 
 class ClipTable;
+
 
 /// The Pose Database editor, in an OS window of its own (as the Animation Library's):
 ///
@@ -70,11 +79,20 @@ private:
     [[nodiscard]] prism::Ref<prism::Widget> BuildToolbar();
     [[nodiscard]] prism::Ref<prism::Widget> BuildLeft();
     [[nodiscard]] prism::Ref<prism::Widget> BuildRight();
+    [[nodiscard]] prism::Ref<prism::Widget> BuildCenter();
+    [[nodiscard]] prism::Ref<prism::Widget> BuildChannelsPane();
+    [[nodiscard]] prism::Ref<prism::Widget> BuildStatisticsPane();
+    /// Moves the preview's clock on and keeps the picked clip loaded. Runs inside the window's context.
+    void TickPreview();
+    [[nodiscard]] std::vector<Editor::Editor::ViewportBone> PreviewBones() const;
+    void LoadPreviewClip();
+    void ShowBottomTab(int tab);
 
     /// Brings every widget up to date with the document.
     void Refresh();
     void RefreshClips();
     void RefreshChannels();
+    void RefreshStatistics();
     void SetStatus(const std::string& text, bool problem = false);
 
     void Save();
@@ -105,6 +123,23 @@ private:
     std::string m_filter;
     std::string m_shownFilter;
     std::vector<int> m_visible;
+
+    // The preview: the picked clip's skeleton, played in a studio view of its own.
+    Editor::Editor::StudioPreviewSession m_studio;
+    std::shared_ptr<Asset::AnimationClipAsset> m_previewClip;
+    Asset::AssetGuid m_previewGuid{};
+    bool m_previewLooping = false;
+    bool m_playing = true;
+    bool m_seeking = false;
+    double m_time = 0.0;
+    std::int64_t m_lastTickMicros = 0;
+    std::shared_ptr<prism::EngineView> m_viewport;
+    std::shared_ptr<prism::Button> m_playButton;
+    std::shared_ptr<prism::Slider> m_scrubber;
+    std::shared_ptr<prism::Label> m_clock;
+    std::shared_ptr<prism::Segmented> m_bottomTabs;
+    std::vector<std::shared_ptr<prism::Widget>> m_bottomPanes;
+    std::vector<std::shared_ptr<prism::Label>> m_statRows;
 
     struct Job;
     std::shared_ptr<Job> m_job;
