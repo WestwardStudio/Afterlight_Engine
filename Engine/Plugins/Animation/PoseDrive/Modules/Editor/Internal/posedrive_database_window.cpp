@@ -539,10 +539,10 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::BuildRight() {
     column->add(channelsHeader);
 
     m_channels = prism::make<prism::TableView>();
-    m_channels->addColumn({"id", "Id", 130.0F, 60.0F, false});
-    m_channels->addColumn({"kind", "Kind", 130.0F, 60.0F, false});
-    m_channels->addColumn({"joint", "Joint", 110.0F, 50.0F, false});
-    m_channels->addColumn({"offsets", "Offsets (s)", 120.0F, 50.0F, false});
+    m_channels->addColumn({"id", "Id", 120.0F, 60.0F, false});
+    m_channels->addColumn({"kind", "Kind", 120.0F, 60.0F, false});
+    m_channels->addColumn({"joint", "Joint", 90.0F, 50.0F, false});
+    m_channels->addColumn({"offsets", "Offsets (s)", 100.0F, 50.0F, false});
     m_channels->addColumn({"weight", "Weight", 56.0F, 40.0F, false});
     m_channels->cellText = [this](const int row, const int col) -> std::string {
         const auto& channels = m_document.Schema().channels;
