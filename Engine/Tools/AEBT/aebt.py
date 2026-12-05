@@ -664,7 +664,7 @@ class EngineBuilder:
             sel_out.write_text(text, encoding="utf-8")
 
         # 6. Test artifacts (co-located inside module Tests/ and Engine/Editor/EditorCore/Blueprint/Testing/)
-        plugin_fixtures_dir = self.repo_root / "Engine" / "Plugins" / "Tests" / "Fixtures"
+        plugin_fixtures_dir = self.repo_root / "Engine" / "PluginSDK" / "Tests" / "Fixtures"
         bp_native_dir = self.repo_root / "Engine" / "Editor" / "EditorCore" / "Blueprint" / "Testing" / "Compiler" / "native"
         if (plugin_fixtures_dir.is_dir() or bp_native_dir.is_dir()) and bin_dir is not None:
             # Build test plugins
@@ -673,7 +673,7 @@ class EngineBuilder:
                 (plugin_fixtures_dir / "ae_test_plugin_bad_protocol.cpp", bin_dir / "libae_test_plugin_bad_protocol.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_no_entry.cpp", bin_dir / "libae_test_plugin_no_entry.so"),
             ]
-            plugin_inc = self.repo_root / "Engine" / "Plugins" / "Expose"
+            plugin_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
             sdk_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
             for src, dst in plugin_fixtures:
                 if src.exists() and (not dst.exists() or src.stat().st_mtime > dst.stat().st_mtime):
@@ -1498,7 +1498,7 @@ class EngineBuilder:
             if project_templates.is_dir():
                 shutil.copytree(project_templates, bin_dir / PROJECT_TEMPLATES_DIRECTORY, dirs_exist_ok=True)
 
-        if any(m.name == "Plugins" for m in ordered_modules):
+        if any(m.name == "PluginSDK" for m in ordered_modules):
             self.ship_plugins(bin_dir)
 
         if any(m.name == "Online" for m in ordered_modules):

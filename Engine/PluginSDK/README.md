@@ -6,8 +6,9 @@ How a plugin, in this repository or outside it, reaches the engine: through one 
 
 | Where | What |
 |---|---|
-| `Engine/PluginSDK/Expose/` | The SDK. Plain C headers, no engine includes. A plugin built outside this repository vendors this folder. |
-| `Engine/Plugins/` | The host. Loads a plugin library, checks its manifest and capabilities, gives it an `AeHost` table, keeps the engine's service registry, and cleans up after it on unload. |
+| `Engine/PluginSDK/Expose/ae_*.h` | The SDK. Plain C headers, no engine includes (a test keeps it so). A plugin built outside this repository vendors these files and nothing else of the folder. |
+| `Engine/PluginSDK/` (the rest: `Expose/`, `Internal/`, `Tests/`) | The host. Loads a plugin library, checks its manifest and capabilities, gives it an `AeHost` table, keeps the engine's service registry, and cleans up after it on unload. Engine-only: never vendored. |
+| `Engine/Plugins/` | The plugins themselves, one folder each (`Animation/PoseDrive`). |
 | Engine modules (runtime, editor) | Implement the service tables (assets, windows, widgets, graph nodes, viewport, project data) and register them with the host at startup. |
 | The plugin | One shared library per platform that exports `AeNativePluginEntry`. |
 
@@ -36,3 +37,19 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
 ## Capabilities
 
 `ae.editor.assets`, `ae.editor.ui`, `ae.editor.windows`, `ae.runtime.graph`, `ae.editor.viewport`, `ae.project.read`. A plugin declares what it needs in its descriptor; the editor's plugin window shows them.
+
+## The host's files
+
+One module, shared by the runtime and the editor; it sits beside `Runtime/` and `Editor/`:
+
+| File | What it is |
+|---|---|
+| `native_plugin_host.{h,cpp}` | Loads a native plugin (a shared library with the `AeNativePluginEntry` C entry point) and calls its initialize / shutdown. |
+| `plugin_host_context.{h,cpp}` | The `AeHost` table made for one loaded plugin: its capabilities, the services it may find, and the cleanups that run when it unloads. |
+| `plugin_service_registry.{h,cpp}` | The engine's services by id (`ae.assets.v1`), each with the capability it needs. |
+| `plugin_manager.{h,cpp}` | Finds `plugin.json` folders, keeps which plugins are on, and loads the enabled ones. |
+| `plugin_registry.{h,cpp}` | Manifest registry and registration scopes for native plugins. |
+| `plugin_manifest_validation.{h,cpp}` | ABI negotiation and capability policy checks for native plugin manifests. |
+| `blueprint_plugin_api.{h,cpp}` | Blueprint extensions: API versioning, `IBlueprintPluginExtension`, `.aebpplugin` manifests, dependency-ordered loading and custom node registration. |
+
+`Tests/` holds the tests; `Tests/Fixtures/` the test plugin libraries built by `aebt.py`.

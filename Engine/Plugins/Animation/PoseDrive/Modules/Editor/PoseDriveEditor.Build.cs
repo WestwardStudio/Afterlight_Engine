@@ -3,8 +3,8 @@
 using AEBuildTool;
 
 // PoseDrive's editor: the Pose Database editor and what registers it with the editor (asset type, windows). A module of
-// its own, like the runtime: the plugin folder holds a plugin.json, so AEBT never gives these files to the "Plugins"
-// module that contains the folder.
+// its own, like the runtime: the plugin folder holds a plugin.json, so AEBT never gives these files to a module that
+// contains the folder.
 public class PoseDriveEditorModule : ModuleRules
 {
     public PoseDriveEditorModule(ReadOnlyTargetRules Target) : base(Target)
@@ -14,7 +14,7 @@ public class PoseDriveEditorModule : ModuleRules
         PublicDependencyModuleNames.AddRange(new string[] {
             "PoseDriveRuntime",
             "EditorCore",
-            "Plugins",
+            "PluginSDK",
             "Prism",
             "Asset",
             "Threading",
