@@ -1277,6 +1277,7 @@ void EngineCore::InitPlugins() {
     // process already: the same tables, so nothing to do.
     static_cast<void>(PluginRuntime::RegisterRuntimePluginServices(Plugins::GlobalPluginServices()));
     PluginRuntime::BindProject(m_projectFileIndex.get(), m_assetDatabase.get());
+    PluginRuntime::BindPhysics(m_entityManager.get(), m_raycastSystem.get());
     m_pluginManager->LoadAll();
     for (const Plugins::PluginInfo& plugin : m_pluginManager->Plugins()) {
         if (plugin.state == Plugins::PluginState::Loaded) {
@@ -1802,6 +1803,7 @@ void EngineCore::Shutdown() {
     }
     m_pluginManager.reset();
     PluginRuntime::UnbindProject(m_projectFileIndex.get());
+    PluginRuntime::UnbindPhysics(m_entityManager.get());
 
     // Exact reverse of Init()'s construction order: CheckpointManager,
     // then SaveGameSystem, then AudioSourceSystem, then AudioSystem, then AudioDevice, then

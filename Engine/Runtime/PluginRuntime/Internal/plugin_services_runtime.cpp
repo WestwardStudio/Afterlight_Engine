@@ -19,10 +19,17 @@ bool RegisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
         registry.Unregister(AE_SERVICE_GRAPH);
         return false;
     }
+    if (!registry.Register(AE_SERVICE_PHYSICS, PhysicsServiceTable(), AE_CAPABILITY_PHYSICS_QUERY)) {
+        registry.Unregister(AE_SERVICE_PROJECT);
+        registry.Unregister(AE_SERVICE_ANIMATION);
+        registry.Unregister(AE_SERVICE_GRAPH);
+        return false;
+    }
     return true;
 }
 
 void UnregisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
+    registry.Unregister(AE_SERVICE_PHYSICS);
     registry.Unregister(AE_SERVICE_PROJECT);
     registry.Unregister(AE_SERVICE_ANIMATION);
     registry.Unregister(AE_SERVICE_GRAPH);

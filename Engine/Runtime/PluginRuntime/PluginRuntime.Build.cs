@@ -16,6 +16,8 @@ public class PluginRuntimeModule : ModuleRules
             "Component",
             "Objects3D",
             "Math",
+            "Physics",
+            "Scene",
         });
     }
 }

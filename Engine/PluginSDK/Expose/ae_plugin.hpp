@@ -13,6 +13,7 @@
 #include "ae_animation.h"
 #include "ae_assets.h"
 #include "ae_graph.h"
+#include "ae_physics.h"
 #include "ae_plugin_abi.h"
 #include "ae_project.h"
 #include "ae_ui.h"
@@ -54,6 +55,9 @@ public:
     [[nodiscard]] static const AeProjectService* Project() noexcept {
         return State().project;
     }
+    [[nodiscard]] static const AePhysicsService* Physics() noexcept {
+        return State().physics;
+    }
     [[nodiscard]] static const AeViewportService* Viewport() noexcept {
         return State().viewport;
     }
@@ -78,6 +82,7 @@ public:
         state.windows = Find<AeWindowsService>(host, AE_SERVICE_WINDOWS);
         state.assets = Find<AeAssetsService>(host, AE_SERVICE_ASSETS);
         state.project = Find<AeProjectService>(host, AE_SERVICE_PROJECT);
+        state.physics = Find<AePhysicsService>(host, AE_SERVICE_PHYSICS);
         state.viewport = Find<AeViewportService>(host, AE_SERVICE_VIEWPORT);
         state.graph = Find<AeGraphService>(host, AE_SERVICE_GRAPH);
         state.animation = Find<AeAnimationService>(host, AE_SERVICE_ANIMATION);
@@ -131,6 +136,7 @@ private:
         const AeWindowsService* windows = nullptr;
         const AeAssetsService* assets = nullptr;
         const AeProjectService* project = nullptr;
+        const AePhysicsService* physics = nullptr;
         const AeViewportService* viewport = nullptr;
         const AeGraphService* graph = nullptr;
         const AeAnimationService* animation = nullptr;
@@ -1225,6 +1231,62 @@ private:
     }
     const AeGraphNodeView* m_view;
 };
+
+/// What a physics query found (see ae_physics.h).
+struct PhysicsHit final {
+    std::uint64_t entity = 0U;
+    float point[3]{};
+    float normal[3]{};
+    float distance = 0.0F;
+    bool conservative = false;
+    bool startedInside = false;
+};
+
+namespace detail {
+[[nodiscard]] inline std::optional<PhysicsHit> ToHit(const std::uint32_t found, const AePhysicsHit& hit) {
+    if (found == 0U) {
+        return std::nullopt;
+    }
+    PhysicsHit out;
+    out.entity = hit.entity;
+    std::copy(hit.point, hit.point + 3, out.point);
+    std::copy(hit.normal, hit.normal + 3, out.normal);
+    out.distance = hit.distance;
+    out.conservative = (hit.flags & AE_PHYSICS_HIT_CONSERVATIVE) != 0U;
+    out.startedInside = (hit.flags & AE_PHYSICS_HIT_STARTED_INSIDE) != 0U;
+    return out;
+}
+} // namespace detail
+
+/// A ray against the world's colliders; nothing when it hits none, the input is unusable or the host has no physics.
+[[nodiscard]] inline std::optional<PhysicsHit> Raycast(const float (&origin)[3], const float (&direction)[3], const float maxDistance,
+                                                       const std::uint32_t layerMask = 0xFFFFFFFFU) {
+    if (Plugin::Physics() == nullptr) {
+        return std::nullopt;
+    }
+    AePhysicsHit hit{};
+    return detail::ToHit(Plugin::Physics()->raycast(Plugin::Host(), origin, direction, maxDistance, layerMask, &hit), hit);
+}
+
+[[nodiscard]] inline std::optional<PhysicsHit> SphereCast(const float (&origin)[3], const float (&direction)[3], const float radius,
+                                                          const float maxDistance, const std::uint32_t layerMask = 0xFFFFFFFFU) {
+    if (Plugin::Physics() == nullptr) {
+        return std::nullopt;
+    }
+    AePhysicsHit hit{};
+    return detail::ToHit(Plugin::Physics()->sphereCast(Plugin::Host(), origin, direction, radius, maxDistance, layerMask, &hit), hit);
+}
+
+[[nodiscard]] inline std::optional<PhysicsHit> CapsuleCast(const float (&origin)[3], const float (&direction)[3], const float radius,
+                                                           const float height, const float maxDistance,
+                                                           const std::uint32_t layerMask = 0xFFFFFFFFU) {
+    if (Plugin::Physics() == nullptr) {
+        return std::nullopt;
+    }
+    AePhysicsHit hit{};
+    return detail::ToHit(
+        Plugin::Physics()->capsuleCast(Plugin::Host(), origin, direction, radius, height, maxDistance, layerMask, &hit), hit);
+}
 
 class GraphContext final {
 public:
