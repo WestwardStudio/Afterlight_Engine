@@ -2,20 +2,21 @@
 
 #pragma once
 
-#include "animation_external_node.h"
 #include "posedrive_library.h"
 #include "posedrive_search.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace AE::PoseDrive {
 
-// The Pose Search graph node. It is an External node (see animation_external_node.h) of the type
-// "posedrive.pose_search": each step it decides which clip of a pose database the character should be playing and
+// The Pose Search graph node. It is a node of the type "posedrive.pose_search" in the plugin SDK's graph service
+// (ae_graph.h): each step it decides which clip of a pose database the character should be playing and
 // where in it, and the engine plays that clip, fades between switches, and mixes root motion and events as it does
 // for any clip. The node holds no pose of its own.
 //
@@ -84,33 +85,57 @@ struct PoseSearchDecision final {
     std::string message;
 };
 
-/// The node type: register it with `RegisterPoseSearchNode`.
-class PoseSearchNodeType final : public Scene::IAnimationExternalNodeType {
-public:
-    PoseSearchNodeType(std::shared_ptr<PoseDatabaseLibrary> library, SearchSettings defaults);
-    [[nodiscard]] std::string_view TypeName() const noexcept override;
-    [[nodiscard]] std::string Validate(const Scene::AnimationGraphNode& node) const override;
-    [[nodiscard]] std::unique_ptr<Scene::IAnimationExternalNodeInstance> Create(const Scene::AnimationGraphNode& node) const override;
+/// One setting of a node: what the graph author typed.
+enum class SettingKind : std::uint8_t { Float, Bool, Text };
 
-private:
-    std::shared_ptr<PoseDatabaseLibrary> m_library;
-    SearchSettings m_defaults;
+struct NodeSetting final {
+    std::string name;
+    SettingKind kind = SettingKind::Float;
+    /// Float and Bool (0 or 1).
+    float value = 0.0F;
+    /// Text.
+    std::string text;
 };
 
-/// What an instance of the node exposes beyond the engine's interface.
-class PoseSearchInstance : public Scene::IAnimationExternalNodeInstance {
+/// What the graph tells the node each step.
+struct StepInput final {
+    float deltaSeconds = 0.0F;
+    /// What the node is playing now: a clip's asset guid and where in it.
+    bool playing = false;
+    ClipGuid playingClip = 0U;
+    double playingTimeSeconds = 0.0;
+    /// The graph's Vector3 parameter of that name, or false when it has none.
+    std::function<bool(const std::string& name, Math::Vector3& out)> vectorParameter;
+};
+
+/// What the node asks the graph to play.
+struct Playback final {
+    ClipGuid clip = 0U;
+    double timeSeconds = 0.0;
+    float speed = 1.0F;
+    bool loop = false;
+    float fadeSeconds = 0.0F;
+};
+
+/// One node of the type. It decides, the graph plays.
+class PoseSearchNode {
 public:
+    virtual ~PoseSearchNode() = default;
+    [[nodiscard]] virtual std::unique_ptr<PoseSearchNode> Clone() const = 0;
+    /// A change to play, or none to carry on.
+    [[nodiscard]] virtual std::optional<Playback> Step(const StepInput& input) = 0;
+    [[nodiscard]] virtual std::string Explain() const = 0;
     [[nodiscard]] virtual const PoseSearchDecision& LastDecision() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t Searches() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t CacheHits() const noexcept = 0;
 };
 
-/// Registers / removes the node type in `registry`. False when the name is taken (or, for unregister, not there).
-[[nodiscard]] bool RegisterPoseSearchNode(Scene::AnimationExternalNodeRegistry& registry,
-                                          std::shared_ptr<PoseDatabaseLibrary> library, const SearchSettings& defaults = {});
-bool UnregisterPoseSearchNode(Scene::AnimationExternalNodeRegistry& registry);
-
-/// The instance of node `nodeId` in `tree`, or null when it is not a Pose Search node or has not been stepped.
-[[nodiscard]] const PoseSearchInstance* FindPoseSearchInstance(const Scene::AnimationGraphComponent& tree, std::uint32_t nodeId);
+/// Why `settings` cannot be used (empty: they can). Names that need the database are checked once it is in `library`.
+[[nodiscard]] std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& settings, const PoseDatabaseLibrary& library,
+                                                     const SearchSettings& defaults);
+/// A node for `settings`, or null when they cannot be used.
+[[nodiscard]] std::unique_ptr<PoseSearchNode> CreatePoseSearchNode(const std::vector<NodeSetting>& settings,
+                                                                   std::shared_ptr<PoseDatabaseLibrary> library,
+                                                                   const SearchSettings& defaults);
 
 } // namespace AE::PoseDrive

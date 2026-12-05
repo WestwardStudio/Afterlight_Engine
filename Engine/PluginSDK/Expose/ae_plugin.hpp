@@ -1229,7 +1229,12 @@ inline bool RegisterGraphNodeType(std::shared_ptr<GraphNodeType> type) {
     if (Plugin::Graph() == nullptr || !type) {
         return false;
     }
-    auto* held = Plugin::Keep(new std::shared_ptr<GraphNodeType>(std::move(type)));
+    struct Held final {
+        std::shared_ptr<GraphNodeType> type;
+        std::string name;
+    };
+    std::string name = type->Name();
+    auto* held = Plugin::Keep(new Held{std::move(type), std::move(name)});
     static const auto copyOut = [](const std::string& text, char* buffer, const std::uint32_t capacity) -> std::uint32_t {
         if (text.empty()) {
             return 0U;
@@ -1242,16 +1247,15 @@ inline bool RegisterGraphNodeType(std::shared_ptr<GraphNodeType> type) {
         }
         return needed;
     };
-    static const std::string name = (*held)->Name();
     AeGraphNodeType desc{};
     desc.structSize = sizeof(desc);
-    desc.typeName = name.c_str();
+    desc.typeName = held->name.c_str();
     desc.user = held;
     desc.validate = [](void* user, const AeGraphNodeView* node, char* buffer, const std::uint32_t capacity) -> std::uint32_t {
-        return copyOut((*static_cast<std::shared_ptr<GraphNodeType>*>(user))->Validate(GraphNode(node)), buffer, capacity);
+        return copyOut(static_cast<Held*>(user)->type->Validate(GraphNode(node)), buffer, capacity);
     };
     desc.create = [](void* user, const AeGraphNodeView* node) -> void* {
-        return (*static_cast<std::shared_ptr<GraphNodeType>*>(user))->Create(GraphNode(node)).release();
+        return static_cast<Held*>(user)->type->Create(GraphNode(node)).release();
     };
     desc.clone = [](void*, void* instance) -> void* {
         return static_cast<GraphNodeInstance*>(instance)->Clone().release();

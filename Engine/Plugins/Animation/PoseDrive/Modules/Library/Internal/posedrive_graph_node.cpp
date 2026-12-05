@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_graph_node.h"
+
+#include "ae_plugin.hpp"
+#include "posedrive_pose_search_node.h"
+
+namespace AE::PoseDrive {
+
+namespace {
+
+/// The node's settings as the runtime reads them.
+std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node) {
+    std::vector<NodeSetting> settings;
+    for (std::uint32_t i = 0U; i < node.SettingCount(); ++i) {
+        std::int32_t kind = AE_GRAPH_SETTING_FLOAT;
+        NodeSetting setting;
+        setting.name = node.SettingName(i, &kind);
+        if (kind == AE_GRAPH_SETTING_TEXT) {
+            setting.kind = SettingKind::Text;
+            node.Text(setting.name.c_str(), setting.text);
+        } else {
+            setting.kind = kind == AE_GRAPH_SETTING_BOOL ? SettingKind::Bool : SettingKind::Float;
+            setting.value = static_cast<float>(node.NumberOr(setting.name.c_str(), 0.0));
+        }
+        settings.push_back(std::move(setting));
+    }
+    return settings;
+}
+
+class Instance final : public ae::GraphNodeInstance {
+public:
+    explicit Instance(std::unique_ptr<PoseSearchNode> node) : m_node(std::move(node)) {}
+
+    [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Clone() const override {
+        return std::make_unique<Instance>(m_node->Clone());
+    }
+    [[nodiscard]] bool Step(const ae::GraphContext& context, const AeGraphStep& step, AeGraphPlayback& out) override {
+        StepInput input;
+        input.deltaSeconds = step.deltaSeconds;
+        input.playing = step.playing != 0;
+        input.playingClip = step.playingClip;
+        input.playingTimeSeconds = step.playingTimeSeconds;
+        input.vectorParameter = [&context](const std::string& name, Math::Vector3& value) {
+            float xyz[3]{};
+            if (!context.Vector(name.c_str(), xyz)) {
+                return false;
+            }
+            value = Math::Vector3{xyz[0], xyz[1], xyz[2]};
+            return true;
+        };
+        const std::optional<Playback> change = m_node->Step(input);
+        if (!change) {
+            return false;
+        }
+        out.clip = change->clip;
+        out.timeSeconds = change->timeSeconds;
+        out.speed = change->speed;
+        out.loop = change->loop ? 1 : 0;
+        out.fadeSeconds = change->fadeSeconds;
+        return true;
+    }
+    [[nodiscard]] std::string Explain() const override {
+        return m_node->Explain();
+    }
+
+private:
+    std::unique_ptr<PoseSearchNode> m_node;
+};
+
+class NodeType final : public ae::GraphNodeType {
+public:
+    [[nodiscard]] std::string Name() const override {
+        return std::string(kPoseSearchNodeType);
+    }
+    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
+        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{});
+    }
+    [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
+        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{});
+        if (!made) {
+            return nullptr;
+        }
+        return std::make_unique<Instance>(std::move(made));
+    }
+};
+
+} // namespace
+
+std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases() {
+    static const std::shared_ptr<PoseDatabaseLibrary> library = std::make_shared<PoseDatabaseLibrary>();
+    return library;
+}
+
+bool RegisterPoseSearchGraphNode() {
+    return ae::RegisterGraphNodeType(std::make_shared<NodeType>());
+}
+
+} // namespace AE::PoseDrive

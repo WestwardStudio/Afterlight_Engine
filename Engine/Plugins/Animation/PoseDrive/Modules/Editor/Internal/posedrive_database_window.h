@@ -4,6 +4,7 @@
 
 #include "editor.h"
 #include "editor_host.h"
+#include "posedrive_clip.h"
 #include "posedrive_document.h"
 #include "prism/Widget.h"
 
@@ -138,7 +139,7 @@ private:
 
     // The preview: the picked clip's skeleton, played in a studio view of its own.
     Editor::Editor::StudioPreviewSession m_studio;
-    std::shared_ptr<Asset::AnimationClipAsset> m_previewClip;
+    std::shared_ptr<const PoseClip> m_previewClip;
     Asset::AssetGuid m_previewGuid{};
     bool m_previewLooping = false;
     bool m_playing = true;

@@ -2,10 +2,8 @@
 
 #include "posedrive_pose_search_node.h"
 
-#include "animation_clip_asset.h"
-#include "animation_graph.h"
 #include "posedrive_database_builder.h"
-#include "skeleton_3d.h"
+#include "posedrive_test_clip.h"
 
 #include <memory>
 #include <string>
@@ -16,34 +14,27 @@
 namespace AE::PoseDrive {
 namespace {
 
-using Asset::AnimationAssetBoneTrack;
-using Asset::AnimationAssetPose;
-using Asset::AnimationAssetRestBone;
-using Asset::AnimationClipAsset;
-using Scene::AnimationExternalParameter;
-using Scene::AnimationExternalValueKind;
-using Scene::AnimationGraphNode;
-using Scene::AnimationGraphNodeKind;
+using Testing::PlainClip;
 
 #define SKIP_WITHOUT_RUST()                                  \
     if (!Native::IsAvailable()) {                            \
         GTEST_SKIP() << "the Rust core is not in this build"; \
     }
 
-constexpr std::uint64_t kSlowGuid = 7U;
-constexpr std::uint64_t kFastGuid = 8U;
+constexpr ClipGuid kSlowGuid = 7U;
+constexpr ClipGuid kFastGuid = 8U;
 
 /// A three second clip whose hips travel `speed` metres per second along the character's forward axis.
-std::shared_ptr<AnimationClipAsset> MakeClip(const std::string& id, const float speed) {
-    auto clip = std::make_shared<AnimationClipAsset>();
+std::shared_ptr<PlainClip> MakeClip(const std::string& id, const float speed) {
+    auto clip = std::make_shared<PlainClip>();
     clip->clipId = id;
     clip->durationSeconds = 3.0;
     clip->conformed = true;
-    clip->rest = {AnimationAssetRestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
-                  AnimationAssetRestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
-    const AnimationAssetPose start{{0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}};
-    const AnimationAssetPose end{{0.0F, 1.0F, 3.0F * speed}, {}, {1.0F, 1.0F, 1.0F}};
-    clip->bones = {AnimationAssetBoneTrack{"Hips", {{0.0, start}, {3.0, end}}}};
+    clip->rest = {Testing::RestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
+                  Testing::RestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
+    const LocalTransform start{{0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}};
+    const LocalTransform end{{0.0F, 1.0F, 3.0F * speed}, {}, {1.0F, 1.0F, 1.0F}};
+    clip->bones = {Testing::Track{"Hips", {{0.0, start}, {3.0, end}}}};
     return clip;
 }
 
@@ -61,10 +52,10 @@ PoseSchema MoveSchema() {
 }
 
 struct Fixture final {
-    std::shared_ptr<AnimationClipAsset> slow = MakeClip("slow", 0.5F);
-    std::shared_ptr<AnimationClipAsset> fast = MakeClip("fast", 2.0F);
+    std::shared_ptr<PlainClip> slow = MakeClip("slow", 0.5F);
+    std::shared_ptr<PlainClip> fast = MakeClip("fast", 2.0F);
     std::shared_ptr<PoseDatabase> database;
-    std::vector<LibraryClip> bindings{{"slow", Asset::AssetGuid{kSlowGuid}}, {"fast", Asset::AssetGuid{kFastGuid}}};
+    std::vector<LibraryClip> bindings{{"slow", kSlowGuid}, {"fast", kFastGuid}};
 
     bool Build() {
         const std::vector<BuildClip> clips{BuildClip{slow.get(), true, 1U, {}}, BuildClip{fast.get(), true, 2U, {}}};
@@ -75,48 +66,25 @@ struct Fixture final {
     }
 };
 
-AnimationExternalParameter Text(std::string name, std::string text) {
-    AnimationExternalParameter parameter;
-    parameter.name = std::move(name);
-    parameter.kind = AnimationExternalValueKind::Text;
-    parameter.text = std::move(text);
-    return parameter;
+NodeSetting Text(std::string name, std::string text) {
+    NodeSetting setting;
+    setting.name = std::move(name);
+    setting.kind = SettingKind::Text;
+    setting.text = std::move(text);
+    return setting;
 }
 
-AnimationExternalParameter Number(std::string name, const float value) {
-    AnimationExternalParameter parameter;
-    parameter.name = std::move(name);
-    parameter.kind = AnimationExternalValueKind::Float;
-    parameter.value = value;
-    return parameter;
+NodeSetting Number(std::string name, const float value) {
+    NodeSetting setting;
+    setting.name = std::move(name);
+    setting.kind = SettingKind::Float;
+    setting.value = value;
+    return setting;
 }
 
-AnimationGraphNode SearchNode(std::vector<AnimationExternalParameter> parameters) {
-    AnimationGraphNode node;
-    node.id = 2U;
-    node.kind = AnimationGraphNodeKind::External;
-    node.name = "Search";
-    node.externalType = std::string{kPoseSearchNodeType};
-    node.externalParameters = std::move(parameters);
-    return node;
-}
-
-std::vector<AnimationExternalParameter> Standard() {
+std::vector<NodeSetting> Standard() {
     return {Text("database", "moves"), Text("bind.velocity", "move"), Number("searchInterval", 0.1F),
             Number("minimumSwitch", 0.0F), Number("blend", 0.0F)};
-}
-
-Scene::Skeleton3DComponent Body() {
-    Scene::Skeleton3DComponent skeleton;
-    Scene::SkeletonBone hips;
-    hips.name = "Hips";
-    hips.localPosition = Math::Vector3{0.0F, 1.0F, 0.0F};
-    Scene::SkeletonBone foot;
-    foot.name = "LeftFoot";
-    foot.parentIndex = 0;
-    foot.localPosition = Math::Vector3{0.2F, -0.9F, 0.0F};
-    skeleton.bones = {hips, foot};
-    return skeleton;
 }
 
 // The library ---------------------------------------------------------------------------------------------------
@@ -132,8 +100,8 @@ TEST(PoseDriveLibraryTest, AddsFindsAndRemoves) {
     EXPECT_EQ(library.Add("", fixture.database, fixture.bindings).code, LibraryCode::EmptyId);
     const auto entry = library.Find("moves");
     ASSERT_NE(entry, nullptr);
-    EXPECT_EQ(entry->ClipOf(Asset::AssetGuid{kFastGuid}), 1);
-    EXPECT_EQ(entry->ClipOf(Asset::AssetGuid{99U}), -1);
+    EXPECT_EQ(entry->ClipOf(kFastGuid), 1);
+    EXPECT_EQ(entry->ClipOf(99U), -1);
     EXPECT_TRUE(library.Remove("moves"));
     EXPECT_FALSE(library.Remove("moves"));
     EXPECT_EQ(library.Find("moves"), nullptr);
@@ -191,66 +159,71 @@ TEST(PoseDriveLibraryTest, ReplaceKeepsTheOldEntryAliveForItsUsers) {
 
 // Settings ------------------------------------------------------------------------------------------------------
 
+/// What a graph does around a node: keeps what plays, moves its clock on, and answers parameter reads.
 class PoseSearchNodeTest : public ::testing::Test {
 protected:
     void SetUp() override {
         SKIP_WITHOUT_RUST();
-        ASSERT_EQ(Scene::AnimationExternalNodes().Count(), 0U) << "another test left a type registered";
         ASSERT_TRUE(fixture.Build());
         library = std::make_shared<PoseDatabaseLibrary>();
-        ASSERT_TRUE(RegisterPoseSearchNode(Scene::AnimationExternalNodes(), library));
-        registered = true;
-    }
-    void TearDown() override {
-        if (registered) {
-            EXPECT_TRUE(UnregisterPoseSearchNode(Scene::AnimationExternalNodes()));
-        }
     }
     void Load() {
         ASSERT_TRUE(library->Add("moves", fixture.database, fixture.bindings).IsOk());
     }
-    void MakeGraph(std::vector<AnimationExternalParameter> parameters) {
-        graph = Scene::AnimationGraphComponent{};
-        Scene::AnimationGraphNode output;
-        output.id = 1U;
-        output.kind = AnimationGraphNodeKind::Output;
-        output.name = "Output";
-        output.inputs = {2U};
-        graph.nodes = {output, SearchNode(std::move(parameters))};
-        Scene::AnimationParameter move;
-        move.name = "move";
-        move.type = Scene::AnimationParameterType::Vector3;
-        graph.parameters = {move};
+    void MakeNode(const std::vector<NodeSetting>& settings) {
+        node = CreatePoseSearchNode(settings, library, SearchSettings{});
+        ASSERT_NE(node, nullptr);
+        playing = false;
+        playingClip = 0U;
+        playingTime = 0.0;
+        speed = 1.0F;
     }
     void SetMove(const float forward) {
-        graph.parameters[0].vector = Math::Vector3{0.0F, 0.0F, forward};
+        move = Math::Vector3{0.0F, 0.0F, forward};
     }
+    /// One graph step; true when something is playing afterwards.
     bool Step(const float seconds = 0.1F) {
-        return Scene::StepSkeletalAnimationGraph(graph, clipFor, seconds, skeleton, Scene::AnimationDriverComponent{});
+        StepInput input;
+        input.deltaSeconds = seconds;
+        input.playing = playing;
+        input.playingClip = playingClip;
+        input.playingTimeSeconds = playingTime;
+        input.vectorParameter = [this](const std::string& name, Math::Vector3& out) {
+            if (name != "move") {
+                return false;
+            }
+            out = move;
+            return true;
+        };
+        if (const std::optional<Playback> change = node->Step(input)) {
+            playing = true;
+            playingClip = change->clip;
+            playingTime = change->timeSeconds;
+            speed = change->speed;
+        }
+        if (playing) {
+            playingTime += static_cast<double>(seconds) * static_cast<double>(speed);
+        }
+        return playing;
     }
-    [[nodiscard]] const PoseSearchInstance& Node() const {
-        const PoseSearchInstance* instance = FindPoseSearchInstance(graph, 2U);
-        EXPECT_NE(instance, nullptr);
-        return *instance;
-    }
-    [[nodiscard]] std::uint64_t PlayingGuid() const {
-        return graph.nodeStates[1].externalClip.value;
+    [[nodiscard]] const PoseSearchNode& Node() const {
+        return *node;
     }
 
     Fixture fixture;
     std::shared_ptr<PoseDatabaseLibrary> library;
-    bool registered = false;
-    Scene::AnimationGraphComponent graph;
-    Scene::Skeleton3DComponent skeleton = Body();
-    Scene::AnimationClipResolver clipFor = [this](const Asset::AssetGuid guid) -> const AnimationClipAsset* {
-        return guid.value == kSlowGuid ? fixture.slow.get() : (guid.value == kFastGuid ? fixture.fast.get() : nullptr);
-    };
+    std::unique_ptr<PoseSearchNode> node;
+    Math::Vector3 move;
+    bool playing = false;
+    ClipGuid playingClip = 0U;
+    double playingTime = 0.0;
+    float speed = 1.0F;
 };
 
 TEST_F(PoseSearchNodeTest, ValidationNamesWhatIsWrong) {
     Load();
-    const auto problem = [&](std::vector<AnimationExternalParameter> parameters) {
-        return Scene::ValidateAnimationExternalNode(SearchNode(std::move(parameters)));
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
     };
     EXPECT_EQ(problem(Standard()), "");
     EXPECT_NE(problem({}).find("database"), std::string::npos);
@@ -272,29 +245,34 @@ TEST_F(PoseSearchNodeTest, ValidationNamesWhatIsWrong) {
 }
 
 TEST_F(PoseSearchNodeTest, ASettingForADatabaseNotYetLoadedIsNotAnError) {
-    EXPECT_EQ(Scene::ValidateAnimationExternalNode(SearchNode(Standard())), "");
+    EXPECT_EQ(ValidatePoseSearchSettings(Standard(), *library, SearchSettings{}), "");
 }
 
-// Running in a graph --------------------------------------------------------------------------------------------
+TEST_F(PoseSearchNodeTest, ASettingsErrorMakesNoNode) {
+    EXPECT_EQ(CreatePoseSearchNode({}, library, SearchSettings{}), nullptr);
+    EXPECT_EQ(CreatePoseSearchNode(Standard(), nullptr, SearchSettings{}), nullptr);
+}
+
+// Running -------------------------------------------------------------------------------------------------------
 
 TEST_F(PoseSearchNodeTest, WithoutADatabaseTheNodeSaysSoAndShowsNoPose) {
-    MakeGraph(Standard());
+    MakeNode(Standard());
     EXPECT_FALSE(Step()) << "nothing is playing, so the graph has no pose";
     EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::NoDatabase);
-    EXPECT_EQ(PlayingGuid(), 0U);
+    EXPECT_EQ(playingClip, 0U);
     Load();
     SetMove(0.5F);
     ASSERT_TRUE(Step());
     EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::Initial) << "the database arriving later is picked up";
-    EXPECT_EQ(PlayingGuid(), kSlowGuid);
+    EXPECT_EQ(playingClip, kSlowGuid);
 }
 
 TEST_F(PoseSearchNodeTest, TheQueryPicksTheClipThatMatchesAndSwitchesWhenItChanges) {
     Load();
-    MakeGraph(Standard());
+    MakeNode(Standard());
     SetMove(0.5F);
     ASSERT_TRUE(Step());
-    EXPECT_EQ(PlayingGuid(), kSlowGuid);
+    EXPECT_EQ(playingClip, kSlowGuid);
     EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::Initial);
     EXPECT_TRUE(Node().LastDecision().switched);
 
@@ -302,69 +280,68 @@ TEST_F(PoseSearchNodeTest, TheQueryPicksTheClipThatMatchesAndSwitchesWhenItChang
     for (int i = 0; i < 4; ++i) {
         ASSERT_TRUE(Step());
     }
-    EXPECT_EQ(PlayingGuid(), kSlowGuid);
+    EXPECT_EQ(playingClip, kSlowGuid);
     EXPECT_NE(Node().LastDecision().reason, PoseSearchReason::BetterMatch);
 
     SetMove(2.0F);
     bool switched = false;
     for (int i = 0; i < 5 && !switched; ++i) {
         ASSERT_TRUE(Step());
-        switched = PlayingGuid() == kFastGuid;
+        switched = playingClip == kFastGuid;
     }
     EXPECT_TRUE(switched);
     EXPECT_EQ(Node().LastDecision().clipId, "fast");
-    EXPECT_NE(Scene::ExplainAnimationExternalNode(graph, 2U).find("better match"), std::string::npos)
-        << Scene::ExplainAnimationExternalNode(graph, 2U);
+    EXPECT_NE(Node().Explain().find("better match"), std::string::npos) << Node().Explain();
     EXPECT_GE(Node().Searches(), 2U);
 }
 
 TEST_F(PoseSearchNodeTest, ATagFilterRestrictsTheChoice) {
     Load();
-    auto parameters = Standard();
-    parameters.push_back(Text("forbidTags", "run"));
-    MakeGraph(parameters);
+    auto settings = Standard();
+    settings.push_back(Text("forbidTags", "run"));
+    MakeNode(settings);
     SetMove(2.0F);   // asks for the fast clip, which is tagged run
     ASSERT_TRUE(Step());
-    EXPECT_EQ(PlayingGuid(), kSlowGuid);
+    EXPECT_EQ(playingClip, kSlowGuid);
 
     auto onlyRun = Standard();
     onlyRun.push_back(Text("requireTags", "walk, run"));   // no sample carries both
-    MakeGraph(onlyRun);
+    MakeNode(onlyRun);
     EXPECT_FALSE(Step()) << "no candidate, so nothing plays";
     EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::NoCandidate);
 }
 
 TEST_F(PoseSearchNodeTest, AnUnboundChannelKeepsTheContinuingPose) {
     Load();
-    MakeGraph({Text("database", "moves"), Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F)});
+    MakeNode({Text("database", "moves"), Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F)});
     SetMove(2.0F);   // nothing binds it
     ASSERT_TRUE(Step());
-    const std::uint64_t first = PlayingGuid();
+    const ClipGuid first = playingClip;
     for (int i = 0; i < 10; ++i) {
         ASSERT_TRUE(Step());
     }
-    EXPECT_EQ(PlayingGuid(), first) << "with no demand there is nothing to pull it away";
+    EXPECT_EQ(playingClip, first) << "with no demand there is nothing to pull it away";
 }
 
 TEST_F(PoseSearchNodeTest, ASwitchNeedsTheConfiguredImprovement) {
     Load();
-    auto parameters = Standard();
-    parameters.push_back(Number("minimumImprovement", 1.0F));   // no candidate can be 100% better
-    MakeGraph(parameters);
+    auto settings = Standard();
+    settings.push_back(Number("minimumImprovement", 1.0F));   // no candidate can be 100% better
+    MakeNode(settings);
     SetMove(0.5F);
     ASSERT_TRUE(Step());
     SetMove(2.0F);
     for (int i = 0; i < 10; ++i) {
         ASSERT_TRUE(Step());
     }
-    EXPECT_EQ(PlayingGuid(), kSlowGuid);
+    EXPECT_EQ(playingClip, kSlowGuid);
     EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::KeepCurrent);
 }
 
 TEST_F(PoseSearchNodeTest, ARepeatedQueryComesFromTheCache) {
     Load();
-    MakeGraph({Text("database", "moves"), Text("bind.velocity", "move"), Number("searchInterval", 0.0F),
-               Number("cacheMaxAgeFrames", 60.0F)});
+    MakeNode({Text("database", "moves"), Text("bind.velocity", "move"), Number("searchInterval", 0.0F),
+              Number("cacheMaxAgeFrames", 60.0F)});
     SetMove(2.0F);
     for (int i = 0; i < 3; ++i) {
         ASSERT_TRUE(Step(0.016F)) << i;
@@ -375,39 +352,29 @@ TEST_F(PoseSearchNodeTest, ARepeatedQueryComesFromTheCache) {
 TEST_F(PoseSearchNodeTest, TheNodeIsDeterministic) {
     Load();
     const auto run = [&]() {
-        MakeGraph(Standard());
-        std::vector<std::uint64_t> played;
+        MakeNode(Standard());
+        std::vector<ClipGuid> played;
         for (int i = 0; i < 30; ++i) {
             SetMove(i < 10 ? 0.5F : 2.0F);
             EXPECT_TRUE(Step());
-            played.push_back(PlayingGuid());
+            played.push_back(playingClip);
         }
         return played;
     };
-    skeleton = Body();
     const auto first = run();
-    skeleton = Body();
     const auto second = run();
     EXPECT_EQ(first, second);
 }
 
-TEST_F(PoseSearchNodeTest, ACopiedGraphDoesNotShareASearch) {
+TEST_F(PoseSearchNodeTest, ACopyDoesNotShareASearch) {
     Load();
-    MakeGraph(Standard());
+    MakeNode(Standard());
     SetMove(0.5F);
     ASSERT_TRUE(Step());
-    Scene::AnimationGraphComponent copy = graph;
-    EXPECT_NE(FindPoseSearchInstance(copy, 2U), FindPoseSearchInstance(graph, 2U));
-}
-
-TEST(PoseDriveNodeRegistrationTest, RefusesATwiceRegisteredTypeAndANullLibrary) {
-    Scene::AnimationExternalNodeRegistry registry;
-    EXPECT_FALSE(RegisterPoseSearchNode(registry, nullptr));
-    auto library = std::make_shared<PoseDatabaseLibrary>();
-    EXPECT_TRUE(RegisterPoseSearchNode(registry, library));
-    EXPECT_FALSE(RegisterPoseSearchNode(registry, library));
-    EXPECT_TRUE(UnregisterPoseSearchNode(registry));
-    EXPECT_FALSE(UnregisterPoseSearchNode(registry));
+    const std::unique_ptr<PoseSearchNode> copy = node->Clone();
+    ASSERT_NE(copy, nullptr);
+    EXPECT_NE(copy.get(), node.get());
+    EXPECT_EQ(copy->Searches(), node->Searches());
 }
 
 } // namespace

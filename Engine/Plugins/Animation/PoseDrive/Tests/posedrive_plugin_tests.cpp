@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_plugin.h"
+#include "posedrive_pose_search_node.h"
 
 #include <filesystem>
 #include <fstream>
@@ -9,7 +10,10 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "animation_external_node.h"
+#include "animation_graph_component.h"
 #include "native_plugin_host.h"
+#include "plugin_services_runtime.h"
 #include "plugin_manifest_validation.h"
 
 namespace AE::PoseDrive {
@@ -74,12 +78,39 @@ TEST(PoseDrivePluginTest, PluginJsonAgreesWithTheCodeIdentity) {
 } // namespace
 TEST(PoseDrivePluginTest, TheShippedLibraryLoadsThroughTheHostAndUnloads) {
     Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(PluginRuntime::RegisterRuntimePluginServices(services));
     Plugins::NativePluginRegistry registry;
     Plugins::NativePluginHost host(registry, &services);
     const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
     EXPECT_NE(registry.FindManifest(kPluginId), nullptr);
+
+    // Its Pose Search node is a type of the engine's graph now, and answers for its settings.
+    const auto type = Scene::AnimationExternalNodes().Find(std::string(kPoseSearchNodeType));
+    ASSERT_NE(type, nullptr);
+    Scene::AnimationGraphNode node;
+    node.id = 1U;
+    node.kind = Scene::AnimationGraphNodeKind::External;
+    node.name = "Search";
+    node.externalType = std::string(kPoseSearchNodeType);
+    EXPECT_NE(type->Validate(node).find("database"), std::string::npos) << "a node needs its database setting";
+    Scene::AnimationExternalParameter database;
+    database.name = "database";
+    database.kind = Scene::AnimationExternalValueKind::Text;
+    database.text = "moves";
+    node.externalParameters = {database};
+    EXPECT_EQ(type->Validate(node), "") << "a database that is not loaded yet is not an error";
+
+    auto instance = type->Create(node);
+    ASSERT_NE(instance, nullptr);
+    std::vector<Scene::AnimationParameter> parameters;
+    Scene::AnimationExternalContext context{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    EXPECT_FALSE(instance->Step(context).has_value()) << "nothing to search until a database is loaded";
+    EXPECT_NE(instance->Explain().find("no database"), std::string::npos) << instance->Explain();
+
     EXPECT_TRUE(host.Unload(std::string(kPluginId)));
+    EXPECT_EQ(Scene::AnimationExternalNodes().Find(std::string(kPoseSearchNodeType)), nullptr);
+    EXPECT_FALSE(instance->Step(context).has_value()) << "the shell of an unloaded plugin does nothing";
 }
 
 } // namespace AE::PoseDrive

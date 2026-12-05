@@ -3,7 +3,7 @@
 #include "posedrive_async_build.h"
 
 #include "animation_clip_asset.h"
-#include "thread_pool.h"
+#include "posedrive_test_clip.h"
 
 #include <cmath>
 #include <cstring>
@@ -18,26 +18,24 @@
 namespace AE::PoseDrive {
 namespace {
 
-using Asset::AnimationAssetBoneTrack;
-using Asset::AnimationAssetPose;
-using Asset::AnimationAssetRestBone;
-using Asset::AnimationClipAsset;
+using Testing::PlainClip;
+using AnimationClipAsset = PlainClip;
 
 #define SKIP_WITHOUT_RUST()                                  \
     if (!Native::IsAvailable()) {                            \
         GTEST_SKIP() << "the Rust core is not in this build"; \
     }
 
-std::shared_ptr<const AnimationClipAsset> MakeClip(const std::string& id, const float speed) {
+std::shared_ptr<const AnimationClipAsset> MakeAsset(const std::string& id, const float speed) {
     auto clip = std::make_shared<AnimationClipAsset>();
     clip->clipId = id;
     clip->durationSeconds = 3.0;
     clip->conformed = true;
-    clip->rest = {AnimationAssetRestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
-                  AnimationAssetRestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
-    const AnimationAssetPose start{{0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}};
-    const AnimationAssetPose end{{0.0F, 1.0F, 3.0F * speed}, {}, {1.0F, 1.0F, 1.0F}};
-    clip->bones = {AnimationAssetBoneTrack{"Hips", {{0.0, start}, {3.0, end}}}};
+    clip->rest = {Testing::RestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
+                  Testing::RestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
+    const LocalTransform start{{0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}};
+    const LocalTransform end{{0.0F, 1.0F, 3.0F * speed}, {}, {1.0F, 1.0F, 1.0F}};
+    clip->bones = {Testing::Track{"Hips", {{0.0, start}, {3.0, end}}}};
     return clip;
 }
 
@@ -58,6 +56,10 @@ PoseSchema WalkSchema() {
     return schema;
 }
 
+std::shared_ptr<const PoseClip> MakeClip(const std::string& id, const float speed) {
+    return MakeAsset(id, speed);
+}
+
 std::vector<AsyncClip> Clips(const int count) {
     std::vector<AsyncClip> clips;
     for (int i = 0; i < count; ++i) {
@@ -74,9 +76,8 @@ BuildOptions Fixed() {
 
 TEST(PoseDriveAsyncBuildTest, ABackgroundBuildEqualsTheSynchronousOne) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(2U);
     const std::vector<AsyncClip> clips = Clips(6);
-    const auto job = DatabaseBuildJob::StartBuild(pool, WalkSchema(), clips, Fixed());
+    const auto job = DatabaseBuildJob::StartBuild(WalkSchema(), clips, Fixed());
     job->Wait();
     EXPECT_TRUE(job->IsFinished());
     const JobProgress progress = job->Progress();
@@ -102,11 +103,10 @@ TEST(PoseDriveAsyncBuildTest, ABackgroundBuildEqualsTheSynchronousOne) {
 
 TEST(PoseDriveAsyncBuildTest, TheCallerMayDropItsClipsAtOnce) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(1U);
     std::shared_ptr<DatabaseBuildJob> job;
     {
         std::vector<AsyncClip> clips = Clips(3);
-        job = DatabaseBuildJob::StartBuild(pool, WalkSchema(), std::move(clips), Fixed());
+        job = DatabaseBuildJob::StartBuild(WalkSchema(), std::move(clips), Fixed());
     }
     job->Wait();
     BuildResult result;
@@ -116,39 +116,16 @@ TEST(PoseDriveAsyncBuildTest, TheCallerMayDropItsClipsAtOnce) {
     EXPECT_EQ(database.Clips().size(), 3U);
 }
 
-TEST(PoseDriveAsyncBuildTest, AJobCancelledWhileQueuedNeverStarts) {
+TEST(PoseDriveAsyncBuildTest, WaitForAllJobsReturnsOnceEveryJobHasFinished) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(1U);
-    // Keep the only worker busy so the build job stays queued.
-    std::promise<void> release;
-    std::shared_future<void> gate = release.get_future().share();
-    std::promise<void> started;
-    pool.Submit(Threading::Job([gate, &started] {
-        started.set_value();
-        gate.wait();
-    }));
-    started.get_future().wait();
-
-    const auto job = DatabaseBuildJob::StartBuild(pool, WalkSchema(), Clips(4), Fixed());
-    EXPECT_EQ(job->Progress().state, JobState::Pending);
-    EXPECT_FALSE(job->IsFinished());
-    job->Cancel();
-    release.set_value();
-    job->Wait();
-
-    EXPECT_EQ(job->Progress().state, JobState::Cancelled);
-    EXPECT_EQ(job->Progress().clipsDone, 0U);
-    BuildResult result;
-    PoseDatabase database;
-    ASSERT_TRUE(job->Take(result, database));
-    EXPECT_EQ(result.code, BuildCode::Cancelled);
-    EXPECT_FALSE(database.IsLoaded());
+    const auto job = DatabaseBuildJob::StartBuild(WalkSchema(), Clips(40), Fixed());
+    DatabaseBuildJob::WaitForAllJobs();
+    EXPECT_TRUE(job->IsFinished());
 }
 
 TEST(PoseDriveAsyncBuildTest, ARunningBuildStopsWhenCancelled) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(2U);
-    const auto job = DatabaseBuildJob::StartBuild(pool, WalkSchema(), Clips(400), Fixed());
+    const auto job = DatabaseBuildJob::StartBuild(WalkSchema(), Clips(400), Fixed());
     while (job->Progress().clipsDone == 0U && !job->IsFinished()) {
         std::this_thread::yield();
     }
@@ -170,12 +147,11 @@ TEST(PoseDriveAsyncBuildTest, ARunningBuildStopsWhenCancelled) {
 
 TEST(PoseDriveAsyncBuildTest, ABuildThatFailsReportsWhy) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(1U);
     std::vector<AsyncClip> clips = Clips(1);
-    auto broken = std::make_shared<AnimationClipAsset>(*clips[0].clip);
+    auto broken = std::make_shared<AnimationClipAsset>(*MakeAsset("clip0", 0.5F));
     broken->conformed = false;
     clips[0].clip = broken;
-    const auto job = DatabaseBuildJob::StartBuild(pool, WalkSchema(), std::move(clips), Fixed());
+    const auto job = DatabaseBuildJob::StartBuild(WalkSchema(), std::move(clips), Fixed());
     job->Wait();
     EXPECT_EQ(job->Progress().state, JobState::Failed);
     BuildResult result;
@@ -187,7 +163,6 @@ TEST(PoseDriveAsyncBuildTest, ABuildThatFailsReportsWhy) {
 
 TEST(PoseDriveAsyncBuildTest, ABackgroundUpdateEqualsTheSynchronousOne) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(2U);
     std::vector<AsyncClip> first = Clips(3);
     std::vector<BuildClip> firstView;
     for (const AsyncClip& clip : first) {
@@ -198,7 +173,7 @@ TEST(PoseDriveAsyncBuildTest, ABackgroundUpdateEqualsTheSynchronousOne) {
 
     const AsyncClip extra{MakeClip("extra", 2.0F), false, 1U, {}};
     const std::vector<std::string> remove{"clip1"};
-    const auto job = DatabaseBuildJob::StartUpdate(pool, base, {extra}, remove, Fixed());
+    const auto job = DatabaseBuildJob::StartUpdate(base, {extra}, remove, Fixed());
     job->Wait();
     BuildResult result;
     PoseDatabase async;
@@ -214,8 +189,7 @@ TEST(PoseDriveAsyncBuildTest, ABackgroundUpdateEqualsTheSynchronousOne) {
 
 TEST(PoseDriveAsyncBuildTest, AnUpdateWithoutADatabaseFails) {
     SKIP_WITHOUT_RUST();
-    Threading::ThreadPool pool(1U);
-    const auto job = DatabaseBuildJob::StartUpdate(pool, nullptr, {}, {}, Fixed());
+    const auto job = DatabaseBuildJob::StartUpdate(nullptr, {}, {}, Fixed());
     job->Wait();
     BuildResult result;
     PoseDatabase database;

@@ -2,21 +2,15 @@
 
 using AEBuildTool;
 
-// PoseDrive's runtime: configuration, plugin identity and (in later phases) the pose database, search, movement,
-// trajectory, environment, traversal, interaction and takedown systems. It is a module of its own: the plugin folder
-// holds a plugin.json, so AEBT never gives these files to any module that contains the folder.
+// PoseDrive's runtime core: configuration, the pose schema, the pose database, its builder, search and the Pose Search
+// node's decisions. It is built like an outside plugin: against the plugin SDK headers and nothing of the engine
+// (PluginCore), so the same objects go into the plugin's library and into the tests.
 public class PoseDriveRuntimeModule : ModuleRules
 {
     public PoseDriveRuntimeModule(ReadOnlyTargetRules Target) : base(Target)
     {
-        Type = ModuleType.StaticLibrary;
+        Type = ModuleType.PluginCore;
 
-        PublicDependencyModuleNames.AddRange(new string[] {
-            "PluginSDK",
-            "Math",
-            "Asset",
-            "Objects3D",
-            "Threading",
-        });
+        PublicIncludePaths.Add("../../../../../PluginSDK/Expose");
     }
 }

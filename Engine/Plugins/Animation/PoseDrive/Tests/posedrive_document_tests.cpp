@@ -3,7 +3,6 @@
 #include "posedrive_document.h"
 
 #include "posedrive_database_builder.h"
-#include "thread_pool.h"
 
 #include <filesystem>
 #include <map>
@@ -252,8 +251,7 @@ TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
     Api::BuildRequest plan;
     ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
 
-    Threading::ThreadPool pool(2U);
-    const auto job = Api::StartBuild(pool, std::move(plan));
+    const auto job = Api::StartBuild(std::move(plan));
     ASSERT_NE(job, nullptr);
     job->Wait();
     Api::BuildReport report;

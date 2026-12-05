@@ -2,9 +2,8 @@
 
 #include "posedrive_async_build.h"
 
-#include "i_thread_pool.h"
-
 #include <new>
+#include <thread>
 #include <utility>
 
 namespace AE::PoseDrive {
@@ -20,20 +19,24 @@ namespace {
     return view;
 }
 
+std::mutex g_jobsMutex;
+std::condition_variable g_jobsIdle;
+std::size_t g_jobsRunning = 0U;
+
 } // namespace
 
-std::shared_ptr<DatabaseBuildJob> DatabaseBuildJob::StartBuild(Threading::IThreadPool& pool, PoseSchema schema,
+std::shared_ptr<DatabaseBuildJob> DatabaseBuildJob::StartBuild(PoseSchema schema,
                                                                std::vector<AsyncClip> clips, BuildOptions options) {
     std::shared_ptr<DatabaseBuildJob> job(new DatabaseBuildJob());
     job->m_schema = std::move(schema);
     job->m_clips = std::move(clips);
     job->m_options = std::move(options);
     job->m_options.control = &job->m_control;
-    pool.Submit(Threading::Job([job] { job->Run(); }));
+    Launch(job);
     return job;
 }
 
-std::shared_ptr<DatabaseBuildJob> DatabaseBuildJob::StartUpdate(Threading::IThreadPool& pool,
+std::shared_ptr<DatabaseBuildJob> DatabaseBuildJob::StartUpdate(
                                                                 std::shared_ptr<const PoseDatabase> existing,
                                                                 std::vector<AsyncClip> addClips,
                                                                 std::vector<std::string> removeClips,
@@ -45,8 +48,28 @@ std::shared_ptr<DatabaseBuildJob> DatabaseBuildJob::StartUpdate(Threading::IThre
     job->m_options = std::move(options);
     job->m_options.control = &job->m_control;
     job->m_isUpdate = true;
-    pool.Submit(Threading::Job([job] { job->Run(); }));
+    Launch(job);
     return job;
+}
+
+void DatabaseBuildJob::Launch(const std::shared_ptr<DatabaseBuildJob>& job) {
+    {
+        std::lock_guard lock(g_jobsMutex);
+        ++g_jobsRunning;
+    }
+    // The thread owns a reference, so the job outlives its caller; it is counted so an unload can wait for it.
+    std::thread([job] {
+        job->Run();
+        std::lock_guard lock(g_jobsMutex);
+        if (--g_jobsRunning == 0U) {
+            g_jobsIdle.notify_all();
+        }
+    }).detach();
+}
+
+void DatabaseBuildJob::WaitForAllJobs() {
+    std::unique_lock lock(g_jobsMutex);
+    g_jobsIdle.wait(lock, [] { return g_jobsRunning == 0U; });
 }
 
 void DatabaseBuildJob::Run() {

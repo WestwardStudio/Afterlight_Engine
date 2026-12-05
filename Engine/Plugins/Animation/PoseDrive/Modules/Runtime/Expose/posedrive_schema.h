@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "vector3.h"
+#include "posedrive_math.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -11,6 +11,7 @@
 #include "i_project_file_index.h"
 #include "animation_clip_asset.h"
 #include "posedrive_api.h"
+#include "posedrive_asset_clip.h"
 #include "prism/Application.h"
 #include "prism/Containers.h"
 #include "prism/Controls.h"
@@ -281,9 +282,9 @@ void PoseDatabaseWindow::CollectViews(const int window, std::vector<Editor::Edit
     }
     const Editor::EditorViewportInput input = m_host.CaptureViewInput(window, rect);
     const float scale = std::isfinite(input.dpiScale) && input.dpiScale > 0.0F ? std::clamp(input.dpiScale, 0.25F, 8.0F) : 1.0F;
-    Math::Vector2 used{0.0F, 0.0F};
+    ::AE::Math::Vector2 used{0.0F, 0.0F};
     const std::uint64_t texture = m_editor.RenderStudioPreview(
-        m_studio, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
+        m_studio, ::AE::Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
         used, input, PreviewBones());
     m_host.ApplyViewCursor(window, input);
     if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
@@ -311,7 +312,7 @@ void PoseDatabaseWindow::LoadPreviewClip() {
     if (path.empty() || !Asset::LoadAnimationClipAsset(path, *clip) || !clip->IsSkeletal()) {
         return;
     }
-    m_previewClip = std::move(clip);
+    m_previewClip = MakeAssetClip(std::move(clip));
     // Frame the character from its first pose: its height decides how far the camera stands back.
     const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClip, 0.0, true);
     float top = 1.0F;
@@ -352,7 +353,7 @@ void PoseDatabaseWindow::TickPreview() {
     const auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const double dt = m_lastTickMicros == 0 ? 0.0 : std::min(0.25, static_cast<double>(now - m_lastTickMicros) * 1.0e-6);
     m_lastTickMicros = now;
-    const double duration = m_previewClip ? m_previewClip->durationSeconds : 0.0;
+    const double duration = m_previewClip ? m_previewClip->Duration() : 0.0;
     if (duration > 0.0) {
         if (m_playing && !m_seeking) {
             m_time += dt;
@@ -411,7 +412,7 @@ std::vector<Editor::Editor::ViewportBone> PoseDatabaseWindow::PreviewBones() con
         bone.head = {parent.x - originX, parent.y, parent.z - originZ};
         bone.tail = {joint.x - originX, joint.y, joint.z - originZ};
         bone.hasColour = true;
-        const bool read = std::ranges::find(used, m_previewClip->rest[i].bone) != used.end();
+        const bool read = std::ranges::find(used, m_previewClip->Bones()[i].name) != used.end();
         bone.colour = read ? std::array<float, 3>{1.0F, 0.70F, 0.20F} : std::array<float, 3>{0.38F, 0.64F, 0.96F};
         bones.push_back(bone);
     }
@@ -761,7 +762,7 @@ prism::Ref<prism::Widget> PoseDatabaseWindow::BuildCenter() {
     m_scrubber->setDecimals(2);
     m_scrubber->onChange = [this](const float value) {
         m_seeking = true;
-        m_time = static_cast<double>(value) * (m_previewClip ? m_previewClip->durationSeconds : 0.0);
+        m_time = static_cast<double>(value) * (m_previewClip ? m_previewClip->Duration() : 0.0);
     };
     m_scrubber->onCommit = [this](float) { m_seeking = false; };
     transport->add(m_scrubber, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
@@ -997,7 +998,7 @@ void PoseDatabaseWindow::StartBuild() {
         return;
     }
     auto job = std::make_shared<Job>();
-    job->job = Api::StartBuild(m_editor.GetActiveServices().GetThreadPool(), std::move(plan));
+    job->job = Api::StartBuild(std::move(plan));
     if (!job->job) {
         SetStatus("The build could not be started.", true);
         return;

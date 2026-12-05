@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "posedrive_clip.h"
 #include "posedrive_schema.h"
 
 #include <cstdint>
@@ -9,14 +10,6 @@
 #include <memory>
 #include <string>
 #include <vector>
-
-namespace AE::Asset {
-struct AnimationClipAsset;
-} // namespace AE::Asset
-
-namespace AE::Threading {
-class IThreadPool;
-} // namespace AE::Threading
 
 /// The one door between PoseDrive's editor and its runtime. The editor module includes this header and no other
 /// PoseDrive runtime header: it never sees the search database, the builder, the index or the native library. What
@@ -33,7 +26,7 @@ namespace AE::PoseDrive::Api {
 
 /// One clip handed to a build: the clip, whether it loops, and the bits of the schema's tags it carries.
 struct BuildClip final {
-    std::shared_ptr<const Asset::AnimationClipAsset> clip;
+    std::shared_ptr<const PoseClip> clip;
     bool looping = false;
     std::uint32_t tags = 0U;
 };
@@ -73,7 +66,7 @@ struct BuildReport final {
     std::uint32_t droppedSamples = 0U;
 };
 
-/// A build running on the engine's thread pool. It owns what it reads, so the caller may drop its own references.
+/// A build running on a thread of its own. It owns what it reads, so the caller may drop its own references.
 class IBuild {
 public:
     virtual ~IBuild() = default;
@@ -87,8 +80,11 @@ public:
     [[nodiscard]] virtual bool Finish(BuildReport& report) = 0;
 };
 
-/// Starts a build; null when the request cannot start one (no clips, no pool).
-[[nodiscard]] std::shared_ptr<IBuild> StartBuild(Threading::IThreadPool& pool, BuildRequest request);
+/// Starts a build; null when the request cannot start one (no clips).
+[[nodiscard]] std::shared_ptr<IBuild> StartBuild(BuildRequest request);
+
+/// Blocks until every build has finished. A plugin calls this before it unloads: a build's thread runs the plugin's code.
+void WaitForBuilds();
 
 /// One joint of a clip's skeleton at an instant, in the clip's own space.
 struct PosedJoint final {
@@ -100,6 +96,6 @@ struct PosedJoint final {
 };
 
 /// The clip's skeleton posed at `timeSeconds` (clamped, or wrapped when `looping`); empty for a clip with no skeleton.
-[[nodiscard]] std::vector<PosedJoint> SamplePose(const Asset::AnimationClipAsset& clip, double timeSeconds, bool looping);
+[[nodiscard]] std::vector<PosedJoint> SamplePose(const PoseClip& clip, double timeSeconds, bool looping);
 
 } // namespace AE::PoseDrive::Api

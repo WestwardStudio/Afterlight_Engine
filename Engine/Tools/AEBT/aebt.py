@@ -229,6 +229,10 @@ class Toolchain:
 
 
 PLUGIN_ROOT_MARKER = "plugin.json"
+# Module types compiled the way an outside plugin is: against the plugin SDK headers and nothing of the engine.
+# `Plugin` links into a shared library of its own; `PluginCore` is a static library of such code (a plugin's engine-free
+# logic) that the plugin links and that tests and editor modules may use too.
+PLUGIN_MODULE_TYPES = ("Plugin", "PluginCore")
 # What of a plugin folder ships beside the binary (its sources stay behind): the manifest and its config.
 PLUGIN_SHIPPED_ENTRIES = ("plugin.json", "Config")
 
@@ -846,6 +850,14 @@ class EngineBuilder:
             raise RuntimeError(f"[AEBT] {module.name}: cargo did not produce {built.name} (the crate must be a staticlib).")
         return built
 
+    def plugin_objects(self, module, module_objects):
+        """The objects of a Plugin module and of the PluginCore modules it depends on."""
+        objects = []
+        for dep in self.resolve_dependencies([module.name]):
+            if dep.module_type in PLUGIN_MODULE_TYPES:
+                objects.extend(module_objects[dep.name])
+        return objects
+
     def link_plugin_library(self, module, objects, toolchain, configuration, bin_dir, platform):
         """Links a Plugin module into `<bin>/Plugins/<folder>/<library>`, with its own Rust crate when it has one."""
         if platform == "Windows":
@@ -1163,7 +1175,7 @@ class EngineBuilder:
 
         # C++ that calls the Rust library is compiled in only when the library was built.
         if rust_ready:
-            for name in ("RustBridge", "PoseDriveRuntime", "CoreTests"):
+            for name in ("RustBridge", "CoreTests"):
                 if name in self.modules:
                     self.modules[name].private_defs.append("AE_HAS_RUST=1")
 
@@ -1195,7 +1207,7 @@ class EngineBuilder:
         plugin_modules = []
         if any(m.name == "PluginSDK" for m in ordered_modules) and target.target_type in ("Editor", "Test"):
             plugin_modules = [m for m in self.modules.values() if m.module_type == "Plugin"]
-            ordered_modules = ordered_modules + plugin_modules
+            ordered_modules = self.resolve_dependencies([m.name for m in ordered_modules] + [m.name for m in plugin_modules])
         print(f"[AEBT] Resolved {len(ordered_modules)} modules in dependency order:")
         for m in ordered_modules:
             print(f"  -> {m.name} ({len(m.source_files)} source files)")
@@ -1328,7 +1340,8 @@ class EngineBuilder:
             # - Its own public & private includes
             # - Public includes of all direct and transitive dependencies
             # A plugin sees only its own folders and the SDK: that is all an outside plugin has.
-            mod_includes = [] if mod.module_type == "Plugin" else list(global_includes)
+            restricted = mod.module_type in PLUGIN_MODULE_TYPES
+            mod_includes = [self.repo_root / "ThirdParty" / "nlohmann_json" / "include"] if restricted else list(global_includes)
             mod_includes.extend(mod.public_includes)
             mod_includes.extend(mod.private_includes)
 
@@ -1346,8 +1359,10 @@ class EngineBuilder:
                     clean_includes.append(inc)
 
             inc_flags = [f"-I{inc}" for inc in clean_includes]
-            if mod.module_type == "Plugin":
-                def_flags = [f"-D{d}" for d in mod.public_defs + mod.private_defs]
+            if restricted:
+                # A plugin's code carries the plugin's own definitions: PluginCore objects are linked into the plugin's
+                # library, which links the plugin's own Rust library, and the tests link the engine's.
+                def_flags = [f"-D{d}" for d in ["AE_HAS_RUST=1"] + mod.public_defs + mod.private_defs]
                 mod_cflags = [f for f in base_cflags if f != "-fPIC"] + ["-fPIC", "-fvisibility=hidden"]
             else:
                 def_flags = [f"-D{d}" for d in base_defs + mod.public_defs + mod.private_defs + target.global_defs]
@@ -1416,7 +1431,7 @@ class EngineBuilder:
         # Archive static libraries
         module_libs = {}
         for mod in ordered_modules:
-            if mod.module_type in ("StaticLibrary", "Executable"):
+            if mod.module_type in ("StaticLibrary", "Executable", "PluginCore"):
                 lib_file = lib_dir / f"lib{mod.name}.a"
                 module_libs[mod.name] = lib_file
                 objs = module_objects[mod.name]
@@ -1595,8 +1610,8 @@ class EngineBuilder:
         if any(m.name == "PluginSDK" for m in ordered_modules):
             self.ship_plugins(bin_dir)
             for plugin_module in plugin_modules:
-                self.link_plugin_library(plugin_module, module_objects[plugin_module.name], toolchain, configuration,
-                                         bin_dir, platform)
+                self.link_plugin_library(plugin_module, self.plugin_objects(plugin_module, module_objects), toolchain,
+                                         configuration, bin_dir, platform)
 
         if any(m.name == "Online" for m in ordered_modules):
             # Where the launcher finds engine releases.

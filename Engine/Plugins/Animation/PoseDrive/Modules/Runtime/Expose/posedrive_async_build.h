@@ -11,19 +11,15 @@
 #include <string>
 #include <vector>
 
-namespace AE::Threading {
-class IThreadPool;
-} // namespace AE::Threading
-
 namespace AE::PoseDrive {
 
-// Builds and updates pose databases on the engine's thread pool, so a large cook does not stall the caller. One job
-// runs on one worker (the build itself is single threaded; the pool's other workers stay free). The job owns what it
+// Builds and updates pose databases on a thread of their own, so a large cook does not stall the caller. One job
+// runs on one thread (the build itself is single threaded). The job owns what it
 // reads: clips are shared, the schema and options are copied, so the caller may drop its own references at once.
 
 /// A clip handed to a job. Shared so it stays alive for as long as the job needs it.
 struct AsyncClip final {
-    std::shared_ptr<const Asset::AnimationClipAsset> clip;
+    std::shared_ptr<const PoseClip> clip;
     bool looping = false;
     std::uint32_t tags = 0U;
     std::vector<TagRange> ranges;
@@ -53,11 +49,11 @@ public:
     DatabaseBuildJob& operator=(const DatabaseBuildJob&) = delete;
 
     /// Queues a full build of `clips` under `schema`.
-    [[nodiscard]] static std::shared_ptr<DatabaseBuildJob> StartBuild(Threading::IThreadPool& pool, PoseSchema schema,
+    [[nodiscard]] static std::shared_ptr<DatabaseBuildJob> StartBuild(PoseSchema schema,
                                                                        std::vector<AsyncClip> clips,
                                                                        BuildOptions options);
     /// Queues an update of `existing` (see `UpdatePoseDatabase`); the job keeps `existing` alive.
-    [[nodiscard]] static std::shared_ptr<DatabaseBuildJob> StartUpdate(Threading::IThreadPool& pool,
+    [[nodiscard]] static std::shared_ptr<DatabaseBuildJob> StartUpdate(
                                                                         std::shared_ptr<const PoseDatabase> existing,
                                                                         std::vector<AsyncClip> addClips,
                                                                         std::vector<std::string> removeClips,
@@ -73,8 +69,13 @@ public:
     /// were taken already. A failed or cancelled job gives its result and an unloaded database.
     [[nodiscard]] bool Take(BuildResult& outResult, PoseDatabase& outDatabase);
 
+    /// Blocks until no job is running any more. A plugin calls this before it unloads: a job's thread runs the plugin's
+    /// code.
+    static void WaitForAllJobs();
+
 private:
     DatabaseBuildJob() = default;
+    static void Launch(const std::shared_ptr<DatabaseBuildJob>& job);
     void Run();
     void Finish(BuildResult result, PoseDatabase database);
 

@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include "asset_guid.h"
 #include "posedrive_database.h"
 
 #include <cstdint>
@@ -20,10 +19,13 @@ namespace AE::PoseDrive {
 // which guid each of its clips is. Adding checks everything a search later relies on, so a node never meets a
 // database whose clips are unbound or whose rows are not grouped by clip.
 
+/// An asset's guid, as the plugin SDK's asset service gives it (0 is no asset).
+using ClipGuid = std::uint64_t;
+
 /// Which asset a database clip id is.
 struct LibraryClip final {
     std::string clipId;
-    Asset::AssetGuid guid{};
+    ClipGuid guid{};
 };
 
 /// Where one schema channel's values sit in a feature row.
@@ -41,7 +43,7 @@ struct ChannelSpan final {
 struct LibraryEntry final {
     std::shared_ptr<const PoseDatabase> database;
     /// By database clip index.
-    std::vector<Asset::AssetGuid> clipGuids;
+    std::vector<ClipGuid> clipGuids;
     /// By database clip index: its samples are the rows `[clipFirstRow, clipEndRow)`, in time order.
     std::vector<std::uint32_t> clipFirstRow;
     std::vector<std::uint32_t> clipEndRow;
@@ -49,7 +51,7 @@ struct LibraryEntry final {
     std::vector<ChannelSpan> spans;
 
     /// The database clip a guid is, or -1.
-    [[nodiscard]] std::int32_t ClipOf(Asset::AssetGuid guid) const noexcept;
+    [[nodiscard]] std::int32_t ClipOf(ClipGuid guid) const noexcept;
     /// The row of `clip` nearest to `timeSeconds`, or -1 when the clip has no rows.
     [[nodiscard]] std::int64_t NearestRow(std::uint32_t clip, double timeSeconds) const noexcept;
 };

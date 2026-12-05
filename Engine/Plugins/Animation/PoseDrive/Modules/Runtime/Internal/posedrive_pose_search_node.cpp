@@ -12,12 +12,6 @@ namespace AE::PoseDrive {
 
 namespace {
 
-using Scene::AnimationExternalContext;
-using Scene::AnimationExternalParameter;
-using Scene::AnimationExternalPlayback;
-using Scene::AnimationExternalValueKind;
-using Scene::AnimationGraphNode;
-
 constexpr std::string_view kBindPrefix = "bind.";
 
 /// A node's settings, read from its parameter bag.
@@ -45,17 +39,17 @@ struct Settings final {
 }
 
 /// Reads `node`'s parameters. Returns a problem, or empty on success.
-[[nodiscard]] std::string ReadSettings(const AnimationGraphNode& node, const SearchSettings& defaults, Settings& out) {
+[[nodiscard]] std::string ReadSettings(const std::vector<NodeSetting>& nodeSettings, const SearchSettings& defaults, Settings& out) {
     Settings settings;
     settings.cacheCapacity = defaults.cacheCapacity;
     settings.cacheMaxAgeFrames = defaults.cacheMaxAgeFrames;
-    for (const AnimationExternalParameter& parameter : node.externalParameters) {
+    for (const NodeSetting& parameter : nodeSettings) {
         const std::string& name = parameter.name;
-        const bool isText = parameter.kind == AnimationExternalValueKind::Text;
-        const bool isBool = parameter.kind == AnimationExternalValueKind::Bool;
+        const bool isText = parameter.kind == SettingKind::Text;
+        const bool isBool = parameter.kind == SettingKind::Bool;
         const auto needText = [&]() { return isText ? std::string{} : "\"" + name + "\" is text"; };
         const auto needFloat = [&](const float low, const float high) -> std::string {
-            if (parameter.kind != AnimationExternalValueKind::Float) {
+            if (parameter.kind != SettingKind::Float) {
                 return "\"" + name + "\" is a number";
             }
             return InRange(parameter.value, low, high) ? std::string{} : "\"" + name + "\" is outside " + std::to_string(low) + " to " + std::to_string(high);
@@ -178,23 +172,13 @@ struct Settings final {
     return {};
 }
 
-[[nodiscard]] const Scene::AnimationParameter* FindParameter(const std::vector<Scene::AnimationParameter>& parameters,
-                                                             const std::string& name) {
-    for (const Scene::AnimationParameter& parameter : parameters) {
-        if (parameter.name == name) {
-            return &parameter;
-        }
-    }
-    return nullptr;
-}
-
-class Instance final : public PoseSearchInstance {
+class Instance final : public PoseSearchNode {
 public:
     Instance(std::shared_ptr<PoseDatabaseLibrary> library, SearchSettings defaults, Settings settings)
         : m_library(std::move(library)), m_settings(std::move(settings)),
           m_cache(MakeCacheSettings(m_settings, defaults)) {}
 
-    [[nodiscard]] std::unique_ptr<Scene::IAnimationExternalInstance> Clone() const override {
+    [[nodiscard]] std::unique_ptr<PoseSearchNode> Clone() const override {
         return std::make_unique<Instance>(*this);
     }
 
@@ -234,7 +218,7 @@ public:
         return text;
     }
 
-    [[nodiscard]] std::optional<AnimationExternalPlayback> Step(const AnimationExternalContext& context) override {
+    [[nodiscard]] std::optional<Playback> Step(const StepInput& context) override {
         ++m_frame;
         m_sinceSearch += context.deltaSeconds;
         m_sinceSwitch += context.deltaSeconds;
@@ -384,7 +368,7 @@ public:
         m_decision = std::move(decision);
         m_sinceSwitch = 0.0F;
 
-        AnimationExternalPlayback playback;
+        Playback playback;
         playback.clip = entry->clipGuids[sample.clip];
         playback.timeSeconds = static_cast<double>(sample.time);
         playback.speed = m_settings.playbackSpeed;
@@ -425,7 +409,7 @@ private:
     }
 
     /// Overwrites the query's dimensions for every bound block whose parameter the graph has.
-    void FillBound(const LibraryEntry& entry, const AnimationExternalContext& context, std::vector<float>& query,
+    void FillBound(const LibraryEntry& entry, const StepInput& context, std::vector<float>& query,
                    std::string& notes) const {
         const PoseDatabase& database = *entry.database;
         for (const auto& [channel, binding] : m_settings.bindings) {
@@ -434,14 +418,14 @@ private:
                     continue;
                 }
                 const std::string name = span.offsetCount > 1U ? binding + "." + std::to_string(span.offsetIndex) : binding;
-                const Scene::AnimationParameter* parameter = FindParameter(context.parameters, name);
-                if (parameter == nullptr || parameter->type != Scene::AnimationParameterType::Vector3) {
+                Math::Vector3 vector;
+                if (!context.vectorParameter || !context.vectorParameter(name, vector)) {
                     notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + name + "\"";
                     continue;
                 }
                 const bool planar = span.kind == ChannelKind::TrajectoryPosition || span.kind == ChannelKind::TrajectoryFacing;
-                const std::array<float, 3> raw = planar ? std::array<float, 3>{parameter->vector.x, parameter->vector.z, 0.0F}
-                                                        : std::array<float, 3>{parameter->vector.x, parameter->vector.y, parameter->vector.z};
+                const std::array<float, 3> raw = planar ? std::array<float, 3>{vector.x, vector.z, 0.0F}
+                                                        : std::array<float, 3>{vector.x, vector.y, vector.z};
                 for (std::uint32_t d = 0U; d < span.dimensions; ++d) {
                     const std::uint32_t at = span.firstDimension + d;
                     const DatabaseDimension dimension = database.Dimension(at);
@@ -490,52 +474,26 @@ std::string_view PoseSearchReasonName(const PoseSearchReason reason) noexcept {
     return "?";
 }
 
-PoseSearchNodeType::PoseSearchNodeType(std::shared_ptr<PoseDatabaseLibrary> library, SearchSettings defaults)
-    : m_library(std::move(library)), m_defaults(defaults) {}
-
-std::string_view PoseSearchNodeType::TypeName() const noexcept {
-    return kPoseSearchNodeType;
-}
-
-std::string PoseSearchNodeType::Validate(const AnimationGraphNode& node) const {
+std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& nodeSettings, const PoseDatabaseLibrary& library,
+                                       const SearchSettings& defaults) {
     Settings settings;
-    if (std::string problem = ReadSettings(node, m_defaults, settings); !problem.empty()) {
+    if (std::string problem = ReadSettings(nodeSettings, defaults, settings); !problem.empty()) {
         return problem;
     }
     // Names that cannot be checked until the database is loaded are not an error before that.
-    if (const std::shared_ptr<const LibraryEntry> entry = m_library->Find(settings.database); entry != nullptr) {
+    if (const std::shared_ptr<const LibraryEntry> entry = library.Find(settings.database); entry != nullptr) {
         return CheckAgainst(settings, *entry);
     }
     return {};
 }
 
-std::unique_ptr<Scene::IAnimationExternalNodeInstance> PoseSearchNodeType::Create(const AnimationGraphNode& node) const {
+std::unique_ptr<PoseSearchNode> CreatePoseSearchNode(const std::vector<NodeSetting>& nodeSettings,
+                                                     std::shared_ptr<PoseDatabaseLibrary> library, const SearchSettings& defaults) {
     Settings settings;
-    if (!ReadSettings(node, m_defaults, settings).empty()) {
+    if (library == nullptr || !ReadSettings(nodeSettings, defaults, settings).empty()) {
         return nullptr;
     }
-    return std::make_unique<Instance>(m_library, m_defaults, std::move(settings));
-}
-
-bool RegisterPoseSearchNode(Scene::AnimationExternalNodeRegistry& registry, std::shared_ptr<PoseDatabaseLibrary> library,
-                            const SearchSettings& defaults) {
-    if (library == nullptr) {
-        return false;
-    }
-    return registry.Register(std::make_shared<PoseSearchNodeType>(std::move(library), defaults));
-}
-
-bool UnregisterPoseSearchNode(Scene::AnimationExternalNodeRegistry& registry) {
-    return registry.Unregister(kPoseSearchNodeType);
-}
-
-const PoseSearchInstance* FindPoseSearchInstance(const Scene::AnimationGraphComponent& tree, const std::uint32_t nodeId) {
-    for (std::size_t index = 0U; index < tree.nodes.size() && index < tree.nodeStates.size(); ++index) {
-        if (tree.nodes[index].id == nodeId && tree.nodes[index].kind == Scene::AnimationGraphNodeKind::External) {
-            return dynamic_cast<const PoseSearchInstance*>(tree.nodeStates[index].external.Get());
-        }
-    }
-    return nullptr;
+    return std::make_unique<Instance>(std::move(library), defaults, std::move(settings));
 }
 
 } // namespace AE::PoseDrive

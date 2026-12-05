@@ -24,7 +24,7 @@ namespace {
         return Fail(LibraryCode::NotLoaded, "The database is not loaded.");
     }
     const std::vector<DatabaseClip>& databaseClips = database->Clips();
-    std::unordered_map<std::string, Asset::AssetGuid> byId;
+    std::unordered_map<std::string, ClipGuid> byId;
     std::unordered_set<std::uint64_t> usedGuids;
     for (const LibraryClip& clip : clips) {
         const bool known = std::any_of(databaseClips.begin(), databaseClips.end(),
@@ -35,7 +35,7 @@ namespace {
         if (!byId.emplace(clip.clipId, clip.guid).second) {
             return Fail(LibraryCode::UnknownClip, "The clip \"" + clip.clipId + "\" is bound twice.");
         }
-        if (clip.guid.value == 0U || !usedGuids.insert(clip.guid.value).second) {
+        if (clip.guid == 0U || !usedGuids.insert(clip.guid).second) {
             return Fail(LibraryCode::DuplicateGuid, "The clip \"" + clip.clipId + "\" has no asset, or shares its asset with another clip.");
         }
     }
@@ -107,9 +107,9 @@ namespace {
 
 } // namespace
 
-std::int32_t LibraryEntry::ClipOf(const Asset::AssetGuid guid) const noexcept {
+std::int32_t LibraryEntry::ClipOf(const ClipGuid guid) const noexcept {
     for (std::size_t i = 0U; i < clipGuids.size(); ++i) {
-        if (clipGuids[i].value == guid.value) {
+        if (clipGuids[i] == guid) {
             return static_cast<std::int32_t>(i);
         }
     }

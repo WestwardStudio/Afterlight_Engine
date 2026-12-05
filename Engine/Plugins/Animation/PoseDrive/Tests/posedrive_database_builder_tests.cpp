@@ -2,8 +2,8 @@
 
 #include "posedrive_database_builder.h"
 
-#include "animation_clip_asset.h"
 #include "posedrive_search.h"
+#include "posedrive_test_clip.h"
 
 #include <cmath>
 #include <cstring>
@@ -17,10 +17,8 @@
 namespace AE::PoseDrive {
 namespace {
 
-using Asset::AnimationAssetBoneTrack;
-using Asset::AnimationAssetPose;
-using Asset::AnimationAssetRestBone;
-using Asset::AnimationClipAsset;
+using Testing::PlainClip;
+using AnimationClipAsset = PlainClip;
 
 #define SKIP_WITHOUT_RUST()                                  \
     if (!Native::IsAvailable()) {                            \
@@ -40,11 +38,11 @@ AnimationClipAsset MakeWalkClip(const std::string& id = "walk", const bool yaw =
     clip.durationSeconds = 3.0;
     clip.conformed = true;
     const Math::Quaternion rotation = yaw ? YawQuarterTurn() : Math::Quaternion{};
-    clip.rest = {AnimationAssetRestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, rotation, {1.0F, 1.0F, 1.0F}},
-                 AnimationAssetRestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
-    const AnimationAssetPose start{{0.0F, 1.0F, 0.0F}, rotation, {1.0F, 1.0F, 1.0F}};
-    const AnimationAssetPose end{{0.0F, 1.0F, 3.0F}, rotation, {1.0F, 1.0F, 1.0F}};
-    clip.bones = {AnimationAssetBoneTrack{"Hips", {{0.0, start}, {3.0, end}}}};
+    clip.rest = {Testing::RestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, rotation, {1.0F, 1.0F, 1.0F}},
+                 Testing::RestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
+    const LocalTransform start{{0.0F, 1.0F, 0.0F}, rotation, {1.0F, 1.0F, 1.0F}};
+    const LocalTransform end{{0.0F, 1.0F, 3.0F}, rotation, {1.0F, 1.0F, 1.0F}};
+    clip.bones = {Testing::Track{"Hips", {{0.0, start}, {3.0, end}}}};
     return clip;
 }
 

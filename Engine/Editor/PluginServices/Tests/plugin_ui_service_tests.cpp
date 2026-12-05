@@ -2,6 +2,7 @@
 
 #include "native_plugin_host.h"
 #include "plugin_services_editor.h"
+#include "prism/Application.h"
 #include "prism/Containers.h"
 #include "prism/Controls.h"
 #include "prism/TableView.h"
@@ -70,7 +71,8 @@ TEST(PluginUiService, APluginBuildsAPanelOutOfEditorWidgetsAndHearsTheirEvents) 
     EXPECT_TRUE(Noted("add label: ok"));
     EXPECT_TRUE(Noted("a box in itself: refused"));
     EXPECT_TRUE(Noted("a label in a label: refused"));
-    EXPECT_TRUE(Noted("menu without an application: refused"));
+    // A menu needs an application to show in; another test of the run may have left one.
+    EXPECT_EQ(Noted("menu without an application: refused"), !prism::Application::exists());
 
     const prism::Ref<prism::Widget> root = WidgetOfHandle(RootHandle());
     ASSERT_NE(root, nullptr);

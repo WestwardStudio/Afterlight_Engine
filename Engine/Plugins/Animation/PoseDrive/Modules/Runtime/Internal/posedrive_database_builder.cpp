@@ -2,11 +2,6 @@
 
 #include "posedrive_database_builder.h"
 
-#include "animation_clip_asset.h"
-#include "animation_sequencer.h"
-#include "quaternion.h"
-#include "vector3.h"
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -56,18 +51,18 @@ void CountDone(const BuildOptions& options) noexcept {
     return tagCount >= 32U ? 0xFFFFFFFFU : ((1U << tagCount) - 1U);
 }
 
-/// The clip's skeleton resolved against the schema: which rest bone each joint is, and the track each bone follows.
+/// The clip's skeleton resolved against the schema: which rest bone each joint is.
 struct ClipRig final {
     std::uint32_t rootBone = 0U;
     std::vector<std::uint32_t> jointBones;
-    std::vector<const std::vector<Asset::AnimationAssetSample>*> tracks;
 };
 
-[[nodiscard]] bool ResolveRig(const Asset::AnimationClipAsset& clip, const PoseSchema& schema,
-                              const CompiledSchema& compiled, ClipRig& out, std::string& problem) {
+[[nodiscard]] bool ResolveRig(const PoseClip& clip, const PoseSchema& schema, const CompiledSchema& compiled,
+                              ClipRig& out, std::string& problem) {
     std::unordered_map<std::string_view, std::uint32_t> boneByName;
-    for (std::uint32_t i = 0U; i < clip.rest.size(); ++i) {
-        boneByName.emplace(clip.rest[i].bone, i);
+    const std::vector<ClipBone>& bones = clip.Bones();
+    for (std::uint32_t i = 0U; i < bones.size(); ++i) {
+        boneByName.emplace(bones[i].name, i);
     }
     const auto root = boneByName.find(schema.rootJoint);
     if (root == boneByName.end()) {
@@ -83,13 +78,6 @@ struct ClipRig final {
             return false;
         }
         out.jointBones.push_back(found->second);
-    }
-    out.tracks.assign(clip.rest.size(), nullptr);
-    for (const Asset::AnimationAssetBoneTrack& track : clip.bones) {
-        const auto found = boneByName.find(track.bone);
-        if (found != boneByName.end() && !track.samples.empty()) {
-            out.tracks[found->second] = &track.samples;
-        }
     }
     return true;
 }
@@ -115,35 +103,35 @@ struct WorldBone final {
     Scale3 scale;
 };
 
-void PoseSkeleton(const Asset::AnimationClipAsset& clip, const ClipRig& rig, const double time,
-                  std::vector<WorldBone>& world) {
-    world.resize(clip.rest.size());
-    for (std::size_t i = 0U; i < clip.rest.size(); ++i) {
-        const Asset::AnimationAssetRestBone& rest = clip.rest[i];
-        Math::Vector3 position = rest.position;
-        Math::Quaternion rotation = rest.rotation;
-        Math::Vector3 scale = rest.scale;
-        if (rig.tracks[i] != nullptr) {
-            const Core::TransformPose pose = Scene::SampleAnimationTrack(*rig.tracks[i], time);
-            position = pose.position;
-            rotation = pose.rotation;
-            scale = pose.scale;
-        }
-        if (rest.parent < 0) {
-            world[i] = WorldBone{position, rotation, Scale3{scale.x, scale.y, scale.z}};
+/// The skeleton posed at `time`, each bone in the clip's space. False when the clip cannot be sampled.
+[[nodiscard]] bool PoseSkeleton(const PoseClip& clip, const double time, const bool looping, std::vector<LocalTransform>& local,
+                                std::vector<WorldBone>& world) {
+    if (!clip.SampleLocal(time, looping, local)) {
+        return false;
+    }
+    const std::vector<ClipBone>& bones = clip.Bones();
+    if (local.size() != bones.size()) {
+        return false;
+    }
+    world.resize(bones.size());
+    for (std::size_t i = 0U; i < bones.size(); ++i) {
+        const LocalTransform& pose = local[i];
+        if (bones[i].parent < 0) {
+            world[i] = WorldBone{pose.position, pose.rotation, Scale3{pose.scale.x, pose.scale.y, pose.scale.z}};
             continue;
         }
-        const WorldBone& parent = world[static_cast<std::size_t>(rest.parent)];
-        const Math::Vector3 scaled{position.x * parent.scale.x, position.y * parent.scale.y,
-                                   position.z * parent.scale.z};
+        const WorldBone& parent = world[static_cast<std::size_t>(bones[i].parent)];
+        const Math::Vector3 scaled{pose.position.x * parent.scale.x, pose.position.y * parent.scale.y,
+                                   pose.position.z * parent.scale.z};
         const Math::Vector3 offset = Math::RotateVector(parent.rotation, scaled);
         world[i] = WorldBone{Math::Vector3{parent.position.x + offset.x, parent.position.y + offset.y,
                                            parent.position.z + offset.z},
-                             Math::Multiply(parent.rotation, rotation),
-                             Scale3{parent.scale.x * scale.x, parent.scale.y * scale.y, parent.scale.z * scale.z}};
+                             Math::Multiply(parent.rotation, pose.rotation),
+                             Scale3{parent.scale.x * pose.scale.x, parent.scale.y * pose.scale.y,
+                                    parent.scale.z * pose.scale.z}};
     }
+    return true;
 }
-
 
 /// What extracting clips adds up to: the raw feature rows and the per-sample bookkeeping.
 struct RowSink final {
@@ -161,14 +149,15 @@ struct RowSink final {
                                      const BuildOptions& options, const std::uint32_t allowedTags, RowSink& sink,
                                      std::vector<WorldBone>& world) {
     const std::uint32_t dims = compiled.dimensions;
-    if (entry.clip == nullptr || !Asset::IsAnimationClipAssetValid(*entry.clip) || entry.clip->clipId.empty()) {
+    if (entry.clip == nullptr || entry.clip->Id().empty() || !std::isfinite(entry.clip->Duration()) ||
+        entry.clip->Duration() < 0.0) {
         return Fail(BuildCode::InvalidClip, "The clip is missing, invalid or has no id.", index);
     }
-    const Asset::AnimationClipAsset& clip = *entry.clip;
-    if (!clip.IsSkeletal() || clip.rest.empty()) {
+    const PoseClip& clip = *entry.clip;
+    if (!clip.Skeletal() || clip.Bones().empty()) {
         return Fail(BuildCode::InvalidClip, "The clip has no skeleton tracks or no rest pose.", index);
     }
-    if (options.requireConformed && !clip.conformed) {
+    if (options.requireConformed && !clip.Conformed()) {
         return Fail(BuildCode::ClipNotConformed, "The clip is not conformed to the Humanoid.", index);
     }
     if ((entry.tags & ~allowedTags) != 0U) {
@@ -187,12 +176,13 @@ struct RowSink final {
         return Fail(BuildCode::MissingJoint, problem, index);
     }
 
-    const std::uint32_t count = SampleCountFor(clip.durationSeconds, schema.sampleRate, entry.looping);
+    const std::uint32_t count = SampleCountFor(clip.Duration(), schema.sampleRate, entry.looping);
     if (static_cast<std::uint64_t>(sink.sampleClip.size()) + count > options.maxSamples) {
         return Fail(BuildCode::TooManySamples, "The database would hold more than " +
                                                     std::to_string(options.maxSamples) + " samples.", index);
     }
 
+    std::vector<LocalTransform> local;
     std::vector<float> rootPosition;
     std::vector<float> rootForward;
     std::vector<float> jointPosition;
@@ -203,7 +193,9 @@ struct RowSink final {
     float lastZ = 1.0F;
     for (std::uint32_t i = 0U; i < count; ++i) {
         const double time = static_cast<double>(i) / static_cast<double>(schema.sampleRate);
-        PoseSkeleton(clip, rig, time, world);
+        if (!PoseSkeleton(clip, time, entry.looping, local, world)) {
+            return Fail(BuildCode::InvalidClip, "The clip could not be sampled.", index);
+        }
         const WorldBone& root = world[rig.rootBone];
         const Math::Vector3 facing = Math::RotateVector(root.rotation, schema.forwardAxis);
         if (!Math::IsFinite(root.position) || !Math::IsFinite(facing)) {
@@ -534,7 +526,7 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
                 return appended;
             }
             CountDone(options);
-            databaseClips.push_back(DatabaseClip{clips[clipIndex].clip->clipId, clips[clipIndex].looping});
+            databaseClips.push_back(DatabaseClip{clips[clipIndex].clip->Id(), clips[clipIndex].looping});
         }
 
         if (sink.sampleClip.empty()) {
@@ -612,10 +604,10 @@ BuildResult UpdatePoseDatabase(const PoseDatabase& existing, const std::span<con
         const std::size_t keptClips = clips.size();
         for (std::size_t i = 0U; i < addClips.size(); ++i) {
             const BuildClip& entry = addClips[i];
-            if (entry.clip == nullptr || entry.clip->clipId.empty()) {
+            if (entry.clip == nullptr || entry.clip->Id().empty()) {
                 return Fail(BuildCode::InvalidClip, "The clip is missing or has no id.", static_cast<std::int32_t>(i));
             }
-            const std::string& id = entry.clip->clipId;
+            const std::string& id = entry.clip->Id();
             if (std::any_of(clips.begin(), clips.end(), [&](const DatabaseClip& c) { return c.id == id; })) {
                 return Fail(BuildCode::DuplicateClip, "The clip \"" + id + "\" would be in the database twice.",
                             static_cast<std::int32_t>(i));
@@ -729,36 +721,19 @@ BuildResult UpdatePoseDatabase(const PoseDatabase& existing, const std::span<con
     }
 }
 
-std::vector<PosedJoint> SampleClipPose(const Asset::AnimationClipAsset& clip, const double timeSeconds,
-                                       const bool looping) {
+std::vector<PosedJoint> SampleClipPose(const PoseClip& clip, const double timeSeconds, const bool looping) {
     std::vector<PosedJoint> out;
-    if (!clip.IsSkeletal() || clip.rest.empty()) {
+    if (!clip.Skeletal() || clip.Bones().empty()) {
         return out;
     }
-    double time = timeSeconds;
-    if (clip.durationSeconds > 0.0) {
-        time = looping ? std::fmod(std::fmod(time, clip.durationSeconds) + clip.durationSeconds, clip.durationSeconds)
-                       : std::clamp(time, 0.0, clip.durationSeconds);
-    } else {
-        time = 0.0;
-    }
-    std::unordered_map<std::string_view, std::uint32_t> boneByName;
-    for (std::uint32_t i = 0U; i < clip.rest.size(); ++i) {
-        boneByName.emplace(clip.rest[i].bone, i);
-    }
-    ClipRig rig;
-    rig.tracks.assign(clip.rest.size(), nullptr);
-    for (const Asset::AnimationAssetBoneTrack& track : clip.bones) {
-        const auto found = boneByName.find(track.bone);
-        if (found != boneByName.end() && !track.samples.empty()) {
-            rig.tracks[found->second] = &track.samples;
-        }
-    }
+    std::vector<LocalTransform> local;
     std::vector<WorldBone> world;
-    PoseSkeleton(clip, rig, time, world);
+    if (!PoseSkeleton(clip, timeSeconds, looping, local, world)) {
+        return out;
+    }
     out.reserve(world.size());
     for (std::size_t i = 0U; i < world.size(); ++i) {
-        out.push_back(PosedJoint{world[i].position.x, world[i].position.y, world[i].position.z, clip.rest[i].parent});
+        out.push_back(PosedJoint{world[i].position.x, world[i].position.y, world[i].position.z, clip.Bones()[i].parent});
     }
     return out;
 }

@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "posedrive_clip.h"
 #include "posedrive_config.h"
 #include "posedrive_database.h"
 #include "posedrive_schema.h"
@@ -11,10 +12,6 @@
 #include <span>
 #include <string>
 #include <vector>
-
-namespace AE::Asset {
-struct AnimationClipAsset;
-} // namespace AE::Asset
 
 namespace AE::PoseDrive {
 
@@ -31,7 +28,7 @@ struct TagRange final {
 
 struct BuildClip final {
     /// Not owned; must stay alive for the call.
-    const Asset::AnimationClipAsset* clip = nullptr;
+    const PoseClip* clip = nullptr;
     /// Whether the end of the clip leads back to its start. A looping clip's rows are never dropped at its ends.
     bool looping = false;
     /// Tags every sample of the clip carries (bit `i` for the schema's tag `i`).
@@ -168,7 +165,7 @@ struct PosedJoint final {
 
 /// The clip's skeleton posed at `timeSeconds` (clamped to the clip, or wrapped when `looping`): one entry per rest
 /// bone, in the clip's own order. Empty for a clip with no skeleton. The editor draws this as the preview.
-[[nodiscard]] std::vector<PosedJoint> SampleClipPose(const Asset::AnimationClipAsset& clip, double timeSeconds,
+[[nodiscard]] std::vector<PosedJoint> SampleClipPose(const PoseClip& clip, double timeSeconds,
                                                      bool looping);
 
 } // namespace AE::PoseDrive

@@ -12,7 +12,9 @@ namespace AEBuildTool
         HeaderOnly,
         Executable,
         /// <summary>A plugin: its own shared library, built against the PluginSDK headers alone and shipped in its plugin folder.</summary>
-        Plugin
+        Plugin,
+        /// <summary>Engine-free code of a plugin, built like one (SDK headers only) as a static library the plugin links and tests may use.</summary>
+        PluginCore
     }
 
     /// <summary>

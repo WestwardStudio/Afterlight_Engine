@@ -2,6 +2,9 @@
 
 #include "posedrive_document.h"
 
+#include "animation_clip_asset.h"
+#include "posedrive_asset_clip.h"
+
 #include <algorithm>
 #include <system_error>
 #include <utility>
@@ -340,7 +343,7 @@ DocumentResult PoseDatabaseDocument::PrepareBuild(Api::BuildRequest& outRequest)
             }
             mask |= 1U << static_cast<std::uint32_t>(at - m_schema.tags.begin());
         }
-        plan.clips.push_back(Api::BuildClip{std::move(asset), clip.looping, mask});
+        plan.clips.push_back(Api::BuildClip{MakeAssetClip(std::move(asset)), clip.looping, mask});
     }
     if (plan.clips.empty()) {
         return Fail(DocumentCode::NoClips, "No clip is switched on.");

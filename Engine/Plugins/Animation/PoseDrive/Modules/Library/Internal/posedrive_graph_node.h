@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#pragma once
+
+#include "posedrive_library.h"
+
+#include <memory>
+
+namespace AE::PoseDrive {
+
+/// The pose databases this plugin has loaded, which Pose Search nodes search.
+[[nodiscard]] std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases();
+
+/// Registers the "posedrive.pose_search" node type with the engine's graph service. False when the service is not
+/// there or the type could not be registered.
+[[nodiscard]] bool RegisterPoseSearchGraphNode();
+
+} // namespace AE::PoseDrive

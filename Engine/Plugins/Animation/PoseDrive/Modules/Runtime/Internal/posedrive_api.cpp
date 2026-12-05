@@ -160,7 +160,7 @@ PoseSchema MakeStarterSchema() {
     return schema;
 }
 
-std::shared_ptr<IBuild> StartBuild(Threading::IThreadPool& pool, BuildRequest request) {
+std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
     if (request.clips.empty()) {
         return nullptr;
     }
@@ -172,14 +172,18 @@ std::shared_ptr<IBuild> StartBuild(Threading::IThreadPool& pool, BuildRequest re
     BuildOptions options;
     options.quantization = QuantizationOf(request.quantization);
     options.index = IndexOf(request.index);
-    std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(pool, std::move(request.schema), std::move(clips), options);
+    std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options);
     if (!job) {
         return nullptr;
     }
     return std::make_shared<Build>(std::move(job), std::move(request.output));
 }
 
-std::vector<PosedJoint> SamplePose(const Asset::AnimationClipAsset& clip, const double timeSeconds, const bool looping) {
+void WaitForBuilds() {
+    DatabaseBuildJob::WaitForAllJobs();
+}
+
+std::vector<PosedJoint> SamplePose(const PoseClip& clip, const double timeSeconds, const bool looping) {
     const std::vector<PoseDrive::PosedJoint> pose = SampleClipPose(clip, timeSeconds, looping);
     std::vector<PosedJoint> out;
     out.reserve(pose.size());

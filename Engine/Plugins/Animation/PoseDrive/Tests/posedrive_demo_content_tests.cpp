@@ -28,9 +28,9 @@ using Asset::AnimationAssetPose;
 using Asset::AnimationAssetRestBone;
 using Asset::AnimationClipAsset;
 
-Math::Quaternion About(const float x, const float y, const float z) {
-    Math::Quaternion q;
-    (void)Math::TryMakeEuler(Math::Vector3{x, y, z}, q);
+::AE::Math::Quaternion About(const float x, const float y, const float z) {
+    ::AE::Math::Quaternion q;
+    (void)::AE::Math::TryMakeEuler(::AE::Math::Vector3{x, y, z}, q);
     return q;
 }
 
@@ -40,7 +40,7 @@ AnimationClipAsset MakeCycle(const std::string& id, const float speed, const flo
     clip.clipId = id;
     clip.durationSeconds = duration;
     clip.conformed = true;
-    const Math::Vector3 one{1.0F, 1.0F, 1.0F};
+    const ::AE::Math::Vector3 one{1.0F, 1.0F, 1.0F};
     clip.rest = {
         AnimationAssetRestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, one},
         AnimationAssetRestBone{"Spine", 0, {0.0F, 0.30F, 0.0F}, {}, one},
@@ -65,7 +65,7 @@ AnimationClipAsset MakeCycle(const std::string& id, const float speed, const flo
     for (int frame = 0; frame <= frames; ++frame) {
         const double t = frame == frames ? duration : duration * static_cast<double>(frame) / static_cast<double>(frames);
         const float phase = tau * static_cast<float>(t / duration);
-        const auto key = [&](const std::size_t bone, const Math::Vector3& position, const Math::Quaternion& rotation) {
+        const auto key = [&](const std::size_t bone, const ::AE::Math::Vector3& position, const ::AE::Math::Quaternion& rotation) {
             tracks[bone].samples.push_back({t, AnimationAssetPose{position, rotation, {1.0F, 1.0F, 1.0F}}});
         };
         key(0, {0.0F, 1.0F + 0.02F * std::sin(2.0F * phase), speed * static_cast<float>(t)}, About(0.0F, 0.0F, 0.0F));
