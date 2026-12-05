@@ -677,11 +677,14 @@ class EngineBuilder:
                 (plugin_fixtures_dir / "ae_test_plugin_windows.cpp", bin_dir / "libae_test_plugin_windows.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_graph.cpp", bin_dir / "libae_test_plugin_graph.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_animation.cpp", bin_dir / "libae_test_plugin_animation.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_cpp.cpp", bin_dir / "libae_test_plugin_cpp.so"),
             ]
             plugin_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
             sdk_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
+            # A fixture is built against the SDK headers, so a changed header rebuilds it too.
+            sdk_newest = max((h.stat().st_mtime for h in sdk_inc.glob("*") if h.is_file()), default=0.0)
             for src, dst in plugin_fixtures:
-                if src.exists() and (not dst.exists() or src.stat().st_mtime > dst.stat().st_mtime):
+                if src.exists() and (not dst.exists() or max(src.stat().st_mtime, sdk_newest) > dst.stat().st_mtime):
                     cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{plugin_inc}", f"-I{sdk_inc}", str(src), "-o", str(dst)]
                     subprocess.run(cmd, check=True)
             # ABI 3 fixtures: one source, built three ways. Plain C ABI, so they include only the SDK header.
@@ -1106,6 +1109,7 @@ class EngineBuilder:
                 f'AE_TEST_PLUGIN_WINDOWS_PATH="{bin_dir / "libae_test_plugin_windows.so"}"',
                 f'AE_TEST_PLUGIN_GRAPH_PATH="{bin_dir / "libae_test_plugin_graph.so"}"',
                 f'AE_TEST_PLUGIN_ANIMATION_PATH="{bin_dir / "libae_test_plugin_animation.so"}"',
+                f'AE_TEST_PLUGIN_CPP_PATH="{bin_dir / "libae_test_plugin_cpp.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_PATH="{bin_dir / "libae_test_plugin_hosted.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_DENIED_PATH="{bin_dir / "libae_test_plugin_hosted_denied.so"}"',
                 f'AE_TEST_PLUGIN_HOSTED_FAILING_PATH="{bin_dir / "libae_test_plugin_hosted_failing.so"}"',

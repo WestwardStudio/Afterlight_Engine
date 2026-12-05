@@ -120,6 +120,42 @@ TEST(PluginUiService, APluginBuildsAPanelOutOfEditorWidgetsAndHearsTheirEvents) 
     UnregisterEditorPluginServices(services);
 }
 
+TEST(PluginUiService, APluginWrittenWithTheCppWrapperWorksAndLeavesNothingBehind) {
+    Notes().clear();
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(services.Register("ae.report.v1", &Report()));
+    ASSERT_TRUE(RegisterEditorPluginServices(services));
+    Plugins::NativePluginRegistry registry;
+    Plugins::NativePluginHost host(registry, &services);
+    const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_TEST_PLUGIN_CPP_PATH});
+    ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+
+    const prism::Ref<prism::Widget> root = WidgetOfHandle(RootHandle());
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(root->children().size(), 3U);
+    auto* input = Child<prism::TextInput>(*root, 0U);
+    auto* button = Child<prism::Button>(*root, 1U);
+    auto* table = Child<prism::TableView>(*root, 2U);
+    ASSERT_NE(input, nullptr);
+    ASSERT_NE(button, nullptr);
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(button->text(), "Go");
+    EXPECT_EQ(table->rowCount(), 3);
+    EXPECT_EQ(table->cellText(1, 0), "r1c0");
+
+    Notes().clear();
+    button->onClick();
+    input->onCommit("zed");
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"clicked", "commit zed"}));
+
+    Notes().clear();
+    EXPECT_TRUE(host.Unload("ae.test-cpp"));
+    Notes().clear();
+    button->onClick();
+    EXPECT_TRUE(Notes().empty());
+    UnregisterEditorPluginServices(services);
+}
+
 TEST(PluginUiService, AWidgetCannotBeMadeWithoutTheCapability) {
     Plugins::PluginServiceRegistry services;
     ASSERT_TRUE(RegisterEditorPluginServices(services));

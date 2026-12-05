@@ -170,6 +170,10 @@ typedef struct AeUiService {
 
     /* Listens for an event of a widget (one callback per kind; NULL removes it). */
     AeResult (*setCallback)(const AeHost* host, AeWidget widget, AeEventKind kind, AeUiCallback callback, void* user);
+    /* Calls `destroy(user)` when the widget itself is gone (not when the plugin releases its handle), so what the
+     * callbacks' `user` pointers point at can be freed. Not called when the plugin unloads first: free those with
+     * AeHost::onUnload. Any number may be added. */
+    AeResult (*addDestroyHandler)(const AeHost* host, AeWidget widget, void (*destroy)(void* user), void* user);
 
     /* Tables. */
     AeResult (*tableSetColumns)(const AeHost* host, AeWidget table, const AeUiColumn* columns, uint32_t count);

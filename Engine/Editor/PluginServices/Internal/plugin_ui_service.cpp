@@ -36,6 +36,19 @@ struct Listeners final {
     std::map<AeEventKind, std::pair<AeUiCallback, void*>> callbacks;
     AeUiCellTextFn cellText = nullptr;
     void* cellUser = nullptr;
+    std::vector<std::pair<void (*)(void*), void*>> destroyHandlers;
+
+    Listeners() = default;
+    Listeners(const Listeners&) = delete;
+    Listeners& operator=(const Listeners&) = delete;
+    /// The widget is gone: what the plugin's callbacks pointed at can go too (unless the plugin is, and with it its code).
+    ~Listeners() {
+        if (Live()) {
+            for (const auto& [destroy, user] : destroyHandlers) {
+                destroy(user);
+            }
+        }
+    }
 
     [[nodiscard]] bool Live() const noexcept {
         return alive && alive->load();
@@ -846,6 +859,22 @@ AeResult SetCallback(const AeHost* host, const AeWidget handle, const AeEventKin
     return AE_OK;
 }
 
+AeResult AddDestroyHandler(const AeHost* host, const AeWidget handle, void (*destroy)(void*), void* user) {
+    const auto ui = UiOf(host);
+    if (!ui || !OnUiThread()) {
+        return AE_ERR_DENIED;
+    }
+    Entry* const entry = Find(*ui, handle);
+    if (entry == nullptr) {
+        return AE_ERR_NOT_FOUND;
+    }
+    if (destroy == nullptr) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    entry->listeners->destroyHandlers.emplace_back(destroy, user);
+    return AE_OK;
+}
+
 // ---------------------------------------------------------------- tables
 
 AeResult TableSetColumns(const AeHost* host, const AeWidget handle, const AeUiColumn* columns, const std::uint32_t count) {
@@ -1064,6 +1093,7 @@ const AeUiService kTable{
     &SetNumber,
     &GetNumber,
     &SetCallback,
+    &AddDestroyHandler,
     &TableSetColumns,
     &TableSetCellText,
     &TableSelection,
