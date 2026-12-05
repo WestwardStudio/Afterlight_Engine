@@ -37,6 +37,29 @@ class SelectForPlatformTest(unittest.TestCase):
         self.assertNotIn("window_manager.cpp", android)
 
 
+class ShipPluginsTest(unittest.TestCase):
+    def test_a_plugin_under_a_category_ships_flat_with_its_manifest_and_config(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            plugin = root / "Engine" / "Plugins" / "Animation" / "Thing"
+            (plugin / "Config").mkdir(parents=True)
+            (plugin / "Source").mkdir()
+            (plugin / "plugin.json").write_text("{}")
+            (plugin / "Config" / "thing.json").write_text("{}")
+            (plugin / "Source" / "code.cpp").write_text("")
+            fixture = root / "Engine" / "Plugins" / "Tests" / "Fixtures" / "Bad"
+            fixture.mkdir(parents=True)
+            (fixture / "plugin.json").write_text("{}")
+            builder = aebt.EngineBuilder.__new__(aebt.EngineBuilder)
+            builder.repo_root = root
+            binary = root / "bin"
+            builder.ship_plugins(binary)
+            self.assertTrue((binary / "Plugins" / "Thing" / "plugin.json").is_file())
+            self.assertTrue((binary / "Plugins" / "Thing" / "Config" / "thing.json").is_file())
+            self.assertFalse((binary / "Plugins" / "Thing" / "Source").exists(), "sources are not shipped")
+            self.assertFalse((binary / "Plugins" / "Bad").exists(), "test fixtures are not shipped")
+
+
 class NestedPluginModuleTest(unittest.TestCase):
     """A folder with a plugin.json is a plugin root: the module that contains it must not swallow it."""
 

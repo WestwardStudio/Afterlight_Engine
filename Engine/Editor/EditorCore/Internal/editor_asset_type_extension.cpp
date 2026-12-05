@@ -42,6 +42,28 @@ std::vector<EditorAssetTypeExtension> EditorAssetTypeRegistry::List() const {
     return m_entries;
 }
 
+bool EditorAssetTypeRegistry::RegisterWindowHost(std::shared_ptr<IEditorAssetWindowHost> host) {
+    if (host == nullptr) {
+        return false;
+    }
+    std::lock_guard lock(m_mutex);
+    if (std::find(m_hosts.begin(), m_hosts.end(), host) != m_hosts.end()) {
+        return false;
+    }
+    m_hosts.push_back(std::move(host));
+    return true;
+}
+
+bool EditorAssetTypeRegistry::UnregisterWindowHost(const IEditorAssetWindowHost* host) {
+    std::lock_guard lock(m_mutex);
+    return std::erase_if(m_hosts, [&](const std::shared_ptr<IEditorAssetWindowHost>& h) { return h.get() == host; }) > 0U;
+}
+
+std::vector<std::shared_ptr<IEditorAssetWindowHost>> EditorAssetTypeRegistry::WindowHosts() const {
+    std::lock_guard lock(m_mutex);
+    return m_hosts;
+}
+
 std::size_t EditorAssetTypeRegistry::Count() const {
     std::lock_guard lock(m_mutex);
     return m_entries.size();

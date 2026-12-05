@@ -229,6 +229,8 @@ class Toolchain:
 
 
 PLUGIN_ROOT_MARKER = "plugin.json"
+# What of a plugin folder ships beside the binary (its sources stay behind): the manifest and its config.
+PLUGIN_SHIPPED_ENTRIES = ("plugin.json", "Config")
 
 
 def is_nested_plugin_path(path: Path, mod_dir: Path) -> bool:
@@ -776,6 +778,25 @@ class EngineBuilder:
         if not installed.is_file() or installed.read_bytes() != built.read_bytes():
             shutil.copyfile(built, installed)
         return True
+
+    def ship_plugins(self, bin_dir):
+        """Copies each plugin's manifest and config to `<bin>/Plugins/<folder>/`, the flat layout the plugin manager
+        discovers (a plugin under a category folder, `Plugins/Animation/PoseDrive`, ships as `Plugins/PoseDrive`)."""
+        plugins_root = self.repo_root / "Engine" / "Plugins"
+        if not plugins_root.is_dir():
+            return
+        for manifest in sorted(plugins_root.rglob(PLUGIN_ROOT_MARKER)):
+            folder = manifest.parent
+            if "Tests" in folder.relative_to(plugins_root).parts:
+                continue   # test fixtures are not shipped
+            destination = bin_dir / "Plugins" / folder.name
+            destination.mkdir(parents=True, exist_ok=True)
+            for entry in PLUGIN_SHIPPED_ENTRIES:
+                source = folder / entry
+                if source.is_dir():
+                    shutil.copytree(source, destination / entry, dirs_exist_ok=True)
+                elif source.is_file():
+                    shutil.copy2(source, destination / entry)
 
     def ensure_third_party(self, toolchain):
         platform = toolchain.platform
@@ -1458,6 +1479,9 @@ class EngineBuilder:
             project_templates = self.repo_root.joinpath(*PROJECT_TEMPLATES_SOURCE)
             if project_templates.is_dir():
                 shutil.copytree(project_templates, bin_dir / PROJECT_TEMPLATES_DIRECTORY, dirs_exist_ok=True)
+
+        if any(m.name == "Plugins" for m in ordered_modules):
+            self.ship_plugins(bin_dir)
 
         if any(m.name == "Online" for m in ordered_modules):
             # Where the launcher finds engine releases.

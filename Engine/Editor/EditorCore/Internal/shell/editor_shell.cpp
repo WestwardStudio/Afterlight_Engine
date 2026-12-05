@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "editor_shell.h"
+#include "editor_asset_type_extension.h"
 #include "prism/Frames.h"
 #include "editor_soft_keyboard.h"
 #include "editor_plugins_window.h"
@@ -214,6 +215,9 @@ void EditorShell::Shutdown() {
     }
     if (m_host.IsReady() && m_retargetEditor.WindowId() != 0) {
         m_host.CloseWindow(m_retargetEditor.WindowId());
+    }
+    for (const auto& pluginWindows : EditorAssetTypes().WindowHosts()) {
+        pluginWindows->Shutdown(m_editor, m_host);
     }
     if (m_host.IsReady() && m_animationLibraryEditor.WindowId() != 0) {
         m_host.CloseWindow(m_animationLibraryEditor.WindowId());
@@ -1679,6 +1683,9 @@ void EditorShell::Frame() {
     m_vfxEditor.Sync();
     m_retargetEditor.Sync();
     m_animationLibraryEditor.Sync();
+    for (const auto& pluginWindows : EditorAssetTypes().WindowHosts()) {
+        pluginWindows->Sync(m_editor, m_host);
+    }
     {
         const Editor::EntityDocumentScope scope(m_editor);
         m_entityEditor.Refresh();
@@ -1856,6 +1863,9 @@ void EditorShell::Frame() {
     m_vfxEditor.Render();
     m_retargetEditor.Render();
     m_animationLibraryEditor.Render();
+    for (const auto& pluginWindows : EditorAssetTypes().WindowHosts()) {
+        pluginWindows->Render(m_editor, m_host);
+    }
     m_fileDialog.Frame();
     m_entityClassWindow.Frame();
     m_preferencesWindow.Frame();
