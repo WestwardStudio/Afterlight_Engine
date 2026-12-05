@@ -30,9 +30,9 @@ public:
     float labels = 0;
     for (const Entry& e : m_entries) labels = std::max(labels, std::ceil(theme().ui->width(e.item.label)));
     const float maxW = Application::exists() ? std::max(180.f, Application::get().windowSize().x - 16.f) : 380.f;
-    const float hiW = std::min(compact ? 320.f : 400.f, maxW);
-    const float loW = std::min(compact ? 200.f : 250.f, hiW);
-    m_width = std::clamp(labels + (compact ? 96.f : 136.f), loW, hiW);
+    const float hiW = std::min(compact ? 360.f : 460.f, maxW);
+    const float loW = std::min(compact ? 240.f : 300.f, hiW);
+    m_width = std::clamp(labels + (compact ? 110.f : 150.f), loW, hiW);
     m_input = make<TextInput>("", std::move(placeholder));
     m_input->setLeadingIcon(Icon::Search);
     m_input->setClearable(true);
@@ -47,7 +47,8 @@ public:
     const bool compact = isCompact();
     float listH = 0;
     for (const Row& r : m_rows) listH += rowHeight(r);
-    const float cap = compact ? 300.f : 440.f;
+    // Tall like a catalogue: as much of the screen as fits, never past the window.
+    const float cap = compact ? 460.f : 640.f;
     const float maxH = std::max(110.f, std::min(cap, avail.y > 0 ? avail.y - 16.f : cap));
     const float h = std::clamp(topHeight() + std::max(listH, rowPx()) + 6.f, 76.f, maxH);
     if (m_height <= 0) m_height = h;
@@ -57,7 +58,7 @@ public:
   }
   void arrange(Rect r) override {
     m_rect = r;
-    const float inputH = isCompact() ? 22.f : 26.f;
+    const float inputH = isCompact() ? 26.f : 28.f;
     m_input->measure({r.w - 12.f, inputH});
     m_input->arrange({r.x + 6.f, r.y + 5.f, r.w - 12.f, inputH});
   }
@@ -193,9 +194,9 @@ private:
   static bool isCompact() {
     return Application::exists() && Application::get().platform().singleSurface();
   }
-  static float rowPx() { return isCompact() ? 20.f : 22.f; }
-  static float headerPx() { return isCompact() ? 19.f : 22.f; }
-  static float topHeight() { return isCompact() ? 31.f : 36.f; }
+  static float rowPx() { return isCompact() ? 24.f : 26.f; }
+  static float headerPx() { return isCompact() ? 22.f : 25.f; }
+  static float topHeight() { return isCompact() ? 34.f : 40.f; }
   static constexpr float kSep = 7.f;
 
   void collect(const std::vector<MenuItem>& items, const std::string& group) {
