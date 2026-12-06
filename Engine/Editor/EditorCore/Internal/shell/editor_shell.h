@@ -205,6 +205,7 @@ private:
     /// stays where it is (the dock is not pushed up), the strip edits that field.
     void BuildTypingStrip(prism::Overlay& root);
     void UpdateTypingStrip(float reportedKeyboard);
+    void ReleaseTypingTarget();
     void CloseTypingStrip(bool commit);
     std::shared_ptr<prism::Border> m_typingStrip;
     std::shared_ptr<prism::TextInput> m_typingProxy;

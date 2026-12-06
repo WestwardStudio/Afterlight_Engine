@@ -3801,12 +3801,6 @@ void EntityRefsToLocalIds(nlohmann::json& value, const std::unordered_map<Entity
             if (type == std::type_index(typeid(TerrainColliderStateComponent))) {
                 continue; // runtime marker of the collider the terrain made for itself: never saved
             }
-            if (type == std::type_index(typeid(ColliderComponent)) &&
-                entityManager.HasComponent<TerrainColliderStateComponent>(entity)) {
-                // The terrain rebuilds this collider from its own heights on the first update after
-                // a load or a restore, so saving it would only copy the heights a second time.
-                continue;
-            }
             if (type == std::type_index(typeid(UnresolvedComponentsComponent))) {
                 continue; // written after the loop, so a restored component always wins its name
             }

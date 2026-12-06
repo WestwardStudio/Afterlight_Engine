@@ -266,6 +266,9 @@ struct PrimitiveRenderItem {
     std::uint32_t firstIndex = 0U;
     /// Number of indices for this surface draw, or 0U to draw the whole index buffer.
     std::uint32_t indexCount = 0U;
+    /// The SurfaceInstance's Overlay pass: the same geometry drawn once more with the overlay material,
+    /// blended over the base draw at equal depth, as the mesh path does.
+    bool overlay = false;
 };
 
 /// The material a primitive with no authored material is shaded with, and the same one an imported
@@ -2944,11 +2947,7 @@ struct Renderer3D::Impl {
         cached.lastSeenFrame = gpuTimingFrame;
         if (cached.vertexBuffer == kInvalidBufferHandle || cached.indexBuffer == kInvalidBufferHandle ||
             cached.geometryHash != geoHash) {
-            constexpr std::uint32_t kFullGridMaxResolution = 257U;
-            std::uint32_t lod = 0U;
-            while (((terrain.resolution - 1U) >> lod) + 1U > kFullGridMaxResolution) {
-                ++lod;
-            }
+            const std::uint32_t lod = Scene::Terrain3D::DrawnLodForResolution(terrain.resolution);
             Asset::MeshAsset mesh{};
             if (!Scene::Terrain3D::GenerateMesh(terrain, lod, mesh) || mesh.vertices.empty() || mesh.indices.empty()) {
                 return nullptr;
@@ -4295,8 +4294,8 @@ struct Renderer3D::Impl {
         lastFrameDiagnostics.primitiveMaterialFailed = failedPrimitiveMaterials;
         std::sort(outItems.begin(), outItems.end(),
                   [](const PrimitiveRenderItem& lhs, const PrimitiveRenderItem& rhs) {
-                      const bool lhsTransparent = lhs.opacity < 1.0F;
-                      const bool rhsTransparent = rhs.opacity < 1.0F;
+                      const bool lhsTransparent = lhs.opacity < 1.0F || lhs.overlay;
+                      const bool rhsTransparent = rhs.opacity < 1.0F || rhs.overlay;
                       if (lhsTransparent != rhsTransparent) {
                           return !lhsTransparent;
                       }
@@ -4383,6 +4382,13 @@ struct Renderer3D::Impl {
                 Asset::AssetGuid chosenMaterial = primitive.materialGuid;
                 if (chosenMaterial == Asset::kInvalidAssetGuid && entityManager.HasComponent<Scene::MeshComponent>(entity)) {
                     chosenMaterial = entityManager.GetComponent<Scene::MeshComponent>(entity).materialGuid;
+                }
+                // The Override slot replaces whatever the object's own Material is, as it does on a mesh.
+                if (surface != nullptr && !surface->materialOverridePath.empty()) {
+                    const Asset::AssetGuid overrideGuid = assetDatabase.Register(surface->materialOverridePath);
+                    if (overrideGuid != Asset::kInvalidAssetGuid) {
+                        chosenMaterial = overrideGuid;
+                    }
                 }
                 if (chosenMaterial != Asset::kInvalidAssetGuid) {
                     materialGuid = chosenMaterial;
@@ -4475,6 +4481,32 @@ struct Renderer3D::Impl {
                 item.materialGuid = materialGuid;
                 item.renderLayers = renderLayers;
                 outItems.push_back(item);
+
+                // The Overlay slot: one more pass over the same geometry with its own material.
+                if (surface != nullptr && Scene::SurfaceInstance3DHasOverlay(*surface)) {
+                    const Asset::AssetGuid overlayGuid = assetDatabase.Register(surface->materialOverlayPath);
+                    if (overlayGuid != Asset::kInvalidAssetGuid) {
+                        namedPrimitiveMaterials[overlayGuid] = true;
+                        auto overlayIt = primitiveMaterialHandles.find(overlayGuid);
+                        if (overlayIt == primitiveMaterialHandles.end()) {
+                            overlayIt = primitiveMaterialHandles
+                                            .emplace(overlayGuid, assetManager.Load<Asset::MaterialAsset>(
+                                                                      overlayGuid, assetDatabase))
+                                            .first;
+                        }
+                        // A material still loading is simply not drawn yet: the base surface stays.
+                        if (overlayIt->second.TryGet() != nullptr) {
+                            PrimitiveRenderItem overlayItem = item;
+                            overlayItem.materialGuid = overlayGuid;
+                            overlayItem.overlay = true;
+                            // Items are drawn in ascending depth order, and the shared bias pulls an overlay's depth down
+                            // (it is meant for the mesh queue's order); mirror it so the overlay lands after its base.
+                            overlayItem.sortDepth =
+                                2.0F * sortDepth - Scene::ApplySurfaceInstance3DOverlaySortBias(sortDepth);
+                            outItems.push_back(overlayItem);
+                        }
+                    }
+                }
             });
 
         // Erase-while-iterating over an unordered_map, safe for the erased element only, so the
@@ -4490,8 +4522,8 @@ struct Renderer3D::Impl {
 
         std::sort(outItems.begin(), outItems.end(),
                   [](const PrimitiveRenderItem& lhs, const PrimitiveRenderItem& rhs) {
-                      const bool lhsTransparent = lhs.opacity < 1.0F;
-                      const bool rhsTransparent = rhs.opacity < 1.0F;
+                      const bool lhsTransparent = lhs.opacity < 1.0F || lhs.overlay;
+                      const bool rhsTransparent = rhs.opacity < 1.0F || rhs.overlay;
                       if (lhsTransparent != rhsTransparent) {
                           return !lhsTransparent;
                       }
@@ -4538,8 +4570,12 @@ struct Renderer3D::Impl {
         entityManager.ForEach<Scene::WorldTransformComponent, Scene::PrimitiveMeshComponent>(
             [&](Scene::Entity entity, const Scene::WorldTransformComponent& worldTransform,
                 const Scene::PrimitiveMeshComponent& primitive) {
-                if (entityManager.HasComponent<Scene::Terrain3DComponent>(entity)) {
-                    return; // its plane shape is not what it looks like
+                const Scene::Terrain3DComponent* const terrain =
+                    entityManager.HasComponent<Scene::Terrain3DComponent>(entity)
+                        ? &entityManager.GetComponent<Scene::Terrain3DComponent>(entity)
+                        : nullptr;
+                if (terrain != nullptr && !Scene::IsTerrain3DComponentValid(*terrain)) {
+                    return;
                 }
                 if (worldTransform.dirty || !Scene::IsPrimitiveMeshComponentValid(primitive) ||
                     IsHiddenInHierarchy(entityManager, entity) ||
@@ -4563,6 +4599,17 @@ struct Renderer3D::Impl {
                 if (!TryComputePrimitivePlacement(worldTransform, primitive, worldMatrix, worldBounds)) {
                     return;
                 }
+                const MeshGpuResources* ground = nullptr;
+                if (terrain != nullptr) {
+                    // The sculpted ground casts the shadow, not the flat plane it replaced.
+                    worldBounds = Scene::Terrain3D::LocalBounds(*terrain).Transform(worldMatrix);
+                    TerrainGpuCache* const cachedGround = EnsureTerrainGeometry(
+                        entity, *terrain, worldMatrix, Math::Vector3{}, lightFrustum, worldMatrix);
+                    if (cachedGround == nullptr) {
+                        return;
+                    }
+                    ground = &cachedGround->resources;
+                }
                 if (surface != nullptr) {
                     Scene::ExpandSurfaceInstance3DCullBounds(*surface, worldBounds);
                 }
@@ -4570,7 +4617,7 @@ struct Renderer3D::Impl {
                     return;
                 }
                 outDraws.push_back(ShadowPrimitiveDraw{
-                    worldMatrix, primitive.kind, Asset::kInvalidAssetGuid, nullptr, nullptr,
+                    worldMatrix, primitive.kind, Asset::kInvalidAssetGuid, nullptr, ground,
                     primitive.materialGuid});
             });
 
@@ -5727,7 +5774,7 @@ struct Renderer3D::Impl {
             return lhs.kind == rhs.kind && lhs.materialGuid == rhs.materialGuid &&
                    lhs.meshGuid == rhs.meshGuid && lhs.mesh == rhs.mesh && lhs.skinned == rhs.skinned &&
                    lhs.renderLayers == rhs.renderLayers && lhs.opacity == rhs.opacity &&
-                   lhs.firstIndex == rhs.firstIndex && lhs.indexCount == rhs.indexCount &&
+                   lhs.overlay == rhs.overlay && lhs.firstIndex == rhs.firstIndex && lhs.indexCount == rhs.indexCount &&
                    lhs.baseColor.x == rhs.baseColor.x && lhs.baseColor.y == rhs.baseColor.y &&
                    lhs.baseColor.z == rhs.baseColor.z;
         };
@@ -5798,7 +5845,7 @@ struct Renderer3D::Impl {
                 // below. A built-in primitive keeps the strict rule: it is drawn when its own program is
                 // linked and not before.
                 const bool isImportedMesh = item.mesh != nullptr;
-                bool blendedVariant = item.opacity < 1.0F;
+                bool blendedVariant = item.opacity < 1.0F || item.overlay;
                 Shader::ShaderProgram* program = MeshColorProgram(*materialResources, blendedVariant);
                 // A program that finished compiling and did not link will never be usable: a built-in primitive
                 // falls back too, or it would simply not be drawn (the strict rule is about a program still
@@ -5969,7 +6016,7 @@ struct Renderer3D::Impl {
                     }
                 }
             }
-            const bool blendedVariant = representative.opacity < 1.0F;
+            const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
             Shader::ShaderProgram* program =
                 material != nullptr && materialResources != nullptr
                     ? MeshColorProgram(*materialResources, blendedVariant)

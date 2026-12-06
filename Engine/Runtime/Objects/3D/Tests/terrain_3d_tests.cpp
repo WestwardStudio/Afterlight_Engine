@@ -281,6 +281,69 @@ TEST(Terrain3DTest, ARayThatLeavesBesideTheTerrainDoesNotHitItsClampedEdge) {
     EXPECT_FALSE(Terrain3D::RaycastLocal(terrain, Math::Vector3{0.0F, 9.5F, 0.0F}, direction, 200.0F, distance));
 }
 
+TEST(Terrain3DTest, ARayStepThatCrossesTheEdgeDoesNotHitTheGroundOutsideIt) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 32U;
+    terrain.size = Math::Vector2{10.0F, 10.0F};
+    terrain.heightScale = 10.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    float distance = 0.0F;
+    // Over the flat ground at the edge, then below ground level only past the edge.
+    for (int i = 0; i < 24; ++i) {
+        const Math::Vector3 origin{4.0F + 0.01F * static_cast<float>(i), 0.2F, 0.0F};
+        const Math::Vector3 direction = Math::Normalize(Math::Vector3{1.08F, -0.2F, 0.0F});
+        EXPECT_FALSE(Terrain3D::RaycastLocal(terrain, origin, direction, 50.0F, distance)) << i;
+    }
+}
+
+TEST(Terrain3DTest, ADownsampledMeshStillReachesTheLastRowAndColumn) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 300U;   // 299 is not a multiple of the stride 2 used above 257
+    terrain.size = Math::Vector2{30.0F, 30.0F};
+    Terrain3D::InitializeHeightData(terrain);
+    Asset::MeshAsset mesh{};
+    ASSERT_TRUE(Terrain3D::GenerateMesh(terrain, 1U, mesh));
+    float maxX = -1e9F;
+    float maxZ = -1e9F;
+    for (const Asset::MeshVertex& vertex : mesh.vertices) {
+        maxX = std::max(maxX, vertex.position.x);
+        maxZ = std::max(maxZ, vertex.position.z);
+    }
+    EXPECT_NEAR(maxX, 15.0F, 1e-3F);
+    EXPECT_NEAR(maxZ, 15.0F, 1e-3F);
+}
+
+TEST(Terrain3DTest, AClickLandsOnTheTriangleThatIsDrawnNotOnTheSmootherSurfaceBetweenThem) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 16U;
+    terrain.size = Math::Vector2{15.0F, 15.0F};   // one metre per cell
+    terrain.heightScale = 8.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    // One corner of the cell at (5, 5) is up. The cell is drawn as two triangles split from its (+x, -z)
+    // corner to its (-x, +z) corner, so three quarters across and three quarters along (past the diagonal)
+    // the surface is at a quarter of the corner's height; a bilinear surface would give 0.1875.
+    terrain.heightData[5U * 16U + 6U] = 1.0F;
+    float distance = 0.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{-1.75F, 20.0F, -1.75F}, Math::Vector3{0.0F, -1.0F, 0.0F},
+                                        100.0F, distance));
+    EXPECT_NEAR(20.0F - distance, 2.0F, 0.01F);
+}
+
+TEST(Terrain3DTest, AClickOnACoarsenedTerrainIgnoresASampleTheDrawnGridSkips) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 300U;   // drawn with every second sample
+    terrain.size = Math::Vector2{299.0F, 299.0F};   // one metre per sample
+    terrain.heightScale = 10.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    ASSERT_EQ(Terrain3D::DrawnLodForResolution(terrain.resolution), 1U);
+    terrain.heightData[151U * 300U + 151U] = 1.0F;   // an odd sample: not a vertex of the drawn mesh
+    float distance = 0.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{1.5F, 50.0F, 1.5F}, Math::Vector3{0.0F, -1.0F, 0.0F},
+                                        200.0F, distance));
+    // The skipped spike is not on screen, so the click lands on the ground, not 10 m up on the spike.
+    EXPECT_LT(50.0F - distance, 5.1F);
+}
+
 TEST(Terrain3DTest, ATerrainWithNoHeightDataIsFlatGroundThatCanStillBeClicked) {
     Terrain3DComponent terrain{};
     terrain.resolution = 16U;

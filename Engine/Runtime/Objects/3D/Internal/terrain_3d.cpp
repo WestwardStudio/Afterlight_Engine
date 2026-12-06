@@ -132,6 +132,48 @@ bool Terrain3D::BuildHeightfieldCollider(const Terrain3DComponent& terrain, Coll
     return IsColliderComponentValid(out);
 }
 
+namespace {
+
+/// The height of the surface as it is DRAWN: each grid cell is two triangles split along the diagonal from
+/// its (+x, -z) corner to its (-x, +z) corner (the order GenerateMesh writes them in), so a click lands on
+/// the triangles on screen and not on the smoother bilinear surface between them.
+float SampleDrawnSurfaceHeight(const Terrain3DComponent& terrain, const float localX, const float localZ) noexcept {
+    if (terrain.heightData.empty()) {
+        return 0.0F;
+    }
+    const std::uint32_t last = terrain.resolution - 1U;
+    const std::uint32_t stride = 1U << Terrain3D::DrawnLodForResolution(terrain.resolution);
+    const float u = std::clamp(localX / terrain.size.x + 0.5F, 0.0F, 1.0F);
+    const float v = std::clamp(localZ / terrain.size.y + 0.5F, 0.0F, 1.0F);
+    const float gridX = u * static_cast<float>(last);
+    const float gridZ = v * static_cast<float>(last);
+    // The drawn grid only has every `stride`-th sample (the last one always closes the edge), so a cell spans
+    // from one drawn sample to the next and the samples between them do not exist on screen.
+    const std::uint32_t cells = (last + stride - 1U) / stride;
+    const std::uint32_t cellX = std::min(static_cast<std::uint32_t>(gridX) / stride, cells - 1U);
+    const std::uint32_t cellZ = std::min(static_cast<std::uint32_t>(gridZ) / stride, cells - 1U);
+    const std::uint32_t x0 = cellX * stride;
+    const std::uint32_t z0 = cellZ * stride;
+    const std::uint32_t x1 = std::min(x0 + stride, last);
+    const std::uint32_t z1 = std::min(z0 + stride, last);
+    const float fx = (gridX - static_cast<float>(x0)) / static_cast<float>(std::max(x1 - x0, 1U));
+    const float fz = (gridZ - static_cast<float>(z0)) / static_cast<float>(std::max(z1 - z0, 1U));
+    const auto height = [&terrain](const std::uint32_t x, const std::uint32_t z) {
+        const std::size_t index = static_cast<std::size_t>(z) * terrain.resolution + x;
+        return (index < terrain.heightData.size() ? terrain.heightData[index] : 0.0F) * terrain.heightScale;
+    };
+    const float h00 = height(x0, z0);
+    const float h10 = height(x1, z0);
+    const float h01 = height(x0, z1);
+    const float h11 = height(x1, z1);
+    if (fx + fz <= 1.0F) {
+        return h00 + fx * (h10 - h00) + fz * (h01 - h00);
+    }
+    return h11 + (1.0F - fx) * (h01 - h11) + (1.0F - fz) * (h10 - h11);
+}
+
+} // namespace
+
 bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vector3& origin,
                                 const Math::Vector3& direction, const float maxDistance,
                                 float& outDistance) noexcept {
@@ -152,7 +194,7 @@ bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vect
     const float enter = entry->distance;
     const auto above = [&](const float t) {
         const Math::Vector3 p = origin + direction * t;
-        return p.y > SampleHeightLocal(terrain, p.x, p.z);
+        return p.y > SampleDrawnSurfaceHeight(terrain, p.x, p.z);
     };
     if (!above(enter)) {
         outDistance = enter;
@@ -161,14 +203,22 @@ bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vect
     const float cell = std::max(std::min(terrain.size.x, terrain.size.y) /
                                     static_cast<float>(terrain.resolution - 1U), 0.05F);
     const float step = cell * 0.5F;
-    float previous = enter;
-    while (previous < maxDistance) {
-        // Past the edge of the terrain there is no ground: the clamped height sampling would invent some.
-        const Math::Vector3 here = origin + direction * previous;
-        if (std::abs(here.x) > halfX || std::abs(here.z) > halfZ) {
-            return false;
+    // Where the ray leaves the footprint: a step that ends beyond it is cut there, so the clamped edge
+    // height outside the terrain can never be mistaken for ground.
+    float exitDistance = maxDistance;
+    const auto limitByAxis = [&](const float originAxis, const float directionAxis, const float half) {
+        if (std::abs(directionAxis) > 1e-9F) {
+            const float t = ((directionAxis > 0.0F ? half : -half) - originAxis) / directionAxis;
+            if (t >= 0.0F) {
+                exitDistance = std::min(exitDistance, t);
+            }
         }
-        const float next = std::min(previous + step, maxDistance);
+    };
+    limitByAxis(origin.x, direction.x, halfX);
+    limitByAxis(origin.z, direction.z, halfZ);
+    float previous = enter;
+    while (previous < exitDistance) {
+        const float next = std::min(previous + step, exitDistance);
         if (!above(next)) {
             float lo = previous;
             float hi = next;
@@ -276,8 +326,9 @@ bool Terrain3D::GenerateMesh(const Terrain3DComponent& terrain,
     }
 
     const std::uint32_t stride = 1U << std::min(lodLevel, 4U);
-    const std::uint32_t gridCols = (terrain.resolution - 1U) / stride + 1U;
-    const std::uint32_t gridRows = (terrain.resolution - 1U) / stride + 1U;
+    // Rounded up, so the last row and column (clamped to the final sample) always close the edge.
+    const std::uint32_t gridCols = (terrain.resolution - 1U + stride - 1U) / stride + 1U;
+    const std::uint32_t gridRows = gridCols;
 
     if (gridCols < 2U || gridRows < 2U) {
         return false;
