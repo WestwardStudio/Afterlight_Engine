@@ -4041,6 +4041,32 @@ static void testTouchScrollBoxDrag(Application& app, TestPlatform& plat) {
   app.hostResize(600, 400);
 }
 
+static void testScrollBoxPressOutsideTheBarDoesNotScroll(Application& app, TestPlatform& plat) {
+  SECTION("scroll_box_press_outside_bar");
+  plat.single = false;
+  app.hostResize(320, 200);
+  auto box = make<ScrollBox>();
+  auto rows = vbox(4.0f);
+  for (int i = 0; i < 20; ++i) {
+    auto row = make<Border>();
+    row->setBackground(&Theme::panel);
+    row->setChild(make<Spacer>(100, 32));
+    rows->add(row);
+  }
+  box->setContent(rows);
+  app.setRoot(box);
+  app.tick();
+  app.render();
+  // A press (and a drag) on a plain row is not the scroll bar's: it neither pages the box nor drags it like the thumb.
+  const Vec2 on{60.0f, 150.0f};
+  app.hostMouseMove(on);
+  app.hostMouseButton(on, MouseButton::Left, true);
+  app.hostMouseMove({60.0f, 190.0f});
+  app.hostMouseButton({60.0f, 190.0f}, MouseButton::Left, false);
+  CHECK(box->scrollOffset().y == 0.0f);
+  app.hostResize(600, 400);
+}
+
 static void testTouchScrollViewDragAndButtonCancel(Application& app, TestPlatform& plat) {
   SECTION("touch_scroll_drag_and_button_cancel");
   plat.single = true;
@@ -4379,6 +4405,7 @@ int main(int argc, char** argv) {
   testNarrowButtonClipping();
   testTouchScrollViewDragAndButtonCancel(app, *plat);
   testTouchScrollBoxDrag(app, *plat);
+  testScrollBoxPressOutsideTheBarDoesNotScroll(app, *plat);
   testScrollDirection(app, *plat);
   testTouchScrubDoesNotScroll(app, *plat);
   testRetinaGpuBatchAndFlingScroll(app, *plat);

@@ -2029,7 +2029,7 @@ EngineServices& EngineCore::GetServices() {
 }
 
 Version EngineCore::GetEngineVersion() noexcept {
-    return Version{0, 6, 3, 0};
+    return Version{0, 6, 5, 0};
 }
 
 
