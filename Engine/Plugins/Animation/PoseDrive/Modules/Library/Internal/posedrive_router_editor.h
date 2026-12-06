@@ -42,7 +42,8 @@ public:
         return m_document.IsDirty();
     }
 
-    [[nodiscard]] ae::Widget Body();
+    /// With `toolbar` the toolbar is the top of the body (an entity tab has no window toolbar); else `Toolbar()` is for the window.
+    [[nodiscard]] ae::Widget Body(bool toolbar = false);
     [[nodiscard]] ae::Widget Toolbar();
     [[nodiscard]] std::vector<ae::MenuItem> Menus();
 

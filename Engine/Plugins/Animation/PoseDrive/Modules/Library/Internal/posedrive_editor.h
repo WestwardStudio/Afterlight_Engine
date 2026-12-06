@@ -27,4 +27,8 @@ void ShutdownEditor();
 /// Writes the link; an empty `relative` removes it. False when the file could not be written.
 bool WriteEntityDatabaseLink(const std::string& entityAsset, const std::string& relative);
 
+/// The same for the entity's Pose Router (`<entity>.poserouter`).
+[[nodiscard]] std::string ReadEntityRouterLink(const std::string& entityAsset);
+bool WriteEntityRouterLink(const std::string& entityAsset, const std::string& relative);
+
 } // namespace AE::PoseDrive

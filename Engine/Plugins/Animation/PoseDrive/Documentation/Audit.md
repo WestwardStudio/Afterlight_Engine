@@ -331,3 +331,7 @@ Existing: joint position, joint velocity, root velocity, trajectory position, tr
 ### 19.3 Order (each step: build, tests, Audit, commit)
 
 A. channels group 1, B. channels group 2, C. `posedrive_feature_vector` split, D. channels group 3, E. `posedrive_build_key`, F. `posedrive_shared_scaling`, G. `posedrive_mirror_table` + builder mirrored copies, H. `posedrive_clip_markers` + channel group 4, I. `posedrive_pose_history` + channel group 5, J. group/padding. The Movement tab clip-requirement badge, the Trajectory view and the Environment Analysis editor stay after these, and Phases 6-10 are unchanged except 7 and 8 (interaction) are on hold.
+
+### 19.4 Router in the Entity Editor (2026-12-06)
+
+The Pose Router now behaves like the Pose Database: opened from the level editor's asset table it gets its own window; in an Entity Editor the tab row has a second slot ("Pose Router") beside the database slot, and the router opens as a tab of that row (save, dirty mark and close prompt like the database tab). The choice is remembered beside the entity in `<entity>.poserouter` (same format as `<entity>.posedrive`) and reopened with the entity. Build verified; not yet seen in a running editor.

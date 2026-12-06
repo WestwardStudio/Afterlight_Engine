@@ -162,8 +162,13 @@ ae::Widget RouterEditor::Toolbar() {
     return BuildToolbar();
 }
 
-ae::Widget RouterEditor::Body() {
+ae::Widget RouterEditor::Body(const bool toolbar) {
     ae::Widget window = ae::VBox();
+    if (toolbar) {
+        ae::Widget bar = ae::Panel();
+        bar.Add(BuildToolbar());
+        window.Add(bar);
+    }
     ae::Widget top = ae::SplitH();
     top.Add(ae::Panel().Add(BuildRoutesPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(1.0F));
     top.Add(ae::Panel().Add(BuildInputsPane()), ae::Slot::Pane(380.0F, 260.0F));
