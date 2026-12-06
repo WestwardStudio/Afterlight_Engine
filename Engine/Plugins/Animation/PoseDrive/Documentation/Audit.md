@@ -672,7 +672,7 @@ Game use: `InvokePluginCommand("ae.posedrive.takedown.start", {"set":"silent","r
 
 Tests: driver 11, sessions 9, commands 4, and an end-to-end block in the runtime loading test with the real PoseDrive library (commands registered, a start by entity ids, both characters get their clip requested though neither has an animation, the takedown ends and lets go).
 
-Honest limits: (1) the last hop is not built: a blueprint or script node that calls `InvokePluginCommand` is engine-side work the user must decide (the plugin API cannot add blueprint nodes); until then game code in C++ calls it. (2) No ragdoll service in the SDK: a row asking for ragdoll releases to the graph and the state says so (answered in §21.8). (3) `setPose` works on unparented characters only, and a movement system (character controller) may overwrite the pose on its next step, so the game should stop moving the two characters while a takedown runs. (4) Root motion of the clips versus the row's placement per frame is not reconciled yet; the driver places the roots, the clip's own root motion is the host clip layer's to ignore or apply. (5) The takedown needs the pair to be near the row's start (`Approaching` waits, then aborts after the timeout); the game, not PoseDrive, walks them there.
+Honest limits: (1) the last hop is not built: a blueprint or script node that calls `InvokePluginCommand` is engine-side work the user must decide (the plugin API cannot add blueprint nodes); until then game code in C++ calls it. (2) No ragdoll service in the SDK: a row asking for ragdoll releases to the graph and the state says so (answered in §21.8). (3) `setPose` works on unparented characters only, and a movement system (character controller) may overwrite the pose on its next step, so the game should stop moving the two characters while a takedown runs. (4) Root motion of the clips versus the row's placement per frame: settled in §21.9. (5) The takedown needs the pair to be near the row's start (`Approaching` waits, then aborts after the timeout); the game, not PoseDrive, walks them there.
 
 ### 21.6 Step S3: the blueprint/script bridge (2026-12-06)
 
@@ -693,4 +693,10 @@ Honest limits: the command name and the JSON are typed by the author (no PoseDri
 Tests: 5 in `plugin_ragdoll_service_tests.cpp` (finding the ragdoll, refusals, fall, recover and release, a body that cannot simulate, an unbound world) and an end-to-end block in the runtime loading test: a row whose exit gives the victim to the ragdoll leaves the victim's Ragdoll3D simulating.
 
 Honest limits: the row's `blend` of the ragdoll handoff is not used (the ragdoll component's own settings decide how it blends in); the ragdoll's start does not read the clip's last pose beyond what the engine's `ActivateRagdoll` inherits from the previous animated frames.
+
+### 21.9 Step S6: a host clip never moves the object (2026-12-06)
+
+Audit of the real animation step (`StepSkeletalAnimationGraph`, which the host clip tests already run, not a fake): with a character's mixer set to take root motion into the object (`ApplyToTarget`), a host clip handed its travel up to the object while the takedown driver also places the roots, so the characters would have moved twice. Fixed in `Evaluator::ApplyHostClip`: the host clip's own root motion is zeroed before the mix, so the graph's root motion fades out as the host clip takes over and the clip adds none; the host (the driver) is the only thing that places the characters. With the mixer on `Off` or `InPlace` nothing changes (the pose is the clip's as authored, in place or not). Test: `TheHostClipNeverMovesTheObjectWithItsOwnRootMotion` (fails without the fix: 0.1 m of travel per step).
+
+Honest limits: a clip authored with its travel baked into the root bone and a mixer on `Off` still shows the body moving away from the object, as any clip does; the row's anchors assume the clip's root starts at the anchor.
 

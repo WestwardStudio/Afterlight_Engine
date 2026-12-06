@@ -199,5 +199,19 @@ TEST_F(AnimationHostClipTest, ABareGraphWithNoClipShowsTheHostClip) {
     EXPECT_NEAR(Step(), 10.0F, 1e-4F) << "a character with an empty graph can still be made to play a clip";
 }
 
+TEST_F(AnimationHostClipTest, TheHostClipNeverMovesTheObjectWithItsOwnRootMotion) {
+    AnimationDriverComponent mixer;
+    mixer.rootMotion = AnimationRootMotionMode::ApplyToTarget;
+    useRamp = true;
+    // Without a host clip the graph's clip (a hold) has no travel; with the ramp as the host clip at full weight the
+    // pose is the ramp's but nothing is handed to the object: the host places it.
+    Play(kHostClip, 0.0, 0.0F, 1.0F, true);
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(StepSkeletalAnimationGraph(graph, clipFor, 0.1F, skeleton, mixer));
+        EXPECT_NEAR(graph.rootMotionDelta.x, 0.0F, 1e-6F) << "step " << i;
+        EXPECT_NEAR(graph.rootMotionDelta.z, 0.0F, 1e-6F) << "step " << i;
+    }
+}
+
 } // namespace
 } // namespace AE::Scene

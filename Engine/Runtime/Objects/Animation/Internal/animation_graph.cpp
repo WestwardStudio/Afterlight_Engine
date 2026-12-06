@@ -401,6 +401,9 @@ public:
         if (!played.pose.has_value()) {
             return graph;
         }
+        // The host places the characters it plays clips on (a takedown puts both roots where its row says), so the clip's
+        // own travel never moves the object: the graph's root motion fades out as the host clip takes over.
+        played.rootMotion = Math::Vector3{};
         return Mix(graph, played, host.weight);
     }
 
