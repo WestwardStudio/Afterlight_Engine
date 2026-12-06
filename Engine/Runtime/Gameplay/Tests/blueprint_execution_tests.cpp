@@ -513,6 +513,17 @@ TEST_F(BlueprintTest, ACommandAPluginOffersIsCalledFromANodeAndItsAnswerIsRead) 
     EXPECT_EQ(run.Field("row"), Blueprint::Value{std::string("front")});
 }
 
+TEST_F(BlueprintTest, AnObjectsEntityIdIsTheNumberPluginsNameItBy) {
+    const Entity self = MakeEverything();
+    const Running run = Run(BlueprintAsset{}, self, nullptr);
+    ASSERT_NE(run.host, nullptr);
+    const Blueprint::Value mine = run.host->CallFunction("world.self", {});
+    const Blueprint::Value id = run.host->CallFunction("object.entity_id", std::vector<Blueprint::Value>{mine});
+    EXPECT_EQ(id, Blueprint::Value{static_cast<std::int64_t>((static_cast<std::uint64_t>(self.generation) << 32U) | self.index)});
+    EXPECT_EQ(run.host->CallFunction("object.entity_id", std::vector<Blueprint::Value>{Blueprint::Value{Blueprint::ObjectRef{}}}),
+              Blueprint::Value{std::int64_t{-1}});
+}
+
 TEST_F(BlueprintTest, PluginCommandsFailClosedAndTheReadersGiveDefaults) {
     const auto call = [](Core::BlueprintObjectHost& host, const std::string& name, const std::string& arguments) {
         return host.CallFunction("plugin.call", std::vector<Blueprint::Value>{name, arguments});

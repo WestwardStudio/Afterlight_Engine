@@ -32,6 +32,8 @@ void RegisterWorldBlueprintNodes(std::vector<Asset::BlueprintNodeType>& out) {
            {"world.find_all_name({0})"}, "find all actors name prefix", "Every object whose name starts so");
 
     // Objects: inspecting & manipulating another object
+    b.Pure("object_entity_id", "Get Entity Id", "Objects", {Pin{"Object", T::Object, ""}}, {Pin{"Id", T::Int, ""}}, {"object.entity_id({0})"},
+           "plugin entity number id", "The number plugins name this object by (for a command's arguments); -1 for no object");
     b.Pure("object_get_name", "Get Object Name", "Objects", {Pin{"Object", T::Object, ""}}, {Pin{"Name", T::String, ""}}, {"object.name({0})"},
            "display name label");
     b.Pure("object_get_location", "Get Object Location", "Objects", {Pin{"Object", T::Object, ""}}, {Pin{"Location", T::Vector, ""}},

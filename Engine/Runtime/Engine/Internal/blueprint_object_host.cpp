@@ -228,6 +228,7 @@ inline constexpr std::uint32_t kMaxStagedRpcCalls = 16U;
         {"world.find_all_name", {{"s"}, "l"}},
         {"world.is_valid", {{"o"}, "b"}},
         {"object.name", {{"o"}, "s"}},
+        {"object.entity_id", {{"o"}, "i"}},
         {"object.get_position", {{"o"}, "v"}},
         {"object.set_position", {{"o", "v"}, "b"}},
         {"object.get_rotation", {{"o"}, "v"}},
@@ -2698,6 +2699,10 @@ Value BlueprintObjectHost::WorldCall(const std::string_view name, const std::spa
         const Scene::Entity target = EntityOf(args[0]);
         const bool alive = target != Scene::kInvalidEntity;
         const bool placed = alive && entities.HasComponent<Scene::TransformComponent>(target);
+        if (name == "object.entity_id") {
+            // The id plugins name an entity by (`ae.character.v1`, `ae.physics.v1`): generation in the high half; -1 for no object.
+            return Value{alive ? static_cast<std::int64_t>((static_cast<std::uint64_t>(target.generation) << 32U) | target.index) : std::int64_t{-1}};
+        }
         if (name == "object.name") {
             return Value{alive && entities.HasComponent<Scene::NameComponent>(target)
                                 ? entities.GetComponent<Scene::NameComponent>(target).name

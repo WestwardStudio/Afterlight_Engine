@@ -680,5 +680,9 @@ The last hop of §21.5: gameplay scripts and blueprints can call any plugin comm
 
 Tests: 2 in `blueprint_execution_tests.cpp` (a real node graph calls a command and reads id and row; fail-closed cases, bounds, defaults).
 
-Honest limits: the command name and the JSON are typed by the author (no PoseDrive-specific node: the plugin API cannot add blueprint nodes, `blueprint_plugin_api.h` is in-process C++ only); entities are passed as the packed ids the engine uses, which a blueprint has to get from its own object references (no node converts an Object pin to that number yet); the engine wiring of the lambda is not covered by a test of its own.
+Honest limits: the command name and the JSON are typed by the author (no PoseDrive-specific node: the plugin API cannot add blueprint nodes, `blueprint_plugin_api.h` is in-process C++ only); entities are passed as the packed ids the engine uses, which a blueprint has to get from its own object references (done in §21.7); the engine wiring of the lambda is not covered by a test of its own.
+
+### 21.7 Step S4: Object to entity id (2026-12-06)
+
+`object.entity_id(object) -> int` and the node "Get Entity Id" (category Objects): the number plugins name an entity by, `(generation << 32) | index`, the same as `ae.character.v1` and `ae.physics.v1`; -1 for no object. With it a graph builds the start arguments: Append String pieces around `str(id)` of "Get Entity Id" of Self and of the victim object, then Call Plugin Command. Test: `AnObjectsEntityIdIsTheNumberPluginsNameItBy`.
 
