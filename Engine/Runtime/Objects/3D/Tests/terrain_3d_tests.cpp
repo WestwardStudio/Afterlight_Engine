@@ -245,5 +245,28 @@ TEST(Terrain3DTest, ARayThatMissesTheTerrainOrStopsShortReportsNoHit) {
                                           Math::Vector3{0.0F, 1.0F, 0.0F}, 50.0F, distance));
 }
 
+TEST(Terrain3DTest, TextureCoordinatesCountMetresSoATilingTextureRepeatsAtAFixedSize) {
+    Terrain3DComponent small{};
+    small.resolution = 17U;
+    small.size = Math::Vector2{8.0F, 8.0F};
+    Terrain3D::InitializeHeightData(small);
+    Terrain3DComponent big = small;
+    big.size = Math::Vector2{80.0F, 80.0F};
+    Terrain3D::InitializeHeightData(big);
+    Asset::MeshAsset smallMesh{};
+    Asset::MeshAsset bigMesh{};
+    ASSERT_TRUE(Terrain3D::GenerateMesh(small, 0U, smallMesh));
+    ASSERT_TRUE(Terrain3D::GenerateMesh(big, 0U, bigMesh));
+    for (const Asset::MeshVertex& vertex : bigMesh.vertices) {
+        EXPECT_FLOAT_EQ(vertex.u, vertex.position.x);
+        EXPECT_FLOAT_EQ(vertex.v, vertex.position.z);
+    }
+    float smallSpan = 0.0F;
+    float bigSpan = 0.0F;
+    for (const Asset::MeshVertex& vertex : smallMesh.vertices) { smallSpan = std::max(smallSpan, vertex.u); }
+    for (const Asset::MeshVertex& vertex : bigMesh.vertices) { bigSpan = std::max(bigSpan, vertex.u); }
+    EXPECT_NEAR(bigSpan / smallSpan, 10.0F, 1e-3F) << "ten times the ground, ten times the repeats";
+}
+
 } // namespace
 } // namespace AE::Scene::Tests

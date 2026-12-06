@@ -298,8 +298,11 @@ bool Terrain3D::GenerateMesh(const Terrain3DComponent& terrain,
             Asset::MeshVertex vert{};
             vert.position = Math::Vector3{posX, posY, posZ};
             vert.normal = normal;
-            vert.u = u;
-            vert.v = v;
+            // UVs count metres, not "0 to 1 over the whole terrain": a tiling texture then repeats
+            // at the same size on a 10 m patch and a 1 km one, and a material's UV scale means the same
+            // thing it does on any other mesh.
+            vert.u = posX;
+            vert.v = posZ;
             vert.tangent = Math::Vector3{1.0F, 0.0F, 0.0F};
             vert.tangentHandedness = 1.0F;
 
@@ -450,8 +453,8 @@ bool Terrain3D::GeneratePatchMesh(const Terrain3DComponent& terrain,
         Asset::MeshVertex vert{};
         vert.position = Math::Vector3{posX, posY, posZ};
         vert.normal = normal;
-        vert.u = u;
-        vert.v = v;
+        vert.u = posX;   // metres, see GenerateMesh: textures repeat at a fixed size
+        vert.v = posZ;
         vert.tangent = Math::Vector3{1.0F, 0.0F, 0.0F};
         vert.tangentHandedness = 1.0F;
         if (!hasBounds) {

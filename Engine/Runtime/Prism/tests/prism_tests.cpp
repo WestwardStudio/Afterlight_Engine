@@ -3684,6 +3684,38 @@ static void testTypedNumberField(Application& app) {
   CHECK(std::fabs(committed - 7.5f) < 1e-4f);
 }
 
+static void testFingerTapTypesIntoANumberField(Application& app) {
+  SECTION("a finger tap that drifts a few pixels still opens typing; a real drag still scrubs");
+  app.hostResize(400, 200);
+  app.setPointerKind(PointerKind::Touch);
+  auto field = make<NumberField>(2.0f, 1.0f, 2);
+  auto box = make<SizeBox>();
+  box->setWidthOverride(160).setHeightOverride(40);
+  box->setContent(field);
+  app.setRoot(box);
+  app.tick();
+  const Rect r = field->rect();
+  const Vec2 p{r.x + 30.f, r.y + r.h * 0.5f};
+  app.hostMouseMove(p);
+  app.hostMouseButton(p, MouseButton::Left, true);
+  app.hostMouseMove(Vec2{p.x + 8.f, p.y});               // the fingertip rolled 8 px
+  app.hostMouseButton(Vec2{p.x + 8.f, p.y}, MouseButton::Left, false);
+  app.tick();
+  CHECK(field->value() == 2.0f);                          // not scrubbed
+  app.hostText("9");
+  app.hostKey(Key::Enter, 0, true);
+  app.tick();
+  CHECK(std::fabs(field->value() - 9.f) < 1e-4f);         // typed
+
+  app.hostMouseMove(p);
+  app.hostMouseButton(p, MouseButton::Left, true);
+  app.hostMouseMove(Vec2{p.x + 60.f, p.y});               // a deliberate drag
+  app.hostMouseButton(Vec2{p.x + 60.f, p.y}, MouseButton::Left, false);
+  app.tick();
+  CHECK(field->value() != 9.f);
+  app.setPointerKind(PointerKind::Mouse);
+}
+
 static void testDialogDragAndDisabledChoices(Application& app) {
   SECTION("dialogs drag by their title; disabled combo items cannot be picked");
   app.hostResize(900, 700);
@@ -4263,6 +4295,7 @@ int main(int argc, char** argv) {
   testDialogDragAndDisabledChoices(app);
   testSmoothImageScaling();
   testTypedNumberField(app);
+  testFingerTapTypesIntoANumberField(app);
   testNarrowButtonClipping();
   testTouchScrollViewDragAndButtonCancel(app, *plat);
   testScrollDirection(app, *plat);
