@@ -355,6 +355,55 @@ public:
 
     [[nodiscard]] std::vector<std::string> TakeEvents() { return std::move(m_events); }
 
+    /// Takes the host's request, steps its clip on its own clock and mixes it over `graph` by its weight. A clip that is
+    /// not loaded (yet) leaves the graph's pose alone and keeps the request's state, so a late load joins in.
+    [[nodiscard]] Result ApplyHostClip(AnimationHostClip& host, const float deltaSeconds, Result graph) {
+        float step = deltaSeconds;
+        if (host.playRequested) {
+            host.playRequested = false;
+            const bool seek = host.active && !host.releasing && host.playing == host.clip;
+            host.playing = host.clip;
+            host.playingTimeSeconds = std::isfinite(host.timeSeconds) ? std::max(0.0, host.timeSeconds) : 0.0;
+            host.started = false;
+            host.releasing = false;
+            host.atEnd = false;
+            if (!seek) {
+                host.fadeInSeconds = std::isfinite(host.fadeSeconds) ? std::max(0.0F, host.fadeSeconds) : 0.0F;
+                host.weight = host.fadeInSeconds > 0.0F ? 0.0F : 1.0F;
+            }
+            host.active = host.playing.value != 0U;
+            step = 0.0F; // the clock starts exactly where the host said
+        }
+        if (host.releaseRequested) {
+            host.releaseRequested = false;
+            if (host.active && !host.releasing) {
+                host.releasing = true;
+                host.fadeOutSeconds = std::isfinite(host.releaseSeconds) ? std::max(0.0F, host.releaseSeconds) : 0.0F;
+                if (host.fadeOutSeconds <= 0.0F) {
+                    host.weight = 0.0F;
+                }
+            }
+        }
+        if (!host.active) {
+            return graph;
+        }
+        if (host.releasing) {
+            host.weight = host.fadeOutSeconds > 0.0F ? host.weight - deltaSeconds / host.fadeOutSeconds : 0.0F;
+            if (host.weight <= 0.0F) {
+                host = AnimationHostClip{};
+                return graph;
+            }
+        } else if (host.weight < 1.0F) {
+            host.weight = host.fadeInSeconds > 0.0F ? std::min(1.0F, host.weight + step / host.fadeInSeconds) : 1.0F;
+        }
+        Result played = PlayClip(host.playing, host.speed, host.loop, host.playingTimeSeconds, host.started, step, host.weight, std::nullopt);
+        host.atEnd = played.atEnd;
+        if (!played.pose.has_value()) {
+            return graph;
+        }
+        return Mix(graph, played, host.weight);
+    }
+
 private:
     [[nodiscard]] std::size_t ChannelCount() const noexcept {
         return m_skeleton != nullptr ? m_skeleton->bones.size() : 1U;
@@ -1448,6 +1497,7 @@ private:
         return std::nullopt;
     }
     Result result = evaluator.Evaluate(*output, deltaSeconds, 1.0F, std::nullopt);
+    result = evaluator.ApplyHostClip(tree.hostClip, deltaSeconds, std::move(result));
     tree.activeStates = evaluator.DescribeActiveStates();
     tree.firedEvents = evaluator.TakeEvents();
     tree.rootMotionDelta = result.rootMotion;

@@ -25,10 +25,37 @@ bool RegisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
         registry.Unregister(AE_SERVICE_GRAPH);
         return false;
     }
+    if (!registry.Register(AE_SERVICE_CHARACTER, CharacterServiceTable(), AE_CAPABILITY_CHARACTER_CONTROL)) {
+        registry.Unregister(AE_SERVICE_PHYSICS);
+        registry.Unregister(AE_SERVICE_PROJECT);
+        registry.Unregister(AE_SERVICE_ANIMATION);
+        registry.Unregister(AE_SERVICE_GRAPH);
+        return false;
+    }
+    if (!registry.Register(AE_SERVICE_UPDATE, UpdateServiceTable(), AE_CAPABILITY_RUNTIME_UPDATE)) {
+        registry.Unregister(AE_SERVICE_CHARACTER);
+        registry.Unregister(AE_SERVICE_PHYSICS);
+        registry.Unregister(AE_SERVICE_PROJECT);
+        registry.Unregister(AE_SERVICE_ANIMATION);
+        registry.Unregister(AE_SERVICE_GRAPH);
+        return false;
+    }
+    if (!registry.Register(AE_SERVICE_COMMANDS, CommandsServiceTable(), AE_CAPABILITY_RUNTIME_COMMANDS)) {
+        registry.Unregister(AE_SERVICE_UPDATE);
+        registry.Unregister(AE_SERVICE_CHARACTER);
+        registry.Unregister(AE_SERVICE_PHYSICS);
+        registry.Unregister(AE_SERVICE_PROJECT);
+        registry.Unregister(AE_SERVICE_ANIMATION);
+        registry.Unregister(AE_SERVICE_GRAPH);
+        return false;
+    }
     return true;
 }
 
 void UnregisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry) {
+    registry.Unregister(AE_SERVICE_COMMANDS);
+    registry.Unregister(AE_SERVICE_UPDATE);
+    registry.Unregister(AE_SERVICE_CHARACTER);
     registry.Unregister(AE_SERVICE_PHYSICS);
     registry.Unregister(AE_SERVICE_PROJECT);
     registry.Unregister(AE_SERVICE_ANIMATION);

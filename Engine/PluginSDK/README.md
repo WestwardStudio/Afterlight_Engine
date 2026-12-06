@@ -29,6 +29,12 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
 1. **Core** (done): `AeHost` with log, memory, time, `getService`, `onUnload`; descriptor ABI 3; per-plugin context with capability checks and cleanups; the engine's service registry.
 2. **ae.assets.v1** (done, editor): register an asset type (extension, label, Add-menu group, create, open) and write the files of the plugin's own types (`writeAssetFile`; a write to any other extension is `AE_ERR_DENIED`).
    **ae.project.v1** (done, runtime: editor and game): the project's content root, its files with their GUIDs, an asset's file from its GUID, and the payload of an `.ae*` file by kind (`copyContentRoot`, `listFiles`, `resolveGuid`, `readAssetFile`). Capability `ae.project.read`; the engine binds it to its file index and asset database before plugins load.
+   **ae.character.v1** (done, runtime): act on a character by its entity id: `isCharacter`, `pose` / `setPose` (position and yaw; unparented characters only), `playClip` / `releaseClip` / `clipState` (the host plays a clip on the character over its graph, even a bare one, with fade in and out). Capability `ae.character.control`.
+
+   **ae.update.v1** (done, runtime): `registerUpdate` / `unregisterUpdate`, a per-frame callback with the simulated delta while the game runs; at most 32 per plugin. Capability `ae.runtime.update`.
+
+   **ae.commands.v1** (done, runtime): `registerCommand` / `unregisterCommand`, named JSON-in JSON-out commands (`plugin.command`) the game calls through `PluginRuntime::InvokePluginCommand`. Capability `ae.runtime.commands`.
+
    **ae.physics.v1** (done, runtime: editor play and game): read-only questions to the world's colliders: `raycast`, `sphereCast`, `capsuleCast` (origin, direction, distance, layer mask in; entity, point, normal, distance and flags out; `AE_PHYSICS_HIT_CONSERVATIVE` and `AE_PHYSICS_HIT_STARTED_INSIDE`). Bad input (non-finite, zero direction, negative distance or radius) and no world answer "nothing". Capability `ae.physics.query`; the engine binds it to its entity manager and raycast system before plugins load. Accuracy is the engine's own (sphere casts exact against sphere and capsule colliders, capsule casts conservative).
 3. **ae.ui.v1** (done): retained widgets by handle (boxes, panel, splitters, scroll, stack, label, buttons, text input, check box, combo, slider, progress, segmented, table), menus, search menus and dialogs, with callbacks drawn by the engine's UI so a plugin looks like the editor.
 4. **ae.windows.v1** (done): open an OS window (title bar, menus, toolbar, document tab, dirty mark), add a slot and tabs to an entity editor, add an entry to the menu bar.
@@ -38,11 +44,11 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
 
 ## The C++ wrapper
 
-`ae_plugin.hpp` (header only, on top of the C headers) wraps the services in small classes: `ae::Widget`, `ae::Table`, menus and dialogs, `ae::Window`, `ae::EntitySession`, `ae::RegisterAssetType`, `ae::Raycast` / `ae::SphereCast` / `ae::CapsuleCast` (ae.physics), `ae::ContentRoot` / `ae::ListFiles` / `ae::ResolveGuid` / `ae::ReadAssetFile` (ae.project) and `ae::WriteAssetFile` (ae.assets), `ae::View`, `ae::Clip`, `ae::RegisterGraphNodeType`, and `AE_DEFINE_PLUGIN`. A plugin written with it still crosses the boundary with plain C only.
+`ae_plugin.hpp` (header only, on top of the C headers) wraps the services in small classes: `ae::Widget`, `ae::Table`, menus and dialogs, `ae::Window`, `ae::EntitySession`, `ae::RegisterAssetType`, `ae::Raycast` / `ae::SphereCast` / `ae::CapsuleCast` (ae.physics), `ae::PlayCharacterClip` / `ae::SetCharacterPose` and the other character calls, `ae::RegisterUpdate`, `ae::RegisterCommand`, `ae::ContentRoot` / `ae::ListFiles` / `ae::ResolveGuid` / `ae::ReadAssetFile` (ae.project) and `ae::WriteAssetFile` (ae.assets), `ae::View`, `ae::Clip`, `ae::RegisterGraphNodeType`, and `AE_DEFINE_PLUGIN`. A plugin written with it still crosses the boundary with plain C only.
 
 ## Capabilities
 
-`ae.editor.assets`, `ae.editor.ui`, `ae.editor.windows`, `ae.runtime.graph`, `ae.runtime.animation`, `ae.editor.viewport`, `ae.project.read`, `ae.physics.query`. A plugin declares what it needs in its descriptor; the editor's plugin window shows them.
+`ae.editor.assets`, `ae.editor.ui`, `ae.editor.windows`, `ae.runtime.graph`, `ae.runtime.animation`, `ae.editor.viewport`, `ae.project.read`, `ae.physics.query`, `ae.character.control`, `ae.runtime.update`, `ae.runtime.commands`. A plugin declares what it needs in its descriptor; the editor's plugin window shows them.
 
 ## The host's files
 

@@ -13,7 +13,10 @@
 #include "ae_animation.h"
 #include "ae_assets.h"
 #include "ae_graph.h"
+#include "ae_character.h"
+#include "ae_commands.h"
 #include "ae_physics.h"
+#include "ae_update.h"
 #include "ae_plugin_abi.h"
 #include "ae_project.h"
 #include "ae_ui.h"
@@ -58,6 +61,15 @@ public:
     [[nodiscard]] static const AePhysicsService* Physics() noexcept {
         return State().physics;
     }
+    [[nodiscard]] static const AeCharacterService* Character() noexcept {
+        return State().character;
+    }
+    [[nodiscard]] static const AeUpdateService* Update() noexcept {
+        return State().update;
+    }
+    [[nodiscard]] static const AeCommandsService* Commands() noexcept {
+        return State().commands;
+    }
     [[nodiscard]] static const AeViewportService* Viewport() noexcept {
         return State().viewport;
     }
@@ -83,6 +95,9 @@ public:
         state.assets = Find<AeAssetsService>(host, AE_SERVICE_ASSETS);
         state.project = Find<AeProjectService>(host, AE_SERVICE_PROJECT);
         state.physics = Find<AePhysicsService>(host, AE_SERVICE_PHYSICS);
+        state.character = Find<AeCharacterService>(host, AE_SERVICE_CHARACTER);
+        state.update = Find<AeUpdateService>(host, AE_SERVICE_UPDATE);
+        state.commands = Find<AeCommandsService>(host, AE_SERVICE_COMMANDS);
         state.viewport = Find<AeViewportService>(host, AE_SERVICE_VIEWPORT);
         state.graph = Find<AeGraphService>(host, AE_SERVICE_GRAPH);
         state.animation = Find<AeAnimationService>(host, AE_SERVICE_ANIMATION);
@@ -137,6 +152,9 @@ private:
         const AeAssetsService* assets = nullptr;
         const AeProjectService* project = nullptr;
         const AePhysicsService* physics = nullptr;
+        const AeCharacterService* character = nullptr;
+        const AeUpdateService* update = nullptr;
+        const AeCommandsService* commands = nullptr;
         const AeViewportService* viewport = nullptr;
         const AeGraphService* graph = nullptr;
         const AeAnimationService* animation = nullptr;
@@ -1319,6 +1337,173 @@ namespace detail {
     AePhysicsHit hit{};
     return detail::ToHit(
         Plugin::Physics()->capsuleCast(Plugin::Host(), origin, direction, radius, height, maxDistance, layerMask, &hit), hit);
+}
+
+namespace detail {
+struct UpdateSlot final {
+    std::function<void(float)> run;
+};
+/// The handlers a plugin registered. They stay until the library unloads, so a handler that unregisters itself while it
+/// runs never frees the code it is running.
+inline std::vector<std::unique_ptr<UpdateSlot>>& UpdateSlots() {
+    static std::vector<std::unique_ptr<UpdateSlot>> slots;
+    return slots;
+}
+} // namespace detail
+
+/// Calls `handler(deltaSeconds)` once per frame while the game simulates (see ae_update.h). The handle (not 0) to give
+/// `UnregisterUpdate`, or 0 when the host has no update service, refused (the plugin lacks the capability, or has 32
+/// handlers already) or `handler` is empty.
+[[nodiscard]] inline std::uint64_t RegisterUpdate(std::function<void(float)> handler) {
+    if (Plugin::Update() == nullptr || !handler) {
+        return 0U;
+    }
+    auto slot = std::make_unique<detail::UpdateSlot>();
+    slot->run = std::move(handler);
+    std::uint64_t handle = 0U;
+    const AeResult result = Plugin::Update()->registerUpdate(
+        Plugin::Host(), [](void* user, const float delta) { static_cast<detail::UpdateSlot*>(user)->run(delta); }, slot.get(), &handle);
+    if (result != AE_OK) {
+        return 0U;
+    }
+    detail::UpdateSlots().push_back(std::move(slot));
+    return handle;
+}
+
+inline bool UnregisterUpdate(const std::uint64_t handle) {
+    return Plugin::Update() != nullptr && Plugin::Update()->unregisterUpdate(Plugin::Host(), handle) == AE_OK;
+}
+
+namespace detail {
+struct CommandSlot final {
+    std::function<std::string(const std::string&)> run;
+    /// An answer that did not fit the buffer: the host asks again at once with a bigger one, and gets this, so a handler
+    /// with effects (starting a takedown) runs once.
+    bool hasPending = false;
+    std::string pendingArguments;
+    std::string pendingAnswer;
+};
+inline std::vector<std::unique_ptr<CommandSlot>>& CommandSlots() {
+    static std::vector<std::unique_ptr<CommandSlot>> slots;
+    return slots;
+}
+inline std::uint32_t RunCommand(void* user, const char* argumentsJson, char* buffer, const std::uint32_t capacity) {
+    auto* slot = static_cast<CommandSlot*>(user);
+    const std::string arguments = argumentsJson != nullptr ? argumentsJson : "";
+    std::string answer;
+    if (slot->hasPending && slot->pendingArguments == arguments) {
+        answer = std::move(slot->pendingAnswer);
+    } else {
+        try {
+            answer = slot->run(arguments);
+        } catch (...) {
+            answer = R"({"ok":false,"error":"the command failed"})";
+        }
+    }
+    slot->hasPending = false;
+    slot->pendingAnswer.clear();
+    const std::size_t needed = answer.size() + 1U;
+    if (buffer != nullptr && capacity > 0U) {
+        const std::size_t copy = std::min<std::size_t>(answer.size(), capacity - 1U);
+        std::copy(answer.begin(), answer.begin() + static_cast<std::ptrdiff_t>(copy), buffer);
+        buffer[copy] = '\0';
+    }
+    if (needed > capacity) {
+        slot->hasPending = true;
+        slot->pendingArguments = arguments;
+        slot->pendingAnswer = std::move(answer);
+    }
+    return static_cast<std::uint32_t>(needed);
+}
+} // namespace detail
+
+/// Offers `handler` to the game under `name` (see ae_commands.h): it takes the JSON text of the arguments and returns the
+/// JSON text of the answer. False when the host has no commands service or refused (the capability, the name, a name
+/// already taken, the limit). The handler stays until the library unloads.
+inline bool RegisterCommand(const std::string& name, std::function<std::string(const std::string&)> handler) {
+    if (Plugin::Commands() == nullptr || !handler) {
+        return false;
+    }
+    auto slot = std::make_unique<detail::CommandSlot>();
+    slot->run = std::move(handler);
+    if (Plugin::Commands()->registerCommand(Plugin::Host(), name.c_str(), &detail::RunCommand, slot.get()) != AE_OK) {
+        return false;
+    }
+    detail::CommandSlots().push_back(std::move(slot));
+    return true;
+}
+
+inline bool UnregisterCommand(const std::string& name) {
+    return Plugin::Commands() != nullptr && Plugin::Commands()->unregisterCommand(Plugin::Host(), name.c_str()) == AE_OK;
+}
+
+/// A character as `ae.character.v1` sees it: where it stands and which way it faces (see ae_character.h).
+struct CharacterPose final {
+    float position[3]{};
+    float yaw = 0.0F;
+};
+
+/// What `ae.character.v1` says of the clip a plugin plays on a character.
+struct CharacterClipState final {
+    bool active = false;
+    bool atEnd = false;
+    std::uint64_t clip = 0U;
+    double timeSeconds = 0.0;
+    float weight = 0.0F;
+};
+
+/// Whether `entity` (as `ae.physics.v1` names it) is a character the host can act on; false with no such service.
+[[nodiscard]] inline bool IsCharacter(const std::uint64_t entity) {
+    return Plugin::Character() != nullptr && Plugin::Character()->isCharacter(Plugin::Host(), entity) != 0U;
+}
+
+[[nodiscard]] inline std::optional<CharacterPose> GetCharacterPose(const std::uint64_t entity) {
+    if (Plugin::Character() == nullptr) {
+        return std::nullopt;
+    }
+    AeCharacterPose pose{sizeof(AeCharacterPose), {}, 0.0F};
+    if (Plugin::Character()->pose(Plugin::Host(), entity, &pose) != AE_OK) {
+        return std::nullopt;
+    }
+    CharacterPose out;
+    out.position[0] = pose.position[0];
+    out.position[1] = pose.position[1];
+    out.position[2] = pose.position[2];
+    out.yaw = pose.yaw;
+    return out;
+}
+
+/// The host's own answer: AE_OK, or why the character was not placed (see ae_character.h).
+inline AeResult SetCharacterPose(const std::uint64_t entity, const CharacterPose& pose) {
+    if (Plugin::Character() == nullptr) {
+        return AE_ERR_UNSUPPORTED;
+    }
+    const AeCharacterPose wire{sizeof(AeCharacterPose), {pose.position[0], pose.position[1], pose.position[2]}, pose.yaw};
+    return Plugin::Character()->setPose(Plugin::Host(), entity, &wire);
+}
+
+inline AeResult PlayCharacterClip(const std::uint64_t entity, const std::uint64_t clip, const double timeSeconds, const float speed,
+                                  const bool loop, const float fadeSeconds) {
+    if (Plugin::Character() == nullptr) {
+        return AE_ERR_UNSUPPORTED;
+    }
+    const AeCharacterClipRequest request{sizeof(AeCharacterClipRequest), clip, timeSeconds, speed, loop ? 1 : 0, fadeSeconds};
+    return Plugin::Character()->playClip(Plugin::Host(), entity, &request);
+}
+
+inline AeResult ReleaseCharacterClip(const std::uint64_t entity, const float fadeSeconds) {
+    return Plugin::Character() == nullptr ? AE_ERR_UNSUPPORTED : Plugin::Character()->releaseClip(Plugin::Host(), entity, fadeSeconds);
+}
+
+[[nodiscard]] inline std::optional<CharacterClipState> GetCharacterClipState(const std::uint64_t entity) {
+    if (Plugin::Character() == nullptr) {
+        return std::nullopt;
+    }
+    AeCharacterClipState state{sizeof(AeCharacterClipState), 0, 0, 0U, 0.0, 0.0F};
+    if (Plugin::Character()->clipState(Plugin::Host(), entity, &state) != AE_OK) {
+        return std::nullopt;
+    }
+    return CharacterClipState{state.active != 0, state.atEnd != 0, state.clip, state.timeSeconds, state.weight};
 }
 
 class GraphContext final {

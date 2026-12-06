@@ -532,6 +532,41 @@ struct AnimationGraphComment final {
     [[nodiscard]] bool operator==(const AnimationGraphComment&) const = default;
 };
 
+/// A clip the host plays over whatever the graph shows: a plugin asked through `ae.character.v1`, so a character with any
+/// graph (even a bare one) can be made to play a clip nobody authored into it. Runtime only, never saved. The host writes
+/// the request fields; the tree takes the request at its next step, plays the clip on its own clock, mixes it over the
+/// graph's pose by `weight` (fading in and out) and keeps the state fields.
+struct AnimationHostClip final {
+    // ---- Request, written by the host ----------------------------------------------------------
+    /// A play (or a seek of the clip already playing) waits to be taken.
+    bool playRequested = false;
+    Asset::AssetGuid clip{};
+    /// Where in the clip to be, in seconds.
+    double timeSeconds = 0.0;
+    float speed = 1.0F;
+    bool loop = false;
+    /// The mix-in time when the clip starts (0: at once); a seek of the clip already playing keeps its weight.
+    float fadeSeconds = 0.15F;
+    /// The clip is to be let go, fading out over `releaseSeconds` (0: at once).
+    bool releaseRequested = false;
+    float releaseSeconds = 0.2F;
+
+    // ---- State, written by the tree -------------------------------------------------------------
+    /// The clip is being mixed in (from the step that takes the request to the step its weight reaches 0 after a release).
+    bool active = false;
+    Asset::AssetGuid playing{};
+    double playingTimeSeconds = 0.0;
+    bool started = false;
+    bool releasing = false;
+    /// How much of the pose is the host clip's, 0 to 1.
+    float weight = 0.0F;
+    float fadeInSeconds = 0.0F;
+    float fadeOutSeconds = 0.0F;
+    /// A clip that does not loop has played to its end.
+    bool atEnd = false;
+    [[nodiscard]] bool operator==(const AnimationHostClip&) const = default;
+};
+
 struct AnimationGraphComponent final {
     /// Outliner entity with AnimationSequencerComponent supplying clips to this graph.
     Entity sequencer = kInvalidEntity;
@@ -558,6 +593,8 @@ struct AnimationGraphComponent final {
     bool slotUsed = false;
     /// Cached hash of node IDs/kinds/wiring from the last validated RunTree step; never saved.
     std::uint64_t topologyHash = 0U;
+    /// A clip a plugin plays over the graph (see AnimationHostClip); never saved.
+    AnimationHostClip hostClip;
 
     [[nodiscard]] static std::vector<AnimationGraphNode> MakeDefaultAnimationGraph() {
         AnimationGraphNode output;
