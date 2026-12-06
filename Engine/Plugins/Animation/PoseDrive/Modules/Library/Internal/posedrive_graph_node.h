@@ -4,6 +4,7 @@
 
 #include "posedrive_library.h"
 #include "posedrive_router.h"
+#include "posedrive_traversal_library.h"
 
 #include <memory>
 
@@ -14,6 +15,8 @@ namespace AE::PoseDrive {
 
 /// The pose routers this plugin has loaded, which Pose Search nodes with a `router` setting follow.
 [[nodiscard]] std::shared_ptr<RouterLibrary> LoadedRouters();
+/// The traversal rule sets the graph nodes look up by id.
+[[nodiscard]] std::shared_ptr<TraversalLibrary> LoadedTraversals();
 
 /// Registers the "posedrive.pose_search" node type with the engine's graph service. False when the service is not
 /// there or the type could not be registered.

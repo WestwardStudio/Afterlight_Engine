@@ -502,6 +502,124 @@ TEST_F(HistoryNodeTest, ASettingForTheHistoryIsValidated) {
     EXPECT_FALSE(problem({Text("database", "moves"), Text("history.position", "")}).empty());
 }
 
+// Traversal -----------------------------------------------------------------------------------------------------
+
+class TraversalNodeTest : public PoseSearchNodeTest {
+protected:
+    /// The rule "hurdle" fits an obstacle between 0.5 and 1.4 m and is served by the fast clip (tag "run").
+    void SetUpRules() {
+        TraversalCondition height;
+        height.name = "obstacle.height";
+        height.hasMin = height.hasMax = true;
+        height.min = 0.5;
+        height.max = 1.4;
+        TraversalRules rules;
+        rules.id = "course";
+        rules.rules = {TraversalRule{"hurdle", {height}, {"run"}}};
+        traversals = std::make_shared<TraversalLibrary>();
+        ASSERT_TRUE(traversals->Set(rules).empty());
+        Load();
+        world.Add({-50.0F, -1.0F, -50.0F}, {50.0F, 0.0F, 50.0F});
+        fakeWorld = &world;
+        positions["me"] = Math::Vector3{0.0F, 0.0F, 0.0F};
+        numbers["yaw"] = 0.0;
+    }
+    void MakeTraversalNode(const std::vector<NodeSetting>& extra = {}) {
+        std::vector<NodeSetting> settings{Text("database", "moves"), Text("bind.velocity", "move"), Text("probe.position", "me"),
+                                          Text("probe.heading", "yaw"), Text("traversal.rules", "course"),
+                                          Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F), Number("blend", 0.0F)};
+        settings.insert(settings.end(), extra.begin(), extra.end());
+        node = CreatePoseSearchNode(settings, library, SearchSettings{}, nullptr, traversals);
+        ASSERT_NE(node, nullptr);
+    }
+    void StepSome(const int count = 5) {
+        for (int i = 0; i < count; ++i) {
+            ASSERT_TRUE(Step());
+        }
+    }
+    Testing::FakeWorld world;
+    std::shared_ptr<TraversalLibrary> traversals;
+};
+
+TEST_F(TraversalNodeTest, OnOpenGroundTheSearchIsOrdinary) {
+    SetUpRules();
+    MakeTraversalNode();
+    SetMove(0.5F);
+    StepSome();
+    EXPECT_EQ(playingClip, kSlowGuid);
+    EXPECT_EQ(Node().LastDecision().message.find("traversal"), std::string::npos);
+}
+
+TEST_F(TraversalNodeTest, AnObstacleThatFitsARuleLimitsTheSearchToTheClipsThatServeIt) {
+    SetUpRules();
+    MakeTraversalNode();
+    SetMove(0.5F);   // the pose asked for is the slow clip's
+    StepSome(2);
+    ASSERT_EQ(playingClip, kSlowGuid);
+    world.Add({-2.0F, 0.0F, 1.0F}, {2.0F, 1.0F, 1.5F});   // a hurdle 1 m high, 1 m ahead
+    StepSome();
+    EXPECT_EQ(playingClip, kFastGuid) << "only the fast clip serves the rule";
+    EXPECT_NE(Node().LastDecision().message.find("traversal hurdle"), std::string::npos);
+}
+
+TEST_F(TraversalNodeTest, AnObstacleNoRuleFitsDoesNotChangeTheSearch) {
+    SetUpRules();
+    MakeTraversalNode();
+    SetMove(0.5F);
+    world.Add({-2.0F, 0.0F, 1.0F}, {2.0F, 2.0F, 1.5F});   // 2 m: no rule
+    StepSome();
+    EXPECT_EQ(playingClip, kSlowGuid);
+}
+
+TEST_F(TraversalNodeTest, TheGraphCanAskForTraversalsOnlyWhenItWantsOne) {
+    SetUpRules();
+    MakeTraversalNode({Text("traversal.request", "jump")});
+    SetMove(0.5F);
+    world.Add({-2.0F, 0.0F, 1.0F}, {2.0F, 1.0F, 1.5F});
+    numbers["jump"] = 0.0;
+    StepSome();
+    EXPECT_EQ(playingClip, kSlowGuid) << "not asked for: the hurdle is just something ahead";
+    numbers["jump"] = 1.0;
+    StepSome();
+    EXPECT_EQ(playingClip, kFastGuid);
+    numbers.erase("jump");
+    StepSome();
+    EXPECT_EQ(playingClip, kSlowGuid) << "a request the graph does not answer is no request";
+}
+
+TEST_F(TraversalNodeTest, ARuleSetThatIsNotLoadedIsSaidAndTheSearchCarriesOn) {
+    SetUpRules();
+    traversals->Remove("course");
+    MakeTraversalNode();
+    SetMove(0.5F);
+    world.Add({-2.0F, 0.0F, 1.0F}, {2.0F, 1.0F, 1.5F});
+    StepSome();
+    EXPECT_EQ(playingClip, kSlowGuid);
+    EXPECT_NE(Node().LastDecision().message.find("\"course\" are not loaded"), std::string::npos);
+}
+
+TEST_F(TraversalNodeTest, TheSettingsAreValidated) {
+    SetUpRules();
+    const auto problem = [&](std::vector<NodeSetting> settings, const bool withLibrary = true) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{}, nullptr, withLibrary ? traversals.get() : nullptr);
+    };
+    const std::vector<NodeSetting> base{Text("database", "moves"), Text("probe.position", "me"), Text("traversal.rules", "course")};
+    EXPECT_TRUE(problem(base).empty());
+    EXPECT_NE(problem({Text("database", "moves"), Text("traversal.rules", "course")}).find("probe.position"), std::string::npos);
+    EXPECT_NE(problem({Text("database", "moves"), Text("traversal.request", "jump")}).find("traversal.rules"), std::string::npos);
+    EXPECT_NE(problem(base, false).find("no traversal library"), std::string::npos);
+    auto with = [&](NodeSetting extra) {
+        std::vector<NodeSetting> settings = base;
+        settings.push_back(std::move(extra));
+        return settings;
+    };
+    EXPECT_TRUE(problem(with(Number("shape.faceRange", 3.0F))).empty());
+    EXPECT_FALSE(problem(with(Number("shape.faceRange", 0.0F))).empty());
+    EXPECT_FALSE(problem(with(Number("shape.maxHeight", 99.0F))).empty());
+    EXPECT_FALSE(problem(with(Text("traversal.request", ""))).empty());
+    EXPECT_EQ(CreatePoseSearchNode(base, library, SearchSettings{}, nullptr, nullptr), nullptr);
+}
+
 // Trajectory prediction -----------------------------------------------------------------------------------------
 
 class PredictedPathTest : public PoseSearchNodeTest {

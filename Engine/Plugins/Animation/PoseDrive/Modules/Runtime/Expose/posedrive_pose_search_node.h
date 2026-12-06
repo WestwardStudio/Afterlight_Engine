@@ -5,6 +5,7 @@
 #include "posedrive_library.h"
 #include "posedrive_router.h"
 #include "posedrive_search.h"
+#include "posedrive_traversal_library.h"
 
 #include <cstdint>
 #include <functional>
@@ -199,11 +200,13 @@ public:
 
 /// Why `settings` cannot be used (empty: they can). Names that need the database are checked once it is in `library`.
 [[nodiscard]] std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& settings, const PoseDatabaseLibrary& library,
-                                                     const SearchSettings& defaults, const RouterLibrary* routers = nullptr);
+                                                     const SearchSettings& defaults, const RouterLibrary* routers = nullptr,
+                                                     const TraversalLibrary* traversals = nullptr);
 /// A node for `settings`, or null when they cannot be used.
 [[nodiscard]] std::unique_ptr<PoseSearchNode> CreatePoseSearchNode(const std::vector<NodeSetting>& settings,
                                                                    std::shared_ptr<PoseDatabaseLibrary> library,
                                                                    const SearchSettings& defaults,
-                                                                   std::shared_ptr<RouterLibrary> routers = nullptr);
+                                                                   std::shared_ptr<RouterLibrary> routers = nullptr,
+                                                                   std::shared_ptr<TraversalLibrary> traversals = nullptr);
 
 } // namespace AE::PoseDrive

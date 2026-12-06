@@ -6,6 +6,7 @@
 
 #include "posedrive_environment.h"
 #include "posedrive_pose_history.h"
+#include "posedrive_traversal_search.h"
 #include "posedrive_movement.h"
 #include "posedrive_trajectory.h"
 
@@ -77,6 +78,12 @@ struct Settings final {
     std::string historyPosition;
     std::string historyHeading;
     float historySeconds = kDefaultHistorySeconds;
+    /// Traversal: the rule set (by id) that limits the search to the clips that serve the rule the surroundings fit, and
+    /// the number parameter that asks for one (above 0.5; none: a traversal is on whenever a rule fits). The shape
+    /// settings are how far and how tall the rays look. It needs `probe.position`.
+    std::string traversalRules;
+    std::string traversalRequest;
+    ShapeSettings shape;
 };
 
 [[nodiscard]] bool InRange(const float value, const float low, const float high) noexcept {
@@ -210,6 +217,24 @@ struct Settings final {
         } else if (name == "history.seconds") {
             problem = needFloat(0.1F, kMaximumHistorySeconds);
             settings.historySeconds = parameter.value;
+        } else if (name == "traversal.rules" || name == "traversal.request") {
+            problem = needText();
+            if (problem.empty() && parameter.text.empty()) {
+                problem = "\"" + name + "\" names nothing";
+            }
+            (name == "traversal.rules" ? settings.traversalRules : settings.traversalRequest) = parameter.text;
+        } else if (name == "shape.faceRange") {
+            problem = needFloat(0.1F, 20.0F);
+            settings.shape.faceRange = parameter.value;
+        } else if (name == "shape.maxHeight") {
+            problem = needFloat(0.1F, 20.0F);
+            settings.shape.maxHeight = parameter.value;
+        } else if (name == "shape.maxDepth") {
+            problem = needFloat(0.1F, 20.0F);
+            settings.shape.maxDepth = parameter.value;
+        } else if (name == "shape.gapRange") {
+            problem = needFloat(0.1F, 40.0F);
+            settings.shape.gapRange = parameter.value;
         } else if (name == "probe.layerMask") {
             problem = needFloat(0.0F, 4294967040.0F);
             settings.probeLayerMask = static_cast<std::uint32_t>(parameter.value);
@@ -304,6 +329,15 @@ struct Settings final {
     }
     if (settings.probePosition.empty() && !settings.probeHeading.empty()) {
         return "\"probe.heading\" needs \"probe.position\"";
+    }
+    if (settings.traversalRules.empty() && !settings.traversalRequest.empty()) {
+        return "\"traversal.request\" needs \"traversal.rules\"";
+    }
+    if (!settings.traversalRules.empty() && settings.probePosition.empty()) {
+        return "\"traversal.rules\" needs \"probe.position\": the shape ahead is measured with rays";
+    }
+    if (std::string problem = ValidateShapeSettings(settings.shape); !problem.empty()) {
+        return problem;
     }
     if (settings.historyPosition.empty() && !settings.historyHeading.empty()) {
         return "\"history.heading\" needs \"history.position\"";
@@ -416,9 +450,9 @@ struct Settings final {
 
 class Instance final : public PoseSearchNode {
 public:
-    Instance(std::shared_ptr<PoseDatabaseLibrary> library, std::shared_ptr<RouterLibrary> routers, SearchSettings defaults,
-             Settings settings)
-        : m_library(std::move(library)), m_routers(std::move(routers)), m_settings(std::move(settings)),
+    Instance(std::shared_ptr<PoseDatabaseLibrary> library, std::shared_ptr<RouterLibrary> routers,
+             std::shared_ptr<TraversalLibrary> traversals, SearchSettings defaults, Settings settings)
+        : m_library(std::move(library)), m_routers(std::move(routers)), m_traversals(std::move(traversals)), m_settings(std::move(settings)),
           m_cache(MakeCacheSettings(m_settings, defaults)) {}
 
     [[nodiscard]] std::unique_ptr<PoseSearchNode> Clone() const override {
@@ -585,7 +619,8 @@ public:
         Native::SearchFilter filter = m_filter;
         // The numbers conditions read: what the rays found, then the graph's own.
         std::function<bool(const std::string&, double&)> numbers = context.numberParameter;
-        if (!m_settings.probePosition.empty() && (!m_categoryMasks.empty() || entry->hasRequirements)) {
+        const bool traversalWanted = TraversalWanted(context);
+        if (!m_settings.probePosition.empty() && (!m_categoryMasks.empty() || entry->hasRequirements || traversalWanted)) {
             MeasureEnvironment(context, notes);
             numbers = [this, &context](const std::string& name, double& out) {
                 if (EnvironmentValue(m_environment, name, out)) {
@@ -613,6 +648,16 @@ public:
             }
             if (m_category >= 0) {
                 filter.requireAny = m_categoryMasks[static_cast<std::size_t>(m_category)];
+            }
+        }
+
+        // A traversal: the surroundings fit a rule, so only the clips that serve it can be chosen.
+        TraversalPlan traversal;
+        if (traversalWanted) {
+            traversal = PlanTraversalHere(context, *entry, numbers, notes);
+            if (traversal.active) {
+                // Its poses carry the traversal's tags, not the movement category's.
+                filter.requireAny = 0U;
             }
         }
 
@@ -645,6 +690,11 @@ public:
             return true;
         };
         bool playingAllowed = playingClip < 0 || feasible(static_cast<std::uint32_t>(playingClip));
+        if (playingClip >= 0 && traversal.active) {
+            // While a traversal is on, only a clip that serves it may carry on playing.
+            playingAllowed = playingAllowed && static_cast<std::size_t>(playingClip) < traversal.allowed.size() &&
+                             traversal.allowed[static_cast<std::size_t>(playingClip)] != 0U;
+        }
         if (playingRow >= 0 && playingAllowed) {
             const std::uint32_t tags = database.Sample(static_cast<std::uint32_t>(playingRow)).tags;
             playingAllowed = (tags & filter.requireAll) == filter.requireAll &&
@@ -658,11 +708,13 @@ public:
         request.filter = filter;
         // Clips whose requirements do not hold here never reach the search, so they cannot crowd out the ones that do.
         std::uint32_t infeasible = 0U;
-        if (entry->hasRequirements || entry->hasMirrored) {
+        if (entry->hasRequirements || entry->hasMirrored || traversal.active) {
             m_allowedClips.assign(database.Clips().size(), 1U);
             for (std::uint32_t clip = 0U; clip < m_allowedClips.size(); ++clip) {
                 if (database.Clips()[clip].mirrored) {
                     m_allowedClips[clip] = 0U;   // not playable by the host yet
+                } else if (traversal.active && (clip >= traversal.allowed.size() || traversal.allowed[clip] == 0U)) {
+                    m_allowedClips[clip] = 0U;   // does not serve the traversal that fits
                 } else if (!feasible(clip)) {
                     m_allowedClips[clip] = 0U;
                     ++infeasible;
@@ -846,6 +898,72 @@ private:
                 }
             }
         }
+    }
+
+    /// Whether a traversal may be on this step: the node has rules and the graph is not saying it does not want one.
+    [[nodiscard]] bool TraversalWanted(const StepInput& context) const {
+        if (m_settings.traversalRules.empty() || m_traversals == nullptr) {
+            return false;
+        }
+        if (m_settings.traversalRequest.empty()) {
+            return true;
+        }
+        double asked = 0.0;
+        return context.numberParameter && context.numberParameter(m_settings.traversalRequest, asked) && asked > 0.5;
+    }
+
+    /// Measures the shape ahead and works out which rule it fits and which clips serve it.
+    TraversalPlan PlanTraversalHere(const StepInput& context, const LibraryEntry& entry,
+                                    const std::function<bool(const std::string&, double&)>& graphNumbers, std::string& notes) {
+        TraversalPlan none;
+        const auto say = [&](const std::string& text) { notes += (notes.empty() ? "" : "; ") + text; };
+        const std::shared_ptr<const TraversalRules> rules = m_traversals->Find(m_settings.traversalRules);
+        if (rules == nullptr) {
+            say("the traversal rules \"" + m_settings.traversalRules + "\" are not loaded");
+            return none;
+        }
+        Math::Vector3 position;
+        if (!context.raycast || !context.vectorParameter || !context.vectorParameter(m_settings.probePosition, position)) {
+            say("no rays or no position to measure a traversal from");
+            return none;
+        }
+        double heading = 0.0;
+        if (!m_settings.probeHeading.empty() &&
+            !(context.numberParameter && context.numberParameter(m_settings.probeHeading, heading))) {
+            say("no number parameter \"" + m_settings.probeHeading + "\"");
+            return none;
+        }
+        if (rules != m_traversalRules || m_coverageEntry.get() != &entry) {
+            m_coverage = CoverTraversal(*rules, entry);
+            m_traversalRules = rules;
+            m_coverageEntry = m_entry;
+        }
+        const std::uint32_t mask = m_settings.probeLayerMask;
+        const SurroundingShape shape = MeasureShape(
+            position, static_cast<float>(heading), m_settings.shape,
+            [&](const Math::Vector3& origin, const Math::Vector3& direction, const float range, ProbeHit& hit) {
+                return context.raycast(origin, direction, range, mask, hit);
+            });
+        // The numbers a rule or a clip's requirement reads: the shape ahead, then the environment and the graph's own.
+        const TraversalNumberFn all = ShapeNumbers(shape, graphNumbers);
+        const auto feasibleClip = [&](const std::uint32_t clip) {
+            if (clip >= entry.clipRequirements.size()) {
+                return true;
+            }
+            for (const MovementCondition& condition : entry.clipRequirements[clip]) {
+                double value = 0.0;
+                if (!all(condition.parameter, value) || !std::isfinite(value) || value < condition.min || value > condition.max) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        TraversalPlan plan = PlanTraversal(*rules, m_coverage, all, feasibleClip, entry.database->Clips().size());
+        if (!plan.active && plan.unplayable.empty() && plan.usable.empty()) {
+            return plan;   // nothing fits: ordinary search, no note
+        }
+        say(plan.note);
+        return plan;
     }
 
     /// Casts the probe rays from where the character is.
@@ -1040,7 +1158,12 @@ private:
 
     std::shared_ptr<PoseDatabaseLibrary> m_library;
     std::shared_ptr<RouterLibrary> m_routers;
+    std::shared_ptr<TraversalLibrary> m_traversals;
     Settings m_settings;
+    /// Which clips serve which rule, for the rule set and database it was worked out for.
+    std::shared_ptr<const TraversalRules> m_traversalRules;
+    std::shared_ptr<const LibraryEntry> m_coverageEntry;
+    TraversalCoverage m_coverage;
     /// The database the node follows now, the one a changed route points to and for how long it has, and whether the
     /// last change of database came from the router.
     std::string m_databaseName;
@@ -1104,13 +1227,17 @@ std::string_view PoseSearchReasonName(const PoseSearchReason reason) noexcept {
 }
 
 std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& nodeSettings, const PoseDatabaseLibrary& library,
-                                       const SearchSettings& defaults, const RouterLibrary* routers) {
+                                       const SearchSettings& defaults, const RouterLibrary* routers,
+                                       const TraversalLibrary* traversals) {
     Settings settings;
     if (std::string problem = ReadSettings(nodeSettings, defaults, settings); !problem.empty()) {
         return problem;
     }
     if (!settings.router.empty() && routers == nullptr) {
         return "the node follows a router, but there is no router library";
+    }
+    if (!settings.traversalRules.empty() && traversals == nullptr) {
+        return "the node uses traversal rules, but there is no traversal library";
     }
     // Names that cannot be checked until the database is loaded are not an error before that.
     std::vector<std::string> databases;
@@ -1151,15 +1278,19 @@ std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& nodeSetti
 
 std::unique_ptr<PoseSearchNode> CreatePoseSearchNode(const std::vector<NodeSetting>& nodeSettings,
                                                      std::shared_ptr<PoseDatabaseLibrary> library, const SearchSettings& defaults,
-                                                     std::shared_ptr<RouterLibrary> routers) {
+                                                     std::shared_ptr<RouterLibrary> routers,
+                                                     std::shared_ptr<TraversalLibrary> traversals) {
     Settings settings;
     if (library == nullptr || !ReadSettings(nodeSettings, defaults, settings).empty()) {
+        return nullptr;
+    }
+    if (!settings.traversalRules.empty() && traversals == nullptr) {
         return nullptr;
     }
     if (!settings.router.empty() && routers == nullptr) {
         return nullptr;
     }
-    return std::make_unique<Instance>(std::move(library), std::move(routers), defaults, std::move(settings));
+    return std::make_unique<Instance>(std::move(library), std::move(routers), std::move(traversals), defaults, std::move(settings));
 }
 
 } // namespace AE::PoseDrive

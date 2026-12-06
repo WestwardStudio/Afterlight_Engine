@@ -132,11 +132,11 @@ public:
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
-        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get());
+        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get(), LoadedTraversals().get());
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
-        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{}, LoadedRouters());
+        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{}, LoadedRouters(), LoadedTraversals());
         if (!made) {
             return nullptr;
         }
@@ -153,6 +153,11 @@ std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases() {
 
 std::shared_ptr<RouterLibrary> LoadedRouters() {
     static const std::shared_ptr<RouterLibrary> library = std::make_shared<RouterLibrary>();
+    return library;
+}
+
+std::shared_ptr<TraversalLibrary> LoadedTraversals() {
+    static const std::shared_ptr<TraversalLibrary> library = std::make_shared<TraversalLibrary>();
     return library;
 }
 
