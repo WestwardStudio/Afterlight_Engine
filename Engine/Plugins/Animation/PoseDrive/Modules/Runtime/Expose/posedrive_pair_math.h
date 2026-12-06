@@ -19,6 +19,7 @@ namespace AE::PoseDrive {
 struct PlanarPose final {
     Math::Vector3 position;
     float yaw = 0.0F;
+    [[nodiscard]] bool operator==(const PlanarPose&) const noexcept = default;
 };
 
 /// An angle brought into (-pi, pi].
