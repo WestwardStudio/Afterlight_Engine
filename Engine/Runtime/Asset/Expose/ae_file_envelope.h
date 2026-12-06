@@ -70,6 +70,8 @@ enum class AssetKind : std::uint32_t {
     PoseTraversal = 22,
     /// `.aeenvironment`: an Environment Profile, the distances a character's probes look with and a test scene to try them on.
     PoseEnvironment = 23,
+    /// `.aeinteraction`: an Interaction Set, what two characters do together: the roles, the clip and anchor of each, the contacts and when it can start.
+    PoseInteraction = 24,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

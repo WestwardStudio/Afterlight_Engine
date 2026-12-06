@@ -458,7 +458,7 @@ Audit first: the engine's graph nodes read parameters and play a clip, so two ch
 | I1 | `posedrive_pair_math` | Planar poses (position, yaw), compose/inverse/relative, placing a clip by its anchor, pose gap and tolerance, contact fitting (least squares on the ground), correction ramp. Engine-free. **Done (§20.12).** |
 | I2 | `posedrive_interaction_set` | The `.aeinteraction` data: named roles, per role the clip, anchor (in the clip's root frame), contacts, start conditions, correction window; strict JSON reader and writer. **Done (§20.13).** |
 | I3 | `posedrive_pairing_check` | Validator of a set against the clips: clips exist, durations match, anchors and contacts lie on the skeleton, roles complete; one line per problem. |
-| I4 | `posedrive_interaction_library` | Loaded sets by id (like the traversal library) plus the new asset kind and loader. |
+| I4 | `posedrive_interaction_library` | Loaded sets by id (like the traversal library) plus the new asset kind and loader. **Done (§20.18).** |
 | I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). |
 | I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. |
 | I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. |
@@ -522,3 +522,11 @@ E4: `EnvironmentDocument` edits a profile with undo and redo (`SetProbe`, `SetSh
 E5: the `.aeenvironment` asset type (engine kind 23, icon `pose_environment`, asset table entries, thumbnail map) opens in a window of its own: a distances table (one row per probe and shape number with its meaning, click to change, face heights as a list), a 3D view of the test scene, a boxes table (edit, duplicate, remove, add), the test character (place and facing) with the measured numbers, and the problems. Save, undo and redo in the toolbar and menus; closing asks to save.
 
 Honest limits: not seen in a running editor (built and unit-tested only); boxes only; the view is line wireframes; no mouse placing of the test character yet.
+
+### 20.18 Step I4 done: posedrive_interaction_library and asset kind 24 (2026-12-06)
+
+`InteractionLibrary` keeps the project's interaction sets by id (thread-safe, entries shared, so a search holding one is not disturbed by a replacement; `Set` refuses a set `ValidateInteractionSet` refuses and changes nothing; `All()` gives them ordered by id so a search over them answers the same every time). The engine got `AssetKind::PoseInteraction = 24` (`.aeinteraction`: envelope, registry, importer kind, cooker validation, `pose_interaction_asset` with tests, `AE_ASSET_KIND_POSE_INTERACTION` in the SDK header). The plugin's scan (`ScanInteractions`) loads the files into `LoadedInteractions()` the way it does traversal rules and environment profiles: unchanged files are not read again, a refused file is warned once per stamp, a removed file leaves the library.
+
+Tests: library 4 (find, refusal keeps the good set, replacement while held, ordered All and Remove), asset 5, and the loading test now has a good set and a bad one in the project so the scan runs through both.
+
+Honest limits: nothing reads the sets yet (the search is I5, the hub I8), so the loader is exercised by the scan in the loading test but its effect is not observable until then; no editor asset type, icon or asset-table entry (the Interaction Editor, I9, waits for the user's "go").

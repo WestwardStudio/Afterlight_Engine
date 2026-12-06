@@ -13,10 +13,12 @@
 #include "posedrive_document_io_support.h"
 #include "pose_router_asset.h"
 #include "pose_environment_asset.h"
+#include "pose_interaction_asset.h"
 #include "pose_traversal_asset.h"
 #include "posedrive_pose_search_node.h"
 #include "posedrive_router.h"
 #include "posedrive_environment_profile.h"
+#include "posedrive_interaction_set.h"
 #include "posedrive_traversal_rules.h"
 #include "project_file_index.h"
 
@@ -135,6 +137,15 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     yard.shape.faceRange = 5.0F;
     ASSERT_EQ(ValidateEnvironmentProfile(yard), "");
     ASSERT_TRUE(Asset::SavePoseEnvironmentAsset(Asset::PoseEnvironmentAsset{yard.id, WriteEnvironmentProfileJson(yard)}, root / "Yard.aeenvironment"));
+
+    // An interaction set in the project, and a file that is an interaction set only by its envelope: the scan reads the
+    // first and refuses the second without touching the rest (nothing consumes the sets yet; the library tests check them).
+    InteractionSet greeting;
+    greeting.id = "greeting";
+    greeting.roles = {InteractionRole{"giver", "give", PlanarPose{}, {}}, InteractionRole{"taker", "take", PlanarPose{}, {}}};
+    ASSERT_EQ(ValidateInteractionSet(greeting), "");
+    ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{greeting.id, WriteInteractionSetJson(greeting)}, root / "Greeting.aeinteraction"));
+    ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{"lonely", R"({"schemaVersion":1,"id":"lonely","roles":[]})"}, root / "Lonely.aeinteraction"));
 
     Asset::ProjectFileIndex index(root);
     ASSERT_TRUE(index.Refresh(database));

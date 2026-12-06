@@ -214,6 +214,11 @@ std::shared_ptr<EnvironmentLibrary> LoadedEnvironments() {
     return library;
 }
 
+std::shared_ptr<InteractionLibrary> LoadedInteractions() {
+    static const std::shared_ptr<InteractionLibrary> library = std::make_shared<InteractionLibrary>();
+    return library;
+}
+
 bool RegisterPoseSearchGraphNode() {
     return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true));
 }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "posedrive_environment_profile.h"
+#include "posedrive_interaction_library.h"
 #include "posedrive_library.h"
 #include "posedrive_router.h"
 #include "posedrive_traversal_library.h"
@@ -21,6 +22,9 @@ namespace AE::PoseDrive {
 
 /// The environment profiles the graph nodes look up by id (`environment.profile`).
 [[nodiscard]] std::shared_ptr<EnvironmentLibrary> LoadedEnvironments();
+
+/// The interaction sets the project holds, by id (`.aeinteraction`).
+[[nodiscard]] std::shared_ptr<InteractionLibrary> LoadedInteractions();
 
 /// Registers the "posedrive.pose_search" node type with the engine's graph service. False when the service is not
 /// there or the type could not be registered.

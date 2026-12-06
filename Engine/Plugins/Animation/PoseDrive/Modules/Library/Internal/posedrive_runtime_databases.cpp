@@ -44,6 +44,9 @@ struct State final {
     /// The same for the environment profiles (`.aeenvironment`), by profile id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> environmentsLoaded;
     std::map<std::filesystem::path, Stamp> environmentsRefused;
+    /// The same for the interaction sets (`.aeinteraction`), by set id.
+    std::map<std::string, std::pair<std::filesystem::path, Stamp>> interactionsLoaded;
+    std::map<std::filesystem::path, Stamp> interactionsRefused;
     std::chrono::steady_clock::time_point lastScan{};
     bool scanned = false;
 };
@@ -267,6 +270,55 @@ void ScanEnvironments(State& state, const std::string& root) {
     }
 }
 
+/// Loads the project's interaction sets the same way.
+void ScanInteractions(State& state, const std::string& root) {
+    std::set<std::string> present;
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeinteraction")) {
+        const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
+        Stamp stamp;
+        if (!StampOf(absolute, stamp)) {
+            continue;
+        }
+        const auto refused = state.interactionsRefused.find(absolute);
+        if (refused != state.interactionsRefused.end() && refused->second == stamp) {
+            continue;
+        }
+        const auto warn = [&](const std::string& why) {
+            ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "The interaction set " + PathToUtf8(absolute.filename()) + " was not loaded: " + why);
+            state.interactionsRefused[absolute] = stamp;
+        };
+        const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), AE_ASSET_KIND_POSE_INTERACTION);
+        if (!payload) {
+            warn("it is not an interaction set file.");
+            continue;
+        }
+        InteractionSet set;
+        if (const InteractionResult parsed = ParseInteractionSet(*payload, set); !parsed.IsValid()) {
+            warn(parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message);
+            continue;
+        }
+        present.insert(set.id);
+        const auto known = state.interactionsLoaded.find(set.id);
+        if (known != state.interactionsLoaded.end() && known->second.first == absolute && known->second.second == stamp) {
+            continue;
+        }
+        if (std::string problem = LoadedInteractions()->Set(set); !problem.empty()) {
+            warn(problem);
+            continue;
+        }
+        state.interactionsRefused.erase(absolute);
+        state.interactionsLoaded[set.id] = {absolute, stamp};
+    }
+    for (auto it = state.interactionsLoaded.begin(); it != state.interactionsLoaded.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+        } else {
+            LoadedInteractions()->Remove(it->first);
+            it = state.interactionsLoaded.erase(it);
+        }
+    }
+}
+
 std::size_t Scan(State& state) {
     state.scanned = true;
     state.lastScan = std::chrono::steady_clock::now();
@@ -313,6 +365,7 @@ std::size_t Scan(State& state) {
     ScanRouters(state, root);
     ScanTraversals(state, root);
     ScanEnvironments(state, root);
+    ScanInteractions(state, root);
     return state.loaded.size();
 }
 
@@ -360,6 +413,11 @@ void UnloadProjectDatabases() {
     }
     state.environmentsLoaded.clear();
     state.environmentsRefused.clear();
+    for (const auto& entry : state.interactionsLoaded) {
+        LoadedInteractions()->Remove(entry.first);
+    }
+    state.interactionsLoaded.clear();
+    state.interactionsRefused.clear();
     state.scanned = false;
 }
 
