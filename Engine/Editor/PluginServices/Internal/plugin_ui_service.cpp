@@ -159,7 +159,7 @@ prism::Icon IconNamed(const std::string& name) {
         {"error", prism::Icon::Error},       {"filter", prism::Icon::Filter},     {"refresh", prism::Icon::Refresh},
         {"duplicate", prism::Icon::Duplicate}, {"compile", prism::Icon::Compile}, {"skeleton", prism::Icon::Skeleton},
         {"anim_clip", prism::Icon::AnimClip}, {"anim_library", prism::Icon::AnimLibrary},
-        {"pose_database", prism::Icon::PoseDatabase}, {"pose_router", prism::Icon::PoseRouter}, {"layers", prism::Icon::Layers}, {"dots", prism::Icon::Dots},
+        {"pose_database", prism::Icon::PoseDatabase}, {"pose_router", prism::Icon::PoseRouter}, {"pose_traversal", prism::Icon::PoseTraversal}, {"layers", prism::Icon::Layers}, {"dots", prism::Icon::Dots},
         {"skip_start", prism::Icon::SkipStart}, {"skip_end", prism::Icon::SkipEnd},
     };
     const auto it = kIcons.find(name);

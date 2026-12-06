@@ -183,6 +183,9 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     if (extension == ".aeposerouter") {
         return AssetTableItemType::PoseRouter;
     }
+    if (extension == ".aetraversal") {
+        return AssetTableItemType::PoseTraversal;
+    }
     if (extension == ".aefx") {
         return AssetTableItemType::ParticleSystem;
     }
@@ -261,6 +264,8 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Pose Database";
         case AssetTableItemType::PoseRouter:
             return "Pose Router";
+        case AssetTableItemType::PoseTraversal:
+            return "Traversal Rules";
         case AssetTableItemType::ParticleSystem:
             return "Particle System";
         case AssetTableItemType::MotionMontage:

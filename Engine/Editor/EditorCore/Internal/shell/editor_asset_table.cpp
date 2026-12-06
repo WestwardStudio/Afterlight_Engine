@@ -259,6 +259,7 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::MontageLibrary: return prism::Icon::MontageLibrary;
         case ItemType::PoseDatabase: return prism::Icon::PoseDatabase;
         case ItemType::PoseRouter: return prism::Icon::PoseRouter;
+        case ItemType::PoseTraversal: return prism::Icon::PoseTraversal;
         case ItemType::Blueprint: return prism::Icon::BlueprintClass;
         case ItemType::WidgetBlueprint: return prism::Icon::BlueprintClass;
         case ItemType::Audio: return prism::Icon::NodeSound;
@@ -289,6 +290,7 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::MontageLibrary: return {"Motion Montage Library", "ACL"};
         case ItemType::PoseDatabase: return {"Pose Database", "PDB"};
         case ItemType::PoseRouter: return {"Pose Router", "PRT"};
+        case ItemType::PoseTraversal: return {"Traversal Rules", "TRV"};
         case ItemType::Blueprint: return {"Blueprint Class", "BP"};
         case ItemType::WidgetBlueprint: return {"Widget Blueprint", "WBP"};
         case ItemType::Audio: return {"Audio", "AUD"};
@@ -313,6 +315,7 @@ prism::Color EditorAssetTable::TintFor(const ItemType type) {
         case ItemType::AnimationLibrary:
         case ItemType::PoseDatabase:
         case ItemType::PoseRouter:
+        case ItemType::PoseTraversal:
         case ItemType::MotionMontage:
         case ItemType::MontageLibrary: return prism::Color(90, 200, 200);
         case ItemType::ParticleSystem: return prism::Color(240, 130, 70);
@@ -1825,6 +1828,9 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     // Asset types a plugin registered go under the submenu they name (Pose Database sits with the libraries).
     std::vector<prism::MenuItem> pluginGroups;
     const auto extensionIcon = [](const EditorAssetTypeExtension& extension) {
+        if (extension.extension == ".aetraversal") {
+            return prism::Icon::PoseTraversal;
+        }
         return extension.extension == ".aeposerouter" ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
     };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
@@ -2447,6 +2453,9 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::PoseRouter) {
         add(prism::MenuItem::Item("Open Pose Router", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseRouter));
     }
+    if (type == ItemType::PoseTraversal) {
+        add(prism::MenuItem::Item("Open Traversal Rules", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseTraversal));
+    }
     if (type == ItemType::ParticleSystem) {
         add(prism::MenuItem::Item("Open in Particle System Editor", [this, entryIndex] { OpenEntry(entryIndex); }, "",
                                   prism::Icon::Light));
@@ -2963,6 +2972,11 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
         case ItemType::PoseRouter:
             if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeposerouter"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Router Editor.";
+            }
+            break;
+        case ItemType::PoseTraversal:
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aetraversal"); !handler.open || !handler.open(full)) {
+                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Traversal Rules Editor.";
             }
             break;
         case ItemType::AnimationLibrary:

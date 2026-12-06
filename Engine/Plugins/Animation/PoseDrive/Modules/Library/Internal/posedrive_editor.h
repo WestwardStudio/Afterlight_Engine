@@ -11,6 +11,8 @@ namespace AE::PoseDrive {
 inline constexpr std::string_view kPoseDatabaseExtension = ".aeposedb";
 /// The Pose Router asset type.
 inline constexpr std::string_view kPoseRouterExtension = ".aeposerouter";
+/// The Traversal Rules asset type.
+inline constexpr std::string_view kPoseTraversalExtension = ".aetraversal";
 
 /// Adds PoseDrive to the editor through the plugin SDK's services: the Pose Database and Pose Router asset types (the + Add menu
 /// entries under Animation, Open), its windows, and what it adds to an Entity Editor. False when the editor has no asset

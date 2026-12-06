@@ -6,6 +6,7 @@
 #include "posedrive_database_editor.h"
 #include "posedrive_editor_io.h"
 #include "posedrive_router_editor.h"
+#include "posedrive_traversal_editor.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -169,6 +170,81 @@ bool OpenRouterInWindow(const std::string& path) {
         }
     });
     RouterWindows()[path] = OpenRouterWindow{std::move(editor), window};
+    window.Focus();
+    return true;
+}
+
+/// Traversal Rules in a window of their own, the same way.
+struct OpenTraversalWindow final {
+    std::shared_ptr<TraversalEditor> editor;
+    ae::Window window;
+};
+
+std::map<std::string, OpenTraversalWindow>& TraversalWindows() {
+    static std::map<std::string, OpenTraversalWindow> windows;
+    return windows;
+}
+
+std::vector<std::shared_ptr<TraversalEditor>>& ClosedTraversals() {
+    static std::vector<std::shared_ptr<TraversalEditor>> closed;
+    return closed;
+}
+
+void CloseTraversalWindow(const std::string& path) {
+    const auto found = TraversalWindows().find(path);
+    if (found == TraversalWindows().end()) {
+        return;
+    }
+    found->second.window.Close();
+    ClosedTraversals().push_back(std::move(found->second.editor));
+    TraversalWindows().erase(found);
+}
+
+bool OpenTraversalInWindow(const std::string& path) {
+    if (const auto open = TraversalWindows().find(path); open != TraversalWindows().end()) {
+        open->second.window.Focus();
+        return true;
+    }
+    ClosedTraversals().clear();
+    auto editor = std::make_shared<TraversalEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return false;
+    }
+    ae::WindowSpec spec;
+    spec.title = "Traversal Rules - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
+    spec.icon = "pose_traversal";
+    spec.width = 1180;
+    spec.height = 720;
+    spec.body = editor->Body();
+    spec.toolbar = editor->Toolbar();
+    spec.menus = editor->Menus();
+    const std::weak_ptr<TraversalEditor> weak = editor;
+    spec.onFrame = [weak] {
+        if (const auto self = weak.lock()) {
+            self->Frame();
+        }
+    };
+    spec.onCloseRequested = [weak, path] {
+        if (const auto self = weak.lock()) {
+            self->RequestClose([path] { CloseTraversalWindow(path); });
+        }
+    };
+    ae::Window window = ae::Window::Open(std::move(spec));
+    if (!window) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Traversal Rules window could not be opened.");
+        return false;
+    }
+    editor->OnDirtyChanged([weak, path](const bool dirty) {
+        if (const auto self = weak.lock()) {
+            const auto found = TraversalWindows().find(path);
+            if (found != TraversalWindows().end()) {
+                found->second.window.SetDirty(dirty);
+            }
+        }
+    });
+    TraversalWindows()[path] = OpenTraversalWindow{std::move(editor), window};
     window.Focus();
     return true;
 }
@@ -593,6 +669,15 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(router))) {
         return false;
     }
+    ae::AssetType traversal;
+    traversal.extension = std::string(kPoseTraversalExtension);
+    traversal.label = "Traversal Rules";
+    traversal.group = "Animation";
+    traversal.create = [](const std::string& path) { return CreateStarterTraversalRules(MakeEditorIo(), PathFromUtf8(path)); };
+    traversal.open = [](const std::string& path) { return OpenTraversalInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(traversal))) {
+        return false;
+    }
     // The entity's session ends with its Entity Editor; the tab and the slot go with it.
     return ae::RegisterEntitySessions([](ae::EntitySession& session) { EntityOpened(session); },
                                       [](const AeEntitySession id) { Entities().erase(id); });
@@ -608,6 +693,11 @@ void ShutdownEditor() {
     }
     RouterWindows().clear();
     ClosedRouters().clear();
+    for (auto& [path, open] : TraversalWindows()) {
+        open.window.Close();
+    }
+    TraversalWindows().clear();
+    ClosedTraversals().clear();
     Entities().clear();
     Closed().clear();
 }

@@ -2350,6 +2350,8 @@ private:
         PoseDatabase,
         /// A Pose Router (`.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
         PoseRouter,
+        /// Traversal rules (`.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
+        PoseTraversal,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
