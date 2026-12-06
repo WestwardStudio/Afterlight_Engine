@@ -151,3 +151,21 @@ What it says:
 - Auto picks the VP-tree for this data: a median search takes 180-200 us against 1.3-2.1 ms for a linear scan (7-10x), with the same answers (exact). The KD-tree does not beat the linear scan here, as with the 30-dimension synthetic data.
 - Searching with a database's own poses always finds the pose itself first, in all three quantizations.
 - A Debug build is 10-30x slower in the C++ and Rust parts; these numbers are Release only.
+
+## The gate (Phase 10)
+
+`Benchmarks/check_benchmark_gate.py` compares a report with `Benchmarks/search_baseline.json` (40 cases: 10k and 100k samples, every quantization and backend, recorded 2026-12-06 from a Release build on the 4 vCPU shared machine above). Run the benchmark over the sizes of the baseline and gate it:
+
+```bash
+./aebt build AETests Linux Release
+POSEDRIVE_BENCHMARK=1 POSEDRIVE_BENCHMARK_SIZES=10000,100000 POSEDRIVE_BENCHMARK_OUT=bench.md .aebt/bin/Linux/Release/AETests --gtest_filter='*SearchBenchmark*'
+python3 Engine/Plugins/Animation/PoseDrive/Benchmarks/check_benchmark_gate.py bench.md --summary gate.md
+```
+
+Exit 0 passed, 1 a rule failed (the reasons are printed and written to `gate.md`), 2 the report or baseline could not be read. The rules, chosen after a second run on the same machine showed a 4x p99 spike on one case with a steady p50:
+
+- exact (no noise): rows evaluated per query may grow 5 %, the image size 3 %. This is the pruning and layout guard.
+- relative (the machine cancels): from 100k samples, the AVX2 scan must beat the scalar scan (f32 rows are memory bound, so only "faster"; f16 and u8 must be at least 2x faster) and the VP-tree must be at least 2x faster than the AVX2 scan on manifold data.
+- absolute: p50, load time and call overhead at most 3x the baseline plus a slack; p99 at most 6x plus 1 ms.
+
+After an intended change (a faster kernel, a new case, another machine class) record the new numbers with `check_benchmark_gate.py bench.md --update` and commit the baseline with the reason. The script's own tests: `python3 -m unittest test_check_benchmark_gate` in `Benchmarks/`.

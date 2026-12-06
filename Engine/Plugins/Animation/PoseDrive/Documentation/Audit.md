@@ -726,3 +726,11 @@ Audit: `cargo fuzz` is not installed here (no network to add it), so the fuzzing
 Result: no crash, no hang, no read outside the data; 4 tests, about 3 s. No defect was found, so no code changed.
 
 Honest limits: this is mutation of valid inputs, not coverage-guided; the memory checks need the sanitizer build (the tests are the corpus for it); the FFI entry points other than validate/read/search (`pd_database_build`, `pd_extract_clip`, index build) are reached only with the builder's own inputs. CI benchmark gates, the Windows/Android pass and the docs pass of Phase 10 are still open.
+
+### 21.12 Step S9: the search benchmark gate (Phase 10) (2026-12-06)
+
+Audit: the benchmark (`posedrive_search_benchmark.cpp`) printed a table and nothing compared it with anything, so a slower kernel or a pruning regression would not have been noticed. Added `Benchmarks/check_benchmark_gate.py`, `search_baseline.json` (40 cases from a Release run of this machine, 10k and 100k samples) and `test_check_benchmark_gate.py` (17 tests). Rules (also in `Benchmarks.md`): exact rows evaluated and image size (no noise), relative AVX2-over-scalar and VP-tree-over-scan inside one report (the machine cancels), and wide absolute limits on p50, p99, load time and call overhead. Exit codes 0/1/2, Markdown summary for a job summary, `--update` to record a new baseline.
+
+What the measurement taught: the first design gated p99 at 3x and the AVX2 scan at 0.85 x scalar; a second run on the same shared machine failed both with no code change (a 4x tail spike on one kd-tree case, and an f32 64-dim scan that is memory bound and only 8 % faster that time). The gate now uses p50 for latency, a wide tail rule, and "just faster" for f32 rows (narrow rows must win by 2x). Two runs of the final rules both pass.
+
+Honest limits: the gate is a script, not yet a CI job (the workflow needs a Release build of the plugin tests, about 15 minutes cold here; adding it blind to `ci.yml` was left out because it could not be run); the baseline is one machine class, a different class needs `--update`; 1M-sample cases and real-clip timings are not gated; memory is gated only as image size, not as process memory. The Windows/Android platform pass and the documentation pass of Phase 10 are still open.
