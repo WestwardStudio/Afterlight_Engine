@@ -161,6 +161,7 @@ void EditorVfxEditor::SelectModuleId(const std::uint32_t moduleId) {
     if (m_graph && moduleId != 0U) {
         m_graph->select(static_cast<int>(moduleId));
     }
+    RebuildStackList();
     if (m_window != 0 && m_host.IsReady()) {
         m_host.App().runInWindow(m_window, [this] { RebuildInspector(); });
     }
@@ -714,6 +715,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         if (picked != m_selectedModuleId) {
             m_selectedModuleId = picked;
             m_shownModuleId = picked;
+            RebuildStackList();
             RebuildInspector();
         }
     };
