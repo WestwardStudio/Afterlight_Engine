@@ -10,6 +10,7 @@
 #include "event_system.h"
 #include "memory_manager.h"
 #include "primitive_mesh_component.h"
+#include "rigid_3d_component.h"
 #include "world_transform_component.h"
 
 namespace AE::Editor {
@@ -99,6 +100,18 @@ TEST(EditorTerrainBrushTargetTest, PastTheEdgeNothingIsSculpted) {
     EXPECT_EQ(ResolveEditorTerrainBrushTarget(f.em, ground, {0.0F, 0.0F, -5.1F}).status, EditorTerrainBrushStatus::OutsideTerrain);
 }
 
+TEST(EditorTerrainBrushTargetTest, APlaneWithAFloorColliderBecomesATerrainWhoseColliderFollowsIt) {
+    TerrainBrushFixture f;
+    const Scene::Entity floor = f.Plane(Math::Vector3{}, 10.0F);
+    f.em.AddComponent<Scene::ColliderComponent>(floor, Scene::ColliderComponent{});
+    EXPECT_EQ(ResolveEditorTerrainBrushTarget(f.em, floor, {0.0F, 0.0F, 0.0F}).status, EditorTerrainBrushStatus::ConvertsPlane);
+    ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
+    EXPECT_FALSE(f.em.HasComponent<Scene::ColliderComponent>(floor)) << "the flat floor box is gone";
+    EXPECT_EQ(Scene::Terrain3D::SyncColliders(f.em), 1U);
+    ASSERT_TRUE(f.em.HasComponent<Scene::ColliderComponent>(floor));
+    EXPECT_EQ(f.em.GetComponent<Scene::ColliderComponent>(floor).shapeType, Scene::ColliderShapeType::Heightfield);
+}
+
 TEST(EditorTerrainBrushTargetTest, EverythingElseIsSaidAloudNotIgnored) {
     TerrainBrushFixture f;
     EXPECT_EQ(ResolveEditorTerrainBrushTarget(f.em, Scene::Entity{}, {0.0F, 0.0F, 0.0F}).status, EditorTerrainBrushStatus::NothingSelected);
@@ -106,9 +119,9 @@ TEST(EditorTerrainBrushTargetTest, EverythingElseIsSaidAloudNotIgnored) {
     f.em.AddComponent<Scene::PrimitiveMeshComponent>(cube, Scene::PrimitiveMeshComponent{Scene::PrimitiveMeshKind::Cube});
     EXPECT_EQ(ResolveEditorTerrainBrushTarget(f.em, cube, {0.0F, 0.0F, 0.0F}).status, EditorTerrainBrushStatus::NotATerrain);
     const Scene::Entity solid = f.Plane(Math::Vector3{}, 4.0F);
-    f.em.AddComponent<Scene::ColliderComponent>(solid, Scene::ColliderComponent{});
+    f.em.AddComponent<Scene::Rigid3DComponent>(solid, Scene::Rigid3DComponent{});
     EXPECT_EQ(ResolveEditorTerrainBrushTarget(f.em, solid, {0.0F, 0.0F, 0.0F}).status, EditorTerrainBrushStatus::PlaneHasPhysics);
-    EXPECT_FALSE(ConvertEditorPlaneToTerrain(f.em, solid)) << "a plane with a collider is left alone";
+    EXPECT_FALSE(ConvertEditorPlaneToTerrain(f.em, solid)) << "a plane that is a moving body is left alone";
     EXPECT_TRUE(f.em.HasComponent<Scene::PrimitiveMeshComponent>(solid));
     for (const auto status : {EditorTerrainBrushStatus::ConvertsPlane, EditorTerrainBrushStatus::NothingSelected,
                               EditorTerrainBrushStatus::NotATerrain, EditorTerrainBrushStatus::PlaneHasPhysics,

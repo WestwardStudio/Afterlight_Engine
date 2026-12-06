@@ -7,6 +7,7 @@
 
 #include "bone_attachment_3d.h"
 #include "camera_component.h"
+#include "collider_fit.h"
 #include "name_component.h"
 #include "ragdoll_3d.h"
 #include "skeleton_3d.h"
@@ -131,6 +132,35 @@ void EditorDetails::AddCameraPreview(const Scene::Entity entity) {
     m_rows.push_back(row);
     m_grid->addRow(category, "View", buttons, "Preview looks through it in the viewport; Screen shows what it sees in the viewport's corner.");
 
+}
+
+// -------------------------------------------------------------------------------------- collider
+
+void EditorDetails::AddColliderFit(const Scene::Entity entity) {
+    if (!MatchesFilter("Fit") && !MatchesFilter("Mesh") && !MatchesFilter("Collider")) {
+        return;
+    }
+    // Only offered where there is a model to read: on the MeshInstance3D itself or a child of one.
+    if (!m_editor.LoadColliderSourceMesh(entity).has_value()) {
+        return;
+    }
+    const int category = m_grid->addCategory("Collider / Fit to Mesh", true);
+    auto bar = prism::hbox(6.0F);
+    const auto addFit = [this, &bar](const char* label, const char* tip, const Scene::ColliderFitMode mode) {
+        auto button = prism::make<prism::Button>(label, prism::Icon::None, prism::ButtonStyle::Default);
+        button->setTooltip(tip);
+        button->onClick = [this, mode] {
+            m_editor.m_contentStatusMessage = m_editor.FitSelectedColliderToMesh(mode);
+            m_rebuildRequested = true;
+        };
+        bar->add(button, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
+    };
+    addFit("Auto", "Picks box, surface or convex hull from the shape of the mesh", Scene::ColliderFitMode::Auto);
+    addFit("Box", "The mesh's bounding box", Scene::ColliderFitMode::Box);
+    addFit("Hull", "A convex hull: rocks, props, ramps and other solid things", Scene::ColliderFitMode::ConvexHull);
+    addFit("Surface", "The top of the mesh as a walkable surface: floors, ground, hills",
+           Scene::ColliderFitMode::Surface);
+    m_grid->addRow(category, "Fit", bar, "Makes this Collider match the model. One Undo step.");
 }
 
 // --------------------------------------------------------------------------------------- ragdoll

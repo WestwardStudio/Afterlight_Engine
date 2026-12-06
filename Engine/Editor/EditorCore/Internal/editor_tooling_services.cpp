@@ -274,9 +274,10 @@ std::uint64_t EditorFrameDebugSnapshot::TotalTrackedMemoryBytes() const noexcept
 // ---------------------------------------------------------------------------
 namespace {
 
+/// A body that moves by itself cannot turn into a terrain. A plain collider can: it was the flat plane's
+/// floor, and the terrain builds its own from the sculpted surface.
 [[nodiscard]] bool HasPhysics(Scene::IEntityManager& entityManager, const Scene::Entity entity) {
-    return entityManager.HasComponent<Scene::ColliderComponent>(entity) ||
-           entityManager.HasComponent<Scene::SolidBodyComponent>(entity) ||
+    return entityManager.HasComponent<Scene::SolidBodyComponent>(entity) ||
            entityManager.HasComponent<Scene::Rigid3DComponent>(entity);
 }
 
@@ -353,7 +354,7 @@ const char* DescribeEditorTerrainBrushStatus(const EditorTerrainBrushStatus stat
         case EditorTerrainBrushStatus::NotATerrain:
             return "This is not a Terrain or a Plane";
         case EditorTerrainBrushStatus::PlaneHasPhysics:
-            return "This Plane has a collider: remove it to make a Terrain";
+            return "This Plane is a moving body (Rigid3D or character): it cannot become a Terrain";
         case EditorTerrainBrushStatus::OutsideTerrain:
             return "Outside the Terrain";
     }
@@ -376,6 +377,10 @@ bool ConvertEditorPlaneToTerrain(Scene::IEntityManager& entityManager, const Sce
                                     Scene::kDefaultTerrainResolution, 257U);
     Scene::Terrain3D::InitializeHeightData(terrain);
     entityManager.RemoveComponent<Scene::PrimitiveMeshComponent>(entity);
+    // The plane's flat collider is replaced by the terrain's own, which follows every sculpt.
+    if (entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
+        entityManager.RemoveComponent<Scene::ColliderComponent>(entity);
+    }
     entityManager.AddComponent<Scene::Terrain3DComponent>(entity, terrain);
     if (entityManager.HasComponent<Scene::TransformComponent>(entity)) {
         auto& transform = entityManager.GetComponent<Scene::TransformComponent>(entity);

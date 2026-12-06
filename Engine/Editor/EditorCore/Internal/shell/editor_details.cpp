@@ -573,6 +573,9 @@ void EditorDetails::Rebuild(const Scene::Entity entity) {
         if (entry->typeIndex == std::type_index(typeid(Scene::Ragdoll3DComponent))) {
             AddRagdollBuilder(entity);
         }
+        if (entry->typeIndex == std::type_index(typeid(Scene::ColliderComponent))) {
+            AddColliderFit(entity);
+        }
     }
     // A model's own materials (one per surface), edited in place like a slot's.
     if (em.HasComponent<Scene::MeshComponent>(entity)) {

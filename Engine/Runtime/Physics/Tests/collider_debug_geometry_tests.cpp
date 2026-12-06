@@ -246,6 +246,85 @@ TEST(ColliderDebugGeometryTest, CapacityIsExactForEveryShape) {
     }
 }
 
+
+// ---- Hulls and heightfields -------------------------------------------------------------------
+
+TEST(ColliderDebugGeometryTest, ConvexHullDrawsItsOwnEdgesNotItsBoundingBox) {
+    Scene::ColliderComponent hull{};
+    hull.shapeType = Scene::ColliderShapeType::ConvexHull;
+    // A tetrahedron: four faces, six edges. A bounding box would be twelve lines.
+    hull.convexPoints = {Math::Vector3{-1.0F, 0.0F, -1.0F}, Math::Vector3{1.0F, 0.0F, -1.0F},
+                         Math::Vector3{0.0F, 0.0F, 1.0F}, Math::Vector3{0.0F, 2.0F, 0.0F}};
+    std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
+    const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
+    EXPECT_EQ(result.lineCount, 6U);
+    EXPECT_FALSE(result.truncated);
+}
+
+TEST(ColliderDebugGeometryTest, ConvexHullOfACubeHasTwelveEdgesPlusDiagonalsOfItsFaces) {
+    Scene::ColliderComponent hull{};
+    hull.shapeType = Scene::ColliderShapeType::ConvexHull;
+    for (int x = -1; x <= 1; x += 2) {
+        for (int y = -1; y <= 1; y += 2) {
+            for (int z = -1; z <= 1; z += 2) {
+                hull.convexPoints.push_back(Math::Vector3{static_cast<float>(x), static_cast<float>(y),
+                                                           static_cast<float>(z)});
+            }
+        }
+    }
+    std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
+    const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
+    // Twelve cube edges, and one triangulation diagonal per face (six) - every face is two triangles.
+    EXPECT_GE(result.lineCount, 12U);
+    EXPECT_LE(result.lineCount, 18U);
+    for (std::size_t i = 0U; i < result.lineCount; ++i) {
+        EXPECT_TRUE(Math::IsFinite(storage[i].from));
+        EXPECT_TRUE(Math::IsFinite(storage[i].to));
+    }
+}
+
+TEST(ColliderDebugGeometryTest, ExactlyFlatHullIsInvalidAndDrawsNothing) {
+    Scene::ColliderComponent hull{};
+    hull.shapeType = Scene::ColliderShapeType::ConvexHull;
+    hull.convexPoints = {Math::Vector3{-1.0F, 0.0F, -1.0F}, Math::Vector3{1.0F, 0.0F, -1.0F},
+                         Math::Vector3{1.0F, 0.0F, 1.0F}, Math::Vector3{-1.0F, 0.0F, 1.0F}};
+    std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
+    const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
+    EXPECT_EQ(result.lineCount, 0U);
+}
+
+TEST(ColliderDebugGeometryTest, ThinSlabHullIsDrawnAsItsRealEdges) {
+    Scene::ColliderComponent hull{};
+    hull.shapeType = Scene::ColliderShapeType::ConvexHull;
+    for (int x = -1; x <= 1; x += 2) {
+        for (int y = 0; y <= 1; ++y) {
+            for (int z = -1; z <= 1; z += 2) {
+                hull.convexPoints.push_back(Math::Vector3{static_cast<float>(x) * 5.0F,
+                                                           static_cast<float>(y) * 0.1F,
+                                                           static_cast<float>(z) * 5.0F});
+            }
+        }
+    }
+    std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
+    const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
+    EXPECT_GE(result.lineCount, 12U);
+    EXPECT_FALSE(result.truncated);
+}
+
+TEST(ColliderDebugGeometryTest, FineHeightfieldIsDrawnAtAnEveryNthSampleWithinItsCapacity) {
+    Scene::ColliderComponent field{};
+    field.shapeType = Scene::ColliderShapeType::Heightfield;
+    field.heightfield.columns = 256U;
+    field.heightfield.rows = 256U;
+    field.heightfield.heights.assign(256U * 256U, 0.0F);
+    const std::size_t capacity = ComputeColliderDebugLineCapacity(field);
+    EXPECT_LT(capacity, 8000U) << "a full 256x256 grid is 130 thousand segments";
+    std::vector<ColliderDebugLine> storage(capacity);
+    const ColliderDebugBuildResult result = BuildColliderDebugLines(field, {}, {}, storage);
+    EXPECT_FALSE(result.truncated);
+    EXPECT_GT(result.lineCount, 100U);
+}
+
 TEST(ColliderDebugGeometryTest, ShortBufferTruncatesCleanly) {
     std::array<ColliderDebugLine, 5U> storage{};
     const ColliderDebugBuildResult result = BuildColliderDebugLines(MakeSphere(1.0F), {}, {}, storage);

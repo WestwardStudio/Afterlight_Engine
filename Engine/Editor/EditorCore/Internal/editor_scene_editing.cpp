@@ -753,14 +753,49 @@ bool Editor::ApplySceneComponentState(
     return false;
 }
 
+std::optional<Asset::MeshAsset> Editor::LoadColliderSourceMesh(const Scene::Entity entity) {
+    Scene::IEntityManager& entityManager = m_services->GetEntityManager();
+    if (!entityManager.IsAlive(entity)) {
+        return std::nullopt;
+    }
+    Scene::Entity source = entity;
+    if (!entityManager.HasComponent<Scene::MeshComponent>(source) &&
+        entityManager.HasComponent<Scene::HierarchyComponent>(entity)) {
+        source = entityManager.GetComponent<Scene::HierarchyComponent>(entity).parent;
+    }
+    if (source == Scene::kInvalidEntity || !entityManager.IsAlive(source)) {
+        return std::nullopt;
+    }
+    return LoadEntityMeshAsset(source);
+}
+
 bool Editor::SetSelectedSceneComponent(const EditorSceneComponentKind kind,
-                                              const EditorSceneComponentValue& value) {
+                                              const EditorSceneComponentValue& requestedValue) {
     if (!IsAuthoringCommandAllowed() || !HasSingleDocumentSelection() ||
-        !IsSceneComponentValueValid(kind, value)) {
+        !IsSceneComponentValueValid(kind, requestedValue)) {
         return false;
     }
 
     Scene::IEntityManager& entityManager = m_services->GetEntityManager();
+    EditorSceneComponentValue value = requestedValue;
+    // A Collider added to an object that draws a model starts out matching that model, so a floor
+    // can be walked on the moment the Collider exists instead of being a 1 m box at its middle.
+    // Only when it is added: a Collider the author already has is theirs, and a primitive shape
+    // keeps the shape-to-collider rule it already has.
+    if (kind == EditorSceneComponentKind::Collider &&
+        !entityManager.HasComponent<Scene::ColliderComponent>(m_selectedEntity) &&
+        !entityManager.HasComponent<Scene::PrimitiveMeshComponent>(m_selectedEntity)) {
+        if (const auto* const collider = std::get_if<Scene::ColliderComponent>(&value)) {
+            if (const std::optional<Asset::MeshAsset> mesh = LoadColliderSourceMesh(m_selectedEntity);
+                mesh.has_value()) {
+                Scene::ColliderComponent fitted = *collider;
+                if (Scene::FitColliderToMesh(*mesh, Scene::ColliderFitMode::Auto, fitted).fitted &&
+                    Scene::IsColliderComponentValid(fitted)) {
+                    value = std::move(fitted);
+                }
+            }
+        }
+    }
     std::optional<EditorSceneComponentValue> before;
     switch (kind) {
         case EditorSceneComponentKind::Camera:
@@ -882,6 +917,36 @@ bool Editor::SetSelectedSceneComponent(const EditorSceneComponentKind kind,
     RecordHistory(SceneComponentHistoryEntry{
         m_selectedEntity, kind, before, value, selectionBefore, CaptureSelectionSnapshot(), dirtyBefore, true});
     return true;
+}
+
+std::string Editor::FitSelectedColliderToMesh(const Scene::ColliderFitMode mode) {
+    if (!HasSingleDocumentSelection()) {
+        return "Select one object with a Collider first.";
+    }
+    Scene::IEntityManager& entityManager = m_services->GetEntityManager();
+    if (!entityManager.HasComponent<Scene::ColliderComponent>(m_selectedEntity)) {
+        return "This object has no Collider to fit.";
+    }
+    const std::optional<Asset::MeshAsset> mesh = LoadColliderSourceMesh(m_selectedEntity);
+    if (!mesh.has_value()) {
+        return "No model mesh to fit to: put the Collider on a MeshInstance3D that has a mesh, or on a child of one.";
+    }
+    Scene::ColliderComponent fitted = entityManager.GetComponent<Scene::ColliderComponent>(m_selectedEntity);
+    const Scene::ColliderFitResult result = Scene::FitColliderToMesh(*mesh, mode, fitted);
+    if (!result.fitted) {
+        return result.note.empty() ? std::string("The mesh could not be fitted.") : std::string(result.note);
+    }
+    if (!SetSelectedSceneComponent(EditorSceneComponentKind::Collider, fitted)) {
+        return "The Collider already matches the mesh.";
+    }
+    const char* const shape = result.mode == Scene::ColliderFitMode::Box          ? "box"
+                              : result.mode == Scene::ColliderFitMode::ConvexHull ? "convex hull"
+                                                                                  : "surface";
+    std::string message = std::string("Collider fitted to the mesh as a ") + shape + ".";
+    if (!result.note.empty()) {
+        message += " " + std::string(result.note);
+    }
+    return message;
 }
 
 bool Editor::RemoveSelectedSceneComponent(const EditorSceneComponentKind kind) {

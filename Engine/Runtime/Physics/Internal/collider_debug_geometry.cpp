@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 #include "aabb.h"
 
@@ -85,6 +88,133 @@ void PushBarrelLines(const Math::Vector3& topCenter, const Math::Vector3& bottom
     }
 }
 
+
+/// The most segments a heightfield's wireframe may use. A terrain collider is up to 256 by 256
+/// samples (130 thousand segments); drawn whole it would fill every line buffer and still be a
+/// solid grey block. Past this the grid is drawn at every Nth sample, which reads as the same
+/// surface at a glance.
+constexpr std::size_t kMaximumHeightfieldDebugLines = 3000U;
+
+[[nodiscard]] std::uint32_t HeightfieldDebugStride(const std::uint32_t columns, const std::uint32_t rows) noexcept {
+    const double total = static_cast<double>(columns - 1U) * rows + static_cast<double>(columns) * (rows - 1U);
+    if (total <= static_cast<double>(kMaximumHeightfieldDebugLines)) {
+        return 1U;
+    }
+    return static_cast<std::uint32_t>(std::ceil(std::sqrt(total / static_cast<double>(kMaximumHeightfieldDebugLines))));
+}
+
+/// The edges of the convex hull of `points`, as pairs of indices into it. Incremental hull: start
+/// from a tetrahedron, then for each point outside the current hull replace the faces it can see
+/// with a cone to the horizon. Quadratic, which is nothing at the 256-point limit. Returns false
+/// when the points are flat or in a line (no volume, so no faces), and the caller draws a box.
+[[nodiscard]] bool BuildConvexHullEdges(const std::vector<Math::Vector3>& points,
+                                         std::vector<std::pair<std::uint32_t, std::uint32_t>>& edges) {
+    edges.clear();
+    const std::size_t count = points.size();
+    if (count < 4U) return false;
+    const auto sub = [](const Math::Vector3& a, const Math::Vector3& b) {
+        return Math::Vector3{a.x - b.x, a.y - b.y, a.z - b.z};
+    };
+    const auto cross = [](const Math::Vector3& a, const Math::Vector3& b) {
+        return Math::Vector3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    const auto dot = [](const Math::Vector3& a, const Math::Vector3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+
+    float extent = 0.0F;
+    for (const Math::Vector3& point : points) {
+        extent = std::max({extent, std::fabs(point.x), std::fabs(point.y), std::fabs(point.z)});
+    }
+    const float eps = std::max(extent, 1.0F) * 1.0e-5F;
+
+    std::size_t i0 = 0U, i1 = 0U, i2 = 0U, i3 = 0U;
+    float best = eps;
+    for (std::size_t i = 1U; i < count; ++i) {
+        const Math::Vector3 d = sub(points[i], points[i0]);
+        const float length = std::sqrt(dot(d, d));
+        if (length > best) { best = length; i1 = i; }
+    }
+    if (i1 == 0U) return false;
+    best = eps;
+    for (std::size_t i = 0U; i < count; ++i) {
+        const Math::Vector3 c = cross(sub(points[i1], points[i0]), sub(points[i], points[i0]));
+        const float area = std::sqrt(dot(c, c));
+        if (area > best) { best = area; i2 = i; }
+    }
+    if (i2 == 0U) return false;
+    const Math::Vector3 base = cross(sub(points[i1], points[i0]), sub(points[i2], points[i0]));
+    best = eps;
+    for (std::size_t i = 0U; i < count; ++i) {
+        const float volume = std::fabs(dot(base, sub(points[i], points[i0])));
+        if (volume > best) { best = volume; i3 = i; }
+    }
+    if (i3 == 0U) return false;
+
+    struct Face {
+        std::uint32_t a, b, c;
+        Math::Vector3 normal;
+        bool alive;
+    };
+    std::vector<Face> faces;
+    const Math::Vector3 centroid{
+        (points[i0].x + points[i1].x + points[i2].x + points[i3].x) * 0.25F,
+        (points[i0].y + points[i1].y + points[i2].y + points[i3].y) * 0.25F,
+        (points[i0].z + points[i1].z + points[i2].z + points[i3].z) * 0.25F};
+    const auto addFace = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, const Math::Vector3& inside) {
+        Math::Vector3 n = cross(sub(points[b], points[a]), sub(points[c], points[a]));
+        if (dot(n, sub(inside, points[a])) > 0.0F) {
+            std::swap(b, c);
+            n = Math::Vector3{-n.x, -n.y, -n.z};
+        }
+        const float length = std::sqrt(dot(n, n));
+        if (length <= 0.0F) return;
+        faces.push_back(Face{a, b, c, Math::Vector3{n.x / length, n.y / length, n.z / length}, true});
+    };
+    const auto u0 = static_cast<std::uint32_t>(i0), u1 = static_cast<std::uint32_t>(i1),
+               u2 = static_cast<std::uint32_t>(i2), u3 = static_cast<std::uint32_t>(i3);
+    addFace(u0, u1, u2, centroid);
+    addFace(u0, u1, u3, centroid);
+    addFace(u0, u2, u3, centroid);
+    addFace(u1, u2, u3, centroid);
+
+    for (std::size_t p = 0U; p < count; ++p) {
+        if (p == i0 || p == i1 || p == i2 || p == i3) continue;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> visibleEdges;
+        bool anyVisible = false;
+        for (Face& face : faces) {
+            if (!face.alive) continue;
+            if (dot(face.normal, sub(points[p], points[face.a])) > eps) {
+                face.alive = false;
+                anyVisible = true;
+                visibleEdges.emplace_back(face.a, face.b);
+                visibleEdges.emplace_back(face.b, face.c);
+                visibleEdges.emplace_back(face.c, face.a);
+            }
+        }
+        if (!anyVisible) continue;
+        for (const auto& edge : visibleEdges) {
+            const bool shared = std::find(visibleEdges.begin(), visibleEdges.end(),
+                                          std::pair<std::uint32_t, std::uint32_t>{edge.second, edge.first}) !=
+                                visibleEdges.end();
+            if (!shared) {
+                addFace(edge.first, edge.second, static_cast<std::uint32_t>(p), centroid);
+            }
+        }
+    }
+
+    for (const Face& face : faces) {
+        if (!face.alive) continue;
+        const std::uint32_t ids[3] = {face.a, face.b, face.c};
+        for (int k = 0; k < 3; ++k) {
+            std::uint32_t from = ids[k], to = ids[(k + 1) % 3];
+            if (from > to) std::swap(from, to);
+            edges.emplace_back(from, to);
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    return !edges.empty();
+}
+
 [[nodiscard]] Math::Vector3 ToWorld(const Math::Vector3& local, const Math::Vector3& center,
                                           const Math::Quaternion& rotation) noexcept {
     return center + Math::RotateVector(rotation, local);
@@ -121,7 +251,8 @@ std::size_t ComputeColliderDebugLineCapacity(const Scene::ColliderComponent& col
     case Scene::ColliderShapeType::Cylinder:
         return 2U * segments + 4U;
     case Scene::ColliderShapeType::ConvexHull:
-        return 12U;
+        // A hull of V points has at most 3V - 6 edges; the box fallback needs 12.
+        return std::max<std::size_t>(12U, 3U * collider.convexPoints.size());
     case Scene::ColliderShapeType::Compound: {
         std::size_t total = 0U;
         for (const auto& child : collider.compoundChildren) {
@@ -137,8 +268,12 @@ std::size_t ComputeColliderDebugLineCapacity(const Scene::ColliderComponent& col
     case Scene::ColliderShapeType::Heightfield: {
         const auto& hf = collider.heightfield;
         if (hf.columns >= 2U && hf.rows >= 2U) {
-            return static_cast<std::size_t>(hf.columns - 1U) * static_cast<std::size_t>(hf.rows) +
-                   static_cast<std::size_t>(hf.columns) * static_cast<std::size_t>(hf.rows - 1U);
+            const std::uint32_t stride = HeightfieldDebugStride(hf.columns, hf.rows);
+            if (stride == 1U) {
+                return static_cast<std::size_t>(hf.columns - 1U) * static_cast<std::size_t>(hf.rows) +
+                       static_cast<std::size_t>(hf.columns) * static_cast<std::size_t>(hf.rows - 1U);
+            }
+            return kMaximumHeightfieldDebugLines + 2U * (hf.columns / stride + hf.rows / stride + 4U);
         }
         return 12U;
     }
@@ -246,6 +381,18 @@ ColliderDebugBuildResult BuildColliderDebugLines(const Scene::ColliderComponent&
         return result;
     }
     case Scene::ColliderShapeType::ConvexHull: {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+        if (BuildConvexHullEdges(scaled.convexPoints, edges)) {
+            for (const auto& edge : edges) {
+                if (!PushLine(ToWorld(scaled.convexPoints[edge.first], worldCenter, worldRotation),
+                              ToWorld(scaled.convexPoints[edge.second], worldCenter, worldRotation), outLines,
+                              result)) {
+                    return result;
+                }
+            }
+            return result;
+        }
+        // Flat or degenerate points have no faces to draw: show where they are instead.
         BuildOrientedBoxDebugLines(worldCenter, scaled.halfExtents, worldRotation, outLines, result);
         return result;
     }
@@ -286,14 +433,22 @@ ColliderDebugBuildResult BuildColliderDebugLines(const Scene::ColliderComponent&
             const float lz = static_cast<float>(row) * hf.cellSizeZ - halfSpanZ;
             return ToWorld({lx, ly, lz}, worldCenter, worldRotation);
         };
-        for (std::uint32_t r = 0U; r < hf.rows; ++r) {
-            for (std::uint32_t c = 0U; c < hf.columns; ++c) {
-                const Math::Vector3 p = sampleWorld(c, r);
-                if (c + 1U < hf.columns) {
-                    if (!PushLine(p, sampleWorld(c + 1U, r), outLines, result)) return result;
+        // Drawn at every Nth sample when the grid is finer than the line budget (see
+        // HeightfieldDebugStride), always including the last row and column so the border is closed.
+        const std::uint32_t stride = HeightfieldDebugStride(hf.columns, hf.rows);
+        std::vector<std::uint32_t> colIndices, rowIndices;
+        for (std::uint32_t c = 0U; c < hf.columns; c += stride) colIndices.push_back(c);
+        if (colIndices.back() != hf.columns - 1U) colIndices.push_back(hf.columns - 1U);
+        for (std::uint32_t r = 0U; r < hf.rows; r += stride) rowIndices.push_back(r);
+        if (rowIndices.back() != hf.rows - 1U) rowIndices.push_back(hf.rows - 1U);
+        for (std::size_t ri = 0U; ri < rowIndices.size(); ++ri) {
+            for (std::size_t ci = 0U; ci < colIndices.size(); ++ci) {
+                const Math::Vector3 p = sampleWorld(colIndices[ci], rowIndices[ri]);
+                if (ci + 1U < colIndices.size()) {
+                    if (!PushLine(p, sampleWorld(colIndices[ci + 1U], rowIndices[ri]), outLines, result)) return result;
                 }
-                if (r + 1U < hf.rows) {
-                    if (!PushLine(p, sampleWorld(c, r + 1U), outLines, result)) return result;
+                if (ri + 1U < rowIndices.size()) {
+                    if (!PushLine(p, sampleWorld(colIndices[ci], rowIndices[ri + 1U]), outLines, result)) return result;
                 }
             }
         }
