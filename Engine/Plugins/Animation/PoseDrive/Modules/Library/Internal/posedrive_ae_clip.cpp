@@ -18,6 +18,9 @@ public:
                                       Math::Vector3{bone.scale[0], bone.scale[1], bone.scale[2]}};
             m_bones.push_back(std::move(out));
         }
+        for (const ae::Clip::Event& event : m_clip.Events()) {
+            m_markers.push_back(ClipMarker{event.id, event.timeSeconds});
+        }
     }
 
     [[nodiscard]] const std::string& Id() const noexcept override {
@@ -34,6 +37,9 @@ public:
     }
     [[nodiscard]] const std::vector<ClipBone>& Bones() const noexcept override {
         return m_bones;
+    }
+    [[nodiscard]] const std::vector<ClipMarker>& Markers() const noexcept override {
+        return m_markers;
     }
     [[nodiscard]] bool SampleLocal(const double timeSeconds, const bool looping, std::vector<LocalTransform>& out) const override {
         std::vector<AeBoneTransform> raw;
@@ -52,6 +58,7 @@ public:
 private:
     ae::Clip m_clip;
     std::vector<ClipBone> m_bones;
+    std::vector<ClipMarker> m_markers;
 };
 
 } // namespace

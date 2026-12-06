@@ -49,6 +49,12 @@ typedef struct AeBoneTransform {
     float scale[3];
 } AeBoneTransform;
 
+typedef struct AeClipEvent {
+    uint32_t structSize;
+    double timeSeconds;
+    const char* id; /* valid until the clip is released */
+} AeClipEvent;
+
 typedef struct AeAnimationService {
     AeServiceHeader header;
 
@@ -63,6 +69,10 @@ typedef struct AeAnimationService {
      * the clip does not animate keeps its rest transform. `count` must be the clip's boneCount. */
     AeResult (*sampleLocal)(const AeHost* host, AeClip clip, double timeSeconds, int32_t looping, AeBoneTransform* out,
                             uint32_t count);
+    /* Version 2. The clip's events (an id at a time), in time order. A plugin checks `header.version >= 2` (and that
+     * `header.structSize` covers these members) before calling them. */
+    uint32_t (*eventCount)(const AeHost* host, AeClip clip);
+    AeResult (*clipEvent)(const AeHost* host, AeClip clip, uint32_t index, AeClipEvent* event);
 } AeAnimationService;
 
 #ifdef __cplusplus

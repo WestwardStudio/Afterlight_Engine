@@ -55,6 +55,9 @@ struct SampledClip final {
     std::vector<float> jointPosition;
     /// Filled only when a block of the schema reads orientations.
     std::vector<float> jointRotation;
+    /// The series of the schema's marker and curve blocks (`signalCount` per sample); empty when it has none.
+    std::uint32_t signalCount = 0U;
+    std::vector<float> signals;
 
     [[nodiscard]] Native::ClipSamples View(bool looping) const noexcept;
 };

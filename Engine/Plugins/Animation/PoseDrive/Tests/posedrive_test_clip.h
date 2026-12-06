@@ -39,7 +39,15 @@ public:
     bool conformed = true;
     std::vector<RestBone> rest;
     std::vector<Track> bones;
+    std::vector<ClipMarker> markers;
+    std::vector<ClipCurve> curves;
 
+    [[nodiscard]] const std::vector<ClipMarker>& Markers() const noexcept override {
+        return markers;
+    }
+    [[nodiscard]] const std::vector<ClipCurve>& Curves() const noexcept override {
+        return curves;
+    }
     [[nodiscard]] const std::string& Id() const noexcept override {
         return clipId;
     }

@@ -64,6 +64,7 @@ Asset::AnimationClipAsset RisingHand() {
     Asset::AnimationAssetSample e = s;
     e.timeSeconds = 1.0;
     clip.bones.push_back(Asset::AnimationAssetBoneTrack{"Shoulder", {s, e}});
+    clip.events = {Asset::AnimationAssetEvent{0.25, "footstrike"}, Asset::AnimationAssetEvent{0.75, "liftoff"}};
     return clip;
 }
 
@@ -86,6 +87,9 @@ TEST(PluginAnimationService, APluginReadsAClipsSkeletonAndSamplesItsBones) {
     EXPECT_TRUE(Noted("id rising-hand"));
     EXPECT_TRUE(Noted("bone 0 Shoulder parent=-1 y=0"));
     EXPECT_TRUE(Noted("bone 1 Hand parent=0 y=1"));
+    EXPECT_TRUE(Noted("events 2"));
+    EXPECT_TRUE(Noted("event 1 liftoff t=0.75"));
+    EXPECT_TRUE(Noted("event 2: refused"));
     EXPECT_TRUE(Noted("half: hand y=2"));
     EXPECT_TRUE(Noted("wrapped: hand y=2"));
     EXPECT_TRUE(Noted("clamped: hand y=3"));

@@ -51,6 +51,10 @@ struct ClipSamples final {
     std::span<const float> jointPosition;
     /// `sampleCount * jointCount * 4` unit quaternions (x, y, z, w) in the same space; empty unless a block reads them.
     std::span<const float> jointRotation;
+    /// `sampleCount * signalCount` values the caller worked out per sample (the series a time-to-marker or curve block
+    /// reads, selected by the block's joint index); empty when `signalCount` is 0.
+    std::uint32_t signalCount = 0U;
+    std::span<const float> signals;
 };
 
 struct ExtractedRows final {

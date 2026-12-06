@@ -63,7 +63,7 @@ namespace {
                                    ChannelKind::TrajectoryPosition, ChannelKind::TrajectoryFacing, ChannelKind::FacingAngle,
                                    ChannelKind::ClipTime, ChannelKind::JointDistance, ChannelKind::JointRotation,
                                    ChannelKind::JointAcceleration, ChannelKind::AngularVelocity, ChannelKind::FootContact,
-                                   ChannelKind::GaitPhase}) {
+                                   ChannelKind::GaitPhase, ChannelKind::TimeToMarker, ChannelKind::CurveValue}) {
         if (text == ChannelKindName(kind)) {
             out = kind;
             return true;
@@ -124,6 +124,8 @@ std::uint32_t ChannelKindDimensions(const ChannelKind kind) noexcept {
     case ChannelKind::ClipTime:
     case ChannelKind::JointDistance:
     case ChannelKind::FootContact:
+    case ChannelKind::TimeToMarker:
+    case ChannelKind::CurveValue:
         return 1U;
     case ChannelKind::GaitPhase:
         return 2U;
@@ -164,6 +166,10 @@ std::string_view ChannelKindName(const ChannelKind kind) noexcept {
         return "footContact";
     case ChannelKind::GaitPhase:
         return "gaitPhase";
+    case ChannelKind::TimeToMarker:
+        return "timeToMarker";
+    case ChannelKind::CurveValue:
+        return "curveValue";
     }
     return "unknown";
 }
@@ -176,6 +182,10 @@ bool ChannelKindUsesJoint(const ChannelKind kind) noexcept {
 
 bool ChannelKindReadsOrientation(const ChannelKind kind) noexcept {
     return kind == ChannelKind::JointRotation || kind == ChannelKind::AngularVelocity;
+}
+
+bool ChannelKindUsesSignal(const ChannelKind kind) noexcept {
+    return kind == ChannelKind::TimeToMarker || kind == ChannelKind::CurveValue;
 }
 
 bool ChannelKindUsesOtherJoint(const ChannelKind kind) noexcept {
@@ -253,6 +263,18 @@ SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
             return Fail(SchemaCode::OutOfRange, path + ".height",
                         channel.kind == ChannelKind::FootContact ? "A contact channel needs a height above 0 and at most 2 metres."
                                                                  : "Only a contact channel has a height.");
+        }
+        if (ChannelKindUsesSignal(channel.kind) ? !IsName(channel.signal) : !channel.signal.empty()) {
+            return Fail(SchemaCode::InvalidIdentifier, path + ".signal",
+                        ChannelKindUsesSignal(channel.kind) ? "This channel needs the name of a clip marker or curve of 1 to 128 characters."
+                                                            : "Only a marker or curve channel names a signal.");
+        }
+        if (channel.kind == ChannelKind::TimeToMarker
+                ? !(std::isfinite(channel.horizon) && channel.horizon > 0.0F && channel.horizon <= kMaximumMarkerHorizon)
+                : channel.horizon != 0.0F) {
+            return Fail(SchemaCode::OutOfRange, path + ".horizon",
+                        channel.kind == ChannelKind::TimeToMarker ? "A marker channel needs a horizon above 0 and at most 10 seconds."
+                                                                  : "Only a marker channel has a horizon.");
         }
         if (!std::isfinite(channel.weight) || channel.weight < 0.0F || channel.weight > kMaximumChannelWeight) {
             return Fail(SchemaCode::OutOfRange, path + ".weight", "Expected 0 to " + std::to_string(static_cast<int>(kMaximumChannelWeight)) + ".");
@@ -356,7 +378,7 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         if (!json.is_object()) {
             return Fail(SchemaCode::WrongType, path, "Expected an object.");
         }
-        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "height", "offsets", "weight"}));
+        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "height", "signal", "horizon", "offsets", "weight"}));
         if (!result.IsValid()) {
             return result;
         }
@@ -379,6 +401,14 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
             double height = 0.0;
             result = FromJson(Json::ReadNumber(json, path, "height", false, 0.0, true, static_cast<double>(kMaximumContactHeight), height));
             channel.height = static_cast<float>(height);
+        }
+        if (result.IsValid()) {
+            result = FromJson(Json::ReadString(json, path, "signal", false, channel.signal));
+        }
+        if (result.IsValid()) {
+            double horizon = 0.0;
+            result = FromJson(Json::ReadNumber(json, path, "horizon", false, 0.0, true, static_cast<double>(kMaximumMarkerHorizon), horizon));
+            channel.horizon = static_cast<float>(horizon);
         }
         if (result.IsValid()) {
             double weight = channel.weight;
@@ -461,6 +491,12 @@ std::string SerializePoseSchema(const PoseSchema& schema) {
         if (channel.kind == ChannelKind::FootContact) {
             entry["height"] = channel.height;
         }
+        if (ChannelKindUsesSignal(channel.kind)) {
+            entry["signal"] = channel.signal;
+        }
+        if (channel.kind == ChannelKind::TimeToMarker) {
+            entry["horizon"] = channel.horizon;
+        }
         entry["offsets"] = channel.offsetsSeconds;
         entry["weight"] = channel.weight;
         channels.push_back(std::move(entry));
@@ -492,6 +528,14 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
         }
         if (ChannelKindUsesOtherJoint(channel.kind)) {
             otherJointIndex = indexOf(channel.otherJoint);
+        }
+        if (ChannelKindUsesSignal(channel.kind)) {
+            const SignalSpec spec{channel.kind, channel.signal, channel.horizon};
+            const auto found = std::find(compiled.signals.begin(), compiled.signals.end(), spec);
+            jointIndex = static_cast<std::uint32_t>(found - compiled.signals.begin());
+            if (found == compiled.signals.end()) {
+                compiled.signals.push_back(spec);
+            }
         }
         for (const float offset : channel.offsetsSeconds) {
             FeatureBlock block;
@@ -539,6 +583,16 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
         }
         hash.Value(block.offsetSamples);
         hash.Value(block.weight);
+    }
+    if (!compiled.signals.empty()) {   // only a schema that has some: older databases keep their hash
+        const std::uint64_t signalCount = compiled.signals.size();
+        hash.Value(signalCount);
+        for (const SignalSpec& spec : compiled.signals) {
+            const std::uint32_t kind = static_cast<std::uint32_t>(spec.kind);
+            hash.Value(kind);
+            hash.Text(spec.name);
+            hash.Value(spec.horizon);
+        }
     }
     compiled.layoutHash = hash.Result();
     outCompiled = std::move(compiled);

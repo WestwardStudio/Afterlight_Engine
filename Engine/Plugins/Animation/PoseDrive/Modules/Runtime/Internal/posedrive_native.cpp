@@ -23,11 +23,12 @@ struct PdClipView {
     std::uint32_t sample_count;
     std::uint32_t joint_count;
     std::uint32_t looping;
-    std::uint32_t reserved;
+    std::uint32_t signal_count;
     const float* root_position;
     const float* root_forward;
     const float* joint_position;
     const float* joint_rotation;
+    const float* signals;
 };
 
 struct PdBuildInput {
@@ -123,7 +124,7 @@ int pd_database_search(const std::uint8_t* data, std::size_t len, const PdSearch
 }
 
 static_assert(sizeof(PdFeatureBlock) == 24U);
-static_assert(sizeof(PdClipView) == 48U);
+static_assert(sizeof(PdClipView) == 56U);
 static_assert(sizeof(PdBuildInput) == 128U);
 static_assert(sizeof(PdDatabaseInfo) == 112U);
 static_assert(sizeof(PdSearchRequest) == 64U);
@@ -137,7 +138,7 @@ namespace AE::PoseDrive::Native {
 
 namespace {
 
-constexpr std::uint32_t kExpectedAbiVersion = 7U;
+constexpr std::uint32_t kExpectedAbiVersion = 8U;
 
 [[nodiscard]] Status FromCode(const int code) noexcept {
     return code >= -7 && code <= 0 ? static_cast<Status>(code) : Status::BadArgument;
@@ -204,9 +205,10 @@ Status ExtractClip(const std::span<const FeatureBlock> blocks, const ClipSamples
         return status;
     }
     const std::vector<PdFeatureBlock> list = ToC(blocks);
-    const PdClipView view{clip.sampleCount, clip.jointCount, clip.looping ? 1U : 0U, 0U,
-                          clip.rootPosition.data(), clip.rootForward.data(), clip.jointPosition.data(),
-                          clip.jointRotation.empty() ? nullptr : clip.jointRotation.data()};
+    const PdClipView view{clip.sampleCount, clip.jointCount, clip.looping ? 1U : 0U,
+                          clip.signalCount, clip.rootPosition.data(), clip.rootForward.data(), clip.jointPosition.data(),
+                          clip.jointRotation.empty() ? nullptr : clip.jointRotation.data(),
+                          clip.signals.empty() ? nullptr : clip.signals.data()};
     const std::size_t count = clip.sampleCount;
     ExtractedRows rows;
     try {

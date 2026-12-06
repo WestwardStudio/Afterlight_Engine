@@ -2,6 +2,8 @@
 
 #include "posedrive_feature_vector.h"
 
+#include "posedrive_clip_markers.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -87,6 +89,8 @@ Native::ClipSamples SampledClip::View(const bool looping) const noexcept {
     view.rootForward = rootForward;
     view.jointPosition = jointPosition;
     view.jointRotation = jointRotation;
+    view.signalCount = signalCount;
+    view.signals = signals;
     return view;
 }
 
@@ -137,6 +141,10 @@ SampleOutcome SampleClip(const PoseClip& clip, const PoseSchema& schema, const C
                 out.jointRotation.insert(out.jointRotation.end(), {q.x, q.y, q.z, q.w});
             }
         }
+    }
+    out.signalCount = static_cast<std::uint32_t>(compiled.signals.size());
+    if (std::string problem; !ComputeSignals(clip, compiled, schema.sampleRate, looping, count, speed, out.signals, problem)) {
+        return {false, problem};
     }
     return {};
 }

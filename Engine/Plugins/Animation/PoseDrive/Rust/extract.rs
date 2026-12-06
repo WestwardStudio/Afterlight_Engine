@@ -45,6 +45,11 @@ pub const KIND_FOOT_CONTACT: u32 = 11;
 /// that is changing, each divided by its largest magnitude in the clip (2 values). For a steady stride these are the
 /// sine and cosine of the phase.
 pub const KIND_GAIT_PHASE: u32 = 12;
+/// A value the caller worked out for every sample of the clip (a marker's time-to-go, a curve): block `joint` is the
+/// index of its series in the clip's signals (1 value). Used for time to marker.
+pub const KIND_TIME_TO_MARKER: u32 = 13;
+/// Like [`KIND_TIME_TO_MARKER`], for a named curve's value (1 value).
+pub const KIND_CURVE_VALUE: u32 = 14;
 
 /// The most feature values one row may hold.
 pub const MAX_DIMENSIONS: usize = 256;
@@ -61,7 +66,8 @@ const ROTATION_TOLERANCE: f32 = 1.0e-2;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Block {
     pub kind: u32,
-    /// Index into the clip's joint list; must be 0 for kinds that name no joint.
+    /// Index into the clip's joint list, or (for the signal kinds) into its signals; must be 0 for kinds that name
+    /// neither.
     pub joint: u32,
     /// The second joint of a [`KIND_JOINT_DISTANCE`] block; must be 0 for every other kind.
     pub other_joint: u32,
@@ -89,6 +95,9 @@ pub struct Clip<'a> {
     /// `sample_count * joint_count * 4`: the named joints' orientations as unit quaternions (x, y, z, w) in the same
     /// space as the positions. May be empty when no block reads an orientation.
     pub joint_rotation: &'a [f32],
+    /// `sample_count * signal_count`: per-sample values the caller worked out, series after series within a sample.
+    pub signals: &'a [f32],
+    pub signal_count: usize,
 }
 
 /// The number of values a block of `kind` produces, or `None` for an unknown kind.
@@ -96,7 +105,7 @@ pub fn kind_dimensions(kind: u32) -> Option<usize> {
     match kind {
         KIND_JOINT_POSITION | KIND_JOINT_VELOCITY | KIND_ROOT_VELOCITY => Some(3),
         KIND_TRAJECTORY_POSITION | KIND_TRAJECTORY_FACING => Some(2),
-        KIND_FACING_ANGLE | KIND_CLIP_TIME | KIND_JOINT_DISTANCE => Some(1),
+        KIND_FACING_ANGLE | KIND_CLIP_TIME | KIND_JOINT_DISTANCE | KIND_TIME_TO_MARKER | KIND_CURVE_VALUE => Some(1),
         KIND_JOINT_ACCELERATION | KIND_ANGULAR_VELOCITY => Some(3),
         KIND_FOOT_CONTACT => Some(1),
         KIND_GAIT_PHASE => Some(2),
@@ -118,7 +127,7 @@ pub fn dimensions(blocks: &[Block]) -> Result<usize, i32> {
         if !block.weight.is_finite() || block.weight < 0.0 {
             return Err(PD_ERR_BAD_ARG);
         }
-        if !names_joint(block.kind) && block.joint != 0 {
+        if !names_joint(block.kind) && !names_signal(block.kind) && block.joint != 0 {
             return Err(PD_ERR_BAD_ARG);
         }
         if !names_other_joint(block.kind) && block.other_joint != 0 {
@@ -148,6 +157,11 @@ fn names_joint(kind: u32) -> bool {
             | KIND_FOOT_CONTACT
             | KIND_GAIT_PHASE
     )
+}
+
+/// Whether blocks of `kind` read the series of the clip's signals that `joint` indexes.
+fn names_signal(kind: u32) -> bool {
+    kind == KIND_TIME_TO_MARKER || kind == KIND_CURVE_VALUE
 }
 
 /// Whether blocks of `kind` read the joint named by `other_joint`.
@@ -262,6 +276,15 @@ pub fn extract(
         if names_other_joint(block.kind) && (block.other_joint as usize) >= clip.joint_count {
             return Err(PD_ERR_BAD_ARG);
         }
+        if names_signal(block.kind) && (block.joint as usize) >= clip.signal_count {
+            return Err(PD_ERR_BAD_ARG);
+        }
+    }
+    if clip.signals.len() != count.checked_mul(clip.signal_count).ok_or(PD_ERR_LIMIT)? {
+        return Err(PD_ERR_BAD_ARG);
+    }
+    if !all_finite(clip.signals) {
+        return Err(PD_ERR_NON_FINITE);
     }
     let joint_values = count.checked_mul(clip.joint_count).and_then(|n| n.checked_mul(3)).ok_or(PD_ERR_LIMIT)?;
     if clip.root_position.len() != count * 3 || clip.root_forward.len() != count * 2 || clip.joint_position.len() != joint_values {
@@ -381,6 +404,10 @@ pub fn extract(
                 }
                 KIND_CLIP_TIME => {
                     row[cursor] = at as f32 / sample_rate;
+                    cursor += 1;
+                }
+                KIND_TIME_TO_MARKER | KIND_CURVE_VALUE => {
+                    row[cursor] = clip.signals[at * clip.signal_count + block.joint as usize];
                     cursor += 1;
                 }
                 KIND_JOINT_ROTATION => {
@@ -512,7 +539,7 @@ mod tests {
     #[test]
     fn walking_straight_reads_as_a_constant_pose_and_velocity() {
         let (root, forward, joint) = walking(20);
-        let clip = Clip { sample_count: 20, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let clip = Clip { sample_count: 20, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         let blocks = [
             block(KIND_JOINT_POSITION, 0, 0),
             block(KIND_JOINT_VELOCITY, 0, 0),
@@ -552,8 +579,8 @@ mod tests {
             joint2.extend_from_slice(&[jx + 10.0, joint[i * 3 + 1], jz - 4.0]);
         }
         let blocks = [block(KIND_JOINT_POSITION, 0, 0), block(KIND_JOINT_VELOCITY, 0, 0), block(KIND_TRAJECTORY_POSITION, 0, 3)];
-        let a = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
-        let b = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root2, root_forward: &forward2, joint_position: &joint2, joint_rotation: &[] };
+        let a = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
+        let b = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root2, root_forward: &forward2, joint_position: &joint2, joint_rotation: &[], signals: &[], signal_count: 0 };
         let (fa, va, _) = run(&blocks, &a);
         let (fb, vb, _) = run(&blocks, &b);
         assert_eq!(va, vb);
@@ -570,7 +597,7 @@ mod tests {
             let angle = (i as f32) * core::f32::consts::FRAC_PI_2 / 4.0;
             forward.extend_from_slice(&[angle.sin(), angle.cos()]);
         }
-        let clip = Clip { sample_count: 5, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[] };
+        let clip = Clip { sample_count: 5, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, valid, dims) = run(&[block(KIND_TRAJECTORY_FACING, 0, 4)], &clip);
         assert_eq!((dims, valid[0], valid[1]), (2, 1, 0));
         // Seen from sample 0 (facing +Z), the character at sample 4 faces +X: x = 1, z = 0.
@@ -581,7 +608,7 @@ mod tests {
     fn past_offsets_and_looping() {
         let (root, forward, joint) = walking(8);
         let blocks = [block(KIND_TRAJECTORY_POSITION, 0, -2)];
-        let open = Clip { sample_count: 8, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let open = Clip { sample_count: 8, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, valid, _) = run(&blocks, &open);
         assert_eq!(valid, vec![0, 0, 1, 1, 1, 1, 1, 1]);
         assert_close(&features[2 * 2..3 * 2], &[0.0, -0.2]);
@@ -596,13 +623,13 @@ mod tests {
     #[test]
     fn velocity_uses_one_sided_differences_at_the_ends() {
         let (root, forward, joint) = walking(6);
-        let clip = Clip { sample_count: 6, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let clip = Clip { sample_count: 6, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, valid, _) = run(&[block(KIND_ROOT_VELOCITY, 0, 0)], &clip);
         assert!(valid.iter().all(|v| *v == 1));
         assert_close(&features[0..3], &[0.0, 0.0, 1.0]);
         assert_close(&features[15..18], &[0.0, 0.0, 1.0]);
 
-        let one = Clip { sample_count: 1, joint_count: 0, looping: false, root_position: &root[0..3], root_forward: &forward[0..2], joint_position: &[], joint_rotation: &[] };
+        let one = Clip { sample_count: 1, joint_count: 0, looping: false, root_position: &root[0..3], root_forward: &forward[0..2], joint_position: &[], joint_rotation: &[], signals: &[], signal_count: 0 };
         let (_, valid, _) = run(&[block(KIND_ROOT_VELOCITY, 0, 0)], &one);
         assert_eq!(valid, vec![0]);
     }
@@ -610,7 +637,7 @@ mod tests {
     #[test]
     fn bad_input_is_refused_with_a_status() {
         let (root, forward, joint) = walking(4);
-        let clip = Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let clip = Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         let mut features = vec![0.0f32; 4 * 3];
         let mut valid = vec![0u8; 4];
         let position = [block(KIND_JOINT_POSITION, 0, 0)];
@@ -626,20 +653,20 @@ mod tests {
         assert_eq!(extract(&position, &clip, RATE, &mut features[..11], &mut valid), Err(PD_ERR_CAPACITY));
         assert_eq!(extract(&position, &clip, RATE, &mut features, &mut valid[..3]), Err(PD_ERR_CAPACITY));
 
-        let short = Clip { root_position: &root[..9], ..Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] } };
+        let short = Clip { root_position: &root[..9], ..Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 } };
         assert_eq!(extract(&position, &short, RATE, &mut features, &mut valid), Err(PD_ERR_BAD_ARG));
-        let empty = Clip { sample_count: 0, joint_count: 0, looping: false, root_position: &[], root_forward: &[], joint_position: &[], joint_rotation: &[] };
+        let empty = Clip { sample_count: 0, joint_count: 0, looping: false, root_position: &[], root_forward: &[], joint_position: &[], joint_rotation: &[], signals: &[], signal_count: 0 };
         assert_eq!(extract(&position, &empty, RATE, &mut features, &mut valid), Err(PD_ERR_BAD_ARG));
 
         let mut bad_root = root.clone();
         bad_root[4] = f32::INFINITY;
-        let infinite = Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &bad_root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let infinite = Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &bad_root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         assert_eq!(extract(&position, &infinite, RATE, &mut features, &mut valid), Err(PD_ERR_NON_FINITE));
 
         let mut bad_forward = forward.clone();
         bad_forward[2] = 0.5;
         bad_forward[3] = 0.5; // length 0.707
-        let not_unit = Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &root, root_forward: &bad_forward, joint_position: &joint, joint_rotation: &[] };
+        let not_unit = Clip { sample_count: 4, joint_count: 1, looping: false, root_position: &root, root_forward: &bad_forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         assert_eq!(extract(&position, &not_unit, RATE, &mut features, &mut valid), Err(PD_ERR_BAD_ARG));
     }
 
@@ -653,7 +680,8 @@ mod tests {
         assert_eq!(kind_dimensions(KIND_FACING_ANGLE), Some(1));
         assert_eq!(kind_dimensions(KIND_JOINT_ROTATION), Some(6));
         assert_eq!(kind_dimensions(KIND_GAIT_PHASE), Some(2));
-        assert_eq!(kind_dimensions(13), None);
+        assert_eq!(kind_dimensions(KIND_TIME_TO_MARKER), Some(1));
+        assert_eq!(kind_dimensions(15), None);
     }
 
     #[test]
@@ -666,7 +694,7 @@ mod tests {
             let angle = (i as f32) * core::f32::consts::FRAC_PI_2 / 4.0;
             forward.extend_from_slice(&[angle.sin(), angle.cos()]);
         }
-        let clip = Clip { sample_count: 5, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[] };
+        let clip = Clip { sample_count: 5, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, valid, dims) = run(&[block(KIND_FACING_ANGLE, 0, 4), block(KIND_FACING_ANGLE, 0, 0)], &clip);
         assert_eq!((dims, valid[0], valid[1]), (2, 1, 0));
         assert_close(&features[0..2], &[core::f32::consts::FRAC_PI_2, 0.0]);
@@ -675,7 +703,7 @@ mod tests {
     #[test]
     fn clip_time_is_the_offset_samples_time_and_wraps_in_a_loop() {
         let (root, forward, joint) = walking(10);
-        let open = Clip { sample_count: 10, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let open = Clip { sample_count: 10, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, valid, _) = run(&[block(KIND_CLIP_TIME, 0, 0)], &open);
         assert!(valid.iter().all(|v| *v == 1));
         assert_close(&features[3..4], &[0.3]);
@@ -692,7 +720,7 @@ mod tests {
         for _ in 0..3 {
             joints.extend_from_slice(&[0.0, 0.0, 0.0, 3.0, 4.0, 0.0]);
         }
-        let clip = Clip { sample_count: 3, joint_count: 2, looping: false, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[] };
+        let clip = Clip { sample_count: 3, joint_count: 2, looping: false, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[], signals: &[], signal_count: 0 };
         let blocks = [Block { kind: KIND_JOINT_DISTANCE, joint: 0, other_joint: 1, parameter: 0.0, offset_samples: 0, weight: 1.0 }];
         let (features, valid, dims) = run(&blocks, &clip);
         assert_eq!((dims, valid.as_slice()), (1, &[1u8, 1, 1][..]));
@@ -723,17 +751,17 @@ mod tests {
         for _ in 0..3 {
             rotation.extend_from_slice(&q);
         }
-        let clip = Clip { sample_count: 3, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation };
+        let clip = Clip { sample_count: 3, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation, signals: &[], signal_count: 0 };
         let (features, valid, dims) = run(&[block(KIND_JOINT_ROTATION, 0, 0)], &clip);
         assert_eq!((dims, valid[1]), (6, 1));
         assert_close(&features[6..12], &[0.0, 0.0, -1.0, 0.0, 1.0, 0.0]);
         // Without orientations the clip is refused, and so is a quaternion that is not a unit.
         let mut f = vec![0.0f32; 3 * 6];
         let mut v = vec![0u8; 3];
-        let none = Clip { joint_rotation: &[], ..Clip { sample_count: 3, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation } };
+        let none = Clip { joint_rotation: &[], ..Clip { sample_count: 3, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation, signals: &[], signal_count: 0 } };
         assert_eq!(extract(&[block(KIND_JOINT_ROTATION, 0, 0)], &none, RATE, &mut f, &mut v), Err(PD_ERR_BAD_ARG));
         let big = [2.0f32, 0.0, 0.0, 0.0].repeat(3);
-        let bad = Clip { joint_rotation: &big, ..Clip { sample_count: 3, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation } };
+        let bad = Clip { joint_rotation: &big, ..Clip { sample_count: 3, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation, signals: &[], signal_count: 0 } };
         assert_eq!(extract(&[block(KIND_JOINT_ROTATION, 0, 0)], &bad, RATE, &mut f, &mut v), Err(PD_ERR_BAD_ARG));
     }
 
@@ -751,7 +779,7 @@ mod tests {
             turned.extend_from_slice(&multiply(yaw, q));
         }
         let blocks = [block(KIND_JOINT_ROTATION, 0, 0), block(KIND_ANGULAR_VELOCITY, 0, 0)];
-        let a = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation };
+        let a = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &rotation, signals: &[], signal_count: 0 };
         let (fa, _, dims) = run(&blocks, &a);
         assert_eq!(dims, 9);
         // Turned: positions and facing rotate with it, as in a_rotated_character_sees_the_same_pose.
@@ -765,7 +793,7 @@ mod tests {
             let (jx, jz) = rot(joint[i * 3], joint[i * 3 + 2]);
             joint2.extend_from_slice(&[jx, joint[i * 3 + 1], jz]);
         }
-        let b = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root2, root_forward: &forward2, joint_position: &joint2, joint_rotation: &turned };
+        let b = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root2, root_forward: &forward2, joint_position: &joint2, joint_rotation: &turned, signals: &[], signal_count: 0 };
         let (fb, _, _) = run(&blocks, &b);
         assert_close(&fa, &fb);
         // A steady 0.2 rad per sample about the character's own right axis is 2 rad/s at 10 Hz.
@@ -784,7 +812,7 @@ mod tests {
             forward.extend_from_slice(&[0.0, 1.0]);
             joint.extend_from_slice(&[t * t, 1.0, 0.0]);
         }
-        let clip = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[] };
+        let clip = Clip { sample_count: count, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, valid, _) = run(&[block(KIND_JOINT_ACCELERATION, 0, 0)], &clip);
         assert_eq!((valid[0], valid[1], valid[count - 1]), (0, 1, 0)); // both neighbours are needed
         let expected = to_frame(2.0, 0.0, 0.0, (0.0, 1.0));
@@ -812,7 +840,7 @@ mod tests {
     fn gait_phase_is_the_sine_and_cosine_of_a_steady_stride() {
         let count = 40;
         let (root, forward, joints) = stride(count, 20.0);
-        let clip = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[] };
+        let clip = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[], signals: &[], signal_count: 0 };
         let blocks = [Block { kind: KIND_GAIT_PHASE, joint: 0, other_joint: 1, parameter: 0.0, offset_samples: 0, weight: 1.0 }];
         let (features, valid, dims) = run(&blocks, &clip);
         assert_eq!(dims, 2);
@@ -829,7 +857,7 @@ mod tests {
         assert!(valid.iter().all(|v| *v == 1));
         // A foot that never moves has no phase: zeros, not NaN.
         let still = vec![0.0f32; count * 2 * 3];
-        let flat = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &still, joint_rotation: &[] };
+        let flat = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &still, joint_rotation: &[], signals: &[], signal_count: 0 };
         let (features, _, _) = run(&blocks, &flat);
         assert!(features.iter().all(|v| *v == 0.0));
     }
@@ -838,7 +866,7 @@ mod tests {
     fn foot_contact_is_one_at_the_feet_lowest_point_and_zero_above_the_height() {
         let count = 20;
         let (root, forward, joints) = stride(count, 20.0);
-        let clip = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[] };
+        let clip = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[], signals: &[], signal_count: 0 };
         let blocks = [Block { kind: KIND_FOOT_CONTACT, joint: 0, other_joint: 0, parameter: 0.1, offset_samples: 0, weight: 1.0 }];
         let (features, _, dims) = run(&blocks, &clip);
         assert_eq!(dims, 1);
@@ -850,5 +878,35 @@ mod tests {
         assert_eq!(dimensions(&[Block { parameter: 0.0, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
         assert_eq!(dimensions(&[Block { parameter: f32::NAN, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
         assert_eq!(dimensions(&[Block { kind: KIND_JOINT_POSITION, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
+    }
+
+    #[test]
+    fn signal_kinds_copy_the_callers_series_and_refuse_a_bad_index() {
+        let count = 6usize;
+        let root: Vec<f32> = (0..count).flat_map(|i| [0.0, 0.0, i as f32 * 0.1]).collect();
+        let forward: Vec<f32> = (0..count).flat_map(|_| [0.0, 1.0]).collect();
+        // Two series per sample: the first counts up, the second counts down.
+        let signals: Vec<f32> = (0..count).flat_map(|i| [i as f32, 10.0 - i as f32]).collect();
+        let clip = Clip { sample_count: count, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[], signals: &signals, signal_count: 2 };
+        let blocks = [block(KIND_TIME_TO_MARKER, 1, 0), block(KIND_CURVE_VALUE, 0, 0)];
+        assert_eq!(dimensions(&blocks), Ok(2));
+        let mut features = vec![0.0f32; count * 2];
+        let mut valid = vec![0u8; count];
+        extract(&blocks, &clip, 10.0, &mut features, &mut valid).unwrap();
+        for i in 0..count {
+            assert_eq!(features[i * 2], 10.0 - i as f32);
+            assert_eq!(features[i * 2 + 1], i as f32);
+        }
+        // A series that does not exist, a series of the wrong length, and a non-finite value are refused.
+        let beyond = [block(KIND_CURVE_VALUE, 2, 0)];
+        assert_eq!(extract(&beyond, &clip, 10.0, &mut features[..count], &mut valid), Err(PD_ERR_BAD_ARG));
+        let short = Clip { signals: &signals[..signals.len() - 1], ..Clip { sample_count: count, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[], signals: &signals, signal_count: 2 } };
+        assert_eq!(extract(&blocks, &short, 10.0, &mut features, &mut valid), Err(PD_ERR_BAD_ARG));
+        let mut bad = signals.clone();
+        bad[3] = f32::NAN;
+        let infinite = Clip { signals: &bad, ..Clip { sample_count: count, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[], joint_rotation: &[], signals: &signals, signal_count: 2 } };
+        assert_eq!(extract(&blocks, &infinite, 10.0, &mut features, &mut valid), Err(PD_ERR_NON_FINITE));
+        // A signal index on a kind that reads none is refused too.
+        assert_eq!(dimensions(&[block(KIND_CLIP_TIME, 1, 0)]), Err(PD_ERR_BAD_ARG));
     }
 }

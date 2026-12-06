@@ -52,6 +52,11 @@ enum class ChannelKind : std::uint8_t {
     /// the heading and how fast that changes, each over its largest magnitude in the clip (2 values; for a steady
     /// stride the sine and cosine of the phase).
     GaitPhase,
+    /// Seconds until the next clip marker named `signal` (1 value), at most `horizon` and divided by it, so 1 means no
+    /// such marker within the horizon. A looping clip wraps; a clip without the marker always gives 1.
+    TimeToMarker,
+    /// The value of the clip curve named `signal` at the offset (1 value). A clip that lacks the curve is refused.
+    CurveValue,
 };
 
 inline constexpr std::uint32_t kSchemaVersion = 1U;
@@ -63,6 +68,7 @@ inline constexpr std::size_t kMaximumNameBytes = 128U;
 inline constexpr std::uint32_t kMaximumFeatureDimensions = 256U;
 inline constexpr float kMaximumChannelWeight = 100.0F;
 inline constexpr float kMaximumContactHeight = 2.0F;
+inline constexpr float kMaximumMarkerHorizon = 10.0F;
 inline constexpr float kMaximumOffsetSeconds = 10.0F;
 inline constexpr float kMinimumSampleRate = 1.0F;
 inline constexpr float kMaximumSampleRate = 240.0F;
@@ -80,6 +86,10 @@ struct FeatureChannel final {
     std::string otherJoint;
     /// The contact height of a FootContact channel, in metres (above 0 and at most 2). 0 for the other kinds.
     float height = 0.0F;
+    /// The marker id of a TimeToMarker channel or the curve name of a CurveValue channel. Empty for the other kinds.
+    std::string signal;
+    /// The look-ahead of a TimeToMarker channel in seconds (above 0 and at most 10). 0 for the other kinds.
+    float horizon = 0.0F;
 
     [[nodiscard]] bool operator==(const FeatureChannel&) const noexcept = default;
 };
@@ -142,6 +152,16 @@ struct FeatureBlock final {
     [[nodiscard]] bool operator==(const FeatureBlock&) const noexcept = default;
 };
 
+/// A per-sample series a clip must supply: the time to a marker, or a curve's value.
+struct SignalSpec final {
+    ChannelKind kind = ChannelKind::TimeToMarker;
+    std::string name;
+    /// The horizon of a time-to-marker series; 0 for a curve.
+    float horizon = 0.0F;
+
+    [[nodiscard]] bool operator==(const SignalSpec&) const noexcept = default;
+};
+
 /// A schema resolved to what extraction needs. Built by `CompilePoseSchema`.
 struct CompiledSchema final {
     /// The joints the channels read, each once, in order of first use.
@@ -152,6 +172,8 @@ struct CompiledSchema final {
     /// A hash of everything that decides what a row means (rate, root, axis, joints, blocks). Two databases or a
     /// query and a database are comparable only when it matches.
     std::uint64_t layoutHash = 0U;
+    /// The series the time-to-marker and curve blocks read, each once; such a block's `jointIndex` indexes this list.
+    std::vector<SignalSpec> signals;
 };
 
 /// The number of values a channel of this kind produces per offset.
@@ -163,6 +185,8 @@ struct CompiledSchema final {
 [[nodiscard]] bool ChannelKindReadsOrientation(ChannelKind kind) noexcept;
 /// Whether the kind names a second joint (distance, gait phase).
 [[nodiscard]] bool ChannelKindUsesOtherJoint(ChannelKind kind) noexcept;
+/// Whether the kind reads a clip marker or curve named by `FeatureChannel::signal`.
+[[nodiscard]] bool ChannelKindUsesSignal(ChannelKind kind) noexcept;
 
 /// Checks a schema built in code with the same rules the parser applies.
 [[nodiscard]] SchemaResult ValidatePoseSchema(const PoseSchema& schema);

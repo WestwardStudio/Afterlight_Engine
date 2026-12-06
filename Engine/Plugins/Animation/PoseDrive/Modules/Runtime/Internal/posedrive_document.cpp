@@ -52,6 +52,12 @@ public:
     [[nodiscard]] bool SampleLocal(const double timeSeconds, const bool looping, std::vector<LocalTransform>& out) const override {
         return m_source->SampleLocal(timeSeconds, looping, out);
     }
+    [[nodiscard]] const std::vector<ClipMarker>& Markers() const noexcept override {
+        return m_source->Markers();
+    }
+    [[nodiscard]] const std::vector<ClipCurve>& Curves() const noexcept override {
+        return m_source->Curves();
+    }
 
 private:
     std::shared_ptr<const PoseClip> m_source;

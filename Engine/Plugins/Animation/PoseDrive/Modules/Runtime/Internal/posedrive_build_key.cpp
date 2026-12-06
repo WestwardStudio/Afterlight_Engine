@@ -60,7 +60,7 @@ void BuildKeyHasher::AddClip(const BuildClip& clip, const SampledClip& sampled, 
     Value(sampled.sampleCount);
     Value(sampled.jointCount);
     // Every vector carries its length first, so "no orientations" and "some orientations" cannot read alike.
-    for (const std::vector<float>* values : {&sampled.rootPosition, &sampled.rootForward, &sampled.jointPosition, &sampled.jointRotation}) {
+    for (const std::vector<float>* values : {&sampled.rootPosition, &sampled.rootForward, &sampled.jointPosition, &sampled.jointRotation, &sampled.signals}) {
         const std::uint64_t count = values->size();
         Value(count);
         Bytes(values->data(), values->size() * sizeof(float));

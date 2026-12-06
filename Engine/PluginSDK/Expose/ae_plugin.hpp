@@ -1116,6 +1116,12 @@ public:
         float scale[3]{1.0F, 1.0F, 1.0F};
     };
 
+    /// A named instant in the clip (an animation event).
+    struct Event final {
+        std::string id;
+        double timeSeconds = 0.0;
+    };
+
     Clip() = default;
     [[nodiscard]] static Clip Load(const std::string& path) {
         Clip clip;
@@ -1148,6 +1154,19 @@ public:
             std::copy(raw.scale, raw.scale + 3, bone.scale);
             clip.m_bones.push_back(std::move(bone));
         }
+        // Events came with version 2 of the service; an older host has none to give.
+        const AeAnimationService* service = Plugin::Animation();
+        if (service->header.version >= 2U && service->header.structSize >= sizeof(AeAnimationService) &&
+            service->eventCount != nullptr && service->clipEvent != nullptr) {
+            const std::uint32_t count = service->eventCount(Plugin::Host(), handle);
+            for (std::uint32_t i = 0U; i < count; ++i) {
+                AeClipEvent raw{};
+                raw.structSize = sizeof(raw);
+                if (service->clipEvent(Plugin::Host(), handle, i, &raw) == AE_OK) {
+                    clip.m_events.push_back(Event{raw.id != nullptr ? raw.id : "", raw.timeSeconds});
+                }
+            }
+        }
         return clip;
     }
     [[nodiscard]] explicit operator bool() const noexcept {
@@ -1167,6 +1186,10 @@ public:
     }
     [[nodiscard]] const std::vector<Bone>& Bones() const noexcept {
         return m_bones;
+    }
+    /// The clip's events in time order; empty when the host is older than version 2 of the animation service.
+    [[nodiscard]] const std::vector<Event>& Events() const noexcept {
+        return m_events;
     }
     /// The local transform of every bone at `time` (clamped, or wrapped when `looping`).
     [[nodiscard]] bool Sample(const double time, const bool looping, std::vector<AeBoneTransform>& out) const {
@@ -1191,6 +1214,7 @@ private:
     bool m_skeletal = false;
     bool m_conformed = false;
     std::vector<Bone> m_bones;
+    std::vector<Event> m_events;
 };
 
 // ------------------------------------------------------------------------------------------------ graph nodes

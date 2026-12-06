@@ -55,6 +55,17 @@ int32_t Initialize(const AeHost* host) {
                       static_cast<int>(bone.parent), static_cast<double>(bone.position[1]));
         Note(line);
     }
+    if (animation->header.version >= 2U) {
+        std::snprintf(line, sizeof(line), "events %u", static_cast<unsigned>(animation->eventCount(host, clip)));
+        Note(line);
+        AeClipEvent event{};
+        event.structSize = sizeof(event);
+        if (animation->clipEvent(host, clip, 1U, &event) == AE_OK) {
+            std::snprintf(line, sizeof(line), "event 1 %s t=%g", event.id, event.timeSeconds);
+            Note(line);
+        }
+        Note(animation->clipEvent(host, clip, 2U, &event) == AE_ERR_INVALID_ARGUMENT ? "event 2: refused" : "event 2: accepted");
+    }
     AeBoneTransform pose[2] = {};
     animation->sampleLocal(host, clip, 0.5, 0, pose, 2U);
     std::snprintf(line, sizeof(line), "half: hand y=%g", static_cast<double>(pose[1].position[1]));

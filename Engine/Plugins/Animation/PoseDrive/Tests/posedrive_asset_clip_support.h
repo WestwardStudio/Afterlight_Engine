@@ -32,6 +32,9 @@ public:
                                        Math::Vector3{rest.scale.x, rest.scale.y, rest.scale.z}};
             m_bones.push_back(std::move(bone));
         }
+        for (const Asset::AnimationAssetEvent& event : m_asset->events) {
+            m_markers.push_back(ClipMarker{event.eventId, event.timeSeconds});
+        }
         m_tracks.assign(m_bones.size(), nullptr);
         for (const Asset::AnimationAssetBoneTrack& track : m_asset->bones) {
             const auto found = byName.find(track.bone);
@@ -56,6 +59,9 @@ public:
     [[nodiscard]] const std::vector<ClipBone>& Bones() const noexcept override {
         return m_bones;
     }
+    [[nodiscard]] const std::vector<ClipMarker>& Markers() const noexcept override {
+        return m_markers;
+    }
     [[nodiscard]] bool SampleLocal(const double timeSeconds, const bool looping, std::vector<LocalTransform>& out) const override {
         const double duration = m_asset->durationSeconds;
         double time = 0.0;
@@ -78,6 +84,7 @@ public:
 
 private:
     std::shared_ptr<const Asset::AnimationClipAsset> m_asset;
+    std::vector<ClipMarker> m_markers;
     std::vector<ClipBone> m_bones;
     std::vector<const std::vector<Asset::AnimationAssetSample>*> m_tracks;
 };

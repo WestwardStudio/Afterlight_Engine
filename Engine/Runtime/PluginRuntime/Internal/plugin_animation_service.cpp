@@ -209,14 +209,47 @@ AeResult SampleLocal(const AeHost* host, const AeClip clip, const double timeSec
     return AE_OK;
 }
 
+std::uint32_t EventCount(const AeHost* host, const AeClip clip) {
+    const auto plugin = PluginOf(host);
+    if (!plugin) {
+        return 0U;
+    }
+    const auto entry = Find(plugin, clip);
+    return entry ? static_cast<std::uint32_t>(entry->clip->events.size()) : 0U;
+}
+
+AeResult ClipEvent(const AeHost* host, const AeClip clip, const std::uint32_t index, AeClipEvent* event) {
+    const auto plugin = PluginOf(host);
+    if (!plugin) {
+        return AE_ERR_DENIED;
+    }
+    if (event == nullptr || event->structSize < sizeof(AeClipEvent)) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    const auto entry = Find(plugin, clip);
+    if (!entry) {
+        return AE_ERR_NOT_FOUND;
+    }
+    if (index >= entry->clip->events.size()) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    const Asset::AnimationAssetEvent& source = entry->clip->events[index];
+    event->timeSeconds = source.timeSeconds;
+    // The id lives in the clip, which the plugin's handle keeps alive.
+    event->id = source.eventId.c_str();
+    return AE_OK;
+}
+
 const AeAnimationService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeAnimationService)), 1U},
+    {static_cast<std::uint32_t>(sizeof(AeAnimationService)), 2U},
     &LoadClip,
     &ReleaseClip,
     &ClipInfo,
     &ClipId,
     &RestBone,
     &SampleLocal,
+    &EventCount,
+    &ClipEvent,
 };
 
 } // namespace
