@@ -329,6 +329,21 @@ TEST(Terrain3DTest, AClickLandsOnTheTriangleThatIsDrawnNotOnTheSmootherSurfaceBe
     EXPECT_NEAR(20.0F - distance, 2.0F, 0.01F);
 }
 
+TEST(Terrain3DTest, AClickOnACoarsenedTerrainIgnoresASampleTheDrawnGridSkips) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 300U;   // drawn with every second sample
+    terrain.size = Math::Vector2{299.0F, 299.0F};   // one metre per sample
+    terrain.heightScale = 10.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    ASSERT_EQ(Terrain3D::DrawnLodForResolution(terrain.resolution), 1U);
+    terrain.heightData[151U * 300U + 151U] = 1.0F;   // an odd sample: not a vertex of the drawn mesh
+    float distance = 0.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{1.5F, 50.0F, 1.5F}, Math::Vector3{0.0F, -1.0F, 0.0F},
+                                        200.0F, distance));
+    // The skipped spike is not on screen, so the click lands on the ground, not 10 m up on the spike.
+    EXPECT_LT(50.0F - distance, 5.1F);
+}
+
 TEST(Terrain3DTest, ATerrainWithNoHeightDataIsFlatGroundThatCanStillBeClicked) {
     Terrain3DComponent terrain{};
     terrain.resolution = 16U;

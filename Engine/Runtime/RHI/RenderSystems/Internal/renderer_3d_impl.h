@@ -2947,11 +2947,7 @@ struct Renderer3D::Impl {
         cached.lastSeenFrame = gpuTimingFrame;
         if (cached.vertexBuffer == kInvalidBufferHandle || cached.indexBuffer == kInvalidBufferHandle ||
             cached.geometryHash != geoHash) {
-            constexpr std::uint32_t kFullGridMaxResolution = 257U;
-            std::uint32_t lod = 0U;
-            while (((terrain.resolution - 1U) >> lod) + 1U > kFullGridMaxResolution) {
-                ++lod;
-            }
+            const std::uint32_t lod = Scene::Terrain3D::DrawnLodForResolution(terrain.resolution);
             Asset::MeshAsset mesh{};
             if (!Scene::Terrain3D::GenerateMesh(terrain, lod, mesh) || mesh.vertices.empty() || mesh.indices.empty()) {
                 return nullptr;
@@ -4503,7 +4499,10 @@ struct Renderer3D::Impl {
                             PrimitiveRenderItem overlayItem = item;
                             overlayItem.materialGuid = overlayGuid;
                             overlayItem.overlay = true;
-                            overlayItem.sortDepth = Scene::ApplySurfaceInstance3DOverlaySortBias(sortDepth);
+                            // Items are drawn in ascending depth order, and the shared bias pulls an overlay's depth down
+                            // (it is meant for the mesh queue's order); mirror it so the overlay lands after its base.
+                            overlayItem.sortDepth =
+                                2.0F * sortDepth - Scene::ApplySurfaceInstance3DOverlaySortBias(sortDepth);
                             outItems.push_back(overlayItem);
                         }
                     }

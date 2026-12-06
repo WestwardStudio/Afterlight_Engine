@@ -141,22 +141,31 @@ float SampleDrawnSurfaceHeight(const Terrain3DComponent& terrain, const float lo
     if (terrain.heightData.empty()) {
         return 0.0F;
     }
+    const std::uint32_t last = terrain.resolution - 1U;
+    const std::uint32_t stride = 1U << Terrain3D::DrawnLodForResolution(terrain.resolution);
     const float u = std::clamp(localX / terrain.size.x + 0.5F, 0.0F, 1.0F);
     const float v = std::clamp(localZ / terrain.size.y + 0.5F, 0.0F, 1.0F);
-    const float gridX = u * static_cast<float>(terrain.resolution - 1U);
-    const float gridZ = v * static_cast<float>(terrain.resolution - 1U);
-    const std::uint32_t x0 = std::min(static_cast<std::uint32_t>(gridX), terrain.resolution - 2U);
-    const std::uint32_t z0 = std::min(static_cast<std::uint32_t>(gridZ), terrain.resolution - 2U);
-    const float fx = gridX - static_cast<float>(x0);
-    const float fz = gridZ - static_cast<float>(z0);
+    const float gridX = u * static_cast<float>(last);
+    const float gridZ = v * static_cast<float>(last);
+    // The drawn grid only has every `stride`-th sample (the last one always closes the edge), so a cell spans
+    // from one drawn sample to the next and the samples between them do not exist on screen.
+    const std::uint32_t cells = (last + stride - 1U) / stride;
+    const std::uint32_t cellX = std::min(static_cast<std::uint32_t>(gridX) / stride, cells - 1U);
+    const std::uint32_t cellZ = std::min(static_cast<std::uint32_t>(gridZ) / stride, cells - 1U);
+    const std::uint32_t x0 = cellX * stride;
+    const std::uint32_t z0 = cellZ * stride;
+    const std::uint32_t x1 = std::min(x0 + stride, last);
+    const std::uint32_t z1 = std::min(z0 + stride, last);
+    const float fx = (gridX - static_cast<float>(x0)) / static_cast<float>(std::max(x1 - x0, 1U));
+    const float fz = (gridZ - static_cast<float>(z0)) / static_cast<float>(std::max(z1 - z0, 1U));
     const auto height = [&terrain](const std::uint32_t x, const std::uint32_t z) {
         const std::size_t index = static_cast<std::size_t>(z) * terrain.resolution + x;
         return (index < terrain.heightData.size() ? terrain.heightData[index] : 0.0F) * terrain.heightScale;
     };
     const float h00 = height(x0, z0);
-    const float h10 = height(x0 + 1U, z0);
-    const float h01 = height(x0, z0 + 1U);
-    const float h11 = height(x0 + 1U, z0 + 1U);
+    const float h10 = height(x1, z0);
+    const float h01 = height(x0, z1);
+    const float h11 = height(x1, z1);
     if (fx + fz <= 1.0F) {
         return h00 + fx * (h10 - h00) + fz * (h01 - h00);
     }

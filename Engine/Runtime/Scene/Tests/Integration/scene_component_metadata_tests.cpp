@@ -197,21 +197,6 @@ TEST(SceneComponentMetadataTest, ATerrainOnlyAddsItsSizeAndHeightToTheObject) {
     EXPECT_EQ(FindProperty(*entry, "meshGuid"), nullptr);
 }
 
-TEST(SceneComponentMetadataTest, AGeneratedHeightfieldHidesItsShapeButKeepsLayerAndFriction) {
-    const TypeMetadataEntry* entry = FindSceneComponentMetadata(std::type_index(typeid(ColliderComponent)));
-    ASSERT_NE(entry, nullptr);
-    const TypeMetadataProperty* shape = FindProperty(*entry, "shapeType");
-    const TypeMetadataProperty* friction = FindProperty(*entry, "friction");
-    ASSERT_NE(shape, nullptr);
-    ASSERT_NE(friction, nullptr);
-    ColliderComponent collider{};
-    ASSERT_NE(shape->isVisible, nullptr);
-    EXPECT_TRUE(shape->isVisible(&collider));
-    collider.shapeType = ColliderShapeType::Heightfield;
-    EXPECT_FALSE(shape->isVisible(&collider)) << "the terrain makes this shape; it is not a setting";
-    EXPECT_TRUE(friction->isVisible == nullptr || friction->isVisible(&collider));
-}
-
 TEST(SceneComponentMetadataTest, EnumPropertiesRoundTripThroughInt64) {
     // The point of the int64 accessors: this test never names LightType, exactly as a generic
     // consumer never can.

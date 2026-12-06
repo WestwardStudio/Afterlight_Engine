@@ -345,7 +345,13 @@ void EditorShell::ReleaseTypingTarget() {
     // A field whose edit the strip was typing for must not keep ignoring blur once the strip moves on.
     if (const std::shared_ptr<prism::TextInput> target = m_typingTarget.lock()) {
         target->setTypingDelegated(false);
-        if (target->onCancel) {
+        // Moving on is what a blur does to an ordinary field: what was typed is kept, not thrown away.
+        if (m_typingProxy) {
+            target->setText(m_typingProxy->text(), false);
+        }
+        if (target->onCommit) {
+            target->onCommit(target->text());
+        } else if (target->onCancel) {
             target->onCancel();
         }
     }
