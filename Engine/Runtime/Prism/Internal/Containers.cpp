@@ -176,7 +176,7 @@ void Splitter::arrange(Rect r) {
   if (!n) return;
   size_t flex = n - 1;
   for (size_t i = 0; i < n; i++) if (panes[i]->flex) { flex = i; break; }
-  float gap = theme().splitter, total = h ? r.w : r.h;
+  float gap = m_grip ? std::max(theme().splitter, 14.0f) : theme().splitter, total = h ? r.w : r.h;
   float avail = std::max(0.f, total - gap * float(n - 1)), fixedSum = 0;
   for (size_t i = 0; i < n; i++)
     if (i != flex) {
@@ -301,7 +301,7 @@ bool Splitter::onMouseMove(const MouseEvent& e) {
   } else {
     Pane& p = *panes[size_t(m_dragPane)];
     float total = m_orient == Orientation::Horizontal ? m_rect.w : m_rect.h;
-    float others = theme().splitter * float(n - 1) + panes[flex]->minSize;
+    float others = (m_grip ? std::max(theme().splitter, 14.0f) : theme().splitter) * float(n - 1) + panes[flex]->minSize;
     for (size_t k = 0; k < n; k++) if (k != flex && int(k) != m_dragPane) others += panes[k]->size;
     // Never pass hi < lo to std::clamp when the container is tighter than the sum of minimums.
     const float lo = p.minSize;
@@ -356,6 +356,23 @@ void Splitter::paint(Canvas& c) {
       Rect h = m_handles[i];
       if (m_orient == Orientation::Horizontal) c.fillRect({h.x + 1, h.y, h.w - 2, h.h}, t.highlight.alpha(m_drag >= 0 ? 0.9f : 0.6f));
       else c.fillRect({h.x, h.y + 1, h.w, h.h - 2}, t.highlight.alpha(m_drag >= 0 ? 0.9f : 0.6f));
+    }
+    if (m_grip) {
+      // "<>" across a side-by-side split ("^v" for a stacked one): two chevrons pointing away from each other.
+      const Vec2 m = m_handles[i].center();
+      const float a = 4.0f;
+      const Color mark = active ? t.text : t.textDim;
+      if (m_orient == Orientation::Horizontal) {
+        c.line({m.x - 1.5f, m.y - a}, {m.x - 4.5f, m.y}, mark, 1.5f);
+        c.line({m.x - 4.5f, m.y}, {m.x - 1.5f, m.y + a}, mark, 1.5f);
+        c.line({m.x + 1.5f, m.y - a}, {m.x + 4.5f, m.y}, mark, 1.5f);
+        c.line({m.x + 4.5f, m.y}, {m.x + 1.5f, m.y + a}, mark, 1.5f);
+      } else {
+        c.line({m.x - a, m.y - 1.5f}, {m.x, m.y - 4.5f}, mark, 1.5f);
+        c.line({m.x, m.y - 4.5f}, {m.x + a, m.y - 1.5f}, mark, 1.5f);
+        c.line({m.x - a, m.y + 1.5f}, {m.x, m.y + 4.5f}, mark, 1.5f);
+        c.line({m.x, m.y + 4.5f}, {m.x + a, m.y + 1.5f}, mark, 1.5f);
+      }
     }
   }
   paintChildren(c);

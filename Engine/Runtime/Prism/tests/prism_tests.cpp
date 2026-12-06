@@ -4067,6 +4067,36 @@ static void testScrollBoxPressOutsideTheBarDoesNotScroll(Application& app, TestP
   app.hostResize(600, 400);
 }
 
+static void testSplitterGripAndColorPickerTeardown(Application& app, TestPlatform& plat) {
+  SECTION("splitter_grip_and_color_picker_teardown");
+  plat.single = false;
+  app.hostResize(600, 300);
+  auto plain = make<Splitter>(Orientation::Horizontal);
+  plain->add(make<Spacer>(100, 100), Splitter::Pane{200, 50, 400, false});
+  plain->add(make<Spacer>(100, 100), Splitter::Pane{100, 50, 1e9f, true});
+  app.setRoot(plain);
+  app.tick();
+  const float plainRight = plain->children()[1]->rect().x;
+  auto grip = make<Splitter>(Orientation::Horizontal);
+  grip->add(make<Spacer>(100, 100), Splitter::Pane{200, 50, 400, false});
+  grip->add(make<Spacer>(100, 100), Splitter::Pane{100, 50, 1e9f, true});
+  grip->setGrip(true);
+  app.setRoot(grip);
+  app.tick();
+  app.render();
+  CHECK(grip->children()[1]->rect().x > plainRight + 5.0f);   // the grip bar is wider than the plain hairline
+
+  // A picker closed while a field still holds the keyboard: the field's blur must not reach the gone picker.
+  auto picker = make<ColorPicker>(Color(10, 20, 30));
+  app.setRoot(picker);
+  app.tick();
+  app.render();
+  app.setFocus(picker->children().front().get());
+  app.setRoot(make<Spacer>(10, 10));
+  app.tick();
+  CHECK(true);
+}
+
 static void testTouchScrollViewDragAndButtonCancel(Application& app, TestPlatform& plat) {
   SECTION("touch_scroll_drag_and_button_cancel");
   plat.single = true;
@@ -4406,6 +4436,7 @@ int main(int argc, char** argv) {
   testTouchScrollViewDragAndButtonCancel(app, *plat);
   testTouchScrollBoxDrag(app, *plat);
   testScrollBoxPressOutsideTheBarDoesNotScroll(app, *plat);
+  testSplitterGripAndColorPickerTeardown(app, *plat);
   testScrollDirection(app, *plat);
   testTouchScrubDoesNotScroll(app, *plat);
   testRetinaGpuBatchAndFlingScroll(app, *plat);
