@@ -293,6 +293,8 @@ Not yet: the clip requirements badge/editor, the Trajectory view, a screenshot o
 
 The user sent a list of subsystem and channel names and said: audit first, add only what is missing, rename anything that looks borrowed, one `.h` + `.cpp` pair per name, flat folders, leave every `interaction*` entry out, then update this roadmap. Result of the audit (files are in `Modules/Runtime/{Expose,Internal}` unless noted):
 
+Rule from the user: every name is exactly one `.h` and one `.cpp`. Names that match another engine are changed (shared scaling, facing angle, clip time, joint distance, gait phase, curve value, time to marker, channel group, alignment pad, time-warp copies); the `posedrive_` prefix and the build-key, pose-history, mirror-table and clip-markers names stay.
+
 ### 19.1 Subsystems
 
 | User's name | Status | Our name / file |
@@ -306,7 +308,7 @@ The user sent a list of subsystem and channel names and said: audit first, add o
 | setting, define, module, result | exists | `posedrive_config`, `posedrive_schema`, `posedrive_api`, `posedrive_search` |
 | derived, derive key | derived data = the cooked `.pddb`; the key is missing | new `posedrive_build_key` (hash of schema + clip ids + clip content + builder version; decides "database is stale", skips a rebuild when nothing changed) |
 | history collector, history collector node library, history attribute | missing | new `posedrive_pose_history` (ring buffer of recent root and joint samples) + the history channels in 19.2; the graph node lives in `posedrive_pose_search_node` |
-| normalization set | missing (each database normalizes alone) | new `posedrive_normalization_set` (shared mean/deviation for several databases so their costs compare; the Router needs this to compare across databases) |
+| normalization set (renamed: shared scaling) | missing (each database normalizes alone) | new `posedrive_shared_scaling` (shared mean/deviation for several databases so their costs compare; the Router needs this to compare across databases) |
 | mirror data table | missing | new `posedrive_mirror_table` (left/right joint pairs and axis from data; the builder adds mirrored copies of clips, flagged in the row) |
 | animation notifies | engine has `AnimationEvent` (id + time) | new `posedrive_clip_markers`: reads the clip's events as markers (blocked ranges, time-to-event, phase marks); no new event system |
 | feature vector helper | extraction lives inside the builder | new `posedrive_feature_vector` (extraction split out so the history, the builder and the tests share it) |
@@ -318,14 +320,14 @@ The user sent a list of subsystem and channel names and said: audit first, add o
 
 Existing: joint position, joint velocity, root velocity, trajectory position, trajectory facing. To add, each with its own tests, in this order (a kind changes the schema version and the layout hash, so older databases refuse to load with a clear message instead of silently mismatching):
 
-1. `Heading` (root facing as an angle at an offset), `SamplingTime` (time inside the clip, optionally wrapped for loops), `Distance` (distance between two joints, or a joint to the ground).
+1. `FacingAngle` (root facing as an angle at an offset), `ClipTime` (time inside the clip, optionally wrapped for loops), `JointDistance` (distance between two joints, or a joint to the ground).
 2. `JointRotation` ("pose": a joint's rotation as a 6D value), `JointAcceleration`, `AngularVelocity`.
-3. `Phase` (gait cycle phase from the foot joints, as sine and cosine), `FootContact` (a foot is on the ground, from height and speed).
-4. `Curve` (a named clip curve value) and `TimeToEvent` (seconds to the next marker with a given id; needs `posedrive_clip_markers`).
+3. `GaitPhase` (gait cycle phase from the foot joints, as sine and cosine), `FootContact` (a foot is on the ground, from height and speed).
+4. `CurveValue` (a named clip curve value) and `TimeToMarker` (seconds to the next marker with a given id; needs `posedrive_clip_markers`).
 5. `History` kinds: past root position, past velocity, past facing (needs `posedrive_pose_history`).
-6. `Group` (several channels with one shared weight) and `Padding` (zero dimensions to align rows); both are schema features, not data.
-7. `PermutationTime` is not a channel: it becomes a builder option (time-warped copies of a clip), done with the mirror table.
+6. `ChannelGroup` (several channels with one shared weight) and `AlignmentPad` (zero dimensions to align rows); both are schema features, not data.
+7. `TimeWarpCopies` is not a channel: it becomes a builder option (time-warped copies of a clip), done with the mirror table.
 
 ### 19.3 Order (each step: build, tests, Audit, commit)
 
-A. channels group 1, B. channels group 2, C. `posedrive_feature_vector` split, D. channels group 3, E. `posedrive_build_key`, F. `posedrive_normalization_set`, G. `posedrive_mirror_table` + builder mirrored copies, H. `posedrive_clip_markers` + channel group 4, I. `posedrive_pose_history` + channel group 5, J. group/padding. The Movement tab clip-requirement badge, the Trajectory view and the Environment Analysis editor stay after these, and Phases 6-10 are unchanged except 7 and 8 (interaction) are on hold.
+A. channels group 1, B. channels group 2, C. `posedrive_feature_vector` split, D. channels group 3, E. `posedrive_build_key`, F. `posedrive_shared_scaling`, G. `posedrive_mirror_table` + builder mirrored copies, H. `posedrive_clip_markers` + channel group 4, I. `posedrive_pose_history` + channel group 5, J. group/padding. The Movement tab clip-requirement badge, the Trajectory view and the Environment Analysis editor stay after these, and Phases 6-10 are unchanged except 7 and 8 (interaction) are on hold.
