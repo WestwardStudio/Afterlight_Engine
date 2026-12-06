@@ -25,10 +25,12 @@ namespace {
 
 constexpr std::array<const char*, 3> kQuantizationNames{"float32", "float16", "uint8"};
 constexpr std::array<const char*, 4> kIndexNames{"auto", "linear", "kd", "vp"};
-constexpr std::array<ChannelKind, 8> kChannelKinds{ChannelKind::JointPosition, ChannelKind::JointVelocity,
+constexpr std::array<ChannelKind, 11> kChannelKinds{ChannelKind::JointPosition, ChannelKind::JointVelocity,
                                                    ChannelKind::RootVelocity, ChannelKind::TrajectoryPosition,
                                                    ChannelKind::TrajectoryFacing, ChannelKind::FacingAngle,
-                                                   ChannelKind::ClipTime, ChannelKind::JointDistance};
+                                                   ChannelKind::ClipTime, ChannelKind::JointDistance,
+                                                   ChannelKind::JointRotation, ChannelKind::JointAcceleration,
+                                                   ChannelKind::AngularVelocity};
 
 [[nodiscard]] std::string Trim(std::string_view text) {
     std::size_t begin = 0U;
@@ -1305,7 +1307,7 @@ void DatabaseEditor::EditChannel(const int index) {
     form.Padding(8.0);
     form.Add(Row("Id", id));
     form.Add(Row("Kind", kind, "What the channel measures"));
-    form.Add(Row("Joint", joint, "Joint position, joint velocity and joint distance read a joint"));
+    form.Add(Row("Joint", joint, "Every kind except root velocity, trajectory, facing angle and clip time reads a joint"));
     form.Add(Row("Other joint", otherJoint, "Only joint distance: the joint it measures to"));
     form.Add(Row("Offsets", offsets, "When to read it: 0 is now, negative is the past"));
     form.Add(Row("Weight", weight, "How much it counts in a distance, relative to the others"));

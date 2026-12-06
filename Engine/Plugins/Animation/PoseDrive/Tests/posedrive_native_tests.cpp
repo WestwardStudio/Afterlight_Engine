@@ -110,6 +110,33 @@ TEST(PoseDriveNativeTest, ExtractsTheOneValueKinds) {
     EXPECT_EQ(ExtractClip(std::vector<FeatureBlock>{outside}, clip, 10.0F, refused), Status::BadArgument);
 }
 
+TEST(PoseDriveNativeTest, OrientationsAreRequiredForTheKindsThatReadThemAndRefusedWhenNotUnit) {
+    SKIP_WITHOUT_RUST();
+    const Walk walk;
+    const std::vector<FeatureBlock> blocks = {{ChannelKind::JointRotation, 0U, 0, 1.0F}};
+    std::uint32_t dimensions = 0U;
+    ASSERT_EQ(FeatureDimensions(blocks, dimensions), Status::Ok);
+    EXPECT_EQ(dimensions, 6U);
+    ExtractedRows rows;
+    EXPECT_EQ(ExtractClip(blocks, walk.View(false), 10.0F, rows), Status::BadArgument) << "no orientations were given";
+
+    std::vector<float> identity;
+    for (std::uint32_t i = 0; i < Walk::kSamples; ++i) {
+        identity.insert(identity.end(), {0.0F, 0.0F, 0.0F, 1.0F});
+    }
+    ClipSamples clip = walk.View(false);
+    clip.jointRotation = identity;
+    ASSERT_EQ(ExtractClip(blocks, clip, 10.0F, rows), Status::Ok);
+    const float* row = rows.features.data() + 3U * 6U;
+    const float expected[6] = {1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F};
+    for (int d = 0; d < 6; ++d) {
+        EXPECT_NEAR(row[d], expected[d], 1.0e-5F) << d;
+    }
+    identity[0] = 3.0F;   // not a unit quaternion
+    clip.jointRotation = identity;
+    EXPECT_EQ(ExtractClip(blocks, clip, 10.0F, rows), Status::BadArgument);
+}
+
 TEST(PoseDriveNativeTest, RowsPastTheEndOfAnOpenClipAreInvalidAndALoopWraps) {
     SKIP_WITHOUT_RUST();
     const Walk walk;

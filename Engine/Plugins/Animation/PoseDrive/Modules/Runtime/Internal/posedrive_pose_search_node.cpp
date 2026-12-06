@@ -385,6 +385,11 @@ struct Settings final {
         if (!exists) {
             return "the schema has no channel \"" + channel + "\" to bind";
         }
+        const auto found = std::find_if(schema.channels.begin(), schema.channels.end(),
+                                        [&](const FeatureChannel& c) { return c.id == channel; });
+        if (ChannelKindDimensions(found->kind) > 3U) {
+            return "the channel \"" + channel + "\" holds more than a Vector3 can say; leave it unbound to keep the playing pose";
+        }
         (void)parameter;
     }
     return {};

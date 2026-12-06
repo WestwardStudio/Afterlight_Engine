@@ -186,6 +186,9 @@ struct RowSink final {
     std::vector<float> rootPosition;
     std::vector<float> rootForward;
     std::vector<float> jointPosition;
+    std::vector<float> jointRotation;
+    const bool needsRotation = std::any_of(compiled.blocks.begin(), compiled.blocks.end(),
+                                           [](const FeatureBlock& block) { return ChannelKindReadsOrientation(block.kind); });
     rootPosition.reserve(static_cast<std::size_t>(count) * 3U);
     rootForward.reserve(static_cast<std::size_t>(count) * 2U);
     jointPosition.reserve(static_cast<std::size_t>(count) * rig.jointBones.size() * 3U);
@@ -211,6 +214,15 @@ struct RowSink final {
         for (const std::uint32_t bone : rig.jointBones) {
             const Math::Vector3& at = world[bone].position;
             jointPosition.insert(jointPosition.end(), {at.x, at.y, at.z});
+            if (needsRotation) {
+                Math::Quaternion q = world[bone].rotation;
+                const float magnitude = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+                if (!std::isfinite(magnitude) || magnitude < 1.0e-6F) {
+                    return Fail(BuildCode::InvalidClip, "The clip poses a joint with a rotation that cannot be normalized.", index);
+                }
+                q = Math::Quaternion{q.x / magnitude, q.y / magnitude, q.z / magnitude, q.w / magnitude};
+                jointRotation.insert(jointRotation.end(), {q.x, q.y, q.z, q.w});
+            }
         }
     }
 
@@ -221,6 +233,7 @@ struct RowSink final {
     view.rootPosition = rootPosition;
     view.rootForward = rootForward;
     view.jointPosition = jointPosition;
+    view.jointRotation = jointRotation;
     Native::ExtractedRows rows;
     if (const Native::Status status = Native::ExtractClip(compiled.blocks, view, schema.sampleRate, rows);
         status != Native::Status::Ok) {

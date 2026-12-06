@@ -61,7 +61,8 @@ namespace {
 [[nodiscard]] bool ParseKind(const std::string_view text, ChannelKind& out) noexcept {
     for (const ChannelKind kind : {ChannelKind::JointPosition, ChannelKind::JointVelocity, ChannelKind::RootVelocity,
                                    ChannelKind::TrajectoryPosition, ChannelKind::TrajectoryFacing, ChannelKind::FacingAngle,
-                                   ChannelKind::ClipTime, ChannelKind::JointDistance}) {
+                                   ChannelKind::ClipTime, ChannelKind::JointDistance, ChannelKind::JointRotation,
+                                   ChannelKind::JointAcceleration, ChannelKind::AngularVelocity}) {
         if (text == ChannelKindName(kind)) {
             out = kind;
             return true;
@@ -122,6 +123,11 @@ std::uint32_t ChannelKindDimensions(const ChannelKind kind) noexcept {
     case ChannelKind::ClipTime:
     case ChannelKind::JointDistance:
         return 1U;
+    case ChannelKind::JointAcceleration:
+    case ChannelKind::AngularVelocity:
+        return 3U;
+    case ChannelKind::JointRotation:
+        return 6U;
     }
     return 0U;
 }
@@ -144,12 +150,23 @@ std::string_view ChannelKindName(const ChannelKind kind) noexcept {
         return "clipTime";
     case ChannelKind::JointDistance:
         return "jointDistance";
+    case ChannelKind::JointRotation:
+        return "jointRotation";
+    case ChannelKind::JointAcceleration:
+        return "jointAcceleration";
+    case ChannelKind::AngularVelocity:
+        return "angularVelocity";
     }
     return "unknown";
 }
 
 bool ChannelKindUsesJoint(const ChannelKind kind) noexcept {
-    return kind == ChannelKind::JointPosition || kind == ChannelKind::JointVelocity || kind == ChannelKind::JointDistance;
+    return kind == ChannelKind::JointPosition || kind == ChannelKind::JointVelocity || kind == ChannelKind::JointDistance ||
+           kind == ChannelKind::JointRotation || kind == ChannelKind::JointAcceleration || kind == ChannelKind::AngularVelocity;
+}
+
+bool ChannelKindReadsOrientation(const ChannelKind kind) noexcept {
+    return kind == ChannelKind::JointRotation || kind == ChannelKind::AngularVelocity;
 }
 
 bool ChannelKindUsesOtherJoint(const ChannelKind kind) noexcept {

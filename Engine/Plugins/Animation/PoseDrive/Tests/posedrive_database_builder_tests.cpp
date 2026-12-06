@@ -129,6 +129,43 @@ TEST(PoseDriveBuilderTest, FeaturesAreInTheRootFrameWhateverTheHeading) {
     }
 }
 
+TEST(PoseDriveBuilderTest, JointOrientationsAreInTheRootFrameWhateverTheHeading) {
+    SKIP_WITHOUT_RUST();
+    // The foot is turned a quarter turn about X: its X axis stays across, its Y axis points ahead.
+    const float half = std::numbers::pi_v<float> / 4.0F;
+    const Math::Quaternion footTurn{std::sin(half), 0.0F, 0.0F, std::cos(half)};
+    AnimationClipAsset ahead = MakeWalkClip("ahead", false);
+    AnimationClipAsset turned = MakeWalkClip("turned", true);
+    ahead.rest[1].rotation = footTurn;
+    turned.rest[1].rotation = footTurn;
+
+    PoseSchema schema = WalkSchema();
+    FeatureChannel rotation;
+    rotation.id = "foot-rotation";
+    rotation.kind = ChannelKind::JointRotation;
+    rotation.joint = "LeftFoot";
+    FeatureChannel spin;
+    spin.id = "foot-spin";
+    spin.kind = ChannelKind::AngularVelocity;
+    spin.joint = "LeftFoot";
+    FeatureChannel acceleration;
+    acceleration.id = "foot-acceleration";
+    acceleration.kind = ChannelKind::JointAcceleration;
+    acceleration.joint = "LeftFoot";
+    schema.channels = {rotation, spin, acceleration};
+
+    PoseDatabase a;
+    PoseDatabase b;
+    ASSERT_TRUE(Build(schema, {BuildClip{&ahead, true, 0U, {}}}, a).IsOk());
+    ASSERT_TRUE(Build(schema, {BuildClip{&turned, true, 0U, {}}}, b).IsOk());
+    ASSERT_EQ(a.Dimensions(), 12U);
+    const float expected[12] = {1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F};
+    for (std::uint32_t d = 0U; d < 12U; ++d) {
+        EXPECT_NEAR(a.Dimension(d).mean, expected[d], 2.0e-3F) << "ahead, dimension " << d;
+        EXPECT_NEAR(b.Dimension(d).mean, expected[d], 2.0e-3F) << "turned, dimension " << d;
+    }
+}
+
 TEST(PoseDriveBuilderTest, TagsFollowTheClipAndItsRanges) {
     SKIP_WITHOUT_RUST();
     const AnimationClipAsset clip = MakeWalkClip();

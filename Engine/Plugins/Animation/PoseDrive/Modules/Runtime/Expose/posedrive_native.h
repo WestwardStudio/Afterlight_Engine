@@ -49,6 +49,8 @@ struct ClipSamples final {
     std::span<const float> rootForward;
     /// `sampleCount * jointCount * 3` values.
     std::span<const float> jointPosition;
+    /// `sampleCount * jointCount * 4` unit quaternions (x, y, z, w) in the same space; empty unless a block reads them.
+    std::span<const float> jointRotation;
 };
 
 struct ExtractedRows final {

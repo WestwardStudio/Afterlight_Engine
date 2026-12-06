@@ -39,6 +39,12 @@ enum class ChannelKind : std::uint8_t {
     ClipTime,
     /// The distance in metres between `joint` and `otherJoint` at an offset in time (1 value).
     JointDistance,
+    /// A joint's orientation in the root's frame: its local X and Y axes as two unit vectors (6 values, no wrap-around).
+    JointRotation,
+    /// A joint's acceleration in the root's frame, metres per second squared (3 values).
+    JointAcceleration,
+    /// A joint's angular velocity (axis times radians per second) in the root's frame (3 values).
+    AngularVelocity,
 };
 
 inline constexpr std::uint32_t kSchemaVersion = 1U;
@@ -141,6 +147,8 @@ struct CompiledSchema final {
 [[nodiscard]] std::string_view ChannelKindName(ChannelKind kind) noexcept;
 /// Whether the kind names a joint.
 [[nodiscard]] bool ChannelKindUsesJoint(ChannelKind kind) noexcept;
+/// Whether the kind reads the joints' orientations (the clip has to supply them).
+[[nodiscard]] bool ChannelKindReadsOrientation(ChannelKind kind) noexcept;
 /// Whether the kind names a second joint.
 [[nodiscard]] bool ChannelKindUsesOtherJoint(ChannelKind kind) noexcept;
 

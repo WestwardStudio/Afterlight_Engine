@@ -259,5 +259,30 @@ TEST(PoseDriveSchemaTest, TheLayoutHashOfOlderSchemasDoesNotChange) {
     EXPECT_NE(ca.layoutHash, cb.layoutHash);
 }
 
+TEST(PoseDriveSchemaTest, OrientationAndAccelerationKindsCompileAndSayWhichNeedOrientations) {
+    PoseSchema schema = MinimalSchema();
+    const auto add = [&schema](const char* id, const ChannelKind kind) {
+        FeatureChannel channel;
+        channel.id = id;
+        channel.kind = kind;
+        channel.joint = "Hips";
+        schema.channels.push_back(channel);
+    };
+    add("rotation", ChannelKind::JointRotation);
+    add("acceleration", ChannelKind::JointAcceleration);
+    add("spin", ChannelKind::AngularVelocity);
+    CompiledSchema compiled;
+    ASSERT_TRUE(CompilePoseSchema(schema, compiled).IsValid());
+    EXPECT_EQ(compiled.dimensions, 3U + 6U + 3U + 3U);
+    EXPECT_TRUE(ChannelKindReadsOrientation(ChannelKind::JointRotation));
+    EXPECT_TRUE(ChannelKindReadsOrientation(ChannelKind::AngularVelocity));
+    EXPECT_FALSE(ChannelKindReadsOrientation(ChannelKind::JointAcceleration));
+    PoseSchema parsed;
+    ASSERT_TRUE(ParsePoseSchema(SerializePoseSchema(schema), parsed).IsValid());
+    EXPECT_EQ(parsed, schema);
+    schema.channels.back().joint.clear();
+    ExpectRejected(schema, SchemaCode::InvalidIdentifier, "channels[3].joint");
+}
+
 } // namespace
 } // namespace AE::PoseDrive
