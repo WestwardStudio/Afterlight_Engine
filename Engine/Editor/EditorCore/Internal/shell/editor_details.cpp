@@ -478,12 +478,6 @@ void EditorDetails::Rebuild(const Scene::Entity entity) {
     for (const Entry& snapshot : registry.GetSnapshot().entries) {
         const Entry* const stable = registry.FindType(snapshot.typeId);
         if (stable != nullptr && em.HasComponent(entity, stable->typeIndex)) {
-            // A Terrain draws its own ground and has its own Material row: an empty Mesh slot left
-            // beside it (from the object it replaced) would invite a second layer of ground.
-            if (stable->typeIndex == std::type_index(typeid(Scene::MeshComponent)) &&
-                em.HasComponent<Scene::Terrain3DComponent>(entity)) {
-                continue;
-            }
             entries.push_back(stable);
         }
     }
@@ -1108,7 +1102,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                 }
             };
             // Content-relative, as these rows have always stored it; a file outside Content keeps its full path.
-            const std::function<void(const std::filesystem::path&)> useFile = [this, e, p, scriptSlot](const std::filesystem::path& absolute) {
+            const std::function<void(const std::filesystem::path&)> useFile = [this, e, p, scriptSlot, skySlot](const std::filesystem::path& absolute) {
                 const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
                 std::error_code error;
                 std::filesystem::path relative = std::filesystem::relative(absolute, root, error);
@@ -1127,6 +1121,12 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                         m_editor.m_contentStatusMessage = m_editor.DescribeScriptAssetProblem(value);
                     }
                     return;
+                }
+                // The renderer finds a path slot's file through the asset database (Override and
+                // Overlay materials). A file the author just picked is not in it yet, so the slot
+                // would name a file nothing can resolve and the mesh would draw nothing.
+                if (!skySlot) {
+                    static_cast<void>(PublishPicked(absolute));
                 }
                 static_cast<void>(m_editor.SetSelectedComponentProperty(*e, *p, &value));
             };

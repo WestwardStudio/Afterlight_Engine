@@ -371,12 +371,12 @@ bool ConvertEditorPlaneToTerrain(Scene::IEntityManager& entityManager, const Sce
     }
     Scene::Terrain3DComponent terrain{};
     terrain.size = Math::Vector2{std::max(1.0F, std::abs(scale.x)), std::max(1.0F, std::abs(scale.z))};
-    terrain.materialGuid = entityManager.GetComponent<Scene::PrimitiveMeshComponent>(entity).materialGuid;
     // Enough points that a 4 m brush has several under it, however big the plane is.
     terrain.resolution = std::clamp(static_cast<std::uint32_t>(std::ceil(std::max(terrain.size.x, terrain.size.y))) * 2U + 1U,
                                     Scene::kDefaultTerrainResolution, 257U);
     Scene::Terrain3D::InitializeHeightData(terrain);
-    entityManager.RemoveComponent<Scene::PrimitiveMeshComponent>(entity);
+    // The object keeps its own shape and every slot it had (Material, Override, Overlay): the Terrain only
+    // replaces the geometry the shape is drawn with, so every material works on it as on any mesh.
     // The plane's flat collider is replaced by the terrain's own, which follows every sculpt.
     if (entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
         entityManager.RemoveComponent<Scene::ColliderComponent>(entity);

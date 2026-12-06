@@ -1360,66 +1360,17 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                             if (!frustum.Intersects(worldBounds)) {
                                 return;
                             }
-                            std::uint64_t geoHash = 1469598103934665603ULL;
-                            const auto mixHash = [&geoHash](const std::uint64_t v) noexcept {
-                                geoHash ^= v;
-                                geoHash *= 1099511628211ULL;
-                            };
-                            mixHash(terrain.resolution);
-                            mixHash(static_cast<std::uint64_t>(terrain.heightData.size()));
-                            mixHash(static_cast<std::uint64_t>(std::lround(terrain.size.x * 100.0F)));
-                            mixHash(static_cast<std::uint64_t>(std::lround(terrain.size.y * 100.0F)));
-                            mixHash(static_cast<std::uint64_t>(std::lround(terrain.heightScale * 100.0F)));
-                            mixHash(terrain.editRevision);
-                            if (!terrain.heightData.empty()) {
-                                const std::size_t step = std::max<std::size_t>(1U, terrain.heightData.size() / 16U);
-                                for (std::size_t hIdx = 0U; hIdx < terrain.heightData.size(); hIdx += step) {
-                                    mixHash(static_cast<std::uint64_t>(std::lround(terrain.heightData[hIdx] * 10000.0F)));
-                                }
+                            // Entities that also carry their own shape (a Basic Mesh plane, a MeshInstance3D)
+                            // are drawn by the primitive path, with their own Material, Override and Overlay.
+                            if (entityManager.HasComponent<Scene::PrimitiveMeshComponent>(entity)) {
+                                return;
                             }
-                            const std::uint64_t key = static_cast<std::uint64_t>(entity.index);
-                            auto& cached = m_impl->terrainCache[key];
-                            cached.lastSeenFrame = m_impl->gpuTimingFrame;
-                            if (cached.vertexBuffer == kInvalidBufferHandle ||
-                                cached.indexBuffer == kInvalidBufferHandle ||
-                                cached.geometryHash != geoHash) {
-                                Math::Matrix4x4 invWorld{};
-                                Math::Vector3 localCam = viewPosition;
-                                Math::Frustum localFrustum = frustum;
-                                if (Math::TryInverse(modelMatrix, invWorld)) {
-                                    localCam = Math::TransformPoint(invWorld, viewPosition);
-                                    localFrustum = Math::Frustum::FromViewProjection(
-                                        frameUniforms.viewProjection * modelMatrix);
-                                }
-                                // The whole grid at full detail. The CDLOD patches are picked for the camera and
-                                // frustum of the moment the mesh is built and cached until the terrain is edited, so
-                                // moving the camera left holes, doubled patches and hanging skirt teeth at the edge.
-                                // Up to 257 points a side one mesh draws easily; bigger terrains keep the CDLOD patches.
-                                Asset::MeshAsset cdlodMesh{};
-                                constexpr std::uint32_t kFullGridMaxResolution = 257U;
-                                if (terrain.resolution > kFullGridMaxResolution ||
-                                    !Scene::Terrain3D::GenerateMesh(terrain, 0U, cdlodMesh) ||
-                                    cdlodMesh.vertices.empty() || cdlodMesh.indices.empty()) {
-                                    if (!Scene::Terrain3D::GenerateCdlodMesh(
-                                            terrain, localCam, localFrustum, cdlodMesh, 9U, 4U) ||
-                                        cdlodMesh.vertices.empty() || cdlodMesh.indices.empty()) {
-                                        return;
-                                    }
-                                }
-                                DestroyBufferIfValid(m_impl->renderDevice, cached.vertexBuffer);
-                                DestroyBufferIfValid(m_impl->renderDevice, cached.indexBuffer);
-                                const std::span<const std::byte> vBytes =
-                                    std::as_bytes(std::span<const Asset::MeshVertex>(cdlodMesh.vertices));
-                                const std::span<const std::byte> iBytes =
-                                    std::as_bytes(std::span<const std::uint32_t>(cdlodMesh.indices));
-                                cached.vertexBuffer = m_impl->renderDevice.CreateBuffer(
-                                    BufferDesc{vBytes.size(), BufferUsage::Vertex}, vBytes);
-                                cached.indexBuffer = m_impl->renderDevice.CreateBuffer(
-                                    BufferDesc{iBytes.size(), BufferUsage::Index}, iBytes);
-                                cached.indexCount = static_cast<std::uint32_t>(cdlodMesh.indices.size());
-                                cached.geometryHash = geoHash;
-                                cached.localBounds = cdlodMesh.localBounds;
+                            Impl::TerrainGpuCache* const found = m_impl->EnsureTerrainGeometry(
+                                entity, terrain, modelMatrix, viewPosition, frustum, frameUniforms.viewProjection);
+                            if (found == nullptr) {
+                                return;
                             }
+                            Impl::TerrainGpuCache& cached = *found;
                             if (cached.vertexBuffer == kInvalidBufferHandle ||
                                 cached.indexBuffer == kInvalidBufferHandle ||
                                 cached.indexCount == 0U) {

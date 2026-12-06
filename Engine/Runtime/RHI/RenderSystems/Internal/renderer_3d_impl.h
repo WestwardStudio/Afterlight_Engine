@@ -1333,6 +1333,9 @@ struct Renderer3D::Impl {
         std::uint64_t geometryHash = 0U;
         Math::Aabb localBounds{};
         std::uint64_t lastSeenFrame = 0U;
+        /// The same buffers as a mesh draw sees them, so a Terrain on a Basic Mesh or MeshInstance3D is
+        /// drawn by the ordinary primitive path with the object's own materials.
+        MeshGpuResources resources{};
     };
     std::unordered_map<std::uint64_t, TerrainGpuCache> terrainCache;
     std::unique_ptr<MeshSkinCompute> meshSkinCompute;
@@ -2913,6 +2916,61 @@ struct Renderer3D::Impl {
         return ResolveMeshGpuResources(item.meshHandle.GetGuid(), item.meshHandle.TryGet());
     }
 
+    /// Builds (or reuses) the GPU geometry of an entity's Terrain: the whole grid at full detail up to 257
+    /// points a side, a coarser stride past that, so the mesh never depends on where the camera was when it
+    /// was built. Rebuilt only when the terrain was edited. Null when it cannot make a mesh.
+    [[nodiscard]] TerrainGpuCache* EnsureTerrainGeometry(const Scene::Entity entity,
+                                                        const Scene::Terrain3DComponent& terrain,
+                                                        const Math::Matrix4x4&, const Math::Vector3&,
+                                                        const Math::Frustum&, const Math::Matrix4x4&) {
+        std::uint64_t geoHash = 1469598103934665603ULL;
+        const auto mixHash = [&geoHash](const std::uint64_t v) noexcept {
+            geoHash ^= v;
+            geoHash *= 1099511628211ULL;
+        };
+        mixHash(terrain.resolution);
+        mixHash(static_cast<std::uint64_t>(terrain.heightData.size()));
+        mixHash(static_cast<std::uint64_t>(std::lround(terrain.size.x * 100.0F)));
+        mixHash(static_cast<std::uint64_t>(std::lround(terrain.size.y * 100.0F)));
+        mixHash(static_cast<std::uint64_t>(std::lround(terrain.heightScale * 100.0F)));
+        mixHash(terrain.editRevision);
+        if (!terrain.heightData.empty()) {
+            const std::size_t step = std::max<std::size_t>(1U, terrain.heightData.size() / 16U);
+            for (std::size_t hIdx = 0U; hIdx < terrain.heightData.size(); hIdx += step) {
+                mixHash(static_cast<std::uint64_t>(std::lround(terrain.heightData[hIdx] * 10000.0F)));
+            }
+        }
+        TerrainGpuCache& cached = terrainCache[static_cast<std::uint64_t>(entity.index)];
+        cached.lastSeenFrame = gpuTimingFrame;
+        if (cached.vertexBuffer == kInvalidBufferHandle || cached.indexBuffer == kInvalidBufferHandle ||
+            cached.geometryHash != geoHash) {
+            constexpr std::uint32_t kFullGridMaxResolution = 257U;
+            std::uint32_t lod = 0U;
+            while (((terrain.resolution - 1U) >> lod) + 1U > kFullGridMaxResolution) {
+                ++lod;
+            }
+            Asset::MeshAsset mesh{};
+            if (!Scene::Terrain3D::GenerateMesh(terrain, lod, mesh) || mesh.vertices.empty() || mesh.indices.empty()) {
+                return nullptr;
+            }
+            DestroyBufferIfValid(renderDevice, cached.vertexBuffer);
+            DestroyBufferIfValid(renderDevice, cached.indexBuffer);
+            const std::span<const std::byte> vBytes = std::as_bytes(std::span<const Asset::MeshVertex>(mesh.vertices));
+            const std::span<const std::byte> iBytes = std::as_bytes(std::span<const std::uint32_t>(mesh.indices));
+            cached.vertexBuffer = renderDevice.CreateBuffer(BufferDesc{vBytes.size(), BufferUsage::Vertex}, vBytes);
+            cached.indexBuffer = renderDevice.CreateBuffer(BufferDesc{iBytes.size(), BufferUsage::Index}, iBytes);
+            cached.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
+            cached.geometryHash = geoHash;
+            cached.localBounds = mesh.localBounds;
+            cached.resources = MeshGpuResources{cached.vertexBuffer, cached.indexBuffer, cached.indexCount};
+        }
+        if (cached.vertexBuffer == kInvalidBufferHandle || cached.indexBuffer == kInvalidBufferHandle ||
+            cached.indexCount == 0U) {
+            return nullptr;
+        }
+        return &cached;
+    }
+
     /// The same cache, for a caller that already holds the ready mesh. Both paths draw the same
     /// vertex layout, so an imported mesh is uploaded once whichever path draws it.
     [[nodiscard]] const MeshGpuResources& ResolveMeshGpuResources(const Asset::AssetGuid guid,
@@ -4366,7 +4424,17 @@ struct Renderer3D::Impl {
 
                 // View-dependent from here down. Never cached. Extra cull grows the tests, not the
                 // placement: a shader that moves vertices still sits at the same authored pose.
-                Math::Aabb cullBounds = cacheEntry.worldBounds;
+                // A Terrain on this object replaces the shape's geometry with its own sculpted grid, so the
+                // bounds that cull and sort it are the terrain's, not the plane's.
+                const Scene::Terrain3DComponent* const terrain =
+                    entityManager.HasComponent<Scene::Terrain3DComponent>(entity)
+                        ? &entityManager.GetComponent<Scene::Terrain3DComponent>(entity)
+                        : nullptr;
+                const Math::Aabb baseBounds =
+                    terrain != nullptr && Scene::IsTerrain3DComponentValid(*terrain)
+                        ? Scene::Terrain3D::LocalBounds(*terrain).Transform(cacheEntry.worldMatrix)
+                        : cacheEntry.worldBounds;
+                Math::Aabb cullBounds = baseBounds;
                 if (surface != nullptr) {
                     Scene::ExpandSurfaceInstance3DCullBounds(*surface, cullBounds);
                 }
@@ -4387,12 +4455,23 @@ struct Renderer3D::Impl {
                     ++lastFrameDiagnostics.hizCulledItems;
                     return;
                 }
-                const float sortDepth = frustum.planes[4U].GetSignedDistance(cacheEntry.worldBounds.GetCenter());
+                const float sortDepth = frustum.planes[4U].GetSignedDistance(baseBounds.GetCenter());
                 if (!std::isfinite(sortDepth)) {
                     return;
                 }
                 PrimitiveRenderItem item{cacheEntry.worldMatrix, primitive.kind,
                                             primitive.baseColor, sortDepth, opacity};
+                if (terrain != nullptr) {
+                    if (!Scene::IsTerrain3DComponentValid(*terrain)) {
+                        return;
+                    }
+                    TerrainGpuCache* const ground = EnsureTerrainGeometry(entity, *terrain, cacheEntry.worldMatrix,
+                                                                          viewPosition, frustum, cacheEntry.worldMatrix);
+                    if (ground == nullptr) {
+                        return;
+                    }
+                    item.skinned = &ground->resources;
+                }
                 item.materialGuid = materialGuid;
                 item.renderLayers = renderLayers;
                 outItems.push_back(item);
@@ -4459,6 +4538,9 @@ struct Renderer3D::Impl {
         entityManager.ForEach<Scene::WorldTransformComponent, Scene::PrimitiveMeshComponent>(
             [&](Scene::Entity entity, const Scene::WorldTransformComponent& worldTransform,
                 const Scene::PrimitiveMeshComponent& primitive) {
+                if (entityManager.HasComponent<Scene::Terrain3DComponent>(entity)) {
+                    return; // its plane shape is not what it looks like
+                }
                 if (worldTransform.dirty || !Scene::IsPrimitiveMeshComponentValid(primitive) ||
                     IsHiddenInHierarchy(entityManager, entity) ||
                     Scene::IsWorldPartition3DDrawHidden(entityManager, entity) ||

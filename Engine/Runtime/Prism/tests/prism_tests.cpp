@@ -3716,6 +3716,46 @@ static void testFingerTapTypesIntoANumberField(Application& app) {
   app.setPointerKind(PointerKind::Mouse);
 }
 
+static void testTypingStripHandsNumberBack(Application& app) {
+  SECTION("a number typed in a strip over the keyboard still reaches the field");
+  app.hostResize(400, 200);
+  auto field = make<NumberField>(2.0f, 1.0f, 2);
+  auto proxy = make<TextInput>();
+  auto box = make<SizeBox>();
+  box->setWidthOverride(160).setHeightOverride(40);
+  box->setContent(field);
+  app.setRoot(box);
+  app.tick();
+  const Rect r = field->rect();
+  const Vec2 p{r.x + 30.f, r.y + r.h * 0.5f};
+  auto runTap = [&] {
+    app.hostMouseMove(p);
+    app.hostMouseButton(p, MouseButton::Left, true);
+    app.hostMouseButton(p, MouseButton::Left, false);
+    app.tick();
+  };
+  runTap();
+  auto* inner = dynamic_cast<TextInput*>(app.focus());
+  CHECK(inner != nullptr);
+  if (!inner) return;
+  inner->setTypingDelegated(true);          // the strip takes over and focus leaves the inner field
+  app.setFocus(proxy.get());
+  CHECK(field->value() == 2.0f);            // not ended with the old text
+  inner->setTypingDelegated(false);
+  inner->setText("12.5", false);
+  if (inner->onCommit) inner->onCommit(inner->text());
+  CHECK(std::fabs(field->value() - 12.5f) < 1e-4f);
+
+  runTap();                                 // cancel puts the old value back
+  inner = dynamic_cast<TextInput*>(app.focus());
+  if (!inner) return;
+  inner->setTypingDelegated(true);
+  app.setFocus(proxy.get());
+  inner->setTypingDelegated(false);
+  if (inner->onCancel) inner->onCancel();
+  CHECK(std::fabs(field->value() - 12.5f) < 1e-4f);
+}
+
 static void testDialogDragAndDisabledChoices(Application& app) {
   SECTION("dialogs drag by their title; disabled combo items cannot be picked");
   app.hostResize(900, 700);
@@ -4296,6 +4336,7 @@ int main(int argc, char** argv) {
   testSmoothImageScaling();
   testTypedNumberField(app);
   testFingerTapTypesIntoANumberField(app);
+  testTypingStripHandsNumberBack(app);
   testNarrowButtonClipping();
   testTouchScrollViewDragAndButtonCancel(app, *plat);
   testScrollDirection(app, *plat);

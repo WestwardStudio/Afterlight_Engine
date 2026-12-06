@@ -51,6 +51,10 @@ public:
   Callback<const std::string&> onCommit; // Enter
   Callback<> onCancel;                   // Escape
   Callback<> onBlur;
+  // On while another field (the typing strip over a soft keyboard) types for this one: losing focus then is not the
+  // end of the edit, so onBlur does not fire and the text the strip hands back still lands.
+  void setTypingDelegated(bool on) { m_delegated = on; }
+  bool typingDelegated() const { return m_delegated; }
 
   Vec2 measure(Vec2) override { return m_desired = constrain({120, theme().controlH}); }
   void paint(Canvas& c) override;
@@ -77,7 +81,7 @@ private:
   Icon m_icon = Icon::None;
   FontRole m_font = FontRole::Regular;
   bool m_clearable = false, m_frameless = false, m_center = false, m_readOnly = false;
-  bool m_dragSel = false, m_caretOn = true;
+  bool m_dragSel = false, m_caretOn = true, m_delegated = false;
   float m_scroll = 0;
   int m_timer = 0;
 };

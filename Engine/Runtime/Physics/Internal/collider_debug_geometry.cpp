@@ -201,17 +201,34 @@ constexpr std::size_t kMaximumHeightfieldDebugLines = 3000U;
         }
     }
 
+    // An edge between two faces that lie in one plane is only the seam of a triangulated flat face
+    // (a cube's square sides are two triangles each): drawing it would put a diagonal across every
+    // side, so only edges where the surface actually turns are kept.
+    struct EdgeFace {
+        std::uint32_t from;
+        std::uint32_t to;
+        Math::Vector3 normal;
+    };
+    std::vector<EdgeFace> edgeFaces;
     for (const Face& face : faces) {
         if (!face.alive) continue;
         const std::uint32_t ids[3] = {face.a, face.b, face.c};
         for (int k = 0; k < 3; ++k) {
             std::uint32_t from = ids[k], to = ids[(k + 1) % 3];
             if (from > to) std::swap(from, to);
-            edges.emplace_back(from, to);
+            edgeFaces.push_back(EdgeFace{from, to, face.normal});
         }
     }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    std::sort(edgeFaces.begin(), edgeFaces.end(), [](const EdgeFace& l, const EdgeFace& r) {
+        return l.from != r.from ? l.from < r.from : l.to < r.to;
+    });
+    for (std::size_t i = 0U; i < edgeFaces.size();) {
+        std::size_t j = i + 1U;
+        while (j < edgeFaces.size() && edgeFaces[j].from == edgeFaces[i].from && edgeFaces[j].to == edgeFaces[i].to) ++j;
+        const bool coplanar = (j - i) == 2U && dot(edgeFaces[i].normal, edgeFaces[i + 1U].normal) > 0.9999F;
+        if (!coplanar) edges.emplace_back(edgeFaces[i].from, edgeFaces[i].to);
+        i = j;
+    }
     return !edges.empty();
 }
 

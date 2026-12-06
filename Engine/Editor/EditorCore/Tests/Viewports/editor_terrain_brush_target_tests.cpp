@@ -8,6 +8,7 @@
 #include "editor_tooling_services.h"
 #include "entity_manager.h"
 #include "event_system.h"
+#include "mesh_component.h"
 #include "memory_manager.h"
 #include "primitive_mesh_component.h"
 #include "rigid_3d_component.h"
@@ -47,7 +48,7 @@ TEST(EditorTerrainBrushTargetTest, APlaneIsConvertedAndThenSculptedWhereTheCurso
     EXPECT_NEAR(target.localZ, 2.0F, 1e-4F);
 
     ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
-    EXPECT_FALSE(f.em.HasComponent<Scene::PrimitiveMeshComponent>(floor));
+    EXPECT_TRUE(f.em.HasComponent<Scene::PrimitiveMeshComponent>(floor)) << "the object keeps its own shape";
     ASSERT_TRUE(f.em.HasComponent<Scene::Terrain3DComponent>(floor));
     Scene::Terrain3DComponent& terrain = f.em.GetComponent<Scene::Terrain3DComponent>(floor);
     EXPECT_NEAR(terrain.size.x, 20.0F, 1e-4F) << "as big in metres as the plane was";
@@ -64,6 +65,21 @@ TEST(EditorTerrainBrushTargetTest, APlaneIsConvertedAndThenSculptedWhereTheCurso
     EXPECT_FLOAT_EQ(Scene::Terrain3D::SampleHeightLocal(terrain, -8.0F, -8.0F), 0.0F) << "far from the brush stays flat";
     EXPECT_TRUE(f.em.GetComponent<Scene::WorldTransformComponent>(floor).dirty) << "the scene graph must recompute the world scale";
     EXPECT_FALSE(ConvertEditorPlaneToTerrain(f.em, floor)) << "a Terrain is not converted twice";
+}
+
+TEST(EditorTerrainBrushTargetTest, ConvertingAPlaneKeepsEveryComponentTheObjectHad) {
+    TerrainBrushFixture f;
+    const Scene::Entity floor = f.Plane(Math::Vector3{0.0F, 0.0F, 0.0F}, 8.0F);
+    const Asset::AssetGuid material{4242U};
+    f.em.GetComponent<Scene::PrimitiveMeshComponent>(floor).materialGuid = material;
+    Scene::MeshComponent mesh{};
+    mesh.materialGuid = Asset::AssetGuid{77U};
+    f.em.AddComponent<Scene::MeshComponent>(floor, mesh);
+
+    ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
+    EXPECT_EQ(f.em.GetComponent<Scene::PrimitiveMeshComponent>(floor).materialGuid, material)
+        << "the Material slot is the object's own, so Override and Overlay work on the sculpted ground";
+    EXPECT_EQ(f.em.GetComponent<Scene::MeshComponent>(floor).materialGuid, Asset::AssetGuid{77U});
 }
 
 TEST(EditorTerrainBrushTargetTest, ATerrainIsFoundThroughItsRotationAndScale) {

@@ -1,5 +1,6 @@
 
 
+#include <cstdio>
 #include "mesh_renderer.h"
 
 #include <algorithm>
@@ -970,6 +971,24 @@ void MeshRenderer::BuildCandidatesFromSurvivingEntities(
             sortingUseAabbCenter, false, true, opacity, true,
             Asset::MeshSurface{0U, static_cast<std::uint32_t>(mesh->indices.size()),
                                   Asset::kInvalidMeshSurfaceMaterialSlot}});
+    }
+
+    // Keep what is still loading alive until the next walk (see MeshVisibilitySet::pendingMaterialHandles).
+    {
+        std::vector<Asset::AssetHandle<Asset::MeshAsset>> pendingMeshes;
+        for (const auto& entry : resolvedMeshes) {
+            if (entry.second.pending) {
+                pendingMeshes.push_back(entry.second.handle);
+            }
+        }
+        std::vector<Asset::AssetHandle<Asset::MaterialAsset>> pendingMaterials;
+        for (const auto& entry : resolvedMaterials) {
+            if (entry.second.pending) {
+                pendingMaterials.push_back(entry.second.handle);
+            }
+        }
+        outVisibilitySet.pendingMeshHandles.swap(pendingMeshes);
+        outVisibilitySet.pendingMaterialHandles.swap(pendingMaterials);
     }
 
     // Bound the cache. Without this it retains an entry for every entity the scene has ever had,

@@ -38,6 +38,7 @@
 #include "rigid_3d_component.h"
 #include "script_component.h"
 #include "surface_instance_component.h"
+#include "terrain_3d.h"
 #include "transform_component.h"
 #include "ui_anchor_component.h"
 #include "ui_button_component.h"
@@ -3455,6 +3456,20 @@ void DeclareObjectBases(std::vector<TypeMetadataEntry>& entries) {
             });
     AddValidated<SurfaceInstanceComponent, &IsSurfaceInstanceComponentValid>(
         entries, std::move(surfaceEntry));
+
+    // A terrain's shape: the heights and paint are edited in the viewport, so only what an author
+    // sets by value is a row. The object keeps its own Material, Override and Overlay slots. Resolution stays out because it is tied to the height data's length.
+    AddValidated<Terrain3DComponent, &IsTerrain3DComponentValid>(
+        entries,
+        MakeEntry("component.terrain_3d", "Terrain3DComponent", std::string{Terrain3DObjectDefinition::defaultName},
+                     kSectionOrderTypeSpecific,
+                     {
+                         WithTooltip(Declare<&Terrain3DComponent::size>("size", "Size", kPropertyTypeVector2),
+                                        "Width and depth of the terrain, in metres."),
+                         WithTooltip(Declare<&Terrain3DComponent::heightScale>(
+                                            "heightScale", "Height Scale", kPropertyTypeFloat),
+                                        "How tall the highest point can be, in metres."),
+                     }));
 
     using L = LightEmitterComponent;
     AddValidated<LightEmitterComponent, &IsLightEmitterComponentValid>(
