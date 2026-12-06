@@ -462,7 +462,7 @@ Audit first: the engine's graph nodes read parameters and play a clip, so two ch
 | I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). **Done (§20.19).** |
 | I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. **Done (§20.20).** |
 | I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. **Done (§20.21).** |
-| I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. |
+| I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. **Done (§20.22).** |
 | I9 | `posedrive_interaction_editor` | Interaction Editor and viewport (when the user says go). |
 
 ### 20.12 Step I1 done: posedrive_pair_math (2026-12-06)
@@ -558,3 +558,13 @@ Ending: the group finishing (every clip played) gives `Finished`, released with 
 Tests: 10 (own clock, leader clock and rate limits, stalled leader carries followers, seek beyond the lag, shorter clip held, finishing releases once, interruption with blend, lost character, break distance only when asked, bad reports).
 
 Honest limits: it does not play anything (the hub, I8, starts the clips and applies the directives); the pair's clock is wall time from the start, so a leader that stalls for good ends the pair when the longest clip's time has passed rather than waiting; there is no resume after an interruption and no per-role exit clip (every character blends out to whatever the graph plays next).
+
+### 20.22 Step I8 done: posedrive_interaction_hub (2026-12-06)
+
+`InteractionHub` is the engine-free core of the runtime service (the plugin glue that reads it from graph nodes is Phase 9). It holds the characters (`SetCharacter` with an id and a planar pose, `RemoveCharacter`), the project's `InteractionLibrary`, a `ClipDurationFn` (the host says how long a clip is) and the running pairs. `Request(requester, now, graphNumbers)` looks at every other free character within `searchRadius`, runs `SearchPair` with each (the graph numbers are the requester's, through `CharacterNumberFn`), puts all the fitting options in one order (bigger margin, then nearer, then partner id, then set id) and starts the first one that can start: it takes the clip lengths, puts the world anchor between the two (`AnchorBetween`), starts a `PairGroup` and a `PairSync` and gives the pair an id. An option that cannot start (a clip the host does not know) is left out with a line in `notes` and the next is tried. `Begin(setId, leader, partner, now)` starts a chosen set whatever its conditions say (the caller decides), refusing a missing set, a set that is not two roles, the same character twice, an unknown or busy character.
+
+`Update(now)` steps every pair and returns, in the order they started, a `PairFrame` with the state, the reason and one directive per role. A pair that ended is released in that frame, removed, and its characters are free again after `cooldownSeconds`. `ReportClipTime` and `SetCharacter` (a moved character) are forwarded to the pair, so the leader's clock and the break distance work; `Cancel(character, reason)` and `RemoveCharacter` end the pair at the next frame (a removed character that was in a pair is forgotten when the pair ends). A character in a pair, resting, or not known is never a partner.
+
+Tests: 8 (nearest fitting partner with the pair and anchor, busy or far or not fitting, an unknown clip with its note, graph numbers of the requester, `Begin` and its refusals, a frame and the finish with the cooldown, cancel and removal, a pushed character breaking the pair).
+
+Honest limits: it is a pure core, not yet a service the engine calls (the graph nodes and the plugin's per-frame hook are Phase 9); pairs only (two roles); the partner is chosen by the set margin then distance, with no line-of-sight or reachability check and no preference between candidates of the same margin beyond distance; characters are known by the ids the caller uses, the hub does not look them up in the world.
