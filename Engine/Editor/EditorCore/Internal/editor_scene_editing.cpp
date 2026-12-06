@@ -222,6 +222,50 @@ bool Editor::SetSelectedPrimitiveMesh(const Scene::PrimitiveMeshComponent& primi
     return true;
 }
 
+bool Editor::SetSelectedMeshMaterial(const Asset::AssetGuid material) {
+    if (!IsAuthoringCommandAllowed() || !HasSingleDocumentSelection()) {
+        return false;
+    }
+    Scene::IEntityManager& entityManager = m_services->GetEntityManager();
+    if (!entityManager.HasComponent<Scene::MeshComponent>(m_selectedEntity)) {
+        return false;
+    }
+    const Scene::MeshComponent beforeMesh = entityManager.GetComponent<Scene::MeshComponent>(m_selectedEntity);
+    std::optional<Scene::PrimitiveMeshComponent> beforeShape;
+    if (entityManager.HasComponent<Scene::PrimitiveMeshComponent>(m_selectedEntity)) {
+        beforeShape = entityManager.GetComponent<Scene::PrimitiveMeshComponent>(m_selectedEntity);
+    }
+    Scene::MeshComponent afterMesh = beforeMesh;
+    std::optional<Scene::PrimitiveMeshComponent> afterShape = beforeShape;
+    if (beforeMesh.meshGuid != Asset::kInvalidAssetGuid) {
+        afterMesh.materialGuid = material;
+    } else if (afterShape.has_value()) {
+        afterShape->materialGuid = material;
+        afterMesh.materialGuid = Asset::kInvalidAssetGuid;
+    } else {
+        if (material != Asset::kInvalidAssetGuid) {
+            m_contentStatusMessage = "Pick a mesh or a shape for this object first, then its material.";
+        }
+        return false;
+    }
+    const bool sameShape = beforeShape.has_value() == afterShape.has_value() &&
+                           (!afterShape.has_value() || beforeShape->materialGuid == afterShape->materialGuid);
+    if (afterMesh.materialGuid == beforeMesh.materialGuid && sameShape) {
+        return false;
+    }
+    const EditorSelectionSnapshot selectionBefore = CaptureSelectionSnapshot();
+    const bool dirtyBefore = m_sceneDirty;
+    if (!ApplyMeshSourceState(m_selectedEntity, afterMesh, afterShape)) {
+        return false;
+    }
+    m_sceneDirty = true;
+    RecordHistory(MeshSourceHistoryEntry{m_selectedEntity, beforeMesh, beforeShape, afterMesh, afterShape,
+                                               std::nullopt, std::nullopt, Scene::kInvalidEntity, std::nullopt,
+                                               std::nullopt, Scene::kInvalidEntity, std::nullopt, selectionBefore,
+                                               CaptureSelectionSnapshot(), dirtyBefore, true});
+    return true;
+}
+
 bool Editor::SetSelectedMeshSource(const Asset::AssetGuid model,
                                          const std::optional<Scene::PrimitiveMeshKind> shape) {
     if (!IsAuthoringCommandAllowed() || !HasSingleDocumentSelection()) {
@@ -445,7 +489,11 @@ bool Editor::ApplyMeshSourceState(const Scene::Entity entity, const Scene::MeshC
     }
     entityManager.GetComponent<Scene::MeshComponent>(entity) = mesh;
     if (shape.has_value()) {
-        entityManager.AddComponent<Scene::PrimitiveMeshComponent>(entity, *shape);
+        if (entityManager.HasComponent<Scene::PrimitiveMeshComponent>(entity)) {
+            entityManager.GetComponent<Scene::PrimitiveMeshComponent>(entity) = *shape;
+        } else {
+            entityManager.AddComponent<Scene::PrimitiveMeshComponent>(entity, *shape);
+        }
         if (entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
             FitColliderToPrimitiveKind(entityManager.GetComponent<Scene::ColliderComponent>(entity), shape->kind);
         }

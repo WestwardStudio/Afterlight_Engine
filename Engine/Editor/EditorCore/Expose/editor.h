@@ -1515,6 +1515,10 @@ public:
     /// becomes one Primitive Appearance Undo/Redo transaction. Invalid, unchanged, multi-selected,
     /// protected-Play, or competing-gesture state returns false without mutation.
     [[nodiscard]] bool SetSelectedPrimitiveMesh(const Scene::PrimitiveMeshComponent& primitive);
+    /// The material of the selected MeshInstance3D: on its model when it has one, on its built-in
+    /// shape when it draws one. With neither there is nothing to draw on, so nothing changes and the
+    /// status line says to pick a mesh or a shape first. Undoable.
+    [[nodiscard]] bool SetSelectedMeshMaterial(Asset::AssetGuid material);
     /// What the selected MeshInstance3D draws: a model (`model`), a built-in shape (`shape`, the
     /// model cleared) or nothing (neither). Undoable; a skinned mesh's bones follow a new model.
     [[nodiscard]] bool SetSelectedMeshSource(Asset::AssetGuid model, std::optional<Scene::PrimitiveMeshKind> shape);
