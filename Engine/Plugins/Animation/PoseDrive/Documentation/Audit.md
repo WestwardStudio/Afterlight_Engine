@@ -310,7 +310,7 @@ The user sent a list of subsystem and channel names and said: audit first, add o
 | mirror data table | missing | new `posedrive_mirror_table` (left/right joint pairs and axis from data; the builder adds mirrored copies of clips, flagged in the row) |
 | animation notifies | engine has `AnimationEvent` (id + time) | new `posedrive_clip_markers`: reads the clip's events as markers (blocked ranges, time-to-event, phase marks); no new event system |
 | feature vector helper | extraction lives inside the builder | new `posedrive_feature_vector` (extraction split out so the history, the builder and the tests share it) |
-| interaction* | dropped by the user | not built; Phase 7 and 8 in section 4 stay out of scope until the user brings them back |
+| interaction validator, utils, subsystem, library, island, asset (6 names) | dropped by the user | not built; Phase 7 and 8 in section 4 stay out of scope until the user brings them back |
 
 "filter crash logs" is not a feature (it is a log filter), so it is not built.
 
