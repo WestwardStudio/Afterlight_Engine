@@ -461,7 +461,7 @@ Audit first: the engine's graph nodes read parameters and play a clip, so two ch
 | I4 | `posedrive_interaction_library` | Loaded sets by id (like the traversal library) plus the new asset kind and loader. **Done (§20.18).** |
 | I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). **Done (§20.19).** |
 | I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. **Done (§20.20).** |
-| I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. |
+| I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. **Done (§20.21).** |
 | I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. |
 | I9 | `posedrive_interaction_editor` | Interaction Editor and viewport (when the user says go). |
 
@@ -548,3 +548,13 @@ Placement: every role's clip root is put so its own anchor lands on the world an
 Tests: 8 (anchor between, refusals, timing and end, anchors landing on the world anchor, follower meets leader and leader stays, window ramp, links between followers, two links with a residual).
 
 Honest limits: contacts are static points in the clip root frame as I2 defines them (not followed through the clip over time), so the correction is one offset and turn, planar plus a height offset, not a per-frame inverse kinematics; only links to the leader are corrected (links between two followers are listed in `Uncorrected`); the end condition is "the longest clip has played" (an earlier end or an interruption is I7); a role whose clip is shorter than the group is reported by `Progress` as 1, and what the character does then is the caller's.
+
+### 20.21 Step I7 done: posedrive_pair_sync (2026-12-06)
+
+`PairSync` wraps a `PairGroup` and decides each frame. The caller reports where each role's clip actually is (`ReportClipTime`) and, only if it wants the pair to break when a character is pushed away, where the character stands (`ReportPose`); `Step(now)` answers with one `RoleDirective` per role: where its clip should be (`clipTime`), how fast to play it (`rate`), whether to move it there instead (`seek`), where the group puts its root (`placement`), and, when the pair ends, `release` with a blend time. The leader's clip is the clock (the pair's own clock when the leader has not reported); the leader is never hurried; a follower that lags is played faster and one that is ahead slower, in proportion to its lag over `catchUpSeconds`, never more than `maxRateChange` either way; one off by more than `jumpLag` seconds is moved to the right time instead of hurried. A role whose clip is shorter than the leader's is held at its own end.
+
+Ending: the group finishing (every clip played) gives `Finished`, released with no blend; `Interrupt(reason)` (caller's reason: a hit, an input, a graph condition), `ReportLost(role)` (the character is gone) and, with `breakDistance` set, a character further than that from where the pair puts it, give `Interrupted` with the reason, released with `exitBlend`. The step that notices the end releases every character once with the clip times they had; later steps give the same state and nothing to do. Bad reports (not finite, a role the group lacks) are ignored.
+
+Tests: 10 (own clock, leader clock and rate limits, stalled leader carries followers, seek beyond the lag, shorter clip held, finishing releases once, interruption with blend, lost character, break distance only when asked, bad reports).
+
+Honest limits: it does not play anything (the hub, I8, starts the clips and applies the directives); the pair's clock is wall time from the start, so a leader that stalls for good ends the pair when the longest clip's time has passed rather than waiting; there is no resume after an interruption and no per-role exit clip (every character blends out to whatever the graph plays next).
