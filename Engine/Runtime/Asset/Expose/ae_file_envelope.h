@@ -72,6 +72,8 @@ enum class AssetKind : std::uint32_t {
     PoseEnvironment = 23,
     /// `.aeinteraction`: an Interaction Set, what two characters do together: the roles, the clip and anchor of each, the contacts and when it can start.
     PoseInteraction = 24,
+    /// `.aetakedown`: a Takedown Set, what one character does to another that cannot answer: rows chosen by where the two stand, each a pair of clips, an anchor and what happens at an end.
+    PoseTakedown = 25,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

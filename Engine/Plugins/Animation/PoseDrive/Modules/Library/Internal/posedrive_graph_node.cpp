@@ -219,6 +219,11 @@ std::shared_ptr<InteractionLibrary> LoadedInteractions() {
     return library;
 }
 
+std::shared_ptr<TakedownLibrary> LoadedTakedowns() {
+    static const std::shared_ptr<TakedownLibrary> library = std::make_shared<TakedownLibrary>();
+    return library;
+}
+
 bool RegisterPoseSearchGraphNode() {
     return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true));
 }

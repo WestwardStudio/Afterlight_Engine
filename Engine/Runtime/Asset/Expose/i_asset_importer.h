@@ -37,6 +37,7 @@ enum class AssetImportSourceKind {
     PoseTraversalEnvelope,
     PoseEnvironmentEnvelope,
     PoseInteractionEnvelope,
+    PoseTakedownEnvelope,
     DataTableEnvelope,
     AudioEnvelope,
     RawModel,

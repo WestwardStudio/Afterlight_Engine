@@ -568,3 +568,24 @@ Honest limits: it does not play anything (the hub, I8, starts the clips and appl
 Tests: 8 (nearest fitting partner with the pair and anchor, busy or far or not fitting, an unknown clip with its note, graph numbers of the requester, `Begin` and its refusals, a frame and the finish with the cooldown, cancel and removal, a pushed character breaking the pair).
 
 Honest limits: it is a pure core, not yet a service the engine calls (the graph nodes and the plugin's per-frame hook are Phase 9); pairs only (two roles); the partner is chosen by the set margin then distance, with no line-of-sight or reachability check and no preference between candidates of the same margin beyond distance; characters are known by the ids the caller uses, the hub does not look them up in the world.
+
+### 20.23 Phase 8 Takedown: audit and steps K1 and K2 done (2026-12-06)
+
+Audit first. The takedown is two characters acting asymmetrically (one acts, one is acted on), so it is built on what Phase 7 made and is not a second pair system: a row of a takedown set contains an interaction set (`InteractionSet`) for its two roles, and the search, the contact alignment and the flow reuse `SearchPair`, `PairGroup` and `PairSync`. What is new is the data around the pair and the end of it.
+
+The engine has a ragdoll (`Ragdoll3DComponent`: Kinematic, Active, Simulating, BlendingOut, with get-up helpers, and the blueprint ragdoll nodes), but the plugin SDK has no ragdoll service: a plugin cannot start it. The handoff is therefore a directive in the flow's output (`Handoff`: release to the graph, hand to the host's ragdoll with a push, or play another clip) that the host applies; the SDK service that applies it is a Phase 9 item (graph node output), reported there. Nothing here pretends to move a body.
+
+| Step | Name | What it is |
+|---|---|---|
+| K1 | `posedrive_takedown_set` | The `.aetakedown` data: rows chosen by ranges of `partner.*` numbers (front, rear, side are the author's ranges, never names in code), each a pair of roles, an anchor side, tolerances, and a handoff for each character at the exit and at an interruption; strict JSON reader and writer, validation, `TakedownLibrary`. **Done.** |
+| K2 | asset kind 25 and loader | `PoseTakedown = 25` (envelope, registry, importer, cooker, SDK header, `pose_takedown_asset` with tests) and the plugin's scan into `LoadedTakedowns()`. **Done.** |
+| K3 | `posedrive_takedown_search` | Which row fits the two characters where they stand (over `SearchPair`; the attacker always leads). |
+| K4 | `posedrive_takedown_contact` | Where the anchor goes, where each character has to stand for the clip, and whether both are within the row's tolerances (over `pair_math` and `PairGroup`). |
+| K5 | `posedrive_takedown_flow` | Approach, play, exit and interruption: the state of one takedown and the handoffs it gives (over `PairSync`). |
+| K6 | `posedrive_takedown_editor` | The Takedown Editor (waits for the user's "go"). |
+
+K1: a row has `id`, `attacker` and `victim` (roles of its pair), `pair` (the interaction set body: roles with clip, anchor and contacts, links, start conditions, correction window; its id is the row's and the attacker leads), `anchor` (`between`, `attacker` or `victim`), `tolerance` (`ground` metres, `turn` radians) and two handoff pairs, `exit` and `interrupted`, each with an `attacker` and a `victim` handoff: `kind` (`release`, `ragdoll`, `clip`), the `clip` (exactly when it plays one), `blend` seconds (0 to 10) and a `impulse` push in the character's own frame (only for the ragdoll, finite, within 100 m/s). A fault inside the pair is named from the row down (`rows[0].pair.roles[0].anchor.position`). 5 tests (round trip, defaults, validation, strict parsing and paths, library).
+
+K2: the loader behaves as the others: unchanged files are not read again, a refused file is warned once per stamp, a removed file leaves the library. The loading test puts a good set and an empty one in the project. Asset tests: 5.
+
+Honest limits so far: nothing reads the sets yet (K3 to K5); no editor asset type, icon or asset-table entry (K6, waits for "go"); the ragdoll handoff is only data until the SDK has a service for it.

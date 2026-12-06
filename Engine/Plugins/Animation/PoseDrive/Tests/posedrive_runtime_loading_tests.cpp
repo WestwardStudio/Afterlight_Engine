@@ -14,11 +14,13 @@
 #include "pose_router_asset.h"
 #include "pose_environment_asset.h"
 #include "pose_interaction_asset.h"
+#include "pose_takedown_asset.h"
 #include "pose_traversal_asset.h"
 #include "posedrive_pose_search_node.h"
 #include "posedrive_router.h"
 #include "posedrive_environment_profile.h"
 #include "posedrive_interaction_set.h"
+#include "posedrive_takedown_set.h"
 #include "posedrive_traversal_rules.h"
 #include "project_file_index.h"
 
@@ -146,6 +148,22 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_EQ(ValidateInteractionSet(greeting), "");
     ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{greeting.id, WriteInteractionSetJson(greeting)}, root / "Greeting.aeinteraction"));
     ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{"lonely", R"({"schemaVersion":1,"id":"lonely","roles":[]})"}, root / "Lonely.aeinteraction"));
+
+    // A takedown set in the project, and one that is a takedown set only by its envelope: the scan reads the first and
+    // refuses the second without touching the rest.
+    TakedownSet silent;
+    silent.id = "silent";
+    TakedownRow row;
+    row.id = "front";
+    row.attacker = "actor";
+    row.victim = "target";
+    row.pair.id = "front";
+    row.pair.leader = "actor";
+    row.pair.roles = {InteractionRole{"actor", "strike", PlanarPose{}, {}}, InteractionRole{"target", "fall", PlanarPose{}, {}}};
+    silent.rows = {row};
+    ASSERT_EQ(ValidateTakedownSet(silent), "");
+    ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{silent.id, WriteTakedownSetJson(silent)}, root / "Silent.aetakedown"));
+    ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{"empty", R"({"schemaVersion":1,"id":"empty","rows":[]})"}, root / "Empty.aetakedown"));
 
     Asset::ProjectFileIndex index(root);
     ASSERT_TRUE(index.Refresh(database));
