@@ -1122,7 +1122,8 @@ void EditorVfxEditor::RebuildStackList() {
 
     const auto addStage = [this, &list, emitterIndex](
                               const char* stageName,
-                              const std::vector<Asset::ParticleModule>& modules) {
+                              const std::vector<Asset::ParticleModule>& modules,
+                              const bool allowReorder) {
         if (modules.empty()) {
             return;
         }
@@ -1134,7 +1135,8 @@ void EditorVfxEditor::RebuildStackList() {
         header->add(prism::make<prism::Label>(std::to_string(modules.size()), prism::FontRole::Mono), CentreSlot());
         list->add(MakeSectionHeader(std::move(header)));
 
-        for (const Asset::ParticleModule& module : modules) {
+        for (std::size_t moduleIndex = 0U; moduleIndex < modules.size(); ++moduleIndex) {
+            const Asset::ParticleModule& module = modules[moduleIndex];
             const Asset::ParticleModuleDescriptor* const descriptor =
                 Asset::FindParticleModuleDescriptor(module.type);
             const std::string moduleName = descriptor != nullptr
@@ -1181,6 +1183,52 @@ void EditorVfxEditor::RebuildStackList() {
                 }
             };
             row->add(select, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
+
+            if (allowReorder) {
+                auto moveUp = prism::make<prism::Button>("", prism::Icon::ChevronUp, prism::ButtonStyle::Flat);
+                moveUp->setTooltip("Move module earlier in this stage");
+                moveUp->setEnabled(moduleIndex > 0U);
+                moveUp->onClick = [this, emitterIndex, moduleId = module.id]( ) {
+                    m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
+                        if (emitterIndex >= system.emitters.size()) {
+                            return;
+                        }
+                        Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                        for (auto* stage : {&target.emitterUpdate, &target.particleSpawn,
+                                            &target.particleUpdate, &target.render}) {
+                            const auto it = std::find_if(stage->begin(), stage->end(),
+                                [moduleId](const Asset::ParticleModule& candidate) { return candidate.id == moduleId; });
+                            if (it != stage->end() && it != stage->begin()) {
+                                std::iter_swap(it, std::prev(it));
+                                return;
+                            }
+                        }
+                    });
+                };
+                auto moveDown = prism::make<prism::Button>("", prism::Icon::ChevronDown, prism::ButtonStyle::Flat);
+                moveDown->setTooltip("Move module later in this stage");
+                moveDown->setEnabled(moduleIndex + 1U < modules.size());
+                moveDown->onClick = [this, emitterIndex, moduleId = module.id]() {
+                    m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
+                        if (emitterIndex >= system.emitters.size()) {
+                            return;
+                        }
+                        Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                        for (auto* stage : {&target.emitterUpdate, &target.particleSpawn,
+                                            &target.particleUpdate, &target.render}) {
+                            const auto it = std::find_if(stage->begin(), stage->end(),
+                                [moduleId](const Asset::ParticleModule& candidate) { return candidate.id == moduleId; });
+                            if (it != stage->end() && std::next(it) != stage->end()) {
+                                std::iter_swap(it, std::next(it));
+                                return;
+                            }
+                        }
+                    });
+                };
+                row->add(moveUp, CentreSlot());
+                row->add(moveDown, CentreSlot());
+            }
+
             auto idLabel = prism::make<prism::Label>("#" + std::to_string(module.id), prism::FontRole::Mono);
             idLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
             row->add(idLabel, CentreSlot());
@@ -1188,11 +1236,11 @@ void EditorVfxEditor::RebuildStackList() {
         }
     };
 
-    addStage("EMITTER UPDATE", emitter.emitterUpdate);
-    addStage("PARTICLE SPAWN", emitter.particleSpawn);
-    addStage("PARTICLE UPDATE", emitter.particleUpdate);
-    addStage("RENDER", emitter.render);
-    addStage("DETACHED", emitter.detached);
+    addStage("EMITTER UPDATE", emitter.emitterUpdate, true);
+    addStage("PARTICLE SPAWN", emitter.particleSpawn, true);
+    addStage("PARTICLE UPDATE", emitter.particleUpdate, true);
+    addStage("RENDER", emitter.render, true);
+    addStage("DETACHED", emitter.detached, false);
 
     if (emitter.emitterUpdate.empty() && emitter.particleSpawn.empty() &&
         emitter.particleUpdate.empty() && emitter.render.empty() && emitter.detached.empty()) {
