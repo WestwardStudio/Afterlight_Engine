@@ -75,6 +75,7 @@
 #include "canvas_component.h"
 #include "character_controller_component.h"
 #include "collider_component.h"
+#include "collider_fit.h"
 #include "auto_translate_component.h"
 #include "editor_description_component.h"
 #include "object_metadata_component.h"
@@ -1506,6 +1507,11 @@ public:
     [[nodiscard]] bool SetSelectedSceneComponent(EditorSceneComponentKind kind,
                                                      const EditorSceneComponentValue& value);
 
+    /// Makes the selected entity's Collider match the model it sits on: the mesh of the entity
+    /// itself, or of its parent when the Collider lives on a child of a MeshInstance3D. One Undo step.
+    /// Returns the sentence for the status bar (what was fitted, or why nothing was).
+    [[nodiscard]] std::string FitSelectedColliderToMesh(Scene::ColliderFitMode mode);
+
     /// Removes one supported scene component from the selected entity as one Undo/Redo transaction.
     /// Core identity components such as Transform, Name, and Hierarchy are intentionally excluded.
     [[nodiscard]] bool RemoveSelectedSceneComponent(EditorSceneComponentKind kind);
@@ -2828,6 +2834,9 @@ private:
     /// model source. Empty when nothing is assigned, the file will not read, or the entity draws a
     /// procedural primitive (which owns no asset).
     [[nodiscard]] std::optional<Asset::MeshAsset> LoadEntityMeshAsset(Scene::Entity entity);
+    /// The model mesh a collider on `entity` should match: the entity's own, or its parent's when
+    /// the collider sits on a child. Empty for a primitive shape, a missing or unreadable mesh.
+    [[nodiscard]] std::optional<Asset::MeshAsset> LoadColliderSourceMesh(Scene::Entity entity);
     /// Sizes the capsules of `ragdollEntity` to the skinned model around its bones, so the colliders follow the
     /// model whatever its size or build. Leaves the preset sizes when there is no skinned mesh under the model, or
     /// its joints do not match the skeleton. Returns a short note for the status bar ("Fitted 18 capsules to the
