@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "montage_sequencer_component.h"
-#include "terrain_3d.h"
 #include "glfw_window_handle.h"
 #include "shell/editor_shell.h"
 #include "shell/widget/editor_widget_icons.h"
@@ -273,10 +272,6 @@ bool Editor::SetSelectedMeshSource(const Asset::AssetGuid model,
         return false;
     }
     Scene::IEntityManager& entityManager = m_services->GetEntityManager();
-    if (entityManager.HasComponent<Scene::Terrain3DComponent>(m_selectedEntity)) {
-        m_contentStatusMessage = "A Terrain draws its own ground. Put the model on a separate object instead.";
-        return false;
-    }
     if (!entityManager.HasComponent<Scene::MeshComponent>(m_selectedEntity)) {
         return false;
     }

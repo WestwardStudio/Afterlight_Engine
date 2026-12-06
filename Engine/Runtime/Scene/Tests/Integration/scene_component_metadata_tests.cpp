@@ -186,16 +186,14 @@ TEST(SceneComponentMetadataTest, SurfaceOverridesArePersistedButDrawnByTheirOwnR
     EXPECT_EQ(GetPropertyValue<std::vector<std::string>>(*overrides, component), paths);
 }
 
-TEST(SceneComponentMetadataTest, ATerrainShowsItsMaterialSizeAndHeightButNoMeshSlot) {
-    // A converted Plane loses its Mesh and Material rows, so the Terrain has to bring its own
-    // Material row; there is deliberately no mesh row, since the terrain draws its own ground.
+TEST(SceneComponentMetadataTest, ATerrainOnlyAddsItsSizeAndHeightToTheObject) {
+    // The object keeps its own Mesh, Material, Override and Overlay slots; the terrain adds only what it
+    // owns, so it has no material and no mesh row of its own.
     const TypeMetadataEntry* entry = FindSceneComponentMetadata(std::type_index(typeid(Terrain3DComponent)));
     ASSERT_NE(entry, nullptr);
-    const TypeMetadataProperty* material = FindProperty(*entry, "materialGuid");
-    ASSERT_NE(material, nullptr);
-    EXPECT_EQ(material->typeId, kPropertyTypeAssetGuid);
     EXPECT_NE(FindProperty(*entry, "size"), nullptr);
     EXPECT_NE(FindProperty(*entry, "heightScale"), nullptr);
+    EXPECT_EQ(FindProperty(*entry, "materialGuid"), nullptr);
     EXPECT_EQ(FindProperty(*entry, "meshGuid"), nullptr);
 }
 

@@ -3457,18 +3457,13 @@ void DeclareObjectBases(std::vector<TypeMetadataEntry>& entries) {
     AddValidated<SurfaceInstanceComponent, &IsSurfaceInstanceComponentValid>(
         entries, std::move(surfaceEntry));
 
-    // A terrain's surface: the heights and paint are edited in the viewport, so only what an author
-    // sets by value is a row. Resolution stays out because it is tied to the height data's length.
+    // A terrain's shape: the heights and paint are edited in the viewport, so only what an author
+    // sets by value is a row. The object keeps its own Material, Override and Overlay slots. Resolution stays out because it is tied to the height data's length.
     AddValidated<Terrain3DComponent, &IsTerrain3DComponentValid>(
         entries,
         MakeEntry("component.terrain_3d", "Terrain3DComponent", std::string{Terrain3DObjectDefinition::defaultName},
                      kSectionOrderTypeSpecific,
                      {
-                         WithTooltip(WithCustomDrawer(Declare<&Terrain3DComponent::materialGuid>(
-                                                                "materialGuid", "Material", kPropertyTypeAssetGuid),
-                                                            "asset:aemat"),
-                                        "The ground's material. Its texture tiles with the material's UV Scale. "
-                                        "Empty keeps the plain green ground."),
                          WithTooltip(Declare<&Terrain3DComponent::size>("size", "Size", kPropertyTypeVector2),
                                         "Width and depth of the terrain, in metres."),
                          WithTooltip(Declare<&Terrain3DComponent::heightScale>(

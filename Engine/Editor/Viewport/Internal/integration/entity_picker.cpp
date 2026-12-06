@@ -242,6 +242,9 @@ EntityPickResult PickEntityAlongRay(AE::Scene::IEntityManager& entityManager,
             if (entityManager.HasComponent<AE::Scene::EditorInternalEntityComponent>(entity)) {
                 return; // the viewport's own hidden camera proxy and headlight are not selectable
             }
+            if (entityManager.HasComponent<AE::Scene::Terrain3DComponent>(entity)) {
+                return; // the sculpted ground below picks this object; the flat plane would hit y = 0
+            }
 
             Matrix4x4 worldMatrix{};
             if (!TryComputeWorldMatrix(worldTransform, worldMatrix)) {

@@ -135,8 +135,9 @@ bool Terrain3D::BuildHeightfieldCollider(const Terrain3DComponent& terrain, Coll
 bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vector3& origin,
                                 const Math::Vector3& direction, const float maxDistance,
                                 float& outDistance) noexcept {
-    if (terrain.heightData.empty() || terrain.resolution < 2U || terrain.size.x <= 0.0F ||
-        terrain.size.y <= 0.0F || !(maxDistance > 0.0F)) {
+    // No height data is flat ground at height 0 (SampleHeightLocal says so, and so does the mesh), so it
+    // is still something to click.
+    if (terrain.resolution < 2U || terrain.size.x <= 0.0F || terrain.size.y <= 0.0F || !(maxDistance > 0.0F)) {
         return false;
     }
     const float halfX = terrain.size.x * 0.5F;
@@ -162,6 +163,11 @@ bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vect
     const float step = cell * 0.5F;
     float previous = enter;
     while (previous < maxDistance) {
+        // Past the edge of the terrain there is no ground: the clamped height sampling would invent some.
+        const Math::Vector3 here = origin + direction * previous;
+        if (std::abs(here.x) > halfX || std::abs(here.z) > halfZ) {
+            return false;
+        }
         const float next = std::min(previous + step, maxDistance);
         if (!above(next)) {
             float lo = previous;

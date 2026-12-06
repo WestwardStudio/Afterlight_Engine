@@ -268,5 +268,29 @@ TEST(Terrain3DTest, TextureCoordinatesCountMetresSoATilingTextureRepeatsAtAFixed
     EXPECT_NEAR(bigSpan / smallSpan, 10.0F, 1e-3F) << "ten times the ground, ten times the repeats";
 }
 
+TEST(Terrain3DTest, ARayThatLeavesBesideTheTerrainDoesNotHitItsClampedEdge) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 32U;
+    terrain.size = Math::Vector2{10.0F, 10.0F};
+    terrain.heightScale = 10.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    Terrain3D::Sculpt(terrain, 4.5F, 0.0F, 3.0F, 8.0F, false, 0.0F);   // a hill at the +X edge
+    float distance = 0.0F;
+    // Enters over the terrain high up, slants outward past the +X edge before it gets low enough to touch.
+    const Math::Vector3 direction = Math::Normalize(Math::Vector3{1.0F, -0.15F, 0.0F});
+    EXPECT_FALSE(Terrain3D::RaycastLocal(terrain, Math::Vector3{0.0F, 9.5F, 0.0F}, direction, 200.0F, distance));
+}
+
+TEST(Terrain3DTest, ATerrainWithNoHeightDataIsFlatGroundThatCanStillBeClicked) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 16U;
+    terrain.size = Math::Vector2{10.0F, 10.0F};
+    terrain.heightData.clear();
+    float distance = 0.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{1.0F, 20.0F, 1.0F}, Math::Vector3{0.0F, -1.0F, 0.0F},
+                                           100.0F, distance));
+    EXPECT_NEAR(distance, 20.0F, 0.05F);
+}
+
 } // namespace
 } // namespace AE::Scene::Tests

@@ -478,12 +478,6 @@ void EditorDetails::Rebuild(const Scene::Entity entity) {
     for (const Entry& snapshot : registry.GetSnapshot().entries) {
         const Entry* const stable = registry.FindType(snapshot.typeId);
         if (stable != nullptr && em.HasComponent(entity, stable->typeIndex)) {
-            // A Terrain draws its own ground and has its own Material row: an empty Mesh slot left
-            // beside it (from the object it replaced) would invite a second layer of ground.
-            if (stable->typeIndex == std::type_index(typeid(Scene::MeshComponent)) &&
-                em.HasComponent<Scene::Terrain3DComponent>(entity)) {
-                continue;
-            }
             entries.push_back(stable);
         }
     }

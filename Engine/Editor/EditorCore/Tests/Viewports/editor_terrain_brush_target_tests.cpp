@@ -48,7 +48,7 @@ TEST(EditorTerrainBrushTargetTest, APlaneIsConvertedAndThenSculptedWhereTheCurso
     EXPECT_NEAR(target.localZ, 2.0F, 1e-4F);
 
     ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
-    EXPECT_FALSE(f.em.HasComponent<Scene::PrimitiveMeshComponent>(floor));
+    EXPECT_TRUE(f.em.HasComponent<Scene::PrimitiveMeshComponent>(floor)) << "the object keeps its own shape";
     ASSERT_TRUE(f.em.HasComponent<Scene::Terrain3DComponent>(floor));
     Scene::Terrain3DComponent& terrain = f.em.GetComponent<Scene::Terrain3DComponent>(floor);
     EXPECT_NEAR(terrain.size.x, 20.0F, 1e-4F) << "as big in metres as the plane was";
@@ -67,28 +67,19 @@ TEST(EditorTerrainBrushTargetTest, APlaneIsConvertedAndThenSculptedWhereTheCurso
     EXPECT_FALSE(ConvertEditorPlaneToTerrain(f.em, floor)) << "a Terrain is not converted twice";
 }
 
-TEST(EditorTerrainBrushTargetTest, ConvertingAPlaneKeepsItsMaterialAndDropsTheEmptyMeshSlot) {
+TEST(EditorTerrainBrushTargetTest, ConvertingAPlaneKeepsEveryComponentTheObjectHad) {
     TerrainBrushFixture f;
     const Scene::Entity floor = f.Plane(Math::Vector3{0.0F, 0.0F, 0.0F}, 8.0F);
     const Asset::AssetGuid material{4242U};
     f.em.GetComponent<Scene::PrimitiveMeshComponent>(floor).materialGuid = material;
-    f.em.AddComponent<Scene::MeshComponent>(floor, Scene::MeshComponent{});
-
-    ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
-    EXPECT_EQ(f.em.GetComponent<Scene::Terrain3DComponent>(floor).materialGuid, material)
-        << "the ground keeps the look the plane had, and the renderer now draws it";
-    EXPECT_FALSE(f.em.HasComponent<Scene::MeshComponent>(floor))
-        << "an empty Mesh slot left on a Terrain invites a second layer of ground";
-}
-
-TEST(EditorTerrainBrushTargetTest, AModelOnTheSameObjectIsKeptWhenAPlaneBecomesATerrain) {
-    TerrainBrushFixture f;
-    const Scene::Entity floor = f.Plane(Math::Vector3{0.0F, 0.0F, 0.0F}, 8.0F);
     Scene::MeshComponent mesh{};
-    mesh.meshGuid = Asset::AssetGuid{77U};
+    mesh.materialGuid = Asset::AssetGuid{77U};
     f.em.AddComponent<Scene::MeshComponent>(floor, mesh);
+
     ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
-    EXPECT_TRUE(f.em.HasComponent<Scene::MeshComponent>(floor)) << "only an empty slot is removed";
+    EXPECT_EQ(f.em.GetComponent<Scene::PrimitiveMeshComponent>(floor).materialGuid, material)
+        << "the Material slot is the object's own, so Override and Overlay work on the sculpted ground";
+    EXPECT_EQ(f.em.GetComponent<Scene::MeshComponent>(floor).materialGuid, Asset::AssetGuid{77U});
 }
 
 TEST(EditorTerrainBrushTargetTest, ATerrainIsFoundThroughItsRotationAndScale) {
