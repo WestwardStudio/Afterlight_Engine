@@ -21,6 +21,7 @@
 
 #include "frame_pacing.h"
 #include "frame_trace.h"
+#include "plugin_services_runtime.h"
 #include "job_counter.h"
 #include "profiler_diagnostics.h"
 #include "render_backend_selection.h"
@@ -1098,6 +1099,10 @@ void EngineCore::FillScriptServices() {
     };
     const auto toScript = [](const Math::Vector3& v) {
         return Blueprint::Vec3Value{static_cast<double>(v.x), static_cast<double>(v.y), static_cast<double>(v.z)};
+    };
+    s.pluginCommand = [](const std::string& name, const std::string& argumentsJson) {
+        const PluginRuntime::CommandResult result = PluginRuntime::InvokePluginCommand(name, argumentsJson);
+        return ScriptServices::PluginAnswer{result.ok, result.answer, result.error};
     };
     s.trace = [this, toEngine, toScript](const Blueprint::Vec3Value& from, const Blueprint::Vec3Value& to, const double radius,
                                          const Scene::Entity ignore) {

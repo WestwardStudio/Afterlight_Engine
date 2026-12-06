@@ -13,6 +13,8 @@
 #include <string>
 #include <type_traits>
 
+#include <nlohmann/json.hpp>
+
 #include "i_audio_source_system.h"
 #include "i_audio_system.h"
 #include "audio_source_component.h"
@@ -247,6 +249,12 @@ inline constexpr std::uint32_t kMaxStagedRpcCalls = 16U;
         {"trace.normal", {{}, "v"}},
         {"trace.object", {{}, "o"}},
         {"trace.distance", {{}, "f"}},
+        {"plugin.call", {{"s", "s"}, "b"}},
+        {"plugin.answer", {{}, "s"}},
+        {"plugin.error", {{}, "s"}},
+        {"plugin.answer_int", {{"s"}, "i"}},
+        {"plugin.answer_float", {{"s"}, "f"}},
+        {"plugin.answer_text", {{"s"}, "s"}},
         {"game.time", {{}, "f"}},
         {"game.delta", {{}, "f"}},
         {"game.time_scale", {{}, "f"}},
@@ -1360,7 +1368,7 @@ Value BlueprintObjectHost::CallFunction(const std::string_view name, const std::
         return GameplayCall(name, args);
     }
     if (name.starts_with("events.") || name.starts_with("timers.") || name.starts_with("world.") || name.starts_with("object.") ||
-        name.starts_with("trace.") || name.starts_with("game.") || name.starts_with("save.") || name.starts_with("camera.") ||
+        name.starts_with("trace.") || name.starts_with("plugin.") || name.starts_with("game.") || name.starts_with("save.") || name.starts_with("camera.") ||
         name.starts_with("particles.") || name.starts_with("render.") || name.starts_with("sequencer.") || name.starts_with("ai.") ||
         name.starts_with("effect.") || name == "audio.play_at" || name == "audio.play_2d") {
         return WorldCall(name, args);
@@ -2819,6 +2827,44 @@ Value BlueprintObjectHost::WorldCall(const std::string_view name, const std::spa
     }
     if (name == "trace.distance") {
         return Value{m_lastTrace.distance};
+    }
+
+    // ---- plugin commands: the answer stays for the plugin.* readers
+    if (name.starts_with("plugin.")) {
+        constexpr std::size_t kMaximumNameBytes = 96U;
+        constexpr std::size_t kMaximumArgumentBytes = 16U * 1024U;
+        if (name == "plugin.call") {
+            m_lastPlugin = ScriptServices::PluginAnswer{};
+            if (services == nullptr || !services->pluginCommand) {
+                m_lastPlugin.error = "no plugin commands in this game";
+            } else if (text(0U).empty() || text(0U).size() > kMaximumNameBytes || text(1U).size() > kMaximumArgumentBytes) {
+                m_lastPlugin.error = "the command name or its arguments are out of range";
+            } else {
+                m_lastPlugin = services->pluginCommand(text(0U), text(1U));
+            }
+            return Value{m_lastPlugin.ok};
+        }
+        if (name == "plugin.answer") {
+            return Value{m_lastPlugin.answer};
+        }
+        if (name == "plugin.error") {
+            return Value{m_lastPlugin.error};
+        }
+        // plugin.answer_int / answer_float / answer_text: a top-level member of the answer (a default when absent or of another type)
+        const nlohmann::json answer = nlohmann::json::parse(m_lastPlugin.answer, nullptr, false);
+        const auto member = answer.is_object() ? answer.find(text(0U)) : answer.end();
+        const bool found = answer.is_object() && member != answer.end();
+        if (name == "plugin.answer_int") {
+            return Value{found && member->is_number_integer() ? member->get<std::int64_t>() : std::int64_t{0}};
+        }
+        if (name == "plugin.answer_float") {
+            const double value = found && member->is_number() ? member->get<double>() : 0.0;
+            return Value{std::isfinite(value) ? value : 0.0};
+        }
+        if (name == "plugin.answer_text") {
+            return Value{found && member->is_string() ? member->get<std::string>() : std::string{}};
+        }
+        return Value{false};
     }
 
     // ---- the game

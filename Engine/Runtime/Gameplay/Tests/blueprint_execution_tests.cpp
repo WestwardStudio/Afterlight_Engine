@@ -483,6 +483,76 @@ TEST_F(BlueprintTest, ARetriggerableDelayRestartsItsWait) {
     EXPECT_EQ(run.Field("done"), Blueprint::Value{std::int64_t{1}});
 }
 
+TEST_F(BlueprintTest, ACommandAPluginOffersIsCalledFromANodeAndItsAnswerIsRead) {
+    Core::ScriptServices services;
+    std::string calledName;
+    std::string calledArguments;
+    services.pluginCommand = [&](const std::string& name, const std::string& arguments) {
+        calledName = name;
+        calledArguments = arguments;
+        return Core::ScriptServices::PluginAnswer{true, R"({"ok":true,"id":42,"row":"front","speed":1.5})", ""};
+    };
+    // Ready: Call Plugin Command "ae.posedrive.takedown.start" {"set":"silent"} -> Set Variable takedownId = Answer Int "id"
+    BlueprintAsset blueprint;
+    blueprint.variables = {{"takedownId", BlueprintPinType::Int, "0", false}, {"row", BlueprintPinType::String, "", false}};
+    BlueprintNode call = Node(2U, "plugin_call_command");
+    call.inputValues = {"", "ae.posedrive.takedown.start", R"({"set":"silent"})"};
+    BlueprintNode id = Node(3U, "plugin_answer_int");
+    id.inputValues = {"id"};
+    BlueprintNode rowText = Node(5U, "plugin_answer_text");
+    rowText.inputValues = {"row"};
+    blueprint.nodes = {Node(1U, "event_ready"), call, id, Node(4U, "set_variable", "takedownId"), rowText, Node(6U, "set_variable", "row")};
+    blueprint.wires = {BlueprintWire{1U, 0U, 2U, 0U}, BlueprintWire{2U, 0U, 4U, 0U}, BlueprintWire{3U, 0U, 4U, 1U},
+                       BlueprintWire{4U, 0U, 6U, 0U}, BlueprintWire{5U, 0U, 6U, 1U}};
+    const Running run = Run(blueprint, MakeEverything(), &services);
+    ASSERT_NE(run.instance, nullptr);
+    ASSERT_TRUE(run.instance->RaiseEvent("ready", {})) << run.instance->GetLastError();
+    EXPECT_EQ(calledName, "ae.posedrive.takedown.start");
+    EXPECT_EQ(calledArguments, R"({"set":"silent"})");
+    EXPECT_EQ(run.Field("takedownId"), Blueprint::Value{std::int64_t{42}});
+    EXPECT_EQ(run.Field("row"), Blueprint::Value{std::string("front")});
+}
+
+TEST_F(BlueprintTest, PluginCommandsFailClosedAndTheReadersGiveDefaults) {
+    const auto call = [](Core::BlueprintObjectHost& host, const std::string& name, const std::string& arguments) {
+        return host.CallFunction("plugin.call", std::vector<Blueprint::Value>{name, arguments});
+    };
+    {
+        Core::ScriptServices services; // no plugin commands in this game
+        const Running run = Run(BlueprintAsset{}, MakeEverything(), &services);
+        ASSERT_NE(run.host, nullptr);
+        EXPECT_EQ(call(*run.host, "ae.x.go", "{}"), Blueprint::Value{false});
+        EXPECT_NE(std::get<std::string>(run.host->CallFunction("plugin.error", {})).find("no plugin commands"), std::string::npos);
+    }
+    Core::ScriptServices services;
+    int calls = 0;
+    std::string answer = R"({"ok":false,"n":"text","big":1.5})";
+    services.pluginCommand = [&](const std::string&, const std::string&) {
+        ++calls;
+        return Core::ScriptServices::PluginAnswer{false, answer, "it failed"};
+    };
+    const Running run = Run(BlueprintAsset{}, MakeEverything(), &services);
+    ASSERT_NE(run.host, nullptr);
+    EXPECT_EQ(call(*run.host, "ae.x.go", "{}"), Blueprint::Value{false});
+    EXPECT_EQ(std::get<std::string>(run.host->CallFunction("plugin.error", {})), "it failed");
+    EXPECT_EQ(call(*run.host, "", "{}"), Blueprint::Value{false}) << "no name";
+    EXPECT_EQ(call(*run.host, std::string(97U, 'a'), "{}"), Blueprint::Value{false}) << "a name too long";
+    EXPECT_EQ(call(*run.host, "ae.x.go", std::string(16U * 1024U + 1U, ' ')), Blueprint::Value{false}) << "arguments too large";
+    EXPECT_EQ(calls, 1) << "refused calls never reach the plugin";
+    ASSERT_EQ(call(*run.host, "ae.x.go", "{}"), Blueprint::Value{false});
+    const auto read = [&](const char* function, const char* key) {
+        return run.host->CallFunction(function, std::vector<Blueprint::Value>{std::string(key)});
+    };
+    EXPECT_EQ(read("plugin.answer_int", "n"), Blueprint::Value{std::int64_t{0}}) << "text is not a number";
+    EXPECT_EQ(read("plugin.answer_text", "n"), Blueprint::Value{std::string("text")});
+    EXPECT_EQ(read("plugin.answer_text", "missing"), Blueprint::Value{std::string()});
+    EXPECT_EQ(read("plugin.answer_float", "big"), Blueprint::Value{1.5});
+    EXPECT_EQ(read("plugin.answer_float", "n"), Blueprint::Value{0.0}) << "text is not a number";
+    answer = "not json";
+    ASSERT_EQ(call(*run.host, "ae.x.go", "{}"), Blueprint::Value{false});
+    EXPECT_EQ(read("plugin.answer_int", "id"), Blueprint::Value{std::int64_t{0}});
+}
+
 TEST_F(BlueprintTest, ServicesSpawnDestroyTraceEmitAndKeepGameData) {
     Core::ScriptServices services;
     std::vector<Entity> destroyed;
