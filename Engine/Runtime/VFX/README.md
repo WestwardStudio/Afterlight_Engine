@@ -1,28 +1,63 @@
 # Engine/Runtime/VFX
 
-The visual effects module: an effect is a `.aefx` file (a particle system: emitters, their modules,
-user parameters, scalability per quality level). The module loads and validates it, compiles it into
-a program, and simulates it on the CPU.
+The visual effects module loads and validates `.aefx` particle-system assets, compiles
+their emitter graphs into runtime programs, and simulates effect instances. The current
+`.aefx` simulation path is CPU-based.
 
 | Piece | Role |
 |---|---|
-| `vfx_program` | Compiles an effect asset into the program an instance runs. |
-| `vfx_instance` | One playing effect: emitter state, simulation step, parameters, stop / kill. |
-| `vfx_world` | Owns every playing instance. Path-keyed asset cache, hot reload, quality level, global particle budget, distance culling, quarter-rate stepping out of view. |
-| `vfx_shapes`, `vfx_values`, `vfx_templates` | Spawn shapes, value inputs (constant, random, curve, gradient), the built-in starter effects. |
+| `vfx_program` | Validates and compiles an effect asset into the program an instance runs. |
+| `vfx_instance` | One playing effect: emitter state, simulation step, parameters, stop / kill, and emitter-to-emitter sub-emission. |
+| `vfx_world` | Owns playing instances; path-keyed asset cache, hot reload, quality level, global particle budget, distance culling, and reduced-rate stepping out of view. |
+| `vfx_shapes`, `vfx_values`, `vfx_templates` | Spawn shapes, value inputs, and built-in starter effects. |
+
+## Rendering support
+
+The current VFX render bridge extracts sprite and ribbon draw data from `VfxWorld`.
+The VFX sprite renderer prepares and submits both sprite batches and ribbon geometry
+through the RHI.
+
+| Renderer | Current status |
+|---|---|
+| Sprite | Extracted, prepared, and drawn. |
+| Ribbon | Trail geometry extracted, uploaded, and drawn through the VFX sprite renderer. |
+| Mesh | Module metadata and compiler representation exist; a complete VFX extraction and draw path is not established. |
+| Light | Module metadata and compiler representation exist; a complete VFX extraction and draw path is not established. |
+
+A renderer should only be described as fully supported when its asset validation,
+compilation, runtime extraction, RHI submission, resource lifetime, and visible output
+are all verified.
+
+## Events
+
+`EventOnDeath` and `EventOnCollision` can target a different emitter in the same
+system. The runtime creates sub-emission records containing the target emitter, spawn
+count, and world-space spawn position, then spawns particles in the target emitter while
+respecting its enabled state and capacity.
+
+This is emitter-to-emitter sub-emission, not a general event-payload or data-interface
+system. Collision event generation depends on the supported collision update paths.
+
+## Simulation target
+
+The asset model exposes `Cpu`, `Gpu`, and `Auto` simulation-target values. The
+presence of these values does not establish a GPU implementation for `.aefx`.
+The current `.aefx` runtime simulation path is CPU-based; a production GPU VFX backend
+requires its own execution, memory, synchronization, renderer-integration, and test path.
 
 ## Handles
 
-`VfxWorld` hands out a generational `VfxHandle` for every effect it plays. A handle that has ended
-(finished, stopped and drained, or killed) never reaches the effect that later takes its slot.
-`VfxHandle::ToPackedInt64()` is the effect id a script holds.
+`VfxWorld` hands out a generational `VfxHandle` for every effect it plays. A handle that
+has ended (finished, stopped and drained, or killed) never reaches the effect that later
+takes its slot. `VfxHandle::ToPackedInt64()` is the effect id a script holds.
 
 ## Starting effects from a game
 
-An effect on a level object's ParticleEmitter is the engine's own (`EngineCore::SyncVfxRuntime`).
-The effects a game starts by hand - a hit spark where a bullet landed, a muzzle flash on a weapon
-bone, a trail behind a hand - go through `Core::EffectAttachments` and these script functions (the
-Blueprint nodes in the **Effects** category call the same ones):
+An effect on a level object's ParticleEmitter is the engine's own
+(`EngineCore::SyncVfxRuntime`). The effects a game starts by hand - a hit spark where a
+bullet landed, a muzzle flash on a weapon bone, a trail behind a hand - go through
+`Core::EffectAttachments` and these script functions (the Blueprint nodes in the
+**Effects** category call the same ones):
 
 | Function | Does |
 |---|---|
@@ -35,20 +70,22 @@ Blueprint nodes in the **Effects** category call the same ones):
 
 Rules that hold for all of them:
 
-- A **looping** effect plays until something stops it: keep the id, or use a non-looping effect for
-  fire-and-forget.
-- When the object an effect rides is destroyed, the effect stops emitting and stays where the object
-  last was; when only the bone stops resolving (the skeleton is switched off) it keeps its last
-  place and picks up again when the bone returns.
+- A **looping** effect plays until something stops it: keep the id, or use a non-looping
+  effect for fire-and-forget.
+- When the object an effect rides is destroyed, the effect stops emitting and stays where
+  the object last was; when only the bone stops resolving (the skeleton is switched off)
+  it keeps its last place and picks up again when the bone returns.
 - Everything started by hand ends when Play ends and when the level is swapped.
 - Every call fails closed (0 / false) without the game's services, on an empty path, on a
   non-finite number, or on an id that is not a live effect.
 
-## Not done yet
+## Current limitations
 
-Stated so nothing here reads as more than it is:
-
-- Sprite renderers are drawn. Ribbon, mesh and light renderers compile but are not extracted or drawn.
-- The death and collision events compile but spawn no sub-emitters.
-- `target = Gpu / Auto` runs on the CPU; there is no GPU simulation of an `.aefx`.
+- VFX simulation for `.aefx` is CPU-based; a complete GPU simulation backend is not
+  established by the `Gpu / Auto` target enum.
+- Mesh and Light renderer execution is not established end-to-end.
+- Events currently provide same-system emitter sub-emission with count and world position;
+  they are not a general-purpose event payload system.
+- A general reusable custom-module/Scratch Pad authoring and data-interface system is
+  not established by the current asset/runtime model.
 - No sample `.aefx` ships besides the starter templates.
