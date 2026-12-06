@@ -12,8 +12,10 @@
 #include "posedrive_database_builder.h"
 #include "posedrive_document_io_support.h"
 #include "pose_router_asset.h"
+#include "pose_traversal_asset.h"
 #include "posedrive_pose_search_node.h"
 #include "posedrive_router.h"
+#include "posedrive_traversal_rules.h"
 #include "project_file_index.h"
 
 #include <filesystem>
@@ -112,6 +114,18 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_EQ(ValidateRouter(router), "");
     ASSERT_TRUE(Asset::SavePoseRouterAsset(Asset::PoseRouterAsset{router.id, WriteRouterJson(router)}, root / "Gait.aeposerouter"));
 
+    // A traversal rule set in the project: a 0.5 to 1.4 m obstacle is a hurdle, served by the poses tagged "walk".
+    TraversalCondition height;
+    height.name = "obstacle.height";
+    height.hasMin = height.hasMax = true;
+    height.min = 0.5;
+    height.max = 1.4;
+    TraversalRules course;
+    course.id = "course";
+    course.rules = {TraversalRule{"hurdle", {height}, {"walk"}}};
+    ASSERT_EQ(ValidateTraversalRules(course), "");
+    ASSERT_TRUE(Asset::SavePoseTraversalAsset(Asset::PoseTraversalAsset{course.id, WriteTraversalRulesJson(course)}, root / "Course.aetraversal"));
+
     Asset::ProjectFileIndex index(root);
     ASSERT_TRUE(index.Refresh(database));
     Plugins::PluginServiceRegistry services;
@@ -168,6 +182,32 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     Scene::AnimationExternalContext lostContext{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
     EXPECT_FALSE(lost->Step(lostContext).has_value());
     EXPECT_NE(lost->Explain().find("no route"), std::string::npos) << lost->Explain();
+
+    // A node with traversal rules finds the set in the project: with no rays here it says that, not that the set is missing.
+    Scene::AnimationExternalParameter databaseAgain = databaseId;
+    Scene::AnimationExternalParameter rulesName;
+    rulesName.name = "traversal.rules";
+    rulesName.kind = Scene::AnimationExternalValueKind::Text;
+    rulesName.text = "course";
+    Scene::AnimationExternalParameter probe;
+    probe.name = "probe.position";
+    probe.kind = Scene::AnimationExternalValueKind::Text;
+    probe.text = "me";
+    node.externalParameters = {databaseAgain, rulesName, probe};
+    EXPECT_EQ(type->Validate(node), "");
+    auto traversing = type->Create(node);
+    ASSERT_NE(traversing, nullptr);
+    Scene::AnimationExternalContext traversingContext{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    static_cast<void>(traversing->Step(traversingContext));
+    EXPECT_EQ(traversing->Explain().find("are not loaded"), std::string::npos) << traversing->Explain();
+    EXPECT_NE(traversing->Explain().find("no rays or no position"), std::string::npos) << traversing->Explain();
+    rulesName.text = "elsewhere";
+    node.externalParameters = {databaseAgain, rulesName, probe};
+    auto absent = type->Create(node);
+    ASSERT_NE(absent, nullptr);
+    Scene::AnimationExternalContext absentContext{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    static_cast<void>(absent->Step(absentContext));
+    EXPECT_NE(absent->Explain().find("\"elsewhere\" are not loaded"), std::string::npos) << absent->Explain();
 
     // A database that is not in the project stays missing.
     databaseId.text = "Nope";

@@ -50,6 +50,7 @@ typedef struct AeProjectService {
 #define AE_ASSET_KIND_ANIMATION_LIBRARY 14u /* `.aeanimlib`: JSON payload "ae-animation-library-v1" */
 #define AE_ASSET_KIND_POSE_DATABASE 20u     /* `.aeposedb` */
 #define AE_ASSET_KIND_POSE_ROUTER 21u       /* `.aeposerouter`: JSON payload, the plugin reads it */
+#define AE_ASSET_KIND_POSE_TRAVERSAL 22u    /* `.aetraversal`: JSON payload (traversal rules), the plugin reads it */
 
 #ifdef __cplusplus
 } /* extern "C" */

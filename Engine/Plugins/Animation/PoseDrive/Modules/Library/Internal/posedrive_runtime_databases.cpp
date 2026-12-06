@@ -38,6 +38,9 @@ struct State final {
     /// The same for the routers (`.aeposerouter`), by router id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> routersLoaded;
     std::map<std::filesystem::path, Stamp> routersRefused;
+    /// The same for the traversal rule sets (`.aetraversal`), by rule set id.
+    std::map<std::string, std::pair<std::filesystem::path, Stamp>> traversalsLoaded;
+    std::map<std::filesystem::path, Stamp> traversalsRefused;
     std::chrono::steady_clock::time_point lastScan{};
     bool scanned = false;
 };
@@ -163,6 +166,55 @@ void ScanRouters(State& state, const std::string& root) {
     }
 }
 
+/// Loads the project's traversal rule sets the same way: by id, again only when the file changed, dropped when it went away.
+void ScanTraversals(State& state, const std::string& root) {
+    std::set<std::string> present;
+    for (const ae::ProjectFile& file : ae::ListFiles(".aetraversal")) {
+        const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
+        Stamp stamp;
+        if (!StampOf(absolute, stamp)) {
+            continue;
+        }
+        const auto refused = state.traversalsRefused.find(absolute);
+        if (refused != state.traversalsRefused.end() && refused->second == stamp) {
+            continue;
+        }
+        const auto warn = [&](const std::string& why) {
+            ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "The traversal rules " + PathToUtf8(absolute.filename()) + " were not loaded: " + why);
+            state.traversalsRefused[absolute] = stamp;
+        };
+        const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), AE_ASSET_KIND_POSE_TRAVERSAL);
+        if (!payload) {
+            warn("it is not a traversal rules file.");
+            continue;
+        }
+        TraversalRules rules;
+        if (const TraversalResult parsed = ParseTraversalRules(*payload, rules); !parsed.IsValid()) {
+            warn(parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message);
+            continue;
+        }
+        present.insert(rules.id);
+        const auto known = state.traversalsLoaded.find(rules.id);
+        if (known != state.traversalsLoaded.end() && known->second.first == absolute && known->second.second == stamp) {
+            continue;
+        }
+        if (std::string problem = LoadedTraversals()->Set(rules); !problem.empty()) {
+            warn(problem);
+            continue;
+        }
+        state.traversalsRefused.erase(absolute);
+        state.traversalsLoaded[rules.id] = {absolute, stamp};
+    }
+    for (auto it = state.traversalsLoaded.begin(); it != state.traversalsLoaded.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+        } else {
+            LoadedTraversals()->Remove(it->first);
+            it = state.traversalsLoaded.erase(it);
+        }
+    }
+}
+
 std::size_t Scan(State& state) {
     state.scanned = true;
     state.lastScan = std::chrono::steady_clock::now();
@@ -207,6 +259,7 @@ std::size_t Scan(State& state) {
         }
     }
     ScanRouters(state, root);
+    ScanTraversals(state, root);
     return state.loaded.size();
 }
 
@@ -244,6 +297,11 @@ void UnloadProjectDatabases() {
     }
     state.routersLoaded.clear();
     state.routersRefused.clear();
+    for (const auto& entry : state.traversalsLoaded) {
+        LoadedTraversals()->Remove(entry.first);
+    }
+    state.traversalsLoaded.clear();
+    state.traversalsRefused.clear();
     state.scanned = false;
 }
 

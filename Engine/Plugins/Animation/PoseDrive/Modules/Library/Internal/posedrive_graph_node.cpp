@@ -97,6 +97,10 @@ void EnsureDatabase(const ae::GraphNode& node) {
     if (node.Text("database", id) && !id.empty()) {
         static_cast<void>(LoadProjectDatabaseIfMissing(id));
     }
+    // A node with traversal rules needs the rule set.
+    if (std::string rules; node.Text("traversal.rules", rules) && !rules.empty() && LoadedTraversals()->Find(rules) == nullptr) {
+        static_cast<void>(LoadProjectDatabases());
+    }
     // A node that follows a router needs the router, and then every database it can give.
     if (node.Text("router", id) && !id.empty()) {
         if (LoadedRouters()->Find(id) == nullptr) {

@@ -66,6 +66,8 @@ enum class AssetKind : std::uint32_t {
     PoseDatabase = 20,
     /// `.aeposerouter`: a Pose Router, the table that says which pose database a character searches from its state.
     PoseRouter = 21,
+    /// `.aetraversal`: a Traversal Rule set, the table that says which obstacle shapes a vault, a mantle or a climb fits.
+    PoseTraversal = 22,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

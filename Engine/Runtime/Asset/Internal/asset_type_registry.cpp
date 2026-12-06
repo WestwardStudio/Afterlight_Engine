@@ -15,7 +15,7 @@ struct EnvelopeExtensionEntry final {
     bool cookableContent;
 };
 
-constexpr std::array<EnvelopeExtensionEntry, 23> kEnvelopeExtensionTable{{
+constexpr std::array<EnvelopeExtensionEntry, 24> kEnvelopeExtensionTable{{
     {"aescene", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
     {"aeprefab", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
     {"aentity", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
@@ -39,9 +39,10 @@ constexpr std::array<EnvelopeExtensionEntry, 23> kEnvelopeExtensionTable{{
     {"aefx", AssetKind::ParticleSystem, AssetImportSourceKind::ParticleSystemEnvelope, true},
     {"aeposedb", AssetKind::PoseDatabase, AssetImportSourceKind::PoseDatabaseEnvelope, true},
     {"aeposerouter", AssetKind::PoseRouter, AssetImportSourceKind::PoseRouterEnvelope, true},
+    {"aetraversal", AssetKind::PoseTraversal, AssetImportSourceKind::PoseTraversalEnvelope, true},
 }};
 
-constexpr std::array<std::string_view, 21> kBuiltInGenericEnvelopeExtensions{{
+constexpr std::array<std::string_view, 22> kBuiltInGenericEnvelopeExtensions{{
     "aescene",
     "aeprefab",
     "aentity",
@@ -63,6 +64,7 @@ constexpr std::array<std::string_view, 21> kBuiltInGenericEnvelopeExtensions{{
     "aefx",
     "aeposedb",
     "aeposerouter",
+    "aetraversal",
 }};
 
 constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
@@ -207,6 +209,8 @@ std::string_view AssetImportSourceKindLabel(const AssetImportSourceKind kind) no
             return "poseDatabaseEnvelope";
         case AssetImportSourceKind::PoseRouterEnvelope:
             return "poseRouterEnvelope";
+        case AssetImportSourceKind::PoseTraversalEnvelope:
+            return "poseTraversalEnvelope";
         case AssetImportSourceKind::ParticleSystemEnvelope:
             return "particleSystemEnvelope";
         case AssetImportSourceKind::DataTableEnvelope:
