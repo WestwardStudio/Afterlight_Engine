@@ -460,7 +460,7 @@ Audit first: the engine's graph nodes read parameters and play a clip, so two ch
 | I3 | `posedrive_pairing_check` | Validator of a set against the clips: clips exist, durations match, anchors and contacts lie on the skeleton, roles complete; one line per problem. |
 | I4 | `posedrive_interaction_library` | Loaded sets by id (like the traversal library) plus the new asset kind and loader. **Done (§20.18).** |
 | I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). **Done (§20.19).** |
-| I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. |
+| I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. **Done (§20.20).** |
 | I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. |
 | I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. |
 | I9 | `posedrive_interaction_editor` | Interaction Editor and viewport (when the user says go). |
@@ -538,3 +538,13 @@ Honest limits: nothing reads the sets yet (the search is I5, the hub I8), so the
 Tests: 7 (the measurement on each side and with a turned leader, reading by name, fit and margin, ordering and ties, leader roles and either leading, graph numbers and missing ones, non-pair sets and bad poses).
 
 Honest limits: a pair is two characters, so a set with another number of roles is listed as skipped, not matched (groups of more are not designed yet); the search does not check that the clips exist (that is `CheckPairing`, I3) and does not know whether the partner is free or already in a pair (that is the hub, I8); no cooldown or preference between candidates beyond the margin.
+
+### 20.20 Step I6 done: posedrive_pair_group (2026-12-06)
+
+A `PairGroup` is one interaction set being played. `PairGroup::Start(set, members, worldAnchor, startTime)` takes who plays each role (`GroupMember`: role, character, clip duration) and refuses, in words, a missing set, a set `ValidateInteractionSet` refuses, a role without a character or given twice, a role the set lacks, a character in two roles, a duration that is not finite and above 0, and a non-finite anchor or time. `AnchorBetween(leader, partner)` is a good world anchor for two characters: their middle, facing from the leader toward the partner (the leader's own facing on one spot); the caller may use any other.
+
+Placement: every role's clip root is put so its own anchor lands on the world anchor (`PlaceByAnchor`, `BasePlacement`). The leader keeps that place. Each follower is then fitted to the leader: the linked contacts (from the set, in the clip root frames, put in the world by the base placements) go through `FitContacts`, and the resulting offset and turn become the follower's correction, `Residual` being what is left (a follower with one link meets it exactly; two links that are further apart on one character than the other leave half the difference at each). `Placement(role, now)` is the base placement moved by that correction as far as the set's correction window has come (`CorrectionWeight` over the role's own progress): nothing before the window, all of it after. Time: `Progress` per role (its own clip), `Elapsed`, `Duration` (the longest clip) and `Finished`.
+
+Tests: 8 (anchor between, refusals, timing and end, anchors landing on the world anchor, follower meets leader and leader stays, window ramp, links between followers, two links with a residual).
+
+Honest limits: contacts are static points in the clip root frame as I2 defines them (not followed through the clip over time), so the correction is one offset and turn, planar plus a height offset, not a per-frame inverse kinematics; only links to the leader are corrected (links between two followers are listed in `Uncorrected`); the end condition is "the longest clip has played" (an earlier end or an interruption is I7); a role whose clip is shorter than the group is reported by `Progress` as 1, and what the character does then is the caller's.
