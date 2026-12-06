@@ -1,3 +1,4 @@
+#include "terrain_3d.h"
 #include "asset_resident_size.h"
 //                                      AE
 //                                AfterlightEngine
@@ -1404,6 +1405,8 @@ void EngineCore::Update() {
     // character controller's sweep - so every one of them is a fixed step or none at all. Frozen
     // here means a body authored in mid-air stays authored in mid-air, which is the whole reason
     // an editor can be used to place one.
+    // A terrain is solid the moment it exists and again after every sculpt, simulation running or not.
+    static_cast<void>(Scene::Terrain3D::SyncColliders(*m_entityManager));
     if (fixedStep.stepsToRun > 0) {
         ScopedDiagnosticSpan physicsSpan(capture, DiagnosticCategory::Cpu,
                                          "Physics::FixedStep", 0U, m_frameStats.frameNumber);
