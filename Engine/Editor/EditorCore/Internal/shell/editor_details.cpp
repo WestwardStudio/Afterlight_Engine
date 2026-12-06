@@ -1272,13 +1272,29 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         auto button = prism::make<prism::Button>("Empty", prism::Icon::None,
                                                  prism::ButtonStyle::Default);
         std::weak_ptr<prism::Button> weak = button;
-        row->sync = [this, p, weak](const void* inst) {
+        // A MeshInstance3D drawing a built-in shape keeps its material on the shape, not on the mesh
+        // reference (a material with no mesh is not a valid mesh component), so that slot reads and
+        // writes the shape's material.
+        const bool meshMaterial = e->typeIndex == std::type_index(typeid(Scene::MeshComponent)) && property.name == "materialGuid";
+        const auto readValue = [this, p, meshMaterial](const void* inst) {
+            Asset::AssetGuid value{};
+            p->getValue(inst, &value);
+            if (meshMaterial && value == Asset::AssetGuid{} && inst != nullptr &&
+                static_cast<const Scene::MeshComponent*>(inst)->meshGuid == Asset::AssetGuid{}) {
+                const Scene::IEntityManager& em = m_editor.m_services->GetEntityManager();
+                const Scene::Entity selected = m_editor.GetSelectedEntity();
+                if (em.HasComponent<Scene::PrimitiveMeshComponent>(selected)) {
+                    value = em.GetComponent<Scene::PrimitiveMeshComponent>(selected).materialGuid;
+                }
+            }
+            return value;
+        };
+        row->sync = [this, readValue, weak](const void* inst) {
             auto b = weak.lock();
             if (!b || inst == nullptr) {
                 return;
             }
-            Asset::AssetGuid value{};
-            p->getValue(inst, &value);
+            const Asset::AssetGuid value = readValue(inst);
             std::string text = "Empty";
             if (value != Asset::AssetGuid{}) {
                 text = "Missing asset";
@@ -1303,8 +1319,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
             button->setEnabled(false); // a property that declares no kind is read-only
         }
         if (material && instance != nullptr) {
-            Asset::AssetGuid current{};
-            p->getValue(instance, &current);
+            const Asset::AssetGuid current = readValue(instance);
             if (current != Asset::AssetGuid{}) {
                 const std::filesystem::path path = m_editor.m_services->GetAssetDatabase().Resolve(current);
                 if (!path.empty()) {
@@ -1350,16 +1365,20 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                 static_cast<void>(m_editor.SetSelectedMeshSource(guid, std::nullopt));
             };
         } else {
-            useFile = [this, e, p](const std::filesystem::path& absolute) {
+            useFile = [this, e, p, meshMaterial](const std::filesystem::path& absolute) {
                 const Asset::AssetGuid guid = PublishPicked(absolute);
                 if (guid == Asset::AssetGuid{}) {
                     m_editor.m_contentStatusMessage = "Could not use " + absolute.filename().string() + ".";
                     return;
                 }
+                if (meshMaterial) {
+                    static_cast<void>(m_editor.SetSelectedMeshMaterial(guid));
+                    return;
+                }
                 static_cast<void>(m_editor.SetSelectedComponentProperty(*e, *p, &guid));
             };
         }
-        button->onClick = [this, e, p, weak, extensions, meshSource, useFile] {
+        button->onClick = [this, e, p, weak, extensions, meshSource, meshMaterial, useFile] {
             PickerSpec spec = PickerSpecFor(extensions);
             spec.shapes = meshSource;
             PickerActions actions;
@@ -1380,8 +1399,12 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                     static_cast<void>(m_editor.SetSelectedMeshSource(Asset::AssetGuid{}, kind));
                 };
             } else {
-                actions.empty = [this, e, p] {
+                actions.empty = [this, e, p, meshMaterial] {
                     const Asset::AssetGuid none{};
+                    if (meshMaterial) {
+                        static_cast<void>(m_editor.SetSelectedMeshMaterial(none));
+                        return;
+                    }
                     static_cast<void>(m_editor.SetSelectedComponentProperty(*e, *p, &none));
                 };
                 actions.file = useFile;
@@ -1394,20 +1417,16 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         if (const std::optional<AssetThumbnail::Kind> kind = ThumbnailKindFor(extensions); kind.has_value()) {
             auto thumb = prism::make<AssetThumbnail>(m_editor, *kind);
             if (instance != nullptr) {
-                Asset::AssetGuid value{};
-                p->getValue(instance, &value);
-                thumb->setAsset(PathOfGuid(value));
+                thumb->setAsset(PathOfGuid(readValue(instance)));
             }
             std::weak_ptr<AssetThumbnail> weakThumb = thumb;
-            row->sync = [this, p, weakThumb, base = std::move(row->sync)](const void* inst) {
+            row->sync = [this, readValue, weakThumb, base = std::move(row->sync)](const void* inst) {
                 if (base) {
                     base(inst);
                 }
                 auto t = weakThumb.lock();
                 if (t && inst != nullptr) {
-                    Asset::AssetGuid value{};
-                    p->getValue(inst, &value);
-                    t->setAsset(PathOfGuid(value));
+                    t->setAsset(PathOfGuid(readValue(inst)));
                 }
             };
             auto box = prism::hbox(6.0F);

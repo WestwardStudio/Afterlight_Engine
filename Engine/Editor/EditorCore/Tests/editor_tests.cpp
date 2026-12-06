@@ -6575,6 +6575,68 @@ TEST(EditorTest, SetSelectedMeshSourceAutoAttachesAPoseUvskelSkeletonUnderPlayer
     std::filesystem::remove_all(scratch);
 }
 
+TEST(EditorTest, SetSelectedMeshMaterialGoesOnTheShapeOrTheModelAndRefusesAnEmptyMesh) {
+    const std::filesystem::path scratch = ::AE::Tests::MakeTestCaseDirectory("mesh_material_slot");
+    const std::filesystem::path content = scratch / "Content";
+    std::filesystem::create_directories(content);
+
+    Core::EngineConfig config;
+    config.mode = Core::EngineMode::Headless;
+    config.contentRootPath = content;
+    config.cacheRootPath = scratch / "cache";
+    config.settingsFilePath = scratch / "project.json";
+    config.inputMapFilePath = scratch / "input_map.json";
+    config.saveDirectoryPath = scratch / "saves";
+    config.shaderCachePath = scratch / "shader_cache";
+
+    Core::EngineCore engine(config);
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    {
+        Editor editor(engine.GetServices(), scratch / "main.aescene", 16U, &engine);
+        editor.Init();
+        Scene::IEntityManager& em = engine.GetServices().GetEntityManager();
+        const Scene::Entity entity = editor.CreateDocumentSceneObject(Scene::Objects::SceneObjectKind::MeshInstance3D);
+        ASSERT_NE(entity, Scene::kInvalidEntity);
+        editor.SelectEntity(entity);
+        const Asset::AssetGuid material = engine.GetServices().GetAssetDatabase().Register(content / "Skin.aemat");
+
+        // Nothing to draw on yet: refused, and the author is told why.
+        EXPECT_FALSE(editor.SetSelectedMeshMaterial(material));
+        EXPECT_EQ(em.GetComponent<Scene::MeshComponent>(entity).materialGuid, Asset::kInvalidAssetGuid);
+        EXPECT_FALSE(EditorAccess::GetContentStatusMessage(editor).empty());
+
+        // A built-in shape takes the material on the shape; the mesh reference stays valid and empty.
+        ASSERT_TRUE(editor.SetSelectedMeshSource(Asset::AssetGuid{}, Scene::PrimitiveMeshKind::Sphere));
+        ASSERT_TRUE(editor.SetSelectedMeshMaterial(material));
+        ASSERT_TRUE(em.HasComponent<Scene::PrimitiveMeshComponent>(entity));
+        EXPECT_EQ(em.GetComponent<Scene::PrimitiveMeshComponent>(entity).materialGuid, material);
+        EXPECT_EQ(em.GetComponent<Scene::MeshComponent>(entity).materialGuid, Asset::kInvalidAssetGuid);
+        EXPECT_TRUE(Scene::IsMeshComponentValid(em.GetComponent<Scene::MeshComponent>(entity)));
+
+        // Undo and redo restore it.
+        ASSERT_TRUE(editor.Undo());
+        EXPECT_EQ(em.GetComponent<Scene::PrimitiveMeshComponent>(entity).materialGuid, Asset::kInvalidAssetGuid);
+        ASSERT_TRUE(editor.Redo());
+        EXPECT_EQ(em.GetComponent<Scene::PrimitiveMeshComponent>(entity).materialGuid, material);
+
+        // Clearing it goes through the same slot.
+        ASSERT_TRUE(editor.SetSelectedMeshMaterial(Asset::AssetGuid{}));
+        EXPECT_EQ(em.GetComponent<Scene::PrimitiveMeshComponent>(entity).materialGuid, Asset::kInvalidAssetGuid);
+
+        // A model takes it on the mesh component.
+        const Asset::AssetGuid model = engine.GetServices().GetAssetDatabase().Register(content / "Prop.aemodel");
+        ASSERT_TRUE(editor.SetSelectedMeshSource(model, std::nullopt));
+        ASSERT_TRUE(editor.SetSelectedMeshMaterial(material));
+        EXPECT_EQ(em.GetComponent<Scene::MeshComponent>(entity).materialGuid, material);
+        EXPECT_FALSE(em.HasComponent<Scene::PrimitiveMeshComponent>(entity));
+
+        editor.Shutdown();
+    }
+    engine.Shutdown();
+    std::filesystem::remove_all(scratch);
+}
+
 TEST(EditorTest, ExternalContentWatcher_PollNowDetectsExternalFilesAndIgnoresTempCopies) {
     const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "ae_ext_watch_test";
     std::error_code ec;
