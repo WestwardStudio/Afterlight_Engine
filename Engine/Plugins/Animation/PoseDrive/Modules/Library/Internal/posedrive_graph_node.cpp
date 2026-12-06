@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_graph_node.h"
+#include "posedrive_library_clips.h"
 
 #include "ae_plugin.hpp"
 #include "posedrive_clip_names.h"
@@ -199,15 +200,10 @@ private:
 /// by the name each has in the library. Empty when there is no such library.
 std::vector<ClipName> ReadClipNames(const ae::GraphNode& node) {
     std::string path;
-    std::vector<ClipName> names;
-    if (!node.Text("animation.library", path) || path.empty()) {
-        return names;
+    if (!node.Text("animation.library", path)) {
+        return {};
     }
-    const std::filesystem::path absolute = std::filesystem::path(ae::ContentRoot()) / std::filesystem::path(path);
-    if (const std::optional<std::string> payload = ae::ReadAssetFile(absolute.string(), AE_ASSET_KIND_ANIMATION_LIBRARY)) {
-        static_cast<void>(ParseClipNames(*payload, names));
-    }
-    return names;
+    return ReadLibraryClipNames(path);
 }
 
 RoleSettings ReadRoleSettings(const ae::GraphNode& node) {

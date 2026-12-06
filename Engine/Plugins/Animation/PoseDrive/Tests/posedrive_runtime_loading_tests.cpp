@@ -5,8 +5,12 @@
 
 #include "animation_clip_asset.h"
 #include "animation_external_node.h"
+#include "animation_graph_component.h"
 #include "animation_library_asset.h"
 #include "asset_database.h"
+#include "entity_manager.h"
+#include "event_system.h"
+#include "memory_manager.h"
 #include "native_plugin_host.h"
 #include "plugin_services_runtime.h"
 #include "posedrive_database_builder.h"
@@ -24,11 +28,16 @@
 #include "posedrive_takedown_set.h"
 #include "posedrive_traversal_rules.h"
 #include "project_file_index.h"
+#include "scene_graph.h"
+#include "transform_component.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 
@@ -360,6 +369,59 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
                                      text("animation.library", "Animations/moves.aeanimlib")};
     EXPECT_NE(takedownType->Validate(victimNode).find("no row \"back\""), std::string::npos);
     EXPECT_EQ(takedownType->Create(victimNode), nullptr);
+
+    // The takedown commands: the game starts a takedown by entity ids and the two characters, which have no animation of
+    // their own, play the row's clips.
+    {
+        Memory::MemoryManager memoryManager;
+        Events::EventSystem eventSystem;
+        Scene::EntityManager entities(memoryManager.GetDefaultAllocator(), eventSystem);
+        Scene::SceneGraph sceneGraph;
+        PluginRuntime::BindCharacters(&entities, &sceneGraph);
+        const auto character = [&](const float z) {
+            const Scene::Entity entity = entities.CreateEntity();
+            Scene::TransformComponent transform;
+            transform.localPosition = AE::Math::Vector3{0.0F, 0.0F, z};
+            sceneGraph.AttachTransform(entities, entity, transform);
+            entities.AddComponent<Scene::AnimationGraphComponent>(entity, Scene::AnimationGraphComponent{});
+            sceneGraph.Update(entities);
+            return entity;
+        };
+        const auto pack = [](const Scene::Entity e) { return (static_cast<std::uint64_t>(e.generation) << 32U) | e.index; };
+        const Scene::Entity attacker = character(0.0F);
+        const Scene::Entity target = character(0.0F);
+        const std::vector<std::string> commands = PluginRuntime::PluginCommandNames();
+        for (const char* name : {"ae.posedrive.takedown.start", "ae.posedrive.takedown.interrupt", "ae.posedrive.takedown.state"}) {
+            EXPECT_NE(std::find(commands.begin(), commands.end(), name), commands.end()) << name;
+        }
+        const auto call = [](const std::string& name, const std::string& arguments) {
+            const PluginRuntime::CommandResult result = PluginRuntime::InvokePluginCommand(name, arguments);
+            EXPECT_TRUE(result.ok) << result.error;
+            return nlohmann::json::parse(result.answer);
+        };
+        const std::string start = "ae.posedrive.takedown.start";
+        EXPECT_FALSE(call(start, "{\"set\":\"silent\",\"attacker\":" + std::to_string(pack(attacker)) + ",\"victim\":" + std::to_string(pack(target)) +
+                                     ",\"library\":\"../outside.aeanimlib\"}")["ok"].get<bool>())
+            << "a library outside the project is refused";
+        const auto begun = call(start, "{\"set\":\"silent\",\"row\":\"front\",\"attacker\":" + std::to_string(pack(attacker)) +
+                                           ",\"victim\":" + std::to_string(pack(target)) + ",\"library\":\"Animations/moves.aeanimlib\"}");
+        ASSERT_TRUE(begun["ok"].get<bool>()) << begun.dump();
+        const std::uint64_t takedownId = begun["id"].get<std::uint64_t>();
+        bool targetPlayed = false;
+        bool attackerPlayed = false;
+        for (int frame = 0; frame < 200; ++frame) {
+            PluginRuntime::RunPluginUpdates(0.05F);
+            attackerPlayed = attackerPlayed || entities.GetComponent<Scene::AnimationGraphComponent>(attacker).hostClip.playRequested;
+            targetPlayed = targetPlayed || entities.GetComponent<Scene::AnimationGraphComponent>(target).hostClip.playRequested;
+        }
+        EXPECT_TRUE(attackerPlayed);
+        EXPECT_TRUE(targetPlayed) << "the victim played its clip though it has no animation of its own";
+        const auto done = call("ae.posedrive.takedown.state", "{\"id\":" + std::to_string(takedownId) + "}");
+        EXPECT_TRUE(done["finished"].get<bool>()) << done.dump();
+        EXPECT_FALSE(entities.GetComponent<Scene::AnimationGraphComponent>(target).hostClip.playRequested)
+            << "let go at the end (no animation step ran here, so the request was withdrawn)";
+        PluginRuntime::UnbindCharacters(&entities);
+    }
 
     // A database that is not in the project stays missing.
     databaseId.text = "Nope";
