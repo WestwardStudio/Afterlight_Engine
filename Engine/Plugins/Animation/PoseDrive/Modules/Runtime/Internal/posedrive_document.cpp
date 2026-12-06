@@ -2,6 +2,7 @@
 
 #include "posedrive_document.h"
 
+#include "posedrive_clip_names.h"
 #include "posedrive_movement.h"
 
 #include <nlohmann/json.hpp>
@@ -289,55 +290,16 @@ bool PoseDatabaseDocument::Redo() {
 
 namespace {
 
-/// The clips a library lists, each with the rule the asset holds for it.
-struct LibraryEntry final {
-    AssetId clip = 0U;
-    std::string name;
-};
-
-/// The entries of an animation library payload ("ae-animation-library-v1"), or false.
-[[nodiscard]] bool ParseLibrary(const std::string& payload, std::vector<LibraryEntry>& out) {
-    constexpr std::size_t kMaximumEntries = 4096U;
-    if (payload.empty() || payload.size() > kMaximumPayloadBytes) {
-        return false;
-    }
-    try {
-        const Json document = Json::parse(payload);
-        if (!document.is_object() || document.value("schema", std::string{}) != "ae-animation-library-v1") {
-            return false;
-        }
-        const Json& entries = document.at("entries");
-        if (!entries.is_array() || entries.size() > kMaximumEntries) {
-            return false;
-        }
-        std::vector<LibraryEntry> parsed;
-        std::unordered_set<AssetId> seen;
-        for (const Json& value : entries) {
-            LibraryEntry entry;
-            entry.clip = value.at("clip").get<std::uint64_t>();
-            entry.name = value.at("name").get<std::string>();
-            if (entry.clip == 0U || !seen.insert(entry.clip).second || !GoodName(entry.name)) {
-                return false;
-            }
-            parsed.push_back(std::move(entry));
-        }
-        out = std::move(parsed);
-        return true;
-    } catch (const std::exception&) {
-        return false;
-    }
-}
-
 [[nodiscard]] DocumentResult ReadClips(const AssetId libraryGuid, const std::filesystem::path& libraryPath, const DocumentIo& io,
                                        const PoseDatabaseFile& rules, std::vector<DocumentClip>& out) {
-    std::vector<LibraryEntry> entries;
+    std::vector<ClipName> entries;
     const std::optional<std::string> payload = libraryPath.empty() || !io.read ? std::nullopt : io.read(Utf8(libraryPath), kAnimationLibraryKind);
-    if (!payload.has_value() || !ParseLibrary(*payload, entries)) {
+    if (!payload.has_value() || !ParseClipNames(*payload, entries)) {
         return Fail(DocumentCode::LibraryUnreadable, "The animation library " + std::to_string(libraryGuid) + " could not be read.");
     }
     out.clear();
     out.reserve(entries.size());
-    for (const LibraryEntry& entry : entries) {
+    for (const ClipName& entry : entries) {
         DocumentClip clip;
         clip.clip = entry.clip;
         clip.name = entry.name;

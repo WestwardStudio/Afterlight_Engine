@@ -17,6 +17,7 @@
 #include "pose_takedown_asset.h"
 #include "pose_traversal_asset.h"
 #include "posedrive_pose_search_node.h"
+#include "posedrive_role_player.h"
 #include "posedrive_router.h"
 #include "posedrive_environment_profile.h"
 #include "posedrive_interaction_set.h"
@@ -141,10 +142,10 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_TRUE(Asset::SavePoseEnvironmentAsset(Asset::PoseEnvironmentAsset{yard.id, WriteEnvironmentProfileJson(yard)}, root / "Yard.aeenvironment"));
 
     // An interaction set in the project, and a file that is an interaction set only by its envelope: the scan reads the
-    // first and refuses the second without touching the rest (nothing consumes the sets yet; the library tests check them).
+    // first and refuses the second without touching the rest (the role node below plays a role of the first).
     InteractionSet greeting;
     greeting.id = "greeting";
-    greeting.roles = {InteractionRole{"giver", "give", PlanarPose{}, {}}, InteractionRole{"taker", "take", PlanarPose{}, {}}};
+    greeting.roles = {InteractionRole{"giver", "Walk0", PlanarPose{}, {}}, InteractionRole{"taker", "Walk1", PlanarPose{}, {}}};
     ASSERT_EQ(ValidateInteractionSet(greeting), "");
     ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{greeting.id, WriteInteractionSetJson(greeting)}, root / "Greeting.aeinteraction"));
     ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{"lonely", R"({"schemaVersion":1,"id":"lonely","roles":[]})"}, root / "Lonely.aeinteraction"));
@@ -276,6 +277,55 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     EXPECT_NE(type->Validate(node).find("\"ghost\" is not in the project"), std::string::npos);
     EXPECT_EQ(type->Create(node), nullptr);
     node.externalParameters = {databaseId};
+
+    // The role node plays one role of the project's interaction set, by the clip's name in the animation library, while the
+    // graph says the pair is on.
+    const auto roleType = Scene::AnimationExternalNodes().Find(std::string(kInteractionRoleNodeType));
+    ASSERT_NE(roleType, nullptr);
+    const auto text = [](const std::string& name, const std::string& value) {
+        Scene::AnimationExternalParameter setting;
+        setting.name = name;
+        setting.kind = Scene::AnimationExternalValueKind::Text;
+        setting.text = value;
+        return setting;
+    };
+    Scene::AnimationGraphNode roleNode = node;
+    roleNode.externalType = std::string(kInteractionRoleNodeType);
+    roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "taker"), text("animation.library", "Animations/moves.aeanimlib")};
+    EXPECT_EQ(roleType->Validate(roleNode), "");
+    auto role = roleType->Create(roleNode);
+    ASSERT_NE(role, nullptr);
+    std::vector<Scene::AnimationParameter> pair(2U);
+    pair[0].name = "interaction.active";
+    pair[0].type = Scene::AnimationParameterType::Float;
+    pair[0].value = 0.0F;
+    pair[1].name = "interaction.time";
+    pair[1].type = Scene::AnimationParameterType::Float;
+    pair[1].value = 0.8F;
+    Scene::AnimationExternalContext off{roleNode, pair, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    EXPECT_FALSE(role->Step(off).has_value());
+    EXPECT_NE(role->Explain().find("not on"), std::string::npos) << role->Explain();
+    pair[0].value = 1.0F;
+    Scene::AnimationExternalContext on{roleNode, pair, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    const auto started = role->Step(on);
+    ASSERT_TRUE(started.has_value()) << role->Explain();
+    EXPECT_EQ(started->clip.value, clipGuids[1]) << "the taker plays the clip named Walk1";
+    EXPECT_NEAR(started->timeSeconds, 0.8, 1.0e-6);
+    // Playing it in step, the node carries on; drifted, it puts the clip back.
+    Scene::AnimationExternalContext inStep{roleNode, pair, 0.1F, started->clip, 0.82, true};
+    EXPECT_FALSE(role->Step(inStep).has_value());
+    Scene::AnimationExternalContext drifted{roleNode, pair, 0.1F, started->clip, 0.2, true};
+    const auto back = role->Step(drifted);
+    ASSERT_TRUE(back.has_value());
+    EXPECT_NEAR(back->timeSeconds, 0.8, 1.0e-6);
+    // A role the set lacks, a set the project lacks and a clip the library lacks are refused.
+    roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "bystander"), text("animation.library", "Animations/moves.aeanimlib")};
+    EXPECT_NE(roleType->Validate(roleNode).find("no role \"bystander\""), std::string::npos);
+    EXPECT_EQ(roleType->Create(roleNode), nullptr);
+    roleNode.externalParameters = {text("interaction.set", "nothing"), text("interaction.role", "taker"), text("animation.library", "Animations/moves.aeanimlib")};
+    EXPECT_NE(roleType->Validate(roleNode).find("\"nothing\" is not in the project"), std::string::npos);
+    roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "taker")};
+    EXPECT_NE(roleType->Validate(roleNode).find("not in the animation library"), std::string::npos);
 
     // A database that is not in the project stays missing.
     databaseId.text = "Nope";

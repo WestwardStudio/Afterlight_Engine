@@ -621,3 +621,26 @@ Tests: 10 (refusals, the approach a step at a time with the victim left alone, t
 Honest limits: the flow does not start a ragdoll or play a clip (the host applies the directives; the SDK has no ragdoll service, see §20.23); only the attacker is moved in the approach, so a row whose anchor is on the attacker is only reachable when the attacker's own role anchor is the origin (otherwise the place moves with the attacker and the approach times out), and one anchored between moves its place as the attacker comes (it converges, a little at a time); a victim that walks off during the approach moves the target; obstacles on the way are not checked.
 
 Phase 8 is complete but for the Takedown Editor (K6), which waits for the user's "go".
+
+## 21. Phase 9: graph nodes, debugging, record/replay
+
+### 21.1 Audit of the graph seam (2026-12-06)
+
+What `ae.graph.v1` gives a node type: its settings (numbers, bools, text), the graph's parameters (`parameterNumber`, `parameterVector`, read only), a step with what the node is playing now, and one answer, `AeGraphPlayback` (clip guid, time, speed, loop, fade). The host samples the clip, conforms it and plays root motion. What it does not give: outputs (a node cannot write a parameter), the identity of the character the graph drives, any other character, a way to place the root, or a ragdoll service.
+
+Consequence for Phases 7 and 8: the hub (`InteractionHub`) and the flow (`TakedownFlow`) need to see two characters and place them, which a graph node cannot do. What a node can do is play one character's clip when the game tells it to. So Phase 9 is split:
+
+- Feasible now, with no API change: a node per character that plays its role's clip from three graph numbers the game writes from the hub's or the flow's directives (step G1 here, G2 for the takedown).
+- Needs an API decision by the user (not done, not invented): the game side that runs the hub and the flow and writes those numbers; placing the root of each character at the directive's place; a ragdoll service in the SDK for the takedown's handoff; and character identity for graphs. Until then the hub and the flow are tested cores that the host or a game's code has to call.
+
+Clip ids: an interaction role names a clip by its name in an animation library (`.aeanimlib`), the same name the editor shows. The node reads the library the node names (`animation.library`, a path from the content root) and takes the guid from it (`ParseClipNames`, now shared with the Pose Database document, which had its own copy).
+
+### 21.2 Step G1 done: posedrive_role_player and the `posedrive.interaction_role` node (2026-12-06)
+
+New names: `posedrive_clip_names` (reads an animation library payload: entries in order, `ClipOfName`; the document's private reader now uses it) and `posedrive_role_player`. The node settings are `interaction.set`, `interaction.role`, `animation.library`, and optionally `interaction.parameters` (the start of the number names, default `interaction`), `interaction.drift` (0.12 s) and `interaction.fade` (0.15 s). The graph numbers are `<parameters>.active` (on from 0.5), `<parameters>.time` (where in the role's clip the pair is, in seconds) and `<parameters>.rate` (0.25 to 4, default 1).
+
+Behaviour: while active, the clip is started (with the fade) where `time` says when something else is playing; when the clip is further than the drift from `time` it is put back with no blend; a changed rate is applied from where the clip is; when the pair is off, or the numbers are missing or not finite, the node carries on and `Explain` says why (no number, not on, in step, drifted, rate). Without `time` the clip starts at 0 and is not corrected. Validation refuses an empty or unknown set, a role the set lacks, a role clip the library lacks, bad number names and out-of-range drift or fade. The node is exercised end to end in the runtime loading test (project interaction set and animation library, taker plays the clip named Walk1).
+
+Tests: 8 role player, 3 clip names, plus the node block in the runtime loading test.
+
+Honest limits: the node does not move the character; something has to write the three numbers from the hub or flow directives, and place the root; one node per role (a pair is two characters, two graphs); a looping or clip-length end is the game's to turn the pair off.

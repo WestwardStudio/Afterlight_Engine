@@ -3,9 +3,12 @@
 #include "posedrive_graph_node.h"
 
 #include "ae_plugin.hpp"
+#include "posedrive_clip_names.h"
 #include "posedrive_pose_search_node.h"
+#include "posedrive_role_player.h"
 #include "posedrive_runtime_databases.h"
 
+#include <filesystem>
 #include <iterator>
 #include <set>
 #include <string>
@@ -192,6 +195,96 @@ private:
     bool m_traversalOnly = false;
 };
 
+/// The clips of the animation library a role node names (`animation.library`, a path from the project's content root):
+/// by the name each has in the library. Empty when there is no such library.
+std::vector<ClipName> ReadClipNames(const ae::GraphNode& node) {
+    std::string path;
+    std::vector<ClipName> names;
+    if (!node.Text("animation.library", path) || path.empty()) {
+        return names;
+    }
+    const std::filesystem::path absolute = std::filesystem::path(ae::ContentRoot()) / std::filesystem::path(path);
+    if (const std::optional<std::string> payload = ae::ReadAssetFile(absolute.string(), AE_ASSET_KIND_ANIMATION_LIBRARY)) {
+        static_cast<void>(ParseClipNames(*payload, names));
+    }
+    return names;
+}
+
+RoleSettings ReadRoleSettings(const ae::GraphNode& node) {
+    RoleSettings settings;
+    node.Text("interaction.set", settings.set);
+    node.Text("interaction.role", settings.role);
+    if (std::string parameters; node.Text("interaction.parameters", parameters) && !parameters.empty()) {
+        settings.parameters = std::move(parameters);
+    }
+    settings.driftSeconds = static_cast<float>(node.NumberOr("interaction.drift", settings.driftSeconds));
+    settings.fadeSeconds = static_cast<float>(node.NumberOr("interaction.fade", settings.fadeSeconds));
+    return settings;
+}
+
+class RoleInstance final : public ae::GraphNodeInstance {
+public:
+    explicit RoleInstance(RolePlayer player) : m_player(std::move(player)) {}
+    [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Clone() const override {
+        return std::make_unique<RoleInstance>(m_player);
+    }
+    [[nodiscard]] bool Step(const ae::GraphContext& context, const AeGraphStep& step, AeGraphPlayback& out) override {
+        RoleInput input;
+        input.playing = step.playing != 0;
+        input.playingClip = step.playingClip;
+        input.playingTimeSeconds = step.playingTimeSeconds;
+        input.numberParameter = [&context](const std::string& name, double& value) { return context.Number(name.c_str(), value); };
+        const std::optional<Playback> change = m_player.Step(input);
+        if (!change) {
+            return false;
+        }
+        out.clip = change->clip;
+        out.timeSeconds = change->timeSeconds;
+        out.speed = change->speed;
+        out.loop = change->loop ? 1 : 0;
+        out.fadeSeconds = change->fadeSeconds;
+        return true;
+    }
+    [[nodiscard]] std::string Explain() const override {
+        return m_player.Explain();
+    }
+
+private:
+    RolePlayer m_player;
+};
+
+/// The node that plays one role of an interaction set while the game says the pair is on.
+class RoleNodeType final : public ae::GraphNodeType {
+public:
+    [[nodiscard]] std::string Name() const override {
+        return std::string(kInteractionRoleNodeType);
+    }
+    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
+        EnsureInteraction(node);
+        const std::vector<ClipName> names = ReadClipNames(node);
+        return ValidateRoleSettings(ReadRoleSettings(node), *LoadedInteractions(), [&names](const std::string& id) { return ClipOfName(names, id); });
+    }
+    [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
+        EnsureInteraction(node);
+        const std::vector<ClipName> names = ReadClipNames(node);
+        const RoleSettings settings = ReadRoleSettings(node);
+        const ClipByName clipOf = [&names](const std::string& id) { return ClipOfName(names, id); };
+        if (!ValidateRoleSettings(settings, *LoadedInteractions(), clipOf).empty()) {
+            return nullptr;
+        }
+        const std::shared_ptr<const InteractionSet> set = LoadedInteractions()->Find(settings.set);
+        return std::make_unique<RoleInstance>(RolePlayer(settings, clipOf(FindRole(*set, settings.role)->clip)));
+    }
+
+private:
+    /// The sets are loaded with the project; a node naming one that is not there yet asks for a scan.
+    static void EnsureInteraction(const ae::GraphNode& node) {
+        if (std::string id; node.Text("interaction.set", id) && !id.empty() && LoadedInteractions()->Find(id) == nullptr) {
+            static_cast<void>(LoadProjectDatabases());
+        }
+    }
+};
+
 } // namespace
 
 std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases() {
@@ -225,7 +318,8 @@ std::shared_ptr<TakedownLibrary> LoadedTakedowns() {
 }
 
 bool RegisterPoseSearchGraphNode() {
-    return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true));
+    return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true)) &&
+           ae::RegisterGraphNodeType(std::make_shared<RoleNodeType>());
 }
 
 } // namespace AE::PoseDrive
