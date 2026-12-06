@@ -3019,6 +3019,32 @@ TEST_F(SceneSerializerTest, SaveThenLoad_Terrain3DComponent_KeepsHeightsSplatAnd
     std::filesystem::remove(path);
 }
 
+TEST_F(SceneSerializerTest, CaptureThenRestore_ATerrainWithItsOwnCollider_BringsTheTerrainBack) {
+    // What Delete and Undo do to a Terrain: capture it (the engine has already given it a
+    // heightfield collider of its own), remove it, restore it.
+    const Entity entity = entityManager.CreateEntity();
+    entityManager.AddComponent<NameComponent>(entity, NameComponent{"Ground"});
+    entityManager.AddComponent<TransformComponent>(entity, TransformComponent{});
+    Terrain3DComponent terrain;
+    terrain.resolution = 16U;
+    terrain.size = Math::Vector2{20.0F, 20.0F};
+    Terrain3D::InitializeHeightData(terrain);
+    Terrain3D::Sculpt(terrain, 1.0F, 1.0F, 3.0F, 2.0F, false, 0.0F);
+    entityManager.AddComponent<Terrain3DComponent>(entity, terrain);
+    ASSERT_EQ(Terrain3D::SyncColliders(entityManager), 1U);
+    ASSERT_TRUE(entityManager.HasComponent<ColliderComponent>(entity));
+
+    const std::optional<SceneSnapshot> snapshot =
+        serializer.Capture(entityManager, {entity}, SceneAssetType::Scene);
+    ASSERT_TRUE(snapshot.has_value()) << "Delete starts by capturing the object";
+
+    entityManager.DestroyEntity(entity);
+    const std::vector<Entity> restored = serializer.Restore(entityManager, *snapshot);
+    ASSERT_EQ(restored.size(), 1U) << "Undo brings the one object back";
+    ASSERT_TRUE(entityManager.HasComponent<Terrain3DComponent>(restored.front()));
+    EXPECT_EQ(entityManager.GetComponent<Terrain3DComponent>(restored.front()).heightData, terrain.heightData);
+}
+
 TEST_F(SceneSerializerTest, SaveThenLoad_ColliderComponent_RoundTripsSphereAndCapsuleDescriptors) {
     const Entity sphereEntity = entityManager.CreateEntity();
     ColliderComponent sphere{Math::Vector3{0.5F, 0.5F, 0.5F}};
