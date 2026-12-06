@@ -1189,7 +1189,7 @@ void EditorVfxEditor::RebuildStackList() {
                 auto moveUp = prism::make<prism::Button>("", prism::Icon::ChevronUp, prism::ButtonStyle::Flat);
                 moveUp->setTooltip("Move module earlier in this stage");
                 moveUp->setEnabled(moduleIndex > 0U);
-                moveUp->onClick = [this, emitterIndex, moduleId = module.id]( ) {
+                moveUp->onClick = [this, emitterIndex, moduleId = module.id]() {
                     m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
                         if (emitterIndex >= system.emitters.size()) {
                             return;
