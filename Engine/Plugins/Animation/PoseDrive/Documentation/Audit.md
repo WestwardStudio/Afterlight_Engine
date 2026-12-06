@@ -459,7 +459,7 @@ Audit first: the engine's graph nodes read parameters and play a clip, so two ch
 | I2 | `posedrive_interaction_set` | The `.aeinteraction` data: named roles, per role the clip, anchor (in the clip's root frame), contacts, start conditions, correction window; strict JSON reader and writer. **Done (§20.13).** |
 | I3 | `posedrive_pairing_check` | Validator of a set against the clips: clips exist, durations match, anchors and contacts lie on the skeleton, roles complete; one line per problem. |
 | I4 | `posedrive_interaction_library` | Loaded sets by id (like the traversal library) plus the new asset kind and loader. **Done (§20.18).** |
-| I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). |
+| I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). **Done (§20.19).** |
 | I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. |
 | I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. |
 | I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. |
@@ -530,3 +530,11 @@ Honest limits: not seen in a running editor (built and unit-tested only); boxes 
 Tests: library 4 (find, refusal keeps the good set, replacement while held, ordered All and Remove), asset 5, and the loading test now has a good set and a bad one in the project so the scan runs through both.
 
 Honest limits: nothing reads the sets yet (the search is I5, the hub I8), so the loader is exercised by the scan in the loading test but its effect is not observable until then; no editor asset type, icon or asset-table entry (the Interaction Editor, I9, waits for the user's "go").
+
+### 20.19 Step I5 done: posedrive_interaction_search (2026-12-06)
+
+`MeasurePartner(leader, partner)` gives the four `partner.*` numbers from two planar poses: `distance` (ground metres), `height` (partner above leader), `bearing` (radians from the way the leader faces, 0 straight ahead, positive toward the leader's right, so +X when facing +Z) and `facing` (partner's yaw minus the leader's). A partner on the same spot has bearing 0. `PartnerNumber` reads them by name. `SearchPair(sets, first, second, eitherLeads, graphNumbers)` walks the sets (`InteractionLibrary::All()` gives them in id order) and a set fits when all its start conditions hold; the ranges and margins are those of the traversal rules (the set's conditions are run as one rule through `EvaluateTraversalRules`), `partner.*` come from the measurement and any other name from the graph. With `eitherLeads` the set is also tried with the second character as leader. The result lists the candidates, the most comfortable first (margin, then set id, then the first character leading), who plays the leader's role and the other role, the numbers the graph did not give, the sets left out and a problem when a pose is not finite. A set with no start conditions always fits (infinite margin).
+
+Tests: 7 (the measurement on each side and with a turned leader, reading by name, fit and margin, ordering and ties, leader roles and either leading, graph numbers and missing ones, non-pair sets and bad poses).
+
+Honest limits: a pair is two characters, so a set with another number of roles is listed as skipped, not matched (groups of more are not designed yet); the search does not check that the clips exist (that is `CheckPairing`, I3) and does not know whether the partner is free or already in a pair (that is the hub, I8); no cooldown or preference between candidates beyond the margin.
