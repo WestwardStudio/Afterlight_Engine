@@ -6,6 +6,7 @@
 #include "posedrive_pose_search_node.h"
 #include "posedrive_runtime_databases.h"
 
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -15,6 +16,15 @@ namespace AE::PoseDrive {
 namespace {
 
 /// The node's settings as the runtime reads them.
+/// Why the node's `environment.profile` cannot be used (empty: it can, or there is none).
+std::string ProfileProblem(const ae::GraphNode& node) {
+    std::string id;
+    if (!node.Text("environment.profile", id) || id.empty() || LoadedEnvironments()->Find(id) != nullptr) {
+        return {};
+    }
+    return "the environment profile \"" + id + "\" is not in the project";
+}
+
 std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node, const bool traversalOnly = false) {
     std::vector<NodeSetting> settings;
     for (std::uint32_t i = 0U; i < node.SettingCount(); ++i) {
@@ -29,6 +39,19 @@ std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node, const bool trav
             setting.value = static_cast<float>(node.NumberOr(setting.name.c_str(), 0.0));
         }
         settings.push_back(std::move(setting));
+    }
+    // An environment profile gives every probe and shape distance; the node's own settings after it win.
+    for (auto it = settings.begin(); it != settings.end(); ++it) {
+        if (it->name != "environment.profile") {
+            continue;
+        }
+        const std::shared_ptr<const EnvironmentProfile> profile = LoadedEnvironments()->Find(it->text);
+        settings.erase(it);
+        if (profile != nullptr) {
+            std::vector<NodeSetting> base = NodeSettingsOfProfile(*profile);
+            settings.insert(settings.begin(), std::make_move_iterator(base.begin()), std::make_move_iterator(base.end()));
+        }
+        break;
     }
     if (traversalOnly) {
         NodeSetting only;
@@ -108,6 +131,10 @@ void EnsureDatabase(const ae::GraphNode& node) {
     if (std::string rules; node.Text("traversal.rules", rules) && !rules.empty() && LoadedTraversals()->Find(rules) == nullptr) {
         static_cast<void>(LoadProjectDatabases());
     }
+    // A node with an environment profile needs it.
+    if (std::string profile; node.Text("environment.profile", profile) && !profile.empty() && LoadedEnvironments()->Find(profile) == nullptr) {
+        static_cast<void>(LoadProjectDatabases());
+    }
     // A node that follows a router needs the router, and then every database it can give.
     if (node.Text("router", id) && !id.empty()) {
         if (LoadedRouters()->Find(id) == nullptr) {
@@ -144,10 +171,16 @@ public:
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
+        if (std::string problem = ProfileProblem(node); !problem.empty()) {
+            return problem;
+        }
         return ValidatePoseSearchSettings(ReadSettings(node, m_traversalOnly), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get(), LoadedTraversals().get());
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
+        if (!ProfileProblem(node).empty()) {
+            return nullptr;
+        }
         std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node, m_traversalOnly), LoadedDatabases(), SearchSettings{}, LoadedRouters(), LoadedTraversals());
         if (!made) {
             return nullptr;
@@ -173,6 +206,11 @@ std::shared_ptr<RouterLibrary> LoadedRouters() {
 
 std::shared_ptr<TraversalLibrary> LoadedTraversals() {
     static const std::shared_ptr<TraversalLibrary> library = std::make_shared<TraversalLibrary>();
+    return library;
+}
+
+std::shared_ptr<EnvironmentLibrary> LoadedEnvironments() {
+    static const std::shared_ptr<EnvironmentLibrary> library = std::make_shared<EnvironmentLibrary>();
     return library;
 }
 

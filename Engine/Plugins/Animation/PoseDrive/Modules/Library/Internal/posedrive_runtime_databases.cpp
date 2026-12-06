@@ -41,6 +41,9 @@ struct State final {
     /// The same for the traversal rule sets (`.aetraversal`), by rule set id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> traversalsLoaded;
     std::map<std::filesystem::path, Stamp> traversalsRefused;
+    /// The same for the environment profiles (`.aeenvironment`), by profile id.
+    std::map<std::string, std::pair<std::filesystem::path, Stamp>> environmentsLoaded;
+    std::map<std::filesystem::path, Stamp> environmentsRefused;
     std::chrono::steady_clock::time_point lastScan{};
     bool scanned = false;
 };
@@ -215,6 +218,55 @@ void ScanTraversals(State& state, const std::string& root) {
     }
 }
 
+/// Loads the project's environment profiles the same way.
+void ScanEnvironments(State& state, const std::string& root) {
+    std::set<std::string> present;
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeenvironment")) {
+        const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
+        Stamp stamp;
+        if (!StampOf(absolute, stamp)) {
+            continue;
+        }
+        const auto refused = state.environmentsRefused.find(absolute);
+        if (refused != state.environmentsRefused.end() && refused->second == stamp) {
+            continue;
+        }
+        const auto warn = [&](const std::string& why) {
+            ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "The environment profile " + PathToUtf8(absolute.filename()) + " was not loaded: " + why);
+            state.environmentsRefused[absolute] = stamp;
+        };
+        const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), AE_ASSET_KIND_POSE_ENVIRONMENT);
+        if (!payload) {
+            warn("it is not an environment profile file.");
+            continue;
+        }
+        EnvironmentProfile profile;
+        if (const EnvironmentResult parsed = ParseEnvironmentProfile(*payload, profile); !parsed.IsValid()) {
+            warn(parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message);
+            continue;
+        }
+        present.insert(profile.id);
+        const auto known = state.environmentsLoaded.find(profile.id);
+        if (known != state.environmentsLoaded.end() && known->second.first == absolute && known->second.second == stamp) {
+            continue;
+        }
+        if (std::string problem = LoadedEnvironments()->Set(profile); !problem.empty()) {
+            warn(problem);
+            continue;
+        }
+        state.environmentsRefused.erase(absolute);
+        state.environmentsLoaded[profile.id] = {absolute, stamp};
+    }
+    for (auto it = state.environmentsLoaded.begin(); it != state.environmentsLoaded.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+        } else {
+            LoadedEnvironments()->Remove(it->first);
+            it = state.environmentsLoaded.erase(it);
+        }
+    }
+}
+
 std::size_t Scan(State& state) {
     state.scanned = true;
     state.lastScan = std::chrono::steady_clock::now();
@@ -260,6 +312,7 @@ std::size_t Scan(State& state) {
     }
     ScanRouters(state, root);
     ScanTraversals(state, root);
+    ScanEnvironments(state, root);
     return state.loaded.size();
 }
 
@@ -302,6 +355,11 @@ void UnloadProjectDatabases() {
     }
     state.traversalsLoaded.clear();
     state.traversalsRefused.clear();
+    for (const auto& entry : state.environmentsLoaded) {
+        LoadedEnvironments()->Remove(entry.first);
+    }
+    state.environmentsLoaded.clear();
+    state.environmentsRefused.clear();
     state.scanned = false;
 }
 

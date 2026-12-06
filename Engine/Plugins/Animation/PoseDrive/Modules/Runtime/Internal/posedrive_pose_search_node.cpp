@@ -11,6 +11,7 @@
 #include "posedrive_trajectory.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -240,6 +241,54 @@ struct Settings final {
         } else if (name == "shape.gapRange") {
             problem = needFloat(0.1F, 40.0F);
             settings.shape.gapRange = parameter.value;
+        } else if (name == "shape.maxWidth") {
+            problem = needFloat(0.1F, 50.0F);
+            settings.shape.maxWidth = parameter.value;
+        } else if (name == "shape.step") {
+            problem = needFloat(0.02F, 1.0F);
+            settings.shape.step = parameter.value;
+        } else if (name == "shape.topTolerance") {
+            problem = needFloat(0.01F, 2.0F);
+            settings.shape.topTolerance = parameter.value;
+        } else if (name == "shape.landingRange") {
+            problem = needFloat(0.1F, 50.0F);
+            settings.shape.landingRange = parameter.value;
+        } else if (name == "shape.levelTolerance") {
+            problem = needFloat(0.01F, 2.0F);
+            settings.shape.levelTolerance = parameter.value;
+        } else if (name == "shape.clearanceRange") {
+            problem = needFloat(0.1F, 50.0F);
+            settings.shape.clearanceRange = parameter.value;
+        } else if (name == "shape.gapDepthRange") {
+            problem = needFloat(0.1F, 100.0F);
+            settings.shape.gapDepthRange = parameter.value;
+        } else if (name == "shape.gapMinimumDrop") {
+            problem = needFloat(0.01F, 10.0F);
+            settings.shape.gapMinimumDrop = parameter.value;
+        } else if (name == "shape.stepUp") {
+            problem = needFloat(0.0F, 5.0F);
+            settings.shape.stepUp = parameter.value;
+        } else if (name == "shape.faceHeights") {
+            problem = needText();
+            if (problem.empty()) {
+                std::vector<float> heights;
+                std::string rest = parameter.text;
+                for (std::size_t at = 0U; at <= rest.size();) {
+                    const std::size_t end = std::min(rest.find(',', at), rest.size());
+                    const std::string item = rest.substr(at, end - at);
+                    char* stop = nullptr;
+                    const float value = std::strtof(item.c_str(), &stop);
+                    if (item.empty() || stop != item.c_str() + item.size()) {
+                        problem = "\"shape.faceHeights\" is a comma separated list of heights in metres";
+                        break;
+                    }
+                    heights.push_back(value);
+                    at = end + 1U;
+                }
+                if (problem.empty()) {
+                    settings.shape.faceHeights = std::move(heights);
+                }
+            }
         } else if (name == "probe.layerMask") {
             problem = needFloat(0.0F, 4294967040.0F);
             settings.probeLayerMask = static_cast<std::uint32_t>(parameter.value);
@@ -1239,6 +1288,51 @@ std::string_view PoseSearchReasonName(const PoseSearchReason reason) noexcept {
         return "invalid settings";
     }
     return "?";
+}
+
+std::vector<NodeSetting> NodeSettingsOfProfile(const EnvironmentProfile& profile) {
+    std::vector<NodeSetting> out;
+    const auto number = [&out](const char* name, const float value) {
+        NodeSetting setting;
+        setting.name = name;
+        setting.kind = SettingKind::Float;
+        setting.value = value;
+        out.push_back(std::move(setting));
+    };
+    const ProbeSettings& p = profile.probe;
+    number("probe.stepUp", p.stepUp);
+    number("probe.groundRange", p.groundRange);
+    number("probe.waistHeight", p.waistHeight);
+    number("probe.wallRange", p.wallRange);
+    number("probe.maxObstacleHeight", p.maxObstacleHeight);
+    number("probe.ceilingRange", p.ceilingRange);
+    number("probe.ledgeDistance", p.ledgeDistance);
+    number("probe.ledgeRange", p.ledgeRange);
+    number("probe.sideRange", p.sideRange);
+    const ShapeSettings& h = profile.shape;
+    number("shape.faceRange", h.faceRange);
+    number("shape.maxHeight", h.maxHeight);
+    number("shape.maxDepth", h.maxDepth);
+    number("shape.maxWidth", h.maxWidth);
+    number("shape.step", h.step);
+    number("shape.topTolerance", h.topTolerance);
+    number("shape.landingRange", h.landingRange);
+    number("shape.levelTolerance", h.levelTolerance);
+    number("shape.clearanceRange", h.clearanceRange);
+    number("shape.gapRange", h.gapRange);
+    number("shape.gapDepthRange", h.gapDepthRange);
+    number("shape.gapMinimumDrop", h.gapMinimumDrop);
+    number("shape.stepUp", h.stepUp);
+    NodeSetting heights;
+    heights.name = "shape.faceHeights";
+    heights.kind = SettingKind::Text;
+    for (std::size_t i = 0U; i < h.faceHeights.size(); ++i) {
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%.9g", static_cast<double>(h.faceHeights[i]));
+        heights.text += (i == 0U ? "" : ",") + std::string(buffer);
+    }
+    out.push_back(std::move(heights));
+    return out;
 }
 
 std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& nodeSettings, const PoseDatabaseLibrary& library,

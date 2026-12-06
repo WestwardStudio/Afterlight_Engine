@@ -5,6 +5,7 @@
 #include "posedrive_library.h"
 #include "posedrive_router.h"
 #include "posedrive_search.h"
+#include "posedrive_environment_profile.h"
 #include "posedrive_traversal_library.h"
 
 #include <cstdint>
@@ -47,6 +48,11 @@ namespace AE::PoseDrive {
 //   probe.layerMask      Float  which collision layers the rays hit (default all)
 //   probe.stepUp, probe.groundRange, probe.waistHeight, probe.wallRange, probe.maxObstacleHeight, probe.ceilingRange,
 //   probe.ledgeDistance, probe.ledgeRange   Float  the probe's distances in metres (defaults in ProbeSettings)
+//   shape.faceRange, shape.maxHeight, shape.maxDepth, shape.gapRange, shape.maxWidth, shape.step, shape.topTolerance,
+//   shape.landingRange, shape.levelTolerance, shape.clearanceRange, shape.gapDepthRange, shape.gapMinimumDrop,
+//   shape.stepUp   Float  the shape probes' distances in metres (defaults in ShapeSettings); shape.faceHeights   Text  the
+//                  heights of the forward rays, comma separated. A graph node can take all of them, and the probe's
+//                  above, from an Environment Profile (`environment.profile`, see posedrive_environment_profile.h).
 //   history.position     Text   the Vector3 parameter with where the character is (world x, z). With it the node records the
 //   history.heading             path it really took (history.heading: the number parameter with the yaw in radians, 0 along
 //   history.seconds             +Z, positive toward +X; default 0) and fills the PAST offsets (below zero) of every trajectory
@@ -200,6 +206,10 @@ public:
     /// The database the node is searching now (empty before its first step).
     [[nodiscard]] virtual std::string DatabaseName() const = 0;
 };
+
+/// The node settings that say what `profile` says: every probe.* and shape.* distance. A node that takes a profile starts
+/// from these, and any setting of its own after them wins.
+[[nodiscard]] std::vector<NodeSetting> NodeSettingsOfProfile(const EnvironmentProfile& profile);
 
 /// Why `settings` cannot be used (empty: they can). Names that need the database are checked once it is in `library`.
 [[nodiscard]] std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& settings, const PoseDatabaseLibrary& library,

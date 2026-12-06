@@ -44,6 +44,7 @@ struct ProbeSettings final {
     float ledgeRange = 3.0F;
     /// How far to each side a wall is looked for (wall run, wall slide, squeezing along a wall).
     float sideRange = 1.5F;
+    [[nodiscard]] bool operator==(const ProbeSettings&) const noexcept = default;
 };
 
 struct EnvironmentSample final {

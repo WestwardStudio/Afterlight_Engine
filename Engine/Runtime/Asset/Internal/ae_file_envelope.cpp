@@ -23,7 +23,7 @@ constexpr std::size_t kEnvelopeHeaderBytes = kAeFileEnvelopeHeaderBytes;
 
 [[nodiscard]] bool IsAssetKindValid(const std::uint32_t assetType) noexcept {
     return assetType >= static_cast<std::uint32_t>(AssetKind::Scene) &&
-           assetType <= static_cast<std::uint32_t>(AssetKind::PoseTraversal);
+           assetType <= static_cast<std::uint32_t>(AssetKind::PoseEnvironment);
 }
 
 [[nodiscard]] std::string SourceDescription(const std::string_view sourceDescription) {

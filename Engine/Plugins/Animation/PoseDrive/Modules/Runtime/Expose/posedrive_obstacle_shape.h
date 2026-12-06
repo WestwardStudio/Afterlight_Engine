@@ -47,6 +47,7 @@ struct ShapeSettings final {
     float gapMinimumDrop = 0.5F;
     /// Metres above the feet the ground rays start, so a step under the feet is still found.
     float stepUp = 0.5F;
+    [[nodiscard]] bool operator==(const ShapeSettings&) const noexcept = default;
 };
 
 /// Empty when the settings can be used, otherwise what is wrong with them.

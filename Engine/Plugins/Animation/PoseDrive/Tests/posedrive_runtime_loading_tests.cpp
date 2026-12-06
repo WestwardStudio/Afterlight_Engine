@@ -12,9 +12,11 @@
 #include "posedrive_database_builder.h"
 #include "posedrive_document_io_support.h"
 #include "pose_router_asset.h"
+#include "pose_environment_asset.h"
 #include "pose_traversal_asset.h"
 #include "posedrive_pose_search_node.h"
 #include "posedrive_router.h"
+#include "posedrive_environment_profile.h"
 #include "posedrive_traversal_rules.h"
 #include "project_file_index.h"
 
@@ -126,6 +128,14 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_EQ(ValidateTraversalRules(course), "");
     ASSERT_TRUE(Asset::SavePoseTraversalAsset(Asset::PoseTraversalAsset{course.id, WriteTraversalRulesJson(course)}, root / "Course.aetraversal"));
 
+    // An environment profile in the project: the rays look farther than the defaults.
+    EnvironmentProfile yard;
+    yard.id = "yard";
+    yard.probe.wallRange = 6.0F;
+    yard.shape.faceRange = 5.0F;
+    ASSERT_EQ(ValidateEnvironmentProfile(yard), "");
+    ASSERT_TRUE(Asset::SavePoseEnvironmentAsset(Asset::PoseEnvironmentAsset{yard.id, WriteEnvironmentProfileJson(yard)}, root / "Yard.aeenvironment"));
+
     Asset::ProjectFileIndex index(root);
     ASSERT_TRUE(index.Refresh(database));
     Plugins::PluginServiceRegistry services;
@@ -222,6 +232,20 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     EXPECT_FALSE(traversalOnly->Step(onlyContext).has_value());
     EXPECT_NE(traversalOnly->Explain().find("no traversal to play"), std::string::npos) << traversalOnly->Explain();
     node.externalType = std::string(kPoseSearchNodeType);
+    node.externalParameters = {databaseId};
+
+    // A node with an environment profile finds it in the project; one that names a profile the project lacks is refused.
+    Scene::AnimationExternalParameter profileName;
+    profileName.name = "environment.profile";
+    profileName.kind = Scene::AnimationExternalValueKind::Text;
+    profileName.text = "yard";
+    node.externalParameters = {databaseId, profileName};
+    EXPECT_EQ(type->Validate(node), "");
+    EXPECT_NE(type->Create(node), nullptr);
+    profileName.text = "ghost";
+    node.externalParameters = {databaseId, profileName};
+    EXPECT_NE(type->Validate(node).find("\"ghost\" is not in the project"), std::string::npos);
+    EXPECT_EQ(type->Create(node), nullptr);
     node.externalParameters = {databaseId};
 
     // A database that is not in the project stays missing.

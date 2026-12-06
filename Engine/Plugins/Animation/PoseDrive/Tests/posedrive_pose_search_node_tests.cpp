@@ -650,6 +650,46 @@ TEST_F(TraversalNodeTest, TheSettingsAreValidated) {
     EXPECT_FALSE(problem(with(Number("shape.maxHeight", 99.0F))).empty());
     EXPECT_FALSE(problem(with(Text("traversal.request", ""))).empty());
     EXPECT_EQ(CreatePoseSearchNode(base, library, SearchSettings{}, nullptr, nullptr), nullptr);
+
+    // The rest of the shape distances, and the face heights as a list.
+    EXPECT_TRUE(problem(with(Number("shape.maxWidth", 4.0F))).empty());
+    EXPECT_TRUE(problem(with(Number("shape.step", 0.2F))).empty());
+    EXPECT_FALSE(problem(with(Number("shape.step", 0.001F))).empty());
+    EXPECT_TRUE(problem(with(Text("shape.faceHeights", "0.2,0.8,1.6"))).empty());
+    EXPECT_NE(problem(with(Text("shape.faceHeights", "tall"))).find("faceHeights"), std::string::npos);
+    EXPECT_FALSE(problem(with(Text("shape.faceHeights", ""))).empty());
+}
+
+TEST(EnvironmentProfileNodeTest, AnEnvironmentProfileBecomesNodeSettingsThatTheNodeAccepts) {
+    EnvironmentProfile profile;
+    profile.id = "yard";
+    profile.probe.wallRange = 6.0F;
+    profile.shape.faceHeights = {0.2F, 0.8F, 1.6F};
+    profile.shape.maxWidth = 4.0F;
+    ASSERT_EQ(ValidateEnvironmentProfile(profile), "");
+    const std::vector<NodeSetting> settings = NodeSettingsOfProfile(profile);
+    const auto find = [&settings](const std::string& name) -> const NodeSetting* {
+        for (const NodeSetting& setting : settings) {
+            if (setting.name == name) {
+                return &setting;
+            }
+        }
+        return nullptr;
+    };
+    ASSERT_NE(find("probe.wallRange"), nullptr);
+    EXPECT_EQ(find("probe.wallRange")->value, 6.0F);
+    ASSERT_NE(find("shape.maxWidth"), nullptr);
+    EXPECT_EQ(find("shape.maxWidth")->value, 4.0F);
+    ASSERT_NE(find("shape.faceHeights"), nullptr);
+    EXPECT_EQ(find("shape.faceHeights")->text, "0.200000003,0.800000012,1.60000002");
+    // Every one of them is a setting the node reads: with a database, none is refused.
+    PoseDatabaseLibrary library;
+    std::vector<NodeSetting> all = settings;
+    all.push_back(Text("database", "moves"));
+    EXPECT_EQ(ValidatePoseSearchSettings(all, library, SearchSettings{}), "");
+    // The node's own setting after the profile wins.
+    all.push_back(Number("probe.wallRange", 2.0F));
+    EXPECT_EQ(ValidatePoseSearchSettings(all, library, SearchSettings{}), "");
 }
 
 // Trajectory prediction -----------------------------------------------------------------------------------------

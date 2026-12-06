@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "posedrive_environment_profile.h"
 #include "posedrive_library.h"
 #include "posedrive_router.h"
 #include "posedrive_traversal_library.h"
@@ -17,6 +18,9 @@ namespace AE::PoseDrive {
 [[nodiscard]] std::shared_ptr<RouterLibrary> LoadedRouters();
 /// The traversal rule sets the graph nodes look up by id.
 [[nodiscard]] std::shared_ptr<TraversalLibrary> LoadedTraversals();
+
+/// The environment profiles the graph nodes look up by id (`environment.profile`).
+[[nodiscard]] std::shared_ptr<EnvironmentLibrary> LoadedEnvironments();
 
 /// Registers the "posedrive.pose_search" node type with the engine's graph service. False when the service is not
 /// there or the type could not be registered.

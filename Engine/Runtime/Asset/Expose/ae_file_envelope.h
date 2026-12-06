@@ -68,6 +68,8 @@ enum class AssetKind : std::uint32_t {
     PoseRouter = 21,
     /// `.aetraversal`: a Traversal Rule set, the table that says which obstacle shapes a vault, a mantle or a climb fits.
     PoseTraversal = 22,
+    /// `.aeenvironment`: an Environment Profile, the distances a character's probes look with and a test scene to try them on.
+    PoseEnvironment = 23,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

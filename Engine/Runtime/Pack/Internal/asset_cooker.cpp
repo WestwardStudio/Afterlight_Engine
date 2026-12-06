@@ -20,6 +20,7 @@
 #include "pose_database_asset.h"
 #include "pose_router_asset.h"
 #include "pose_traversal_asset.h"
+#include "pose_environment_asset.h"
 #include "blueprint_asset.h"
 #include "montage_library_asset.h"
 #include "data_table_asset.h"
@@ -183,6 +184,10 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
     case Asset::AssetKind::PoseTraversal: {
         Asset::PoseTraversalAsset v;
         return Asset::LoadPoseTraversalAsset(path,v);
+    }
+    case Asset::AssetKind::PoseEnvironment: {
+        Asset::PoseEnvironmentAsset v;
+        return Asset::LoadPoseEnvironmentAsset(path,v);
     }
     case Asset::AssetKind::ParticleSystem: {
         Asset::ParticleSystemAsset v;
