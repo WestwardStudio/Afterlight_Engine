@@ -5,6 +5,8 @@
 #include "posedrive_json.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <new>
@@ -42,7 +44,7 @@ void PoseDatabase::AlignedDelete::operator()(std::byte* data) const noexcept {
     ::operator delete[](data, std::align_val_t{kDatabaseAlignment});
 }
 
-std::string MakeDatabaseMetadata(const PoseSchema& schema, const std::vector<DatabaseClip>& clips) {
+std::string MakeDatabaseMetadata(const PoseSchema& schema, const std::vector<DatabaseClip>& clips, const std::uint64_t buildKey) {
     Json::Value root = Json::Value::object();
     root["schema"] = Json::Value::parse(SerializePoseSchema(schema));
     Json::Value list = Json::Value::array();
@@ -53,6 +55,11 @@ std::string MakeDatabaseMetadata(const PoseSchema& schema, const std::vector<Dat
         list.push_back(std::move(entry));
     }
     root["clips"] = std::move(list);
+    if (buildKey != 0U) {
+        char text[17];
+        std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(buildKey));
+        root["buildKey"] = std::string(text);
+    }
     return root.dump();
 }
 
@@ -69,11 +76,24 @@ DatabaseResult PoseDatabase::FromImage(const std::span<const std::byte> image, P
     const std::string_view text(reinterpret_cast<const char*>(image.data()) + info.metadataOffset,
                                 static_cast<std::size_t>(info.metadataBytes));
     Json::Value root = Json::Value::parse(text, nullptr, false);
+    const bool hasKey = root.is_object() && root.contains("buildKey");
     if (!root.is_object() || !root.contains("schema") || !root.contains("clips") || !root["clips"].is_array() ||
-        root.size() != 2U) {
+        root.size() != (hasKey ? 3U : 2U)) {
         return Fail(DatabaseCode::InvalidMetadata, "The database metadata is not the expected object.");
     }
     PoseDatabase result;
+    if (hasKey) {
+        const Json::Value& key = root["buildKey"];
+        if (!key.is_string() || key.get<std::string>().size() != 16U) {
+            return Fail(DatabaseCode::InvalidMetadata, "The stored build key is malformed.");
+        }
+        const std::string text = key.get<std::string>();
+        char* end = nullptr;
+        result.m_buildKey = std::strtoull(text.c_str(), &end, 16);
+        if (end != text.c_str() + text.size() || result.m_buildKey == 0U) {
+            return Fail(DatabaseCode::InvalidMetadata, "The stored build key is malformed.");
+        }
+    }
     if (const SchemaResult parsed = ParsePoseSchema(root["schema"].dump(), result.m_schema); !parsed.IsValid()) {
         return Fail(DatabaseCode::InvalidMetadata, "The stored schema is invalid: " + parsed.field + ": " + parsed.message);
     }

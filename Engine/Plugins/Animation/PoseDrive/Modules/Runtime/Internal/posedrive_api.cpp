@@ -3,6 +3,7 @@
 #include "posedrive_api.h"
 
 #include "posedrive_async_build.h"
+#include "posedrive_build_key.h"
 #include "posedrive_database_builder.h"
 
 #include <algorithm>
@@ -111,6 +112,39 @@ private:
     bool m_taken = false;
 };
 
+/// A build that has nothing to do: the database on disk is current.
+class CurrentBuild final : public IBuild {
+public:
+    CurrentBuild(const std::uint32_t poses, const std::uint32_t dimensions, const std::uint32_t clips)
+        : m_poses(poses), m_dimensions(dimensions), m_clips(clips) {}
+    [[nodiscard]] BuildProgress Progress() const override {
+        return BuildProgress{BuildState::Succeeded, m_clips, m_clips};
+    }
+    [[nodiscard]] bool IsFinished() const override {
+        return true;
+    }
+    void Cancel() noexcept override {}
+    void Wait() override {}
+    [[nodiscard]] bool Finish(BuildReport& report) override {
+        if (m_taken) {
+            return false;
+        }
+        m_taken = true;
+        report = {};
+        report.ok = true;
+        report.upToDate = true;
+        report.poses = m_poses;
+        report.dimensions = m_dimensions;
+        return true;
+    }
+
+private:
+    std::uint32_t m_poses;
+    std::uint32_t m_dimensions;
+    std::uint32_t m_clips;
+    bool m_taken = false;
+};
+
 } // namespace
 
 const std::vector<std::string>& QuantizationNames() {
@@ -172,6 +206,23 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
     BuildOptions options;
     options.quantization = QuantizationOf(request.quantization);
     options.index = IndexOf(request.index);
+    if (request.skipIfCurrent) {
+        PoseDatabase existing;
+        if (std::error_code ignored; std::filesystem::exists(request.output, ignored) &&
+                                     PoseDatabase::Load(request.output, existing).IsOk() && existing.BuildKey() != 0U) {
+            std::vector<PoseDrive::BuildClip> view;
+            view.reserve(clips.size());
+            for (const AsyncClip& entry : clips) {
+                view.push_back(PoseDrive::BuildClip{entry.clip.get(), entry.looping, entry.tags, entry.ranges});
+            }
+            const BuildKeyResult key = ComputeBuildKey(request.schema, options, view);
+            if (key.ok && key.key == existing.BuildKey()) {
+                return std::make_shared<CurrentBuild>(static_cast<std::uint32_t>(existing.SampleCount()),
+                                                      static_cast<std::uint32_t>(existing.Dimensions()),
+                                                      static_cast<std::uint32_t>(clips.size()));
+            }
+        }
+    }
     std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options);
     if (!job) {
         return nullptr;

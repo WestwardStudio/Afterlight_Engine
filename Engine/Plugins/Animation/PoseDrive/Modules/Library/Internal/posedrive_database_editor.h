@@ -87,7 +87,8 @@ private:
         ++m_revision;
     }
 
-    void StartBuild();
+    /// `force` builds even when the file on disk was made from exactly the same inputs.
+    void StartBuild(bool force = false);
     void CancelBuild();
     void FollowBuild();
     void ShowLibraryMenu();

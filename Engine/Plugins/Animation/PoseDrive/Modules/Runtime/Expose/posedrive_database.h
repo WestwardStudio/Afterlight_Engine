@@ -114,6 +114,10 @@ public:
     [[nodiscard]] std::uint64_t LayoutHash() const noexcept {
         return m_info.layoutHash;
     }
+    /// The key of the inputs the database was built from, or 0 when it carries none (older files, incremental updates).
+    [[nodiscard]] std::uint64_t BuildKey() const noexcept {
+        return m_buildKey;
+    }
 
     /// The sample's clip, tags and time. `index` must be below `SampleCount()`.
     [[nodiscard]] DatabaseSample Sample(std::uint32_t index) const noexcept;
@@ -144,9 +148,11 @@ private:
     PoseSchema m_schema;
     CompiledSchema m_compiled;
     std::vector<DatabaseClip> m_clips;
+    std::uint64_t m_buildKey = 0U;
 };
 
 /// The JSON a database stores beside its rows: the schema it was built from and the clips it holds.
-[[nodiscard]] std::string MakeDatabaseMetadata(const PoseSchema& schema, const std::vector<DatabaseClip>& clips);
+/// `buildKey` (see posedrive_build_key.h) is stored when it is not 0.
+[[nodiscard]] std::string MakeDatabaseMetadata(const PoseSchema& schema, const std::vector<DatabaseClip>& clips, std::uint64_t buildKey = 0U);
 
 } // namespace AE::PoseDrive

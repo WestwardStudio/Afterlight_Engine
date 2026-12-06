@@ -40,6 +40,9 @@ struct BuildRequest final {
     std::vector<BuildClip> clips;
     /// Where a successful build writes the database (`.pddb`).
     std::filesystem::path output;
+    /// When the database already at `output` was made from exactly these inputs (its build key matches), do not build:
+    /// the build finishes at once with `BuildReport::upToDate` set and the file is left alone.
+    bool skipIfCurrent = false;
 };
 
 enum class BuildState : std::uint8_t {
@@ -64,6 +67,8 @@ struct BuildReport final {
     std::uint32_t dimensions = 0U;
     /// Samples left out because an offset fell off the end of a clip that does not loop.
     std::uint32_t droppedSamples = 0U;
+    /// The file was already current (`BuildRequest::skipIfCurrent`); nothing was built or written. `ok` is set too.
+    bool upToDate = false;
 };
 
 /// A build running on a thread of its own. It owns what it reads, so the caller may drop its own references.

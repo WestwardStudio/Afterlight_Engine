@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_database_builder.h"
+#include "posedrive_build_key.h"
 
 #include "posedrive_feature_vector.h"
 
@@ -66,7 +67,7 @@ struct RowSink final {
 [[nodiscard]] BuildResult AppendClip(const PoseSchema& schema, const CompiledSchema& compiled, const BuildClip& entry,
                                      const std::int32_t index, const std::uint32_t clipIndex,
                                      const BuildOptions& options, const std::uint32_t allowedTags, RowSink& sink,
-                                     std::vector<WorldBone>& world) {
+                                     std::vector<WorldBone>& world, BuildKeyHasher* keyHasher = nullptr) {
     const std::uint32_t dims = compiled.dimensions;
     if (entry.clip == nullptr || entry.clip->Id().empty() || !std::isfinite(entry.clip->Duration()) ||
         entry.clip->Duration() < 0.0) {
@@ -104,6 +105,9 @@ struct RowSink final {
     SampledClip sampled;
     if (const SampleOutcome outcome = SampleClip(clip, schema, compiled, rig, entry.looping, count, world, sampled); !outcome.ok) {
         return Fail(BuildCode::InvalidClip, outcome.problem, index);
+    }
+    if (keyHasher != nullptr) {
+        keyHasher->AddClip(entry, sampled);
     }
     const Native::ClipSamples view = sampled.View(entry.looping);
     Native::ExtractedRows rows;
@@ -398,6 +402,7 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
     RowSink sink;
     std::vector<DatabaseClip> databaseClips;
     std::vector<WorldBone> world;
+    BuildKeyHasher keyHasher(schema, options);
 
     try {
         for (std::size_t clipIndex = 0U; clipIndex < clips.size(); ++clipIndex) {
@@ -406,7 +411,7 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
                 return Cancelled();
             }
             const BuildResult appended = AppendClip(schema, compiled, clips[clipIndex], index, static_cast<std::uint32_t>(clipIndex), options,
-                                                    allowedTags, sink, world);
+                                                    allowedTags, sink, world, &keyHasher);
             if (!appended.IsOk()) {
                 return appended;
             }
@@ -418,7 +423,7 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
             return Fail(BuildCode::NoUsableSamples, "No sample of any clip has every feature offset inside its clip.");
         }
 
-        const std::string metadata = MakeDatabaseMetadata(schema, databaseClips);
+        const std::string metadata = MakeDatabaseMetadata(schema, databaseClips, keyHasher.Result());
         std::vector<float> weights;
         weights.reserve(dims);
         for (const FeatureBlock& block : compiled.blocks) {

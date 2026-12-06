@@ -557,7 +557,8 @@ std::vector<ae::MenuItem> DatabaseEditor::Menus() {
     std::vector<ae::MenuItem> menus;
     menus.push_back(ae::MenuItem::Submenu(
         "File", {ae::MenuItem::Item("Save", Guard(weak, [](DatabaseEditor& self) { self.Save(); }), "Ctrl+S", "save"),
-                 ae::MenuItem::Item("Build Database", Guard(weak, [](DatabaseEditor& self) { self.StartBuild(); }), "", "play")}));
+                 ae::MenuItem::Item("Build Database", Guard(weak, [](DatabaseEditor& self) { self.StartBuild(); }), "", "play"),
+                 ae::MenuItem::Item("Rebuild Anyway", Guard(weak, [](DatabaseEditor& self) { self.StartBuild(true); }), "", "play")}));
     menus.push_back(ae::MenuItem::Submenu(
         "Edit", {ae::MenuItem::Item("Undo", Guard(weak, [](DatabaseEditor& self) {
                      if (self.m_document.Undo()) {
@@ -1063,7 +1064,7 @@ void DatabaseEditor::Save() {
     SetStatus(result.IsOk() ? "Saved." : result.message, !result.IsOk());
 }
 
-void DatabaseEditor::StartBuild() {
+void DatabaseEditor::StartBuild(const bool force) {
     if (IsBuilding()) {
         return;
     }
@@ -1073,6 +1074,7 @@ void DatabaseEditor::StartBuild() {
         SetStatus(prepared.message, true);
         return;
     }
+    plan.skipIfCurrent = !force;
     m_job.build = Api::StartBuild(std::move(plan));
     if (!m_job.build) {
         SetStatus("The build could not be started.", true);
@@ -1109,6 +1111,10 @@ void DatabaseEditor::FollowBuild() {
     }
     if (!report.ok) {
         SetStatus(report.message.empty() ? "The build failed." : report.message, true);
+        return;
+    }
+    if (report.upToDate) {
+        SetStatus("Already up to date: the database was made from these exact clips and settings. Use File > Rebuild Anyway to build again.");
         return;
     }
     const std::string summary = std::to_string(report.poses) + " poses, " + std::to_string(report.dimensions) + " dimensions, written to " +
