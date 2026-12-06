@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <vector>
 
 #include "i_entity_manager.h"
 #include "abstract_objects_3d.h"
@@ -100,6 +102,89 @@ float Terrain3D::SampleHeightLocal(const Terrain3DComponent& terrain,
     const float h1 = h01 * (1.0F - fx) + h11 * fx;
 
     return (h0 * (1.0F - fz) + h1 * fz) * terrain.heightScale;
+}
+
+bool Terrain3D::BuildHeightfieldCollider(const Terrain3DComponent& terrain, ColliderComponent& out) {
+    if (!IsTerrain3DComponentValid(terrain)) {
+        return false;
+    }
+    const std::uint32_t samples = std::min<std::uint32_t>(
+        terrain.resolution, static_cast<std::uint32_t>(kMaximumColliderHeightfieldDimension));
+    const float stepX = terrain.size.x / static_cast<float>(samples - 1U);
+    const float stepZ = terrain.size.y / static_cast<float>(samples - 1U);
+    const float half = 0.5F * static_cast<float>(samples - 1U);
+    out.shapeType = ColliderShapeType::Heightfield;
+    out.heightfield.columns = samples;
+    out.heightfield.rows = samples;
+    out.heightfield.cellSizeX = stepX;
+    out.heightfield.cellSizeZ = stepZ;
+    out.heightfield.heights.resize(static_cast<std::size_t>(samples) * samples);
+    for (std::uint32_t row = 0U; row < samples; ++row) {
+        for (std::uint32_t col = 0U; col < samples; ++col) {
+            out.heightfield.heights[static_cast<std::size_t>(row) * samples + col] = SampleHeightLocal(
+                terrain, (static_cast<float>(col) - half) * stepX, (static_cast<float>(row) - half) * stepZ);
+        }
+    }
+    out.halfExtents = GetColliderLocalHalfExtents(out);
+    out.convexPoints.clear();
+    out.compoundChildren.clear();
+    return IsColliderComponentValid(out);
+}
+
+std::uint64_t Terrain3D::ColliderSourceKey(const Terrain3DComponent& terrain) noexcept {
+    std::uint64_t key = 1469598103934665603ULL;
+    const auto mix = [&key](const std::uint64_t value) {
+        key ^= value;
+        key *= 1099511628211ULL;
+    };
+    const auto bits = [](const float value) {
+        std::uint32_t raw = 0U;
+        std::memcpy(&raw, &value, sizeof(raw));
+        return static_cast<std::uint64_t>(raw);
+    };
+    mix(terrain.resolution);
+    mix(bits(terrain.size.x));
+    mix(bits(terrain.size.y));
+    mix(bits(terrain.heightScale));
+    mix(terrain.editRevision);
+    mix(terrain.heightData.size());
+    return key;
+}
+
+std::size_t Terrain3D::SyncColliders(IEntityManager& entityManager) {
+    std::size_t rebuilt = 0U;
+    std::vector<Entity> terrains;
+    entityManager.ForEach<Terrain3DComponent>(
+        [&terrains](const Entity entity, Terrain3DComponent&) { terrains.push_back(entity); });
+    for (const Entity entity : terrains) {
+        const Terrain3DComponent& terrain = entityManager.GetComponent<Terrain3DComponent>(entity);
+        const bool hasCollider = entityManager.HasComponent<ColliderComponent>(entity);
+        const bool ours = entityManager.HasComponent<TerrainColliderStateComponent>(entity);
+        if (hasCollider && !ours) {
+            continue; // the author's own collider
+        }
+        const std::uint64_t key = ColliderSourceKey(terrain);
+        if (hasCollider && entityManager.GetComponent<TerrainColliderStateComponent>(entity).sourceKey == key) {
+            continue;
+        }
+        ColliderComponent collider = hasCollider ? entityManager.GetComponent<ColliderComponent>(entity)
+                                                 : ColliderComponent{};
+        if (!BuildHeightfieldCollider(terrain, collider)) {
+            continue;
+        }
+        if (hasCollider) {
+            entityManager.GetComponent<ColliderComponent>(entity) = std::move(collider);
+        } else {
+            entityManager.AddComponent<ColliderComponent>(entity, std::move(collider));
+        }
+        if (ours) {
+            entityManager.GetComponent<TerrainColliderStateComponent>(entity).sourceKey = key;
+        } else {
+            entityManager.AddComponent<TerrainColliderStateComponent>(entity, TerrainColliderStateComponent{key});
+        }
+        ++rebuilt;
+    }
+    return rebuilt;
 }
 
 Math::Vector3 Terrain3D::SampleNormalLocal(const Terrain3DComponent& terrain,

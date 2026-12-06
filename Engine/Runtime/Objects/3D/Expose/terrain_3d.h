@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "asset_guid.h"
+#include "collider_component.h"
 #include "mesh_asset.h"
 #include "entity.h"
 #include "aabb.h"
@@ -58,6 +59,14 @@ struct Terrain3DComponent final {
     std::uint64_t editRevision = 0U;
 
     [[nodiscard]] bool operator==(const Terrain3DComponent&) const = default;
+};
+
+/// Marks a ColliderComponent as the one a Terrain3DComponent made for itself, and remembers which
+/// version of the terrain it was made from. Never saved: the collider is rebuilt from the terrain
+/// every time a scene opens, so the two can never disagree. A collider the author put on a
+/// terrain by hand has no marker and is never replaced.
+struct TerrainColliderStateComponent final {
+    std::uint64_t sourceKey = 0U;
 };
 
 [[nodiscard]] bool IsTerrain3DComponentValid(const Terrain3DComponent& value) noexcept;
@@ -123,6 +132,24 @@ public:
     /// Paint tool: paints splat weights for a specific texture layer (0..3) with a circular brush.
     static void PaintSplat(Terrain3DComponent& terrain, float localCenterX, float localCenterZ,
                               float radius, std::uint8_t layerIndex, float weight);
+
+    /// The physics shape of `terrain` as it is now: a Heightfield collider holding the terrain's
+    /// heights in metres, laid out to match the drawn mesh (centred on the entity, X across `size.x`,
+    /// Z across `size.y`). A terrain finer than the collider limit is resampled to
+    /// `kMaximumColliderHeightfieldDimension` samples a side, bilinearly, so the shape follows the
+    /// surface that is drawn to within one collider cell. `out`'s layer, mask, friction, restitution
+    /// and disabled flag are left as they are - they belong to the author. False for an invalid terrain.
+    [[nodiscard]] static bool BuildHeightfieldCollider(const Terrain3DComponent& terrain,
+                                                          ColliderComponent& out);
+
+    /// A number that changes whenever anything the collider is built from changes.
+    [[nodiscard]] static std::uint64_t ColliderSourceKey(const Terrain3DComponent& terrain) noexcept;
+
+    /// Keeps the collider of every terrain current. A terrain with no collider gets one; a terrain whose
+    /// own collider is out of date (sculpted, resized, re-scaled) gets it rebuilt; a collider the author
+    /// made by hand is left alone. Returns how many colliders it built or rebuilt. Cheap when nothing
+    /// changed: one comparison per terrain.
+    static std::size_t SyncColliders(IEntityManager& entityManager);
 
     /// Computes local-space axis-aligned bounding box enclosing the terrain.
     [[nodiscard]] static Math::Aabb LocalBounds(const Terrain3DComponent& terrain) noexcept;
