@@ -207,6 +207,23 @@ ColorPicker::ColorPicker(Color initialColor) : m_color(initialColor), m_initialC
   syncFields();
 }
 
+ColorPicker::~ColorPicker() {
+  // A text field that still has the keyboard when the picker closes loses it while the picker is going away; its blur
+  // and commit must not reach back into a picker that is half gone.
+  for (auto& row : m_rows) {
+    if (row.field) {
+      row.field->onBlur = nullptr;
+      row.field->onCommit = nullptr;
+      row.field->onChanged = nullptr;
+    }
+  }
+  if (m_hex) {
+    m_hex->onBlur = nullptr;
+    m_hex->onCommit = nullptr;
+    m_hex->onChanged = nullptr;
+  }
+}
+
 Color ColorPicker::rebuild() const {
   Color c = rgbF(m_rgb.data(), m_hsv.a);
   return c;
@@ -673,11 +690,13 @@ void showColorPickerWindow(Color initialColor, Callback<Color> onApply, Callback
   auto okBtn = make<Button>("OK", Icon::None, ButtonStyle::Primary);
   okBtn->setMinSize(70, 24);
   okBtn->onClick = [close, pk, onApply, done] {
-    Color sel = pk->color();
+    // Closing the window frees this button and the callback it is running: what is needed afterwards is copied first.
+    const Color sel = pk->color();
+    const Callback<Color> apply = onApply;
     *done = true;
     ColorPicker::addRecent(sel);
     close();
-    if (onApply) onApply(sel);
+    if (apply) apply(sel);
   };
   frow->add(okBtn);
   foot->setChild(frow);
