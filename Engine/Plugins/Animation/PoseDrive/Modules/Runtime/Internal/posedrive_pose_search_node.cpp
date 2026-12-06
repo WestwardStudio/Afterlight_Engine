@@ -83,6 +83,8 @@ struct Settings final {
     /// settings are how far and how tall the rays look. It needs `probe.position`.
     std::string traversalRules;
     std::string traversalRequest;
+    /// The node searches only while a traversal is on; otherwise it plays nothing.
+    bool traversalOnly = false;
     ShapeSettings shape;
 };
 
@@ -223,6 +225,9 @@ struct Settings final {
                 problem = "\"" + name + "\" names nothing";
             }
             (name == "traversal.rules" ? settings.traversalRules : settings.traversalRequest) = parameter.text;
+        } else if (name == "traversal.only") {
+            problem = isBool ? std::string{} : "\"" + name + "\" is a switch";
+            settings.traversalOnly = parameter.value >= 0.5F;
         } else if (name == "shape.faceRange") {
             problem = needFloat(0.1F, 20.0F);
             settings.shape.faceRange = parameter.value;
@@ -329,6 +334,9 @@ struct Settings final {
     }
     if (settings.probePosition.empty() && !settings.probeHeading.empty()) {
         return "\"probe.heading\" needs \"probe.position\"";
+    }
+    if (settings.traversalOnly && settings.traversalRules.empty()) {
+        return "\"traversal.only\" needs \"traversal.rules\"";
     }
     if (settings.traversalRules.empty() && !settings.traversalRequest.empty()) {
         return "\"traversal.request\" needs \"traversal.rules\"";
@@ -659,6 +667,13 @@ public:
                 // Its poses carry the traversal's tags, not the movement category's.
                 filter.requireAny = 0U;
             }
+        }
+
+        if (m_settings.traversalOnly && !traversal.active) {
+            // A traversal node has nothing to do until a rule fits and the graph (if it asks) wants one.
+            Decide(PoseSearchReason::NoCandidate,
+                   notes.empty() ? std::string{"no traversal to play"} : "no traversal to play; " + notes);
+            return std::nullopt;
         }
 
         float currentCost = -1.0F;

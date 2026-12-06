@@ -209,6 +209,21 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     static_cast<void>(absent->Step(absentContext));
     EXPECT_NE(absent->Explain().find("\"elsewhere\" are not loaded"), std::string::npos) << absent->Explain();
 
+    // The traversal node plays nothing when there is nothing to traverse, and says so.
+    const auto traversalType = Scene::AnimationExternalNodes().Find(std::string(kTraversalNodeType));
+    ASSERT_NE(traversalType, nullptr);
+    rulesName.text = "course";
+    node.externalType = std::string(kTraversalNodeType);
+    node.externalParameters = {databaseAgain, rulesName, probe};
+    EXPECT_EQ(traversalType->Validate(node), "");
+    auto traversalOnly = traversalType->Create(node);
+    ASSERT_NE(traversalOnly, nullptr);
+    Scene::AnimationExternalContext onlyContext{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    EXPECT_FALSE(traversalOnly->Step(onlyContext).has_value());
+    EXPECT_NE(traversalOnly->Explain().find("no traversal to play"), std::string::npos) << traversalOnly->Explain();
+    node.externalType = std::string(kPoseSearchNodeType);
+    node.externalParameters = {databaseId};
+
     // A database that is not in the project stays missing.
     databaseId.text = "Nope";
     node.externalParameters = {databaseId};

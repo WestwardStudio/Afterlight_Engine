@@ -15,7 +15,7 @@ namespace AE::PoseDrive {
 namespace {
 
 /// The node's settings as the runtime reads them.
-std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node) {
+std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node, const bool traversalOnly = false) {
     std::vector<NodeSetting> settings;
     for (std::uint32_t i = 0U; i < node.SettingCount(); ++i) {
         std::int32_t kind = AE_GRAPH_SETTING_FLOAT;
@@ -29,6 +29,13 @@ std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node) {
             setting.value = static_cast<float>(node.NumberOr(setting.name.c_str(), 0.0));
         }
         settings.push_back(std::move(setting));
+    }
+    if (traversalOnly) {
+        NodeSetting only;
+        only.name = "traversal.only";
+        only.kind = SettingKind::Bool;
+        only.value = 1.0F;
+        settings.push_back(std::move(only));
     }
     return settings;
 }
@@ -131,21 +138,25 @@ void EnsureDatabase(const ae::GraphNode& node) {
 
 class NodeType final : public ae::GraphNodeType {
 public:
+    explicit NodeType(const bool traversalOnly) : m_traversalOnly(traversalOnly) {}
     [[nodiscard]] std::string Name() const override {
-        return std::string(kPoseSearchNodeType);
+        return std::string(m_traversalOnly ? kTraversalNodeType : kPoseSearchNodeType);
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
-        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get(), LoadedTraversals().get());
+        return ValidatePoseSearchSettings(ReadSettings(node, m_traversalOnly), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get(), LoadedTraversals().get());
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
-        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{}, LoadedRouters(), LoadedTraversals());
+        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node, m_traversalOnly), LoadedDatabases(), SearchSettings{}, LoadedRouters(), LoadedTraversals());
         if (!made) {
             return nullptr;
         }
         return std::make_unique<Instance>(std::move(made));
     }
+
+private:
+    bool m_traversalOnly = false;
 };
 
 } // namespace
@@ -166,7 +177,7 @@ std::shared_ptr<TraversalLibrary> LoadedTraversals() {
 }
 
 bool RegisterPoseSearchGraphNode() {
-    return ae::RegisterGraphNodeType(std::make_shared<NodeType>());
+    return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true));
 }
 
 } // namespace AE::PoseDrive

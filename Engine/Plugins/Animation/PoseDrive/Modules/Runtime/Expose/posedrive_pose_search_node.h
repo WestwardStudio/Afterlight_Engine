@@ -92,6 +92,9 @@ namespace AE::PoseDrive {
 // instance's `LastDecision()`.
 
 inline constexpr std::string_view kPoseSearchNodeType = "posedrive.pose_search";
+/// The same node that acts only while a traversal rule fits (the "traversal.only" setting is on and "traversal.rules" is
+/// required): with nothing to traverse it plays nothing and leaves the graph where it is.
+inline constexpr std::string_view kTraversalNodeType = "posedrive.traversal_search";
 
 /// Why the node did what it did on its last search.
 enum class PoseSearchReason : std::uint8_t {

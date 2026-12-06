@@ -598,6 +598,38 @@ TEST_F(TraversalNodeTest, ARuleSetThatIsNotLoadedIsSaidAndTheSearchCarriesOn) {
     EXPECT_NE(Node().LastDecision().message.find("\"course\" are not loaded"), std::string::npos);
 }
 
+TEST_F(TraversalNodeTest, ATraversalOnlyNodePlaysNothingUntilARuleFits) {
+    SetUpRules();
+    NodeSetting only;
+    only.name = "traversal.only";
+    only.kind = SettingKind::Bool;
+    only.value = 1.0F;
+    MakeTraversalNode({only});
+    SetMove(0.5F);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_FALSE(Step()) << "open ground: nothing to traverse, nothing plays";
+    }
+    EXPECT_NE(Node().LastDecision().message.find("no traversal to play"), std::string::npos);
+    world.Add({-2.0F, 0.0F, 1.0F}, {2.0F, 1.0F, 1.5F});
+    StepSome();
+    EXPECT_EQ(playingClip, kFastGuid);
+    EXPECT_NE(Node().LastDecision().message.find("traversal hurdle"), std::string::npos);
+}
+
+TEST_F(TraversalNodeTest, ATraversalOnlyNodeNeedsItsRules) {
+    SetUpRules();
+    NodeSetting only;
+    only.name = "traversal.only";
+    only.kind = SettingKind::Bool;
+    only.value = 1.0F;
+    EXPECT_NE(ValidatePoseSearchSettings({Text("database", "moves"), only}, *library, SearchSettings{}).find("traversal.rules"),
+              std::string::npos);
+    NodeSetting wrong = Number("traversal.only", 1.0F);
+    EXPECT_FALSE(ValidatePoseSearchSettings({Text("database", "moves"), Text("probe.position", "me"), Text("traversal.rules", "course"), wrong},
+                                            *library, SearchSettings{}, nullptr, traversals.get())
+                     .empty()) << "a number is not a switch";
+}
+
 TEST_F(TraversalNodeTest, TheSettingsAreValidated) {
     SetUpRules();
     const auto problem = [&](std::vector<NodeSetting> settings, const bool withLibrary = true) {
