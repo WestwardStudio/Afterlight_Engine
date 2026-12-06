@@ -166,6 +166,52 @@ TEST(PoseDriveBuilderTest, JointOrientationsAreInTheRootFrameWhateverTheHeading)
     }
 }
 
+TEST(PoseDriveBuilderTest, AStrideGivesAGaitPhaseAndAFootContact) {
+    SKIP_WITHOUT_RUST();
+    // Two feet walking in place for 2 s at one stride per second: the left foot swings forward as the right goes
+    // back, and a foot is up while it swings forward.
+    AnimationClipAsset clip;
+    clip.clipId = "stride";
+    clip.durationSeconds = 2.0;
+    clip.conformed = true;
+    clip.rest = {Testing::RestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
+                 Testing::RestBone{"LeftFoot", 0, {0.1F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
+                 Testing::RestBone{"RightFoot", 0, {-0.1F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
+    Testing::Track left{"LeftFoot", {}};
+    Testing::Track right{"RightFoot", {}};
+    for (int i = 0; i <= 80; ++i) {
+        const double t = i * 0.025;
+        const float phase = static_cast<float>(2.0 * std::numbers::pi * t);
+        left.samples.push_back({t, LocalTransform{{0.1F, -0.9F + 0.1F * (0.5F - 0.5F * std::cos(phase)), 0.3F * std::sin(phase)}, {}, {1.0F, 1.0F, 1.0F}}});
+        right.samples.push_back({t, LocalTransform{{-0.1F, -0.9F + 0.1F * (0.5F + 0.5F * std::cos(phase)), -0.3F * std::sin(phase)}, {}, {1.0F, 1.0F, 1.0F}}});
+    }
+    clip.bones = {left, right};
+
+    PoseSchema schema = WalkSchema();
+    FeatureChannel gait;
+    gait.id = "gait";
+    gait.kind = ChannelKind::GaitPhase;
+    gait.joint = "LeftFoot";
+    gait.otherJoint = "RightFoot";
+    FeatureChannel contact;
+    contact.id = "contact";
+    contact.kind = ChannelKind::FootContact;
+    contact.joint = "LeftFoot";
+    contact.height = 0.1F;
+    schema.channels = {gait, contact};
+
+    PoseDatabase database;
+    const BuildResult result = Build(schema, {BuildClip{&clip, true, 0U, {}}}, database);
+    ASSERT_TRUE(result.IsOk()) << result.message;
+    ASSERT_EQ(database.Dimensions(), 3U);
+    // Sine and cosine of a steady stride: centred, a standard deviation of about 0.7; contact spans 0 to 1.
+    EXPECT_NEAR(database.Dimension(0U).mean, 0.0F, 0.05F);
+    EXPECT_NEAR(database.Dimension(1U).mean, 0.0F, 0.05F);
+    EXPECT_NEAR(database.Dimension(0U).std, 0.707F, 0.05F);
+    EXPECT_NEAR(database.Dimension(1U).std, 0.707F, 0.05F);
+    EXPECT_NEAR(database.Dimension(2U).mean, 0.5F, 0.05F);
+}
+
 TEST(PoseDriveBuilderTest, TagsFollowTheClipAndItsRanges) {
     SKIP_WITHOUT_RUST();
     const AnimationClipAsset clip = MakeWalkClip();

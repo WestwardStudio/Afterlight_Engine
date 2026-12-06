@@ -37,6 +37,15 @@ pub const KIND_JOINT_ACCELERATION: u32 = 9;
 /// A joint's angular velocity as a vector (axis times radians per second) in the root's frame (3 values).
 pub const KIND_ANGULAR_VELOCITY: u32 = 10;
 
+/// How much a joint is on the ground: 1 at the lowest height the joint reaches in the clip, falling to 0 at
+/// `parameter` metres above it (1 value). The ground is the joint's own lowest point in the clip, so no ground height
+/// is assumed.
+pub const KIND_FOOT_CONTACT: u32 = 11;
+/// The phase of a stride from two feet: how far the first foot is ahead of the second along the heading, and how fast
+/// that is changing, each divided by its largest magnitude in the clip (2 values). For a steady stride these are the
+/// sine and cosine of the phase.
+pub const KIND_GAIT_PHASE: u32 = 12;
+
 /// The most feature values one row may hold.
 pub const MAX_DIMENSIONS: usize = 256;
 /// The most blocks one schema may expand to.
@@ -56,6 +65,8 @@ pub struct Block {
     pub joint: u32,
     /// The second joint of a [`KIND_JOINT_DISTANCE`] block; must be 0 for every other kind.
     pub other_joint: u32,
+    /// The height of a [`KIND_FOOT_CONTACT`] block in metres (above 0); must be 0 for every other kind.
+    pub parameter: f32,
     /// Samples from the row's own sample (negative is the past).
     pub offset_samples: i32,
     /// Applied to this block's values after normalization (see the database image); carried here so a schema's
@@ -87,6 +98,8 @@ pub fn kind_dimensions(kind: u32) -> Option<usize> {
         KIND_TRAJECTORY_POSITION | KIND_TRAJECTORY_FACING => Some(2),
         KIND_FACING_ANGLE | KIND_CLIP_TIME | KIND_JOINT_DISTANCE => Some(1),
         KIND_JOINT_ACCELERATION | KIND_ANGULAR_VELOCITY => Some(3),
+        KIND_FOOT_CONTACT => Some(1),
+        KIND_GAIT_PHASE => Some(2),
         KIND_JOINT_ROTATION => Some(6),
         _ => None,
     }
@@ -108,7 +121,10 @@ pub fn dimensions(blocks: &[Block]) -> Result<usize, i32> {
         if !names_joint(block.kind) && block.joint != 0 {
             return Err(PD_ERR_BAD_ARG);
         }
-        if block.kind != KIND_JOINT_DISTANCE && block.other_joint != 0 {
+        if !names_other_joint(block.kind) && block.other_joint != 0 {
+            return Err(PD_ERR_BAD_ARG);
+        }
+        if !block.parameter.is_finite() || (block.kind == KIND_FOOT_CONTACT) != (block.parameter > 0.0) || block.parameter < 0.0 {
             return Err(PD_ERR_BAD_ARG);
         }
         total += count;
@@ -129,7 +145,14 @@ fn names_joint(kind: u32) -> bool {
             | KIND_JOINT_ROTATION
             | KIND_JOINT_ACCELERATION
             | KIND_ANGULAR_VELOCITY
+            | KIND_FOOT_CONTACT
+            | KIND_GAIT_PHASE
     )
+}
+
+/// Whether blocks of `kind` read the joint named by `other_joint`.
+fn names_other_joint(kind: u32) -> bool {
+    kind == KIND_JOINT_DISTANCE || kind == KIND_GAIT_PHASE
 }
 
 /// Whether blocks of `kind` read the joints' orientations.
@@ -236,7 +259,7 @@ pub fn extract(
         if names_joint(block.kind) && (block.joint as usize) >= clip.joint_count {
             return Err(PD_ERR_BAD_ARG);
         }
-        if block.kind == KIND_JOINT_DISTANCE && (block.other_joint as usize) >= clip.joint_count {
+        if names_other_joint(block.kind) && (block.other_joint as usize) >= clip.joint_count {
             return Err(PD_ERR_BAD_ARG);
         }
     }
@@ -276,13 +299,44 @@ pub fn extract(
         [clip.joint_position[base], clip.joint_position[base + 1], clip.joint_position[base + 2]]
     };
 
+    // What a block needs from the whole clip: a foot's lowest point, and the largest stride separation and rate.
+    let mut ground = [0.0f32; MAX_BLOCKS];
+    let mut separation_peak = [0.0f32; MAX_BLOCKS];
+    let mut rate_peak = [0.0f32; MAX_BLOCKS];
+    let seconds = seconds_per_sample;
+    let separation = |i: usize, a: usize, b: usize| {
+        let (pa, pb) = (joint(i, a), joint(i, b));
+        let (fx, fz) = forward(i);
+        (pa[0] - pb[0]) * fx + (pa[2] - pb[2]) * fz
+    };
+    let separation_rate = |i: usize, a: usize, b: usize| -> Option<f32> {
+        let (previous, next) = (resolve(i, -1, count, clip.looping), resolve(i, 1, count, clip.looping));
+        let (from, to, span) = match (previous, next) {
+            (Some(p), Some(n)) => (p, n, 2.0 * seconds),
+            (None, Some(n)) => (i, n, seconds),
+            (Some(p), None) => (p, i, seconds),
+            (None, None) => return None,
+        };
+        Some((separation(to, a, b) - separation(from, a, b)) / span)
+    };
+    for (index, block) in blocks.iter().enumerate() {
+        if block.kind == KIND_FOOT_CONTACT {
+            let j = block.joint as usize;
+            ground[index] = (0..count).map(|i| joint(i, j)[1]).fold(f32::INFINITY, f32::min);
+        } else if block.kind == KIND_GAIT_PHASE {
+            let (a, b) = (block.joint as usize, block.other_joint as usize);
+            separation_peak[index] = (0..count).map(|i| separation(i, a, b).abs()).fold(0.0, f32::max);
+            rate_peak[index] = (0..count).filter_map(|i| separation_rate(i, a, b)).map(f32::abs).fold(0.0, f32::max);
+        }
+    }
+
     for sample in 0..count {
         let row = &mut features[sample * dims..(sample + 1) * dims];
         let frame = forward(sample);
         let origin = root(sample);
         let mut cursor = 0usize;
         let mut readable = true;
-        for block in blocks {
+        for (block_index, block) in blocks.iter().enumerate() {
             let Some(at) = resolve(sample, block.offset_samples as i64, count, clip.looping) else {
                 readable = false;
                 break;
@@ -379,6 +433,22 @@ pub fn extract(
                     row[cursor..cursor + 3].copy_from_slice(&v);
                     cursor += 3;
                 }
+                KIND_FOOT_CONTACT => {
+                    let height = joint(at, block.joint as usize)[1] - ground[block_index];
+                    row[cursor] = (1.0 - height / block.parameter).clamp(0.0, 1.0);
+                    cursor += 1;
+                }
+                KIND_GAIT_PHASE => {
+                    let (a, b) = (block.joint as usize, block.other_joint as usize);
+                    let Some(rate) = separation_rate(at, a, b) else {
+                        readable = false;
+                        break;
+                    };
+                    let scaled = |value: f32, peak: f32| if peak > 1.0e-6 { value / peak } else { 0.0 };
+                    row[cursor] = scaled(separation(at, a, b), separation_peak[block_index]);
+                    row[cursor + 1] = scaled(rate, rate_peak[block_index]);
+                    cursor += 2;
+                }
                 _ => {
                     // KIND_JOINT_DISTANCE: dimensions() has refused every other kind.
                     let (a, b) = (joint(at, block.joint as usize), joint(at, block.other_joint as usize));
@@ -429,7 +499,7 @@ mod tests {
     }
 
     fn block(kind: u32, joint: u32, offset: i32) -> Block {
-        Block { kind, joint, other_joint: 0, offset_samples: offset, weight: 1.0 }
+        Block { kind, joint, other_joint: 0, parameter: 0.0, offset_samples: offset, weight: 1.0 }
     }
 
     fn assert_close(actual: &[f32], expected: &[f32]) {
@@ -582,7 +652,8 @@ mod tests {
         assert_eq!(kind_dimensions(KIND_TRAJECTORY_POSITION), Some(2));
         assert_eq!(kind_dimensions(KIND_FACING_ANGLE), Some(1));
         assert_eq!(kind_dimensions(KIND_JOINT_ROTATION), Some(6));
-        assert_eq!(kind_dimensions(11), None);
+        assert_eq!(kind_dimensions(KIND_GAIT_PHASE), Some(2));
+        assert_eq!(kind_dimensions(13), None);
     }
 
     #[test]
@@ -622,7 +693,7 @@ mod tests {
             joints.extend_from_slice(&[0.0, 0.0, 0.0, 3.0, 4.0, 0.0]);
         }
         let clip = Clip { sample_count: 3, joint_count: 2, looping: false, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[] };
-        let blocks = [Block { kind: KIND_JOINT_DISTANCE, joint: 0, other_joint: 1, offset_samples: 0, weight: 1.0 }];
+        let blocks = [Block { kind: KIND_JOINT_DISTANCE, joint: 0, other_joint: 1, parameter: 0.0, offset_samples: 0, weight: 1.0 }];
         let (features, valid, dims) = run(&blocks, &clip);
         assert_eq!((dims, valid.as_slice()), (1, &[1u8, 1, 1][..]));
         assert_close(&features, &[5.0, 5.0, 5.0]);
@@ -718,5 +789,66 @@ mod tests {
         assert_eq!((valid[0], valid[1], valid[count - 1]), (0, 1, 0)); // both neighbours are needed
         let expected = to_frame(2.0, 0.0, 0.0, (0.0, 1.0));
         assert_close(&features[3..6], &expected);
+    }
+
+    /// Two feet walking: the left foot is ahead by `sin(phase)`, the right the opposite; both rise at the same phase
+    /// as their forward speed peaks. Height: a foot is up (0.15 m) while it swings forward.
+    fn stride(count: usize, cycle_samples: f32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        let mut root = Vec::new();
+        let mut forward = Vec::new();
+        let mut joints = Vec::new();
+        for i in 0..count {
+            let phase = 2.0 * core::f32::consts::PI * i as f32 / cycle_samples;
+            root.extend_from_slice(&[0.0, 0.9, 0.0]);
+            forward.extend_from_slice(&[0.0, 1.0]);
+            // joint 0: left foot, joint 1: right foot (opposite phase). z ahead; y lifts when the foot swings forward.
+            joints.extend_from_slice(&[0.1, 0.05 + 0.1 * (0.5 - 0.5 * phase.cos()), 0.3 * phase.sin()]);
+            joints.extend_from_slice(&[-0.1, 0.05 + 0.1 * (0.5 + 0.5 * phase.cos()), -0.3 * phase.sin()]);
+        }
+        (root, forward, joints)
+    }
+
+    #[test]
+    fn gait_phase_is_the_sine_and_cosine_of_a_steady_stride() {
+        let count = 40;
+        let (root, forward, joints) = stride(count, 20.0);
+        let clip = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[] };
+        let blocks = [Block { kind: KIND_GAIT_PHASE, joint: 0, other_joint: 1, parameter: 0.0, offset_samples: 0, weight: 1.0 }];
+        let (features, valid, dims) = run(&blocks, &clip);
+        assert_eq!(dims, 2);
+        assert!(valid.iter().all(|v| *v == 1));
+        for i in 0..count {
+            let phase = 2.0 * core::f32::consts::PI * i as f32 / 20.0;
+            let (s, c) = (features[i * 2], features[i * 2 + 1]);
+            assert!((s - phase.sin()).abs() < 2.0e-2, "{i}: {s} vs {}", phase.sin());
+            assert!((c - phase.cos()).abs() < 2.0e-2, "{i}: {c} vs {}", phase.cos());
+        }
+        // An open clip cannot read a rate at no neighbour, but both ends have one side, so every row is valid.
+        let open = Clip { looping: false, ..clip };
+        let (_, valid, _) = run(&blocks, &open);
+        assert!(valid.iter().all(|v| *v == 1));
+        // A foot that never moves has no phase: zeros, not NaN.
+        let still = vec![0.0f32; count * 2 * 3];
+        let flat = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &still, joint_rotation: &[] };
+        let (features, _, _) = run(&blocks, &flat);
+        assert!(features.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn foot_contact_is_one_at_the_feet_lowest_point_and_zero_above_the_height() {
+        let count = 20;
+        let (root, forward, joints) = stride(count, 20.0);
+        let clip = Clip { sample_count: count, joint_count: 2, looping: true, root_position: &root, root_forward: &forward, joint_position: &joints, joint_rotation: &[] };
+        let blocks = [Block { kind: KIND_FOOT_CONTACT, joint: 0, other_joint: 0, parameter: 0.1, offset_samples: 0, weight: 1.0 }];
+        let (features, _, dims) = run(&blocks, &clip);
+        assert_eq!(dims, 1);
+        // Left foot: lowest at phase 0 (sample 0), highest (0.1 m up) at half a cycle (sample 10).
+        assert_close(&features[0..1], &[1.0]);
+        assert_close(&features[10..11], &[0.0]);
+        assert_close(&features[5..6], &[0.5]);
+        // A height is needed for contact and refused for any other kind.
+        assert_eq!(dimensions(&[Block { parameter: 0.0, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
+        assert_eq!(dimensions(&[Block { parameter: f32::NAN, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
+        assert_eq!(dimensions(&[Block { kind: KIND_JOINT_POSITION, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
     }
 }

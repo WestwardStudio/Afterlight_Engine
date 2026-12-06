@@ -45,6 +45,13 @@ enum class ChannelKind : std::uint8_t {
     JointAcceleration,
     /// A joint's angular velocity (axis times radians per second) in the root's frame (3 values).
     AngularVelocity,
+    /// How much `joint` is on the ground: 1 at the lowest height the joint reaches in the clip, falling to 0 at `height`
+    /// metres above it (1 value). The ground is the joint's own lowest point, so no ground level is assumed.
+    FootContact,
+    /// The phase of a stride from two feet, `joint` and `otherJoint`: how far the first is ahead of the second along
+    /// the heading and how fast that changes, each over its largest magnitude in the clip (2 values; for a steady
+    /// stride the sine and cosine of the phase).
+    GaitPhase,
 };
 
 inline constexpr std::uint32_t kSchemaVersion = 1U;
@@ -55,6 +62,7 @@ inline constexpr std::size_t kMaximumSchemaFileBytes = 256U * 1024U;
 inline constexpr std::size_t kMaximumNameBytes = 128U;
 inline constexpr std::uint32_t kMaximumFeatureDimensions = 256U;
 inline constexpr float kMaximumChannelWeight = 100.0F;
+inline constexpr float kMaximumContactHeight = 2.0F;
 inline constexpr float kMaximumOffsetSeconds = 10.0F;
 inline constexpr float kMinimumSampleRate = 1.0F;
 inline constexpr float kMaximumSampleRate = 240.0F;
@@ -68,8 +76,10 @@ struct FeatureChannel final {
     std::vector<float> offsetsSeconds{0.0F};
     /// How much this channel counts in a distance, relative to the others.
     float weight = 1.0F;
-    /// The second joint of a JointDistance channel. Empty for the other kinds.
+    /// The second joint of a JointDistance or GaitPhase channel. Empty for the other kinds.
     std::string otherJoint;
+    /// The contact height of a FootContact channel, in metres (above 0 and at most 2). 0 for the other kinds.
+    float height = 0.0F;
 
     [[nodiscard]] bool operator==(const FeatureChannel&) const noexcept = default;
 };
@@ -124,8 +134,10 @@ struct FeatureBlock final {
     std::uint32_t jointIndex = 0U;
     std::int32_t offsetSamples = 0;
     float weight = 1.0F;
-    /// Index of the second joint of a JointDistance block; 0 otherwise.
+    /// Index of the second joint of a JointDistance or GaitPhase block; 0 otherwise.
     std::uint32_t otherJointIndex = 0U;
+    /// The height of a FootContact block; 0 otherwise.
+    float parameter = 0.0F;
 
     [[nodiscard]] bool operator==(const FeatureBlock&) const noexcept = default;
 };
@@ -149,7 +161,7 @@ struct CompiledSchema final {
 [[nodiscard]] bool ChannelKindUsesJoint(ChannelKind kind) noexcept;
 /// Whether the kind reads the joints' orientations (the clip has to supply them).
 [[nodiscard]] bool ChannelKindReadsOrientation(ChannelKind kind) noexcept;
-/// Whether the kind names a second joint.
+/// Whether the kind names a second joint (distance, gait phase).
 [[nodiscard]] bool ChannelKindUsesOtherJoint(ChannelKind kind) noexcept;
 
 /// Checks a schema built in code with the same rules the parser applies.

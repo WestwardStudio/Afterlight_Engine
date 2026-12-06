@@ -803,7 +803,7 @@ private:
                     notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + name + "\"";
                     continue;
                 }
-                const bool planar = span.kind == ChannelKind::TrajectoryPosition || span.kind == ChannelKind::TrajectoryFacing;
+                const bool planar = span.dimensions == 2U;   // two values read the x and z of the Vector3
                 const std::array<float, 3> raw = planar ? std::array<float, 3>{vector.x, vector.z, 0.0F}
                                                         : std::array<float, 3>{vector.x, vector.y, vector.z};
                 for (std::uint32_t d = 0U; d < span.dimensions; ++d) {

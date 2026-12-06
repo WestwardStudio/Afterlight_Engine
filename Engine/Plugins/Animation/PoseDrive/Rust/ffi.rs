@@ -18,6 +18,8 @@ pub struct PdFeatureBlock {
     pub joint: u32,
     /// The second joint of a joint-distance block; 0 for every other kind.
     pub other_joint: u32,
+    /// The height of a foot-contact block in metres; 0 for every other kind.
+    pub parameter: f32,
     pub offset_samples: i32,
     pub weight: f32,
 }
@@ -207,9 +209,9 @@ unsafe fn blocks_from(ptr: *const PdFeatureBlock, count: usize) -> Result<[Block
     }
     // SAFETY: forwarded from the caller's contract.
     let source = unsafe { borrow(ptr, count) }?;
-    let mut blocks = [Block { kind: 0, joint: 0, other_joint: 0, offset_samples: 0, weight: 0.0 }; extract::MAX_BLOCKS];
+    let mut blocks = [Block { kind: 0, joint: 0, other_joint: 0, parameter: 0.0, offset_samples: 0, weight: 0.0 }; extract::MAX_BLOCKS];
     for (slot, block) in blocks.iter_mut().zip(source) {
-        *slot = Block { kind: block.kind, joint: block.joint, other_joint: block.other_joint, offset_samples: block.offset_samples, weight: block.weight };
+        *slot = Block { kind: block.kind, joint: block.joint, other_joint: block.other_joint, parameter: block.parameter, offset_samples: block.offset_samples, weight: block.weight };
     }
     Ok(blocks)
 }
@@ -481,7 +483,7 @@ mod tests {
     fn struct_sizes_match_what_the_cpp_side_declares() {
         let mut sizes = [0u64; 6];
         assert_eq!(pd_struct_sizes(sizes.as_mut_ptr(), 6), PD_OK);
-        assert_eq!(sizes, [20, 48, 128, 112, 64, 24]);
+        assert_eq!(sizes, [24, 48, 128, 112, 64, 24]);
         assert_eq!(pd_struct_sizes(sizes.as_mut_ptr(), 5), PD_ERR_CAPACITY);
         assert_eq!(pd_struct_sizes(null_mut(), 6), PD_ERR_NULL);
         assert_eq!(pd_abi_version(), ABI_VERSION);
@@ -490,8 +492,8 @@ mod tests {
     #[test]
     fn extract_then_build_then_validate_through_the_c_interface() {
         let blocks = [
-            PdFeatureBlock { kind: KIND_JOINT_POSITION, joint: 0, other_joint: 0, offset_samples: 0, weight: 1.0 },
-            PdFeatureBlock { kind: KIND_TRAJECTORY_POSITION, joint: 0, other_joint: 0, offset_samples: 2, weight: 2.0 },
+            PdFeatureBlock { kind: KIND_JOINT_POSITION, joint: 0, other_joint: 0, parameter: 0.0, offset_samples: 0, weight: 1.0 },
+            PdFeatureBlock { kind: KIND_TRAJECTORY_POSITION, joint: 0, other_joint: 0, parameter: 0.0, offset_samples: 2, weight: 2.0 },
         ];
         let mut dims = 0u32;
         assert_eq!(unsafe { pd_feature_dimensions(blocks.as_ptr(), 2, &mut dims) }, PD_OK);
@@ -571,7 +573,7 @@ mod tests {
 
     #[test]
     fn null_misaligned_and_oversized_arguments_are_refused() {
-        let block = PdFeatureBlock { kind: KIND_JOINT_POSITION, joint: 0, other_joint: 0, offset_samples: 0, weight: 1.0 };
+        let block = PdFeatureBlock { kind: KIND_JOINT_POSITION, joint: 0, other_joint: 0, parameter: 0.0, offset_samples: 0, weight: 1.0 };
         let mut dims = 0u32;
         unsafe {
             assert_eq!(pd_feature_dimensions(null(), 1, &mut dims), PD_ERR_NULL);

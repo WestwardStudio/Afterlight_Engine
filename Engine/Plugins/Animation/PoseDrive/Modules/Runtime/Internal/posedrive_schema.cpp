@@ -62,7 +62,8 @@ namespace {
     for (const ChannelKind kind : {ChannelKind::JointPosition, ChannelKind::JointVelocity, ChannelKind::RootVelocity,
                                    ChannelKind::TrajectoryPosition, ChannelKind::TrajectoryFacing, ChannelKind::FacingAngle,
                                    ChannelKind::ClipTime, ChannelKind::JointDistance, ChannelKind::JointRotation,
-                                   ChannelKind::JointAcceleration, ChannelKind::AngularVelocity}) {
+                                   ChannelKind::JointAcceleration, ChannelKind::AngularVelocity, ChannelKind::FootContact,
+                                   ChannelKind::GaitPhase}) {
         if (text == ChannelKindName(kind)) {
             out = kind;
             return true;
@@ -122,7 +123,10 @@ std::uint32_t ChannelKindDimensions(const ChannelKind kind) noexcept {
     case ChannelKind::FacingAngle:
     case ChannelKind::ClipTime:
     case ChannelKind::JointDistance:
+    case ChannelKind::FootContact:
         return 1U;
+    case ChannelKind::GaitPhase:
+        return 2U;
     case ChannelKind::JointAcceleration:
     case ChannelKind::AngularVelocity:
         return 3U;
@@ -156,13 +160,18 @@ std::string_view ChannelKindName(const ChannelKind kind) noexcept {
         return "jointAcceleration";
     case ChannelKind::AngularVelocity:
         return "angularVelocity";
+    case ChannelKind::FootContact:
+        return "footContact";
+    case ChannelKind::GaitPhase:
+        return "gaitPhase";
     }
     return "unknown";
 }
 
 bool ChannelKindUsesJoint(const ChannelKind kind) noexcept {
     return kind == ChannelKind::JointPosition || kind == ChannelKind::JointVelocity || kind == ChannelKind::JointDistance ||
-           kind == ChannelKind::JointRotation || kind == ChannelKind::JointAcceleration || kind == ChannelKind::AngularVelocity;
+           kind == ChannelKind::JointRotation || kind == ChannelKind::JointAcceleration || kind == ChannelKind::AngularVelocity ||
+           kind == ChannelKind::FootContact || kind == ChannelKind::GaitPhase;
 }
 
 bool ChannelKindReadsOrientation(const ChannelKind kind) noexcept {
@@ -170,7 +179,7 @@ bool ChannelKindReadsOrientation(const ChannelKind kind) noexcept {
 }
 
 bool ChannelKindUsesOtherJoint(const ChannelKind kind) noexcept {
-    return kind == ChannelKind::JointDistance;
+    return kind == ChannelKind::JointDistance || kind == ChannelKind::GaitPhase;
 }
 
 SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
@@ -236,7 +245,14 @@ SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
                                                                 : "This kind of channel names no second joint.");
         }
         if (ChannelKindUsesOtherJoint(channel.kind) && channel.otherJoint == channel.joint) {
-            return Fail(SchemaCode::DuplicateName, path + ".otherJoint", "A distance needs two different joints.");
+            return Fail(SchemaCode::DuplicateName, path + ".otherJoint", "Two different joints are needed.");
+        }
+        if (channel.kind == ChannelKind::FootContact
+                ? !(std::isfinite(channel.height) && channel.height > 0.0F && channel.height <= kMaximumContactHeight)
+                : channel.height != 0.0F) {
+            return Fail(SchemaCode::OutOfRange, path + ".height",
+                        channel.kind == ChannelKind::FootContact ? "A contact channel needs a height above 0 and at most 2 metres."
+                                                                 : "Only a contact channel has a height.");
         }
         if (!std::isfinite(channel.weight) || channel.weight < 0.0F || channel.weight > kMaximumChannelWeight) {
             return Fail(SchemaCode::OutOfRange, path + ".weight", "Expected 0 to " + std::to_string(static_cast<int>(kMaximumChannelWeight)) + ".");
@@ -340,7 +356,7 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         if (!json.is_object()) {
             return Fail(SchemaCode::WrongType, path, "Expected an object.");
         }
-        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "offsets", "weight"}));
+        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "height", "offsets", "weight"}));
         if (!result.IsValid()) {
             return result;
         }
@@ -358,6 +374,11 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         }
         if (result.IsValid()) {
             result = FromJson(Json::ReadString(json, path, "otherJoint", false, channel.otherJoint));
+        }
+        if (result.IsValid()) {
+            double height = 0.0;
+            result = FromJson(Json::ReadNumber(json, path, "height", false, 0.0, true, static_cast<double>(kMaximumContactHeight), height));
+            channel.height = static_cast<float>(height);
         }
         if (result.IsValid()) {
             double weight = channel.weight;
@@ -437,6 +458,9 @@ std::string SerializePoseSchema(const PoseSchema& schema) {
         if (!channel.otherJoint.empty()) {
             entry["otherJoint"] = channel.otherJoint;
         }
+        if (channel.kind == ChannelKind::FootContact) {
+            entry["height"] = channel.height;
+        }
         entry["offsets"] = channel.offsetsSeconds;
         entry["weight"] = channel.weight;
         channels.push_back(std::move(entry));
@@ -474,6 +498,7 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
             block.kind = channel.kind;
             block.jointIndex = jointIndex;
             block.otherJointIndex = otherJointIndex;
+            block.parameter = channel.height;
             block.weight = channel.weight;
             if (!OffsetToSamples(offset, schema.sampleRate, block.offsetSamples)) {
                 return Fail(SchemaCode::OffsetNotOnSamplePeriod, "channels[" + std::to_string(i) + "].offsets",
@@ -508,6 +533,9 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
         hash.Value(block.jointIndex);
         if (ChannelKindUsesOtherJoint(block.kind)) {
             hash.Value(block.otherJointIndex);   // only for the kind that has one: older databases keep their hash
+        }
+        if (block.kind == ChannelKind::FootContact) {
+            hash.Value(block.parameter);   // only for the kind that has one: older databases keep their hash
         }
         hash.Value(block.offsetSamples);
         hash.Value(block.weight);

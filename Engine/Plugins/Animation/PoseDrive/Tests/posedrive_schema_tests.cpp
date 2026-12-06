@@ -284,5 +284,45 @@ TEST(PoseDriveSchemaTest, OrientationAndAccelerationKindsCompileAndSayWhichNeedO
     ExpectRejected(schema, SchemaCode::InvalidIdentifier, "channels[3].joint");
 }
 
+TEST(PoseDriveSchemaTest, FootContactNeedsAHeightAndGaitPhaseTwoFeet) {
+    PoseSchema schema = MinimalSchema();
+    FeatureChannel contact;
+    contact.id = "contact";
+    contact.kind = ChannelKind::FootContact;
+    contact.joint = "LeftFoot";
+    schema.channels.push_back(contact);
+    ExpectRejected(schema, SchemaCode::OutOfRange, "channels[1].height");
+    schema.channels[1].height = 3.0F;
+    ExpectRejected(schema, SchemaCode::OutOfRange, "channels[1].height");
+    schema.channels[1].height = 0.08F;
+    EXPECT_TRUE(ValidatePoseSchema(schema).IsValid());
+    schema.channels[0].height = 0.1F;   // a position channel has no height
+    ExpectRejected(schema, SchemaCode::OutOfRange, "channels[0].height");
+    schema.channels[0].height = 0.0F;
+
+    FeatureChannel gait;
+    gait.id = "gait";
+    gait.kind = ChannelKind::GaitPhase;
+    gait.joint = "LeftFoot";
+    schema.channels.push_back(gait);
+    ExpectRejected(schema, SchemaCode::InvalidIdentifier, "channels[2].otherJoint");
+    schema.channels[2].otherJoint = "RightFoot";
+    EXPECT_TRUE(ValidatePoseSchema(schema).IsValid());
+
+    CompiledSchema compiled;
+    ASSERT_TRUE(CompilePoseSchema(schema, compiled).IsValid());
+    EXPECT_EQ(compiled.dimensions, 3U + 1U + 2U);
+    EXPECT_FLOAT_EQ(compiled.blocks[1].parameter, 0.08F);
+    PoseSchema parsed;
+    ASSERT_TRUE(ParsePoseSchema(SerializePoseSchema(schema), parsed).IsValid());
+    EXPECT_EQ(parsed, schema);
+    // The height is part of what a row means.
+    PoseSchema other = schema;
+    other.channels[1].height = 0.05F;
+    CompiledSchema changed;
+    ASSERT_TRUE(CompilePoseSchema(other, changed).IsValid());
+    EXPECT_NE(compiled.layoutHash, changed.layoutHash);
+}
+
 } // namespace
 } // namespace AE::PoseDrive
