@@ -261,7 +261,7 @@ TEST(ColliderDebugGeometryTest, ConvexHullDrawsItsOwnEdgesNotItsBoundingBox) {
     EXPECT_FALSE(result.truncated);
 }
 
-TEST(ColliderDebugGeometryTest, ConvexHullOfACubeHasTwelveEdgesPlusDiagonalsOfItsFaces) {
+TEST(ColliderDebugGeometryTest, ConvexHullOfACubeDrawsItsTwelveEdgesAndNoFaceDiagonals) {
     Scene::ColliderComponent hull{};
     hull.shapeType = Scene::ColliderShapeType::ConvexHull;
     for (int x = -1; x <= 1; x += 2) {
@@ -274,9 +274,8 @@ TEST(ColliderDebugGeometryTest, ConvexHullOfACubeHasTwelveEdgesPlusDiagonalsOfIt
     }
     std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
     const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
-    // Twelve cube edges, and one triangulation diagonal per face (six) - every face is two triangles.
-    EXPECT_GE(result.lineCount, 12U);
-    EXPECT_LE(result.lineCount, 18U);
+    // Twelve cube edges; the seam across each square side is not an edge of the shape.
+    EXPECT_EQ(result.lineCount, 12U);
     for (std::size_t i = 0U; i < result.lineCount; ++i) {
         EXPECT_TRUE(Math::IsFinite(storage[i].from));
         EXPECT_TRUE(Math::IsFinite(storage[i].to));
