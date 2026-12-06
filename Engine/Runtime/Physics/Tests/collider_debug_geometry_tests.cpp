@@ -283,15 +283,32 @@ TEST(ColliderDebugGeometryTest, ConvexHullOfACubeHasTwelveEdgesPlusDiagonalsOfIt
     }
 }
 
-TEST(ColliderDebugGeometryTest, FlatHullFallsBackToItsBounds) {
+TEST(ColliderDebugGeometryTest, ExactlyFlatHullIsInvalidAndDrawsNothing) {
     Scene::ColliderComponent hull{};
     hull.shapeType = Scene::ColliderShapeType::ConvexHull;
     hull.convexPoints = {Math::Vector3{-1.0F, 0.0F, -1.0F}, Math::Vector3{1.0F, 0.0F, -1.0F},
                          Math::Vector3{1.0F, 0.0F, 1.0F}, Math::Vector3{-1.0F, 0.0F, 1.0F}};
-    hull.halfExtents = Math::Vector3{1.0F, 0.05F, 1.0F};
     std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
     const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
-    EXPECT_EQ(result.lineCount, 12U);
+    EXPECT_EQ(result.lineCount, 0U);
+}
+
+TEST(ColliderDebugGeometryTest, ThinSlabHullIsDrawnAsItsRealEdges) {
+    Scene::ColliderComponent hull{};
+    hull.shapeType = Scene::ColliderShapeType::ConvexHull;
+    for (int x = -1; x <= 1; x += 2) {
+        for (int y = 0; y <= 1; ++y) {
+            for (int z = -1; z <= 1; z += 2) {
+                hull.convexPoints.push_back(Math::Vector3{static_cast<float>(x) * 5.0F,
+                                                           static_cast<float>(y) * 0.1F,
+                                                           static_cast<float>(z) * 5.0F});
+            }
+        }
+    }
+    std::vector<ColliderDebugLine> storage(ComputeColliderDebugLineCapacity(hull));
+    const ColliderDebugBuildResult result = BuildColliderDebugLines(hull, {}, {}, storage);
+    EXPECT_GE(result.lineCount, 12U);
+    EXPECT_FALSE(result.truncated);
 }
 
 TEST(ColliderDebugGeometryTest, FineHeightfieldIsDrawnAtAnEveryNthSampleWithinItsCapacity) {
