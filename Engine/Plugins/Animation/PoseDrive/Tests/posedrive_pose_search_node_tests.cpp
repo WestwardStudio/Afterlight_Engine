@@ -586,6 +586,71 @@ TEST_F(MovementCategoryTest, ValidationNamesWhatIsWrongWithTheCategories) {
     EXPECT_NE(problem(Categorized({Text("category.none", "speed=0..1")})), "") << "a category needs tags";
 }
 
+// Categories the database offers ----------------------------------------------------------------------------------
+
+class DatabaseCategoryTest : public PoseSearchNodeTest {
+protected:
+    void LoadWithCategories() {
+        const std::vector<LibraryCategory> categories{{"walk", "speed=0..1.0; tags=walk"}, {"run", "speed=1.0..6; tags=run"}};
+        ASSERT_TRUE(library->Add("moves", fixture.database, fixture.bindings, categories).IsOk());
+    }
+    static std::vector<NodeSetting> Settings(std::vector<NodeSetting> extra = {}) {
+        std::vector<NodeSetting> settings{Text("database", "moves"), Text("movement.velocity", "move"), Number("searchInterval", 0.1F),
+                                          Number("minimumSwitch", 0.0F), Number("blend", 0.0F)};
+        settings.insert(settings.end(), extra.begin(), extra.end());
+        return settings;
+    }
+};
+
+TEST_F(DatabaseCategoryTest, TheDatabasesOwnCategoriesChooseWhichPosesServe) {
+    LoadWithCategories();
+    MakeNode(Settings());   // the node names no category at all
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(Node().MovementCategoryId(), "walk");
+    EXPECT_EQ(playingClip, kSlowGuid);
+    SetMove(2.0F);
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_EQ(Node().MovementCategoryId(), "run");
+    EXPECT_EQ(playingClip, kFastGuid);
+}
+
+TEST_F(DatabaseCategoryTest, ACategoryTheNodeNamesWinsOverTheDatabasesOfTheSameId) {
+    LoadWithCategories();
+    MakeNode(Settings({Text("category.walk", "speed=0..5; tags=run")}));   // the node's "walk" is for fast poses
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(Node().MovementCategoryId(), "walk");
+    EXPECT_EQ(playingClip, kFastGuid);
+}
+
+TEST_F(DatabaseCategoryTest, ValidationLooksAtTheDatabasesCategoriesToo) {
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    ASSERT_TRUE(library->Add("moves", fixture.database, fixture.bindings, std::vector<LibraryCategory>{{"walk", "speed=0..1; tags=walk"}}).IsOk());
+    EXPECT_EQ(problem(Settings()), "") << "movement.velocity needs a category, and the database has one";
+    EXPECT_NE(problem({Text("database", "moves"), Text("movement.velocity", "move"), Text("requireAnyTags", "run")}), "")
+        << "categories choose the tags";
+    EXPECT_NE(problem({Text("database", "moves")}), "") << "a speed category needs a velocity to read";
+}
+
+TEST_F(DatabaseCategoryTest, ADatabaseCategoryThatNamesAMissingTagIsRefusedWithItsName) {
+    ASSERT_TRUE(library->Add("moves", fixture.database, fixture.bindings, std::vector<LibraryCategory>{{"ghost", "speed=0..1; tags=nope"}}).IsOk());
+    const std::string problem = ValidatePoseSearchSettings(Settings(), *library, SearchSettings{});
+    EXPECT_NE(problem.find("ghost"), std::string::npos) << problem;
+}
+
+TEST_F(DatabaseCategoryTest, TheLibraryRefusesCategoriesItCannotRead) {
+    EXPECT_EQ(library->Add("a", fixture.database, fixture.bindings, std::vector<LibraryCategory>{{"bad", "speed=oops"}}).code,
+              LibraryCode::InvalidCategory);
+    EXPECT_EQ(library->Add("b", fixture.database, fixture.bindings, std::vector<LibraryCategory>{{"x", "speed=0..1; tags=a"}, {"x", "speed=1..2; tags=a"}}).code,
+              LibraryCode::InvalidCategory) << "an id twice";
+    EXPECT_EQ(library->Count(), 0U);
+}
+
 // Clip capabilities ---------------------------------------------------------------------------------------------
 
 class ClipRequirementTest : public PoseSearchNodeTest {

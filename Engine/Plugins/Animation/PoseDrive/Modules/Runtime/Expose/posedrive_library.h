@@ -24,6 +24,12 @@ namespace AE::PoseDrive {
 using ClipGuid = std::uint64_t;
 
 /// Which asset a database clip id is.
+/// A movement category a database offers: the id and the text ParseMovementCategory reads.
+struct LibraryCategory final {
+    std::string id;
+    std::string text;
+};
+
 struct LibraryClip final {
     std::string clipId;
     ClipGuid guid{};
@@ -55,6 +61,8 @@ struct LibraryEntry final {
     std::vector<std::vector<MovementCondition>> clipRequirements;
     /// Whether any clip has requirements.
     bool hasRequirements = false;
+    /// The movement categories the database offers, in the order it lists them.
+    std::vector<MovementCategory> categories;
     /// Every block of the schema, in row order.
     std::vector<ChannelSpan> spans;
 
@@ -75,6 +83,7 @@ enum class LibraryCode : std::uint8_t {
     RowsNotGroupedByClip,
     SchemaMismatch,
     InvalidRequirement,
+    InvalidCategory,
 };
 
 struct LibraryResult final {
@@ -90,10 +99,10 @@ class PoseDatabaseLibrary final {
 public:
     /// Adds `database` under `id`, with one binding for each of its clips.
     [[nodiscard]] LibraryResult Add(std::string id, std::shared_ptr<const PoseDatabase> database,
-                                    std::span<const LibraryClip> clips);
+                                    std::span<const LibraryClip> clips, std::span<const LibraryCategory> categories = {});
     /// Replaces the database under `id` (it must exist) after the same checks; the old one stays alive for anyone using it.
     [[nodiscard]] LibraryResult Replace(const std::string& id, std::shared_ptr<const PoseDatabase> database,
-                                        std::span<const LibraryClip> clips);
+                                        std::span<const LibraryClip> clips, std::span<const LibraryCategory> categories = {});
     bool Remove(const std::string& id);
     [[nodiscard]] std::shared_ptr<const LibraryEntry> Find(const std::string& id) const;
     [[nodiscard]] std::size_t Count() const;

@@ -2,9 +2,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace AE::PoseDrive {
@@ -81,6 +83,18 @@ struct MovementConditionResult final {
 /// Whether the state is inside a category, its limits widened by the margins.
 [[nodiscard]] bool MovementContains(const MovementCategory& category, const MovementState& state,
                                     const MovementMargins& margins = {});
+
+/// The text `ParseMovementCategory` reads back as the same category ("speed=0.2..1.6; direction=-45..45; param.x=1;
+/// tags=walk,jog").
+[[nodiscard]] std::string FormatMovementCategory(const MovementCategory& category);
+
+/// Whether some state fits both categories (a category without a speed, direction or parameter the other reads takes
+/// every value of it).
+[[nodiscard]] bool MovementCategoriesOverlap(const MovementCategory& a, const MovementCategory& b);
+
+/// Pairs (indices) of categories that overlap and are equally specific (same number of parameters, same speed span,
+/// same direction span), so the selector would choose between them by declaration order alone.
+[[nodiscard]] std::vector<std::pair<std::size_t, std::size_t>> AmbiguousMovementCategories(const std::vector<MovementCategory>& categories);
 
 class MovementSelector final {
 public:

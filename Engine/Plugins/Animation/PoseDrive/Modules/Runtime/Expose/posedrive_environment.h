@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string_view>
 
 namespace AE::PoseDrive {
@@ -73,6 +74,9 @@ struct EnvironmentSample final {
 /// A sample's number by the name a category uses: env.groundHeight, env.slope, env.wallDistance, env.obstacleHeight,
 /// env.headClearance, env.dropAhead, env.wallLeft, env.wallRight. False for any other name.
 [[nodiscard]] bool EnvironmentValue(const EnvironmentSample& sample, std::string_view name, double& out) noexcept;
+
+/// Every environment number, by the name a category uses.
+[[nodiscard]] std::span<const std::string_view> EnvironmentNames() noexcept;
 
 /// Whether `name` is one of the environment numbers.
 [[nodiscard]] bool IsEnvironmentName(std::string_view name) noexcept;

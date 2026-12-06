@@ -72,6 +72,8 @@ constexpr std::size_t kMaximumRules = 8192U;
 constexpr std::size_t kMaximumIdentifierBytes = 128U;
 constexpr std::size_t kMaximumSchemaBytes = 256U * 1024U;
 constexpr std::size_t kMaximumRuleTags = 32U;
+constexpr std::size_t kMaximumCategories = 64U;
+constexpr std::size_t kMaximumCategoryBytes = 1024U;
 constexpr std::size_t kMaximumPayloadBytes = 16U * 1024U * 1024U;
 constexpr std::array<std::string_view, 3> kQuantizations{"float32", "float16", "uint8"};
 constexpr std::array<std::string_view, 4> kIndexes{"auto", "linear", "kd", "vp"};
@@ -92,6 +94,16 @@ bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept {
         file.schemaJson.find('\0') != std::string::npos || file.clipRules.size() > kMaximumRules ||
         !OneOf(file.quantization, kQuantizations) || !OneOf(file.index, kIndexes)) {
         return false;
+    }
+    if (file.categories.size() > kMaximumCategories) {
+        return false;
+    }
+    std::unordered_set<std::string> categoryIds;
+    for (const CategoryRule& category : file.categories) {
+        if (!GoodName(category.id) || category.text.size() > kMaximumCategoryBytes || !categoryIds.insert(category.id).second ||
+            !ParseMovementCategory(category.id, category.text).problem.empty()) {
+            return false;
+        }
     }
     std::unordered_set<AssetId> seen;
     for (const ClipRule& rule : file.clipRules) {
@@ -129,6 +141,12 @@ std::string SerializePoseDatabaseFile(const PoseDatabaseFile& file) {
             document["clipRules"].back()["requires"] = rule.requirements;
         }
     }
+    if (!file.categories.empty()) {
+        document["movement"] = Json::array();
+        for (const CategoryRule& category : file.categories) {
+            document["movement"].push_back({{"id", category.id}, {"text", category.text}});
+        }
+    }
     return document.dump();
 }
 
@@ -161,6 +179,15 @@ bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out) {
                 rule.requirements = value.at("requires").get<std::vector<std::string>>();
             }
             candidate.clipRules.push_back(std::move(rule));
+        }
+        if (document.contains("movement")) {
+            const Json& movement = document.at("movement");
+            if (!movement.is_array() || movement.size() > kMaximumCategories) {
+                return false;
+            }
+            for (const Json& value : movement) {
+                candidate.categories.push_back(CategoryRule{value.at("id").get<std::string>(), value.at("text").get<std::string>()});
+            }
         }
         if (!IsPoseDatabaseFileValid(candidate)) {
             return false;
@@ -469,6 +496,39 @@ bool PoseDatabaseDocument::SetAllClipsEnabled(const bool enabled) {
     }
     StoreRules();
     return true;
+}
+
+bool PoseDatabaseDocument::SetCategories(std::vector<CategoryRule> categories) {
+    PoseDatabaseFile candidate = m_asset;
+    candidate.categories = std::move(categories);
+    if (!IsPoseDatabaseFileValid(candidate)) {
+        return false;
+    }
+    if (candidate.categories != m_asset.categories) {
+        Remember();
+        m_asset.categories = std::move(candidate.categories);
+    }
+    return true;
+}
+
+std::string PoseDatabaseDocument::CategoryProblem(const std::string& id) const {
+    const auto found = std::ranges::find_if(m_asset.categories, [&](const CategoryRule& c) { return c.id == id; });
+    if (found == m_asset.categories.end()) {
+        return {};
+    }
+    const MovementParseResult parsed = ParseMovementCategory(found->id, found->text);
+    if (!parsed.problem.empty()) {
+        return parsed.problem;
+    }
+    if (parsed.category.tags.empty()) {
+        return "it names no tags, so it would search nothing";
+    }
+    for (const std::string& tag : parsed.category.tags) {
+        if (std::ranges::find(m_schema.tags, tag) == m_schema.tags.end()) {
+            return "the schema has no tag \"" + tag + "\"";
+        }
+    }
+    return {};
 }
 
 bool PoseDatabaseDocument::SetQuantization(const std::string& quantization) {

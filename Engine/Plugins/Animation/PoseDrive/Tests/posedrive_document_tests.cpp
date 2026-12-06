@@ -238,6 +238,44 @@ TEST(PoseDriveDocumentFile, AFileWithoutRequirementsStillLoadsAndABadOneDoesNot)
     EXPECT_FALSE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), read));
 }
 
+TEST_F(PoseDatabaseDocumentTest, MovementCategoriesAreKeptCheckedUndoneAndSaved) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    EXPECT_TRUE(document.Categories().empty());
+    ASSERT_TRUE(document.SetCategories({{"walk", "speed=0..1; tags=locomotion"}, {"slide", "param.sliding=1; tags=loop"}}));
+    EXPECT_FALSE(document.SetCategories({{"a", "speed=0..1; tags=idle"}, {"a", "speed=1..2; tags=idle"}})) << "an id twice";
+    EXPECT_FALSE(document.SetCategories({{"bad", "speed=fast"}})) << "text that cannot be read";
+    EXPECT_FALSE(document.SetCategories({{"", "speed=0..1; tags=idle"}})) << "no id";
+    EXPECT_EQ(document.Categories().size(), 2U) << "a refused edit changes nothing";
+    EXPECT_EQ(document.CategoryProblem("walk"), "");
+    ASSERT_TRUE(document.SetCategories({{"walk", "speed=0..1; tags=locomotion"}, {"ghost", "speed=0..1; tags=nope"}, {"empty", "speed=0..1"}}));
+    EXPECT_NE(document.CategoryProblem("ghost").find("nope"), std::string::npos);
+    EXPECT_NE(document.CategoryProblem("empty"), "");
+    ASSERT_TRUE(document.Save().IsOk());
+    PoseDatabaseDocument again(Resolver());
+    ASSERT_TRUE(again.Open(assetPath).IsOk());
+    EXPECT_EQ(again.Categories(), document.Categories());
+    EXPECT_TRUE(document.Undo());
+    EXPECT_EQ(document.Categories().size(), 2U);
+    EXPECT_EQ(document.Categories()[1].id, "slide");
+}
+
+TEST(PoseDriveDocumentFile, CategoriesRoundTripAndAFileWithoutThemStillLoads) {
+    PoseDatabaseFile file;
+    file.databaseId = "db";
+    const std::string plain = SerializePoseDatabaseFile(file);
+    EXPECT_EQ(plain.find("movement"), std::string::npos) << "nothing written when there are none";
+    PoseDatabaseFile read;
+    ASSERT_TRUE(ParsePoseDatabaseFile(plain, read));
+    EXPECT_TRUE(read.categories.empty());
+    file.categories = {{"walk", "speed=0..1; tags=walk"}};
+    ASSERT_TRUE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), read));
+    EXPECT_EQ(read.categories, file.categories);
+    file.categories = {{"walk", "speed=oops"}};
+    EXPECT_FALSE(IsPoseDatabaseFileValid(file));
+    EXPECT_FALSE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), read));
+}
+
 TEST_F(PoseDatabaseDocumentTest, RemovingATagTakesItOffTheClips) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());

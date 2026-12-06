@@ -76,6 +76,36 @@ struct Settings final {
     return std::isfinite(value) && value >= low && value <= high;
 }
 
+/// The movement settings against the categories in force (the node's own plus the database's). `final`: a database is
+/// known, so "no category at all" is a problem too.
+[[nodiscard]] std::string CheckMovement(const Settings& settings, const MovementSelector& movement, const bool final) {
+    const bool path = !settings.pathTarget.empty();
+    const bool categories = !movement.Categories().empty();
+    if (categories && movement.UsesVelocity() && settings.movementVelocity.empty() && settings.predictVelocity.empty() && !path) {
+        return "movement categories with a speed or direction need \"movement.velocity\" (or \"predict.velocity\" or \"path.target\")";
+    }
+    if (categories && !settings.requireAnyTags.empty()) {
+        return "movement categories choose the tags to require; do not also set \"requireAnyTags\"";
+    }
+    for (const MovementCategory& category : movement.Categories()) {
+        for (const MovementCondition& condition : category.conditions) {
+            if (condition.parameter.rfind("env.", 0U) != 0U) {
+                continue;
+            }
+            if (!IsEnvironmentName(condition.parameter)) {
+                return "the category \"" + category.id + "\": there is no environment number \"" + condition.parameter + "\"";
+            }
+            if (settings.probePosition.empty()) {
+                return "the category \"" + category.id + "\" reads \"" + condition.parameter + "\", which needs \"probe.position\"";
+            }
+        }
+    }
+    if (final && !categories && !settings.movementVelocity.empty()) {
+        return "\"movement.velocity\" needs at least one category, in the node (\"category.<id>\") or in the database";
+    }
+    return {};
+}
+
 /// Reads `node`'s parameters. Returns a problem, or empty on success.
 [[nodiscard]] std::string ReadSettings(const std::vector<NodeSetting>& nodeSettings, const SearchSettings& defaults, Settings& out) {
     Settings settings;
@@ -256,31 +286,12 @@ struct Settings final {
     if (settings.predictVelocity.empty() && !path && (!settings.predictCurrent.empty() || !settings.predictFacing.empty())) {
         return "\"predict.current\" and \"predict.facing\" need \"predict.velocity\" or \"path.target\"";
     }
-    const bool categories = !settings.movement.Categories().empty();
-    if (categories && settings.movement.UsesVelocity() && settings.movementVelocity.empty() && settings.predictVelocity.empty() && !path) {
-        return "movement categories with a speed or direction need \"movement.velocity\" (or \"predict.velocity\" or \"path.target\")";
-    }
-    if (categories && !settings.requireAnyTags.empty()) {
-        return "movement categories choose the tags to require; do not also set \"requireAnyTags\"";
-    }
     if (settings.probePosition.empty() && !settings.probeHeading.empty()) {
         return "\"probe.heading\" needs \"probe.position\"";
     }
-    for (const MovementCategory& category : settings.movement.Categories()) {
-        for (const MovementCondition& condition : category.conditions) {
-            if (condition.parameter.rfind("env.", 0U) != 0U) {
-                continue;
-            }
-            if (!IsEnvironmentName(condition.parameter)) {
-                return "the category \"" + category.id + "\": there is no environment number \"" + condition.parameter + "\"";
-            }
-            if (settings.probePosition.empty()) {
-                return "the category \"" + category.id + "\" reads \"" + condition.parameter + "\", which needs \"probe.position\"";
-            }
-        }
-    }
-    if (!categories && !settings.movementVelocity.empty()) {
-        return "\"movement.velocity\" needs at least one \"category.<id>\"";
+    // The node's own categories are checked now; the database's (and "needs at least one") once a database is known.
+    if (std::string problem = CheckMovement(settings, settings.movement, false); !problem.empty()) {
+        return problem;
     }
     out = std::move(settings);
     return {};
@@ -321,6 +332,16 @@ struct Settings final {
     return {};
 }
 
+/// The categories a search with this database uses: the node's own, then the database's that the node does not name.
+[[nodiscard]] MovementSelector EffectiveMovement(const Settings& settings, const LibraryEntry& entry) {
+    MovementSelector movement = settings.movement;
+    for (const MovementCategory& category : entry.categories) {
+        std::string ignored;
+        static_cast<void>(movement.Add(category, ignored));   // a duplicate id: the node's own category wins
+    }
+    return movement;
+}
+
 /// Settings against what a database offers: tags and bindings must exist.
 [[nodiscard]] std::string CheckAgainst(const Settings& settings, const LibraryEntry& entry) {
     const PoseSchema& schema = entry.database->Schema();
@@ -330,7 +351,11 @@ struct Settings final {
             return problem;
         }
     }
-    for (const MovementCategory& category : settings.movement.Categories()) {
+    const MovementSelector movement = EffectiveMovement(settings, entry);
+    if (std::string problem = CheckMovement(settings, movement, true); !problem.empty()) {
+        return problem;
+    }
+    for (const MovementCategory& category : movement.Categories()) {
         if (category.tags.empty()) {
             return "the category \"" + category.id + "\" names no tags";
         }
@@ -389,7 +414,7 @@ public:
         return m_databaseName;
     }
     [[nodiscard]] std::string MovementCategoryId() const override {
-        return m_category >= 0 ? m_settings.movement.Categories()[static_cast<std::size_t>(m_category)].id : std::string{};
+        return m_category >= 0 ? m_movement.Categories()[static_cast<std::size_t>(m_category)].id : std::string{};
     }
 
     [[nodiscard]] std::string Explain() const override {
@@ -547,7 +572,7 @@ public:
                 state.directionDegrees = input.directionDegrees;
             }
             state.number = numbers;
-            m_category = m_settings.movement.Select(state, m_category,
+            m_category = m_movement.Select(state, m_category,
                                                      MovementMargins{m_settings.movementSpeedMargin, m_settings.movementDirectionMargin,
                                                                      m_settings.movementParameterMargin});
             if (m_category < 0) {
@@ -733,7 +758,8 @@ private:
         (void)TagMask(m_settings.forbidTags, schema, mask);
         m_filter.forbid = mask;
         m_categoryMasks.clear();
-        for (const MovementCategory& category : m_settings.movement.Categories()) {
+        m_movement = EffectiveMovement(m_settings, entry);
+        for (const MovementCategory& category : m_movement.Categories()) {
             std::uint32_t categoryMask = 0U;
             for (const std::string& tag : category.tags) {
                 categoryMask |= 1U << static_cast<std::uint32_t>(std::find(schema.tags.begin(), schema.tags.end(), tag) -
@@ -899,6 +925,8 @@ private:
     std::shared_ptr<const LibraryEntry> m_entry;
     Native::SearchFilter m_filter;
     std::vector<std::uint32_t> m_categoryMasks;
+    /// The categories in force for the database being searched.
+    MovementSelector m_movement;
     int m_category = -1;
     EnvironmentSample m_environment;
     bool m_environmentKnown = false;

@@ -25,6 +25,40 @@ MovementState Velocity(const float speed, const float direction) {
     return state;
 }
 
+TEST(PoseDriveMovement, AFormattedCategoryReadsBackAsTheSameCategory) {
+    for (const char* text : {"speed=0.2..1.6; direction=-45..45; tags=walk,jog", "param.sliding=1..1; tags=slide",
+                             "speed=0..6; direction=150..-150; param.env.wallDistance=0.2..1; tags=a"}) {
+        const MovementCategory category = Make("c", text);
+        const std::string formatted = FormatMovementCategory(category);
+        const MovementParseResult again = ParseMovementCategory("c", formatted);
+        ASSERT_EQ(again.problem, "") << formatted;
+        EXPECT_EQ(FormatMovementCategory(again.category), formatted);
+        EXPECT_EQ(again.category.speedMin, category.speedMin);
+        EXPECT_EQ(again.category.conditions.size(), category.conditions.size());
+        EXPECT_EQ(again.category.tags, category.tags);
+    }
+}
+
+TEST(PoseDriveMovement, CategoriesThatCanBothFitAreFoundAndOnlyEquallySpecificOnesAreAmbiguous) {
+    const MovementCategory walk = Make("walk", "speed=0..1; tags=a");
+    const MovementCategory jog = Make("jog", "speed=0.5..1.5; tags=a");
+    const MovementCategory run = Make("run", "speed=2..6; tags=a");
+    const MovementCategory any = Make("any", "speed=0..10; tags=a");
+    EXPECT_TRUE(MovementCategoriesOverlap(walk, jog));
+    EXPECT_FALSE(MovementCategoriesOverlap(walk, run));
+    EXPECT_TRUE(MovementCategoriesOverlap(walk, any));
+    // walk and jog are both 1 m/s wide, so declaration order alone would pick; "any" is wider, so it never ties.
+    const auto pairs = AmbiguousMovementCategories({walk, jog, run, any});
+    ASSERT_EQ(pairs.size(), 1U);
+    EXPECT_EQ(pairs[0], (std::pair<std::size_t, std::size_t>{0U, 1U}));
+    // Directions are arcs: 150..-150 is behind, and does not touch the front.
+    EXPECT_FALSE(MovementCategoriesOverlap(Make("front", "direction=-45..45; tags=a"), Make("back", "direction=150..-150; tags=a")));
+    EXPECT_TRUE(MovementCategoriesOverlap(Make("side", "direction=100..180; tags=a"), Make("back", "direction=150..-150; tags=a")));
+    // A parameter the other does not read does not separate them; the same parameter with disjoint ranges does.
+    EXPECT_TRUE(MovementCategoriesOverlap(Make("a", "param.x=0..1; tags=a"), Make("b", "speed=0..1; tags=a")));
+    EXPECT_FALSE(MovementCategoriesOverlap(Make("a", "param.x=0..1; tags=a"), Make("b", "param.x=2..3; tags=a")));
+}
+
 TEST(PoseDriveMovement, ACategoryIsReadFromText) {
     const MovementCategory category = Make("walk", " speed = 0.2..1.6 ; direction=-45..45; tags=walk, jog ");
     EXPECT_EQ(category.id, "walk");

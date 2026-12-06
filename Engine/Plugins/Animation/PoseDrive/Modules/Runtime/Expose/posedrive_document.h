@@ -66,11 +66,19 @@ struct ClipRule final {
     [[nodiscard]] bool operator==(const ClipRule&) const noexcept = default;
 };
 
+/// A movement category the database offers (see ParseMovementCategory for the text).
+struct CategoryRule final {
+    std::string id;
+    std::string text;
+    [[nodiscard]] bool operator==(const CategoryRule&) const noexcept = default;
+};
+
 struct PoseDatabaseFile final {
     std::string databaseId;
     AssetId animationLibrary = 0U;
     std::string schemaJson;
     std::vector<ClipRule> clipRules;
+    std::vector<CategoryRule> categories;
     std::string quantization = "float32";
     std::string index = "auto";
     [[nodiscard]] bool operator==(const PoseDatabaseFile&) const noexcept = default;
@@ -173,6 +181,14 @@ public:
     /// Sets what must hold for a clip to be played. False for an unknown clip or a requirement that cannot be read.
     [[nodiscard]] bool SetClipRequirements(AssetId clip, std::vector<std::string> requirements);
     [[nodiscard]] bool SetAllClipsEnabled(bool enabled);
+    /// The movement categories the database offers a Pose Search node.
+    [[nodiscard]] const std::vector<CategoryRule>& Categories() const noexcept {
+        return m_asset.categories;
+    }
+    /// Replaces the categories (one undo step). False, changing nothing, for an id twice or text that cannot be read.
+    [[nodiscard]] bool SetCategories(std::vector<CategoryRule> categories);
+    /// What is wrong with a category beyond its text: a tag the schema does not have. Empty when nothing is.
+    [[nodiscard]] std::string CategoryProblem(const std::string& id) const;
     [[nodiscard]] bool SetQuantization(const std::string& quantization);
     [[nodiscard]] bool SetIndex(const std::string& index);
     /// Changes the schema through `edit`. The change is kept even when the result does not validate (a schema is edited

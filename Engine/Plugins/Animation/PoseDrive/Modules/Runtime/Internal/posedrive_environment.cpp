@@ -3,6 +3,7 @@
 #include "posedrive_environment.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -101,6 +102,12 @@ bool EnvironmentValue(const EnvironmentSample& sample, const std::string_view na
         return false;
     }
     return true;
+}
+
+std::span<const std::string_view> EnvironmentNames() noexcept {
+    static constexpr std::array<std::string_view, 8> kNames{"env.groundHeight", "env.slope",        "env.wallDistance", "env.obstacleHeight",
+                                                            "env.headClearance", "env.dropAhead",   "env.wallLeft",     "env.wallRight"};
+    return kNames;
 }
 
 bool IsEnvironmentName(const std::string_view name) noexcept {

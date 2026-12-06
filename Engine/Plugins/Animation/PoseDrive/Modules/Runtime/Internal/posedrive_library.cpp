@@ -19,9 +19,20 @@ namespace {
 
 /// Checks `database` and `clips` and works out what searching needs. On success `out` is filled.
 [[nodiscard]] LibraryResult MakeEntry(std::shared_ptr<const PoseDatabase> database, const std::span<const LibraryClip> clips,
-                                      LibraryEntry& out) {
+                                      const std::span<const LibraryCategory> categories, LibraryEntry& out) {
     if (database == nullptr || !database->IsLoaded()) {
         return Fail(LibraryCode::NotLoaded, "The database is not loaded.");
+    }
+    MovementSelector selector;
+    for (const LibraryCategory& category : categories) {
+        MovementParseResult parsed = ParseMovementCategory(category.id, category.text);
+        std::string problem = parsed.problem;
+        if (problem.empty()) {
+            static_cast<void>(selector.Add(std::move(parsed.category), problem));
+        }
+        if (!problem.empty()) {
+            return Fail(LibraryCode::InvalidCategory, "The movement category \"" + category.id + "\": " + problem);
+        }
     }
     const std::vector<DatabaseClip>& databaseClips = database->Clips();
     std::unordered_map<std::string, ClipGuid> byId;
@@ -113,6 +124,7 @@ namespace {
     if (!same) {
         return Fail(LibraryCode::SchemaMismatch, "The database's schema does not describe its rows.");
     }
+    entry.categories = selector.Categories();
     out = std::move(entry);
     return LibraryResult{LibraryCode::Ok, {}};
 }
@@ -154,12 +166,12 @@ std::int64_t LibraryEntry::NearestRow(const std::uint32_t clip, const double tim
 }
 
 LibraryResult PoseDatabaseLibrary::Add(std::string id, std::shared_ptr<const PoseDatabase> database,
-                                       const std::span<const LibraryClip> clips) {
+                                       const std::span<const LibraryClip> clips, const std::span<const LibraryCategory> categories) {
     if (id.empty()) {
         return Fail(LibraryCode::EmptyId, "A database needs a name.");
     }
     LibraryEntry entry;
-    if (LibraryResult made = MakeEntry(std::move(database), clips, entry); !made.IsOk()) {
+    if (LibraryResult made = MakeEntry(std::move(database), clips, categories, entry); !made.IsOk()) {
         return made;
     }
     std::lock_guard lock(m_mutex);
@@ -170,9 +182,9 @@ LibraryResult PoseDatabaseLibrary::Add(std::string id, std::shared_ptr<const Pos
 }
 
 LibraryResult PoseDatabaseLibrary::Replace(const std::string& id, std::shared_ptr<const PoseDatabase> database,
-                                           const std::span<const LibraryClip> clips) {
+                                           const std::span<const LibraryClip> clips, const std::span<const LibraryCategory> categories) {
     LibraryEntry entry;
-    if (LibraryResult made = MakeEntry(std::move(database), clips, entry); !made.IsOk()) {
+    if (LibraryResult made = MakeEntry(std::move(database), clips, categories, entry); !made.IsOk()) {
         return made;
     }
     std::lock_guard lock(m_mutex);

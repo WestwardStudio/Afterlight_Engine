@@ -29,6 +29,7 @@ PoseDatabaseAsset MakeAsset() {
     asset.index = "vp";
     asset.clipRules = {PoseDatabaseClipRule{AssetGuid{7U}, true, true, {"walk"}, {"env.wallDistance=0..1"}},
                        PoseDatabaseClipRule{AssetGuid{9U}, false, false, {}}};
+    asset.movementCategories = {PoseDatabaseCategory{"walk", "speed=0..1; tags=walk"}, PoseDatabaseCategory{"slide", "param.sliding=1; tags=slide"}};
     return asset;
 }
 
@@ -50,6 +51,19 @@ TEST(PoseDatabaseAssetTest, SaveThenLoadRoundTripsEverything) {
     ASSERT_TRUE(LoadPoseDatabaseAsset(path, reloaded));
     EXPECT_EQ(reloaded, original);
     std::filesystem::remove(path);
+}
+
+TEST(PoseDatabaseAssetTest, MovementCategoriesAreBounded) {
+    PoseDatabaseAsset asset = MakeAsset();
+    EXPECT_TRUE(IsPoseDatabaseAssetValid(asset));
+    asset.movementCategories.push_back(PoseDatabaseCategory{"walk", "speed=1..2"});
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "an id twice";
+    asset = MakeAsset();
+    asset.movementCategories[0].text.clear();
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "no text";
+    asset = MakeAsset();
+    asset.movementCategories.assign(kMaximumPoseDatabaseCategories + 1U, PoseDatabaseCategory{"x", "speed=0..1"});
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset));
 }
 
 TEST(PoseDatabaseAssetTest, AFreshDatabaseIsValid) {

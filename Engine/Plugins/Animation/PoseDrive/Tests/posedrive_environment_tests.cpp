@@ -157,4 +157,11 @@ TEST(PoseDriveEnvironment, TheNumbersHaveNamesForCategories) {
 }
 
 } // namespace
+TEST(PoseDriveEnvironment, EveryListedNameIsAnEnvironmentNumberAndTheListIsComplete) {
+    EXPECT_EQ(EnvironmentNames().size(), 8U);
+    for (const std::string_view name : EnvironmentNames()) {
+        EXPECT_TRUE(IsEnvironmentName(name)) << name;
+    }
+}
+
 } // namespace AE::PoseDrive

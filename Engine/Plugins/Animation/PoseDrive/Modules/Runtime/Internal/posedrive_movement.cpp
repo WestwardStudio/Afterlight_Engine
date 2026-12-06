@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <numbers>
 
@@ -268,6 +269,80 @@ int MovementSelector::Select(const MovementState& state, const int current, cons
         }
     }
     return best;
+}
+
+namespace {
+
+[[nodiscard]] std::string Number(const double value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%g", value);
+    return buffer;
+}
+
+[[nodiscard]] bool RangesTouch(const double aMin, const double aMax, const double bMin, const double bMax) noexcept {
+    return std::max(aMin, bMin) <= std::min(aMax, bMax);
+}
+
+} // namespace
+
+std::string FormatMovementCategory(const MovementCategory& category) {
+    std::string text;
+    const auto add = [&](const std::string& part) { text += (text.empty() ? "" : "; ") + part; };
+    if (category.hasSpeed) {
+        add("speed=" + Number(category.speedMin) + ".." + Number(category.speedMax));
+    }
+    if (category.hasDirection) {
+        add("direction=" + Number(category.directionMin) + ".." + Number(category.directionMax));
+    }
+    for (const MovementCondition& condition : category.conditions) {
+        add("param." + condition.parameter + "=" + Number(condition.min) + ".." + Number(condition.max));
+    }
+    if (!category.tags.empty()) {
+        std::string tags;
+        for (const std::string& tag : category.tags) {
+            tags += (tags.empty() ? "" : ",") + tag;
+        }
+        add("tags=" + tags);
+    }
+    return text;
+}
+
+bool MovementCategoriesOverlap(const MovementCategory& a, const MovementCategory& b) {
+    if (a.hasSpeed && b.hasSpeed && !RangesTouch(a.speedMin, a.speedMax, b.speedMin, b.speedMax)) {
+        return false;
+    }
+    if (a.hasDirection && b.hasDirection) {
+        // Two arcs of a circle touch when one of them holds an end of the other.
+        const auto holds = [](const MovementCategory& arc, const float degrees) { return InDirection(arc, degrees, 0.0F); };
+        if (!holds(a, b.directionMin) && !holds(a, b.directionMax) && !holds(b, a.directionMin) && !holds(b, a.directionMax)) {
+            return false;
+        }
+    }
+    for (const MovementCondition& left : a.conditions) {
+        for (const MovementCondition& right : b.conditions) {
+            if (left.parameter == right.parameter && !RangesTouch(left.min, left.max, right.min, right.max)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::vector<std::pair<std::size_t, std::size_t>> AmbiguousMovementCategories(const std::vector<MovementCategory>& categories) {
+    std::vector<std::pair<std::size_t, std::size_t>> pairs;
+    for (std::size_t i = 0U; i < categories.size(); ++i) {
+        for (std::size_t j = i + 1U; j < categories.size(); ++j) {
+            const MovementCategory& a = categories[i];
+            const MovementCategory& b = categories[j];
+            const float aSpeed = a.hasSpeed ? a.speedMax - a.speedMin : kMaximumSpeed + 1.0F;
+            const float bSpeed = b.hasSpeed ? b.speedMax - b.speedMin : kMaximumSpeed + 1.0F;
+            if (a.conditions.size() == b.conditions.size() && aSpeed == bSpeed && DirectionSpan(a) == DirectionSpan(b) &&
+                MovementCategoriesOverlap(a, b)) {
+                pairs.emplace_back(i, j);
+            }
+        }
+    }
+    return pairs;
 }
 
 MovementInput MovementInputOf(const float x, const float z) noexcept {

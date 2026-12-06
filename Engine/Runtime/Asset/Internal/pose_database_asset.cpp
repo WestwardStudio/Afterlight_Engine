@@ -39,6 +39,16 @@ bool IsPoseDatabaseAssetValid(const PoseDatabaseAsset& asset) noexcept {
         !OneOf(asset.quantization, kQuantizations) || !OneOf(asset.index, kIndexes)) {
         return false;
     }
+    if (asset.movementCategories.size() > kMaximumPoseDatabaseCategories) {
+        return false;
+    }
+    std::unordered_set<std::string> categoryIds;
+    for (const PoseDatabaseCategory& category : asset.movementCategories) {
+        if (!GoodName(category.id) || category.text.empty() || category.text.size() > kMaximumPoseDatabaseCategoryBytes ||
+            category.text.contains('\0') || !categoryIds.insert(category.id).second) {
+            return false;
+        }
+    }
     std::unordered_set<std::uint64_t> seen;
     for (const PoseDatabaseClipRule& rule : asset.clipRules) {
         if (rule.clip == kInvalidAssetGuid || !seen.insert(rule.clip.value).second ||
@@ -76,6 +86,12 @@ bool SavePoseDatabaseAsset(const PoseDatabaseAsset& asset, const std::filesystem
             {{"clip", rule.clip.value}, {"enabled", rule.enabled}, {"looping", rule.looping}, {"tags", rule.tags}});
         if (!rule.requirements.empty()) {
             document["clipRules"].back()["requires"] = rule.requirements;
+        }
+    }
+    if (!asset.movementCategories.empty()) {
+        document["movement"] = Json::array();
+        for (const PoseDatabaseCategory& category : asset.movementCategories) {
+            document["movement"].push_back({{"id", category.id}, {"text", category.text}});
         }
     }
     const std::string serialized = document.dump();
@@ -119,6 +135,16 @@ bool LoadPoseDatabaseAsset(const std::filesystem::path& path, PoseDatabaseAsset&
                 rule.requirements = value.at("requires").get<std::vector<std::string>>();
             }
             candidate.clipRules.push_back(std::move(rule));
+        }
+        if (document.contains("movement")) {
+            const Json& movement = document.at("movement");
+            if (!movement.is_array() || movement.size() > kMaximumPoseDatabaseCategories) {
+                return false;
+            }
+            for (const Json& value : movement) {
+                candidate.movementCategories.push_back(
+                    PoseDatabaseCategory{value.at("id").get<std::string>(), value.at("text").get<std::string>()});
+            }
         }
         if (!IsPoseDatabaseAssetValid(candidate)) {
             return false;
