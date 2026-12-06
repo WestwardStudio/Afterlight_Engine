@@ -95,6 +95,7 @@ private:
         std::vector<float> features;
         std::uint32_t k = 0U;
         Native::SearchFilter filter;
+        std::vector<std::uint8_t> allowedClips;
         Native::SearchBackend backend = Native::SearchBackend::FromFile;
         Native::Kernel kernel = Native::Kernel::Auto;
         bool normalized = false;

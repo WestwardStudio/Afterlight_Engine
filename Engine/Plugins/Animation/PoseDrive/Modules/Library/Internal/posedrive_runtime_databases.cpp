@@ -6,6 +6,7 @@
 #include "posedrive_document.h"
 #include "posedrive_graph_node.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <map>
@@ -18,10 +19,13 @@ namespace AE::PoseDrive {
 
 namespace {
 
-/// What a database was loaded from, to tell when it needs loading again.
+/// What a database was loaded from, to tell when it needs loading again: the built file, and the authored asset
+/// beside it (its clips' requirements are read from there).
 struct Stamp final {
     std::filesystem::file_time_type written{};
     std::uintmax_t size = 0U;
+    std::filesystem::file_time_type assetWritten{};
+    std::uintmax_t assetSize = 0U;
     bool operator==(const Stamp&) const noexcept = default;
 };
 
@@ -55,7 +59,8 @@ void Warn(const std::filesystem::path& file, const std::string& why) {
 }
 
 /// Loads one database; false (and a warning, once per state of the file) when it cannot be used.
-bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string& databaseId, const Stamp& stamp) {
+bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string& databaseId, const Stamp& stamp,
+             const PoseDatabaseFile& authored) {
     PoseDatabase database;
     const DatabaseResult read = PoseDatabase::Load(pddb, database);
     if (!read.IsOk()) {
@@ -75,7 +80,12 @@ bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string&
             state.refused[pddb] = stamp;
             return false;
         }
-        clips.push_back(LibraryClip{clip.id, *guid});
+        LibraryClip bound{clip.id, *guid, {}};
+        if (const auto rule = std::ranges::find_if(authored.clipRules, [&](const ClipRule& r) { return r.clip == *guid; });
+            rule != authored.clipRules.end()) {
+            bound.requirements = rule->requirements;
+        }
+        clips.push_back(std::move(bound));
     }
     const std::shared_ptr<PoseDatabaseLibrary> library = LoadedDatabases();
     auto shared = std::make_shared<const PoseDatabase>(std::move(database));
@@ -111,6 +121,11 @@ std::size_t Scan(State& state) {
         if (!StampOf(pddb, stamp)) {
             continue; // not built yet
         }
+        Stamp authoredStamp;
+        if (StampOf(absolute, authoredStamp)) {
+            stamp.assetWritten = authoredStamp.written;
+            stamp.assetSize = authoredStamp.size;
+        }
         present.insert(asset.databaseId);
         const auto known = state.loaded.find(asset.databaseId);
         if (known != state.loaded.end() && known->second.first == pddb && known->second.second == stamp) {
@@ -120,7 +135,7 @@ std::size_t Scan(State& state) {
         if (refused != state.refused.end() && refused->second == stamp) {
             continue;
         }
-        static_cast<void>(LoadOne(state, pddb, asset.databaseId, stamp));
+        static_cast<void>(LoadOne(state, pddb, asset.databaseId, stamp, asset));
     }
     // A database whose file is gone (or no longer names that id) is dropped.
     for (auto it = state.loaded.begin(); it != state.loaded.end();) {

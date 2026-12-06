@@ -3,6 +3,7 @@
 #pragma once
 
 #include "posedrive_database.h"
+#include "posedrive_movement.h"
 
 #include <cstdint>
 #include <memory>
@@ -26,6 +27,8 @@ using ClipGuid = std::uint64_t;
 struct LibraryClip final {
     std::string clipId;
     ClipGuid guid{};
+    /// What must hold around the character for the clip to be played (see ParseRequirement); empty: anywhere.
+    std::vector<std::string> requirements;
 };
 
 /// Where one schema channel's values sit in a feature row.
@@ -47,6 +50,11 @@ struct LibraryEntry final {
     /// By database clip index: its samples are the rows `[clipFirstRow, clipEndRow)`, in time order.
     std::vector<std::uint32_t> clipFirstRow;
     std::vector<std::uint32_t> clipEndRow;
+    /// By database clip index: the numbers that must be in range for the clip to be played (its capability). Empty
+    /// for a clip that can be played anywhere.
+    std::vector<std::vector<MovementCondition>> clipRequirements;
+    /// Whether any clip has requirements.
+    bool hasRequirements = false;
     /// Every block of the schema, in row order.
     std::vector<ChannelSpan> spans;
 
@@ -66,6 +74,7 @@ enum class LibraryCode : std::uint8_t {
     DuplicateGuid,
     RowsNotGroupedByClip,
     SchemaMismatch,
+    InvalidRequirement,
 };
 
 struct LibraryResult final {

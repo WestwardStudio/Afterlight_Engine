@@ -25,6 +25,7 @@ namespace {
     }
     const std::vector<DatabaseClip>& databaseClips = database->Clips();
     std::unordered_map<std::string, ClipGuid> byId;
+    std::unordered_map<std::string, std::vector<MovementCondition>> requirementsById;
     std::unordered_set<std::uint64_t> usedGuids;
     for (const LibraryClip& clip : clips) {
         const bool known = std::any_of(databaseClips.begin(), databaseClips.end(),
@@ -32,6 +33,15 @@ namespace {
         if (!known) {
             return Fail(LibraryCode::UnknownClip, "The database has no clip \"" + clip.clipId + "\".");
         }
+        std::vector<MovementCondition> conditions;
+        for (const std::string& requirement : clip.requirements) {
+            MovementConditionResult parsed = ParseRequirement(requirement);
+            if (!parsed.problem.empty()) {
+                return Fail(LibraryCode::InvalidRequirement, "The clip \"" + clip.clipId + "\": " + parsed.problem);
+            }
+            conditions.push_back(std::move(parsed.condition));
+        }
+        requirementsById[clip.clipId] = std::move(conditions);
         if (!byId.emplace(clip.clipId, clip.guid).second) {
             return Fail(LibraryCode::UnknownClip, "The clip \"" + clip.clipId + "\" is bound twice.");
         }
@@ -48,6 +58,8 @@ namespace {
             return Fail(LibraryCode::UnboundClip, "The database clip \"" + clip.id + "\" has no asset bound to it.");
         }
         entry.clipGuids.push_back(found->second);
+        entry.clipRequirements.push_back(requirementsById[clip.id]);
+        entry.hasRequirements = entry.hasRequirements || !entry.clipRequirements.back().empty();
     }
 
     // The rows of each clip must be one run, in time order: that is how the builder writes them, and it lets a

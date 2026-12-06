@@ -586,6 +586,95 @@ TEST_F(MovementCategoryTest, ValidationNamesWhatIsWrongWithTheCategories) {
     EXPECT_NE(problem(Categorized({Text("category.none", "speed=0..1")})), "") << "a category needs tags";
 }
 
+// Clip capabilities ---------------------------------------------------------------------------------------------
+
+class ClipRequirementTest : public PoseSearchNodeTest {
+protected:
+    void LoadWithFastNeedingAWall() {
+        fixture.bindings[1].requirements = {"env.wallDistance=0..1.0"};   // the fast clip is for when something is ahead
+        Load();
+        world.Add({-50.0F, -1.0F, -50.0F}, {50.0F, 0.0F, 50.0F});
+        fakeWorld = &world;
+        positions["me"] = Math::Vector3{0.0F, 0.0F, 0.0F};
+        numbers["yaw"] = 0.0;
+    }
+    static std::vector<NodeSetting> Settings() {
+        return {Text("database", "moves"), Text("bind.velocity", "move"), Text("probe.position", "me"),
+                Text("probe.heading", "yaw"), Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F),
+                Number("blend", 0.0F)};
+    }
+    Testing::FakeWorld world;
+};
+
+TEST_F(ClipRequirementTest, AClipThatCannotBePlayedHereIsNotPicked) {
+    LoadWithFastNeedingAWall();
+    MakeNode(Settings());
+    SetMove(2.0F);   // the query is the fast clip's
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid) << "open ground: the fast clip is not for here, whatever the query says";
+    EXPECT_NE(Node().LastDecision().message.find("refused by their requirements"), std::string::npos);
+    world.Add({-2.0F, 0.0F, 0.6F}, {2.0F, 1.0F, 1.0F});   // a wall 0.6 m ahead
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_EQ(playingClip, kFastGuid) << "now it can be";
+}
+
+TEST_F(ClipRequirementTest, ACharacterLeavesAClipWhoseRequirementsStopHolding) {
+    LoadWithFastNeedingAWall();
+    world.Add({-2.0F, 0.0F, 0.6F}, {2.0F, 1.0F, 1.0F});
+    MakeNode(Settings());
+    SetMove(2.0F);
+    ASSERT_TRUE(Step());
+    ASSERT_EQ(playingClip, kFastGuid);
+    world.Clear();
+    world.Add({-50.0F, -1.0F, -50.0F}, {50.0F, 0.0F, 50.0F});   // the wall is gone
+    ASSERT_TRUE(Step(0.2F));
+    EXPECT_EQ(playingClip, kSlowGuid);
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::FilterExcludesPlaying);
+}
+
+TEST_F(ClipRequirementTest, WhenNoClipCanBePlayedNothingChanges) {
+    fixture.bindings[0].requirements = {"env.wallDistance=0..1.0"};
+    LoadWithFastNeedingAWall();   // sets the fast one too; the slow one now needs a wall as well
+    fixture.bindings[0].requirements.clear();
+    MakeNode(Settings());
+    SetMove(2.0F);
+    EXPECT_FALSE(Step()) << "with no clip playable here there is nothing to start";
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::NoCandidate);
+    EXPECT_NE(Node().LastDecision().message.find("2 clip(s) refused"), std::string::npos) << Node().LastDecision().message;
+}
+
+TEST_F(ClipRequirementTest, TheLibraryRefusesARequirementItCannotRead) {
+    fixture.bindings[1].requirements = {"env.wallDistance"};
+    EXPECT_EQ(library->Add("moves", fixture.database, fixture.bindings).code, LibraryCode::InvalidRequirement);
+    EXPECT_EQ(library->Count(), 0U);
+}
+
+TEST_F(ClipRequirementTest, ValidationNeedsTheProbeForEnvironmentRequirements) {
+    LoadWithFastNeedingAWall();
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    EXPECT_EQ(problem(Settings()), "");
+    EXPECT_NE(problem({Text("database", "moves"), Text("bind.velocity", "move")}), "") << "a clip needs env.* but there is no probe";
+}
+
+TEST_F(ClipRequirementTest, ARequirementOnAGraphNumberNeedsNoProbe) {
+    fixture.bindings[1].requirements = {"airborne=1"};
+    Load();
+    MakeNode({Text("database", "moves"), Text("bind.velocity", "move"), Number("searchInterval", 0.1F),
+              Number("minimumSwitch", 0.0F), Number("blend", 0.0F)});
+    SetMove(2.0F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid) << "the graph has no such number: not met";
+    numbers["airborne"] = 1.0;
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_EQ(playingClip, kFastGuid);
+}
+
 TEST_F(PoseSearchNodeTest, ASwitchNeedsTheConfiguredImprovement) {
     Load();
     auto settings = Standard();

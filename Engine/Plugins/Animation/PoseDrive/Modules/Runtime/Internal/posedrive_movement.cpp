@@ -174,6 +174,32 @@ MovementParseResult ParseMovementCategory(const std::string_view id, const std::
     return result;
 }
 
+MovementConditionResult ParseRequirement(const std::string_view text) {
+    MovementConditionResult result;
+    const std::size_t equals = text.find('=');
+    if (equals == std::string_view::npos) {
+        result.problem = "the requirement \"" + std::string(text) + "\" is not name=range";
+        return result;
+    }
+    const std::string_view name = Trim(text.substr(0U, equals));
+    const std::string_view value = Trim(text.substr(equals + 1U));
+    float low = 0.0F;
+    float high = 0.0F;
+    const bool range = ParseRange(value, low, high);
+    if (!range && ParseNumber(value, low)) {
+        high = low;
+    } else if (!range) {
+        result.problem = "the requirement \"" + std::string(text) + "\" needs a number or min..max";
+        return result;
+    }
+    if (name.empty() || name.size() > 128U || low > high) {
+        result.problem = "the requirement \"" + std::string(text) + "\" needs a name and min <= max";
+        return result;
+    }
+    result.condition = MovementCondition{std::string(name), low, high};
+    return result;
+}
+
 bool MovementContains(const MovementCategory& category, const MovementState& state, const MovementMargins& margins) {
     if ((category.hasSpeed || category.hasDirection) && !state.hasVelocity) {
         return false;

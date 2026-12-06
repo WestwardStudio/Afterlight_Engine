@@ -166,6 +166,9 @@ struct SearchFilter final {
     std::uint32_t requireAll = 0U;
     std::uint32_t requireAny = 0U;
     std::uint32_t forbid = 0U;
+    /// When not empty: one byte per clip, non-zero when the clip may be returned. A clip beyond the end is refused.
+    /// The bytes must outlive the search call.
+    std::span<const std::uint8_t> allowedClips;
 };
 
 inline constexpr std::uint32_t kMaximumNeighbours = 64U;

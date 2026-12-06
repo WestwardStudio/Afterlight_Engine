@@ -103,7 +103,10 @@ pub struct PdSearchRequest {
     pub backend: u32,
     /// 0 uses the best kernel, 1 scalar, 2 AVX2, 3 NEON.
     pub kernel: u32,
-    pub reserved: u32,
+    /// Number of bytes `allowed_clips` points to; 0 allows every clip.
+    pub allowed_clip_count: u32,
+    /// One byte per clip, non-zero when the clip may be returned. Read only when `allowed_clip_count` is non-zero.
+    pub allowed_clips: *const u8,
 }
 
 /// What a search did.
@@ -462,7 +465,7 @@ mod tests {
     fn struct_sizes_match_what_the_cpp_side_declares() {
         let mut sizes = [0u64; 6];
         assert_eq!(pd_struct_sizes(sizes.as_mut_ptr(), 6), PD_OK);
-        assert_eq!(sizes, [16, 40, 128, 112, 56, 24]);
+        assert_eq!(sizes, [16, 40, 128, 112, 64, 24]);
         assert_eq!(pd_struct_sizes(sizes.as_mut_ptr(), 5), PD_ERR_CAPACITY);
         assert_eq!(pd_struct_sizes(null_mut(), 6), PD_ERR_NULL);
         assert_eq!(pd_abi_version(), ABI_VERSION);
@@ -650,7 +653,8 @@ pub unsafe extern "C" fn pd_index_size(kind: u32, rows: u32, out_size: *mut u64)
 ///
 /// # Safety
 /// `data` is `len` readable bytes. `request` points at a `PdSearchRequest` whose `query` is `query_len` readable
-/// values and whose `out_rows` / `out_distance` are `k` writable values each. `out_stats` is one writable struct.
+/// values, whose `out_rows` / `out_distance` are `k` writable values each and whose `allowed_clips` is
+/// `allowed_clip_count` readable bytes. `out_stats` is one writable struct.
 #[no_mangle]
 pub unsafe extern "C" fn pd_database_search(data: *const u8, len: usize, request: *const PdSearchRequest, out_stats: *mut PdSearchStats) -> i32 {
     if request.is_null() || out_stats.is_null() {
@@ -674,7 +678,13 @@ pub unsafe extern "C" fn pd_database_search(data: *const u8, len: usize, request
         Ok(info) => info,
         Err(code) => return code,
     };
-    let wanted = Query { values: query, k: raw.k as usize, filter: Filter { require_all: raw.require_all, require_any: raw.require_any, forbid: raw.forbid } };
+    // SAFETY: forwarded from the caller's contract.
+    let clips = match unsafe { borrow(raw.allowed_clips, raw.allowed_clip_count as usize) } {
+        Ok(slice) if raw.allowed_clip_count != 0 => Some(slice),
+        Ok(_) => None,
+        Err(code) => return code,
+    };
+    let wanted = Query { values: query, k: raw.k as usize, filter: Filter { require_all: raw.require_all, require_any: raw.require_any, forbid: raw.forbid, clips } };
     match search::search(image, &info, &wanted, raw.backend, raw.kernel, rows, distance) {
         Ok(stats) => {
             // SAFETY: `out_stats` is non-null and the caller's.

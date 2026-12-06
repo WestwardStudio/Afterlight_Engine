@@ -2,6 +2,8 @@
 
 #include "posedrive_document.h"
 
+#include "posedrive_movement.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -57,7 +59,7 @@ private:
 };
 
 [[nodiscard]] bool IsDefaultRule(const DocumentClip& clip) noexcept {
-    return clip.enabled && !clip.looping && clip.tags.empty();
+    return clip.enabled && !clip.looping && clip.tags.empty() && clip.requirements.empty();
 }
 
 } // namespace
@@ -101,6 +103,14 @@ bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept {
                 return false;
             }
         }
+        if (rule.requirements.size() > kMaximumRuleRequirements) {
+            return false;
+        }
+        for (const std::string& requirement : rule.requirements) {
+            if (!ParseRequirement(requirement).problem.empty()) {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -115,6 +125,9 @@ std::string SerializePoseDatabaseFile(const PoseDatabaseFile& file) {
                   {"clipRules", Json::array()}};
     for (const ClipRule& rule : file.clipRules) {
         document["clipRules"].push_back({{"clip", rule.clip}, {"enabled", rule.enabled}, {"looping", rule.looping}, {"tags", rule.tags}});
+        if (!rule.requirements.empty()) {
+            document["clipRules"].back()["requires"] = rule.requirements;
+        }
     }
     return document.dump();
 }
@@ -144,6 +157,9 @@ bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out) {
             rule.enabled = value.at("enabled").get<bool>();
             rule.looping = value.at("looping").get<bool>();
             rule.tags = value.at("tags").get<std::vector<std::string>>();
+            if (value.contains("requires")) {
+                rule.requirements = value.at("requires").get<std::vector<std::string>>();
+            }
             candidate.clipRules.push_back(std::move(rule));
         }
         if (!IsPoseDatabaseFileValid(candidate)) {
@@ -194,7 +210,7 @@ void PoseDatabaseDocument::StoreRules() {
     m_asset.clipRules.clear();
     for (const DocumentClip& clip : m_clips) {
         if (!IsDefaultRule(clip)) {
-            m_asset.clipRules.push_back(ClipRule{clip.clip, clip.enabled, clip.looping, clip.tags});
+            m_asset.clipRules.push_back(ClipRule{clip.clip, clip.enabled, clip.looping, clip.tags, clip.requirements});
         }
     }
 }
@@ -297,6 +313,7 @@ struct LibraryEntry final {
             clip.enabled = rule->enabled;
             clip.looping = rule->looping;
             clip.tags = rule->tags;
+            clip.requirements = rule->requirements;
         }
         std::error_code error;
         const std::string file = io.resolve ? io.resolve(entry.clip) : std::string{};
@@ -398,6 +415,25 @@ bool PoseDatabaseDocument::SetClipLooping(const AssetId clip, const bool looping
     }
     Remember();
     found->looping = looping;
+    StoreRules();
+    return true;
+}
+
+bool PoseDatabaseDocument::SetClipRequirements(const AssetId clip, std::vector<std::string> requirements) {
+    DocumentClip* const found = Find(clip);
+    if (found == nullptr || requirements.size() > kMaximumRuleRequirements) {
+        return false;
+    }
+    for (const std::string& requirement : requirements) {
+        if (!ParseRequirement(requirement).problem.empty()) {
+            return false;
+        }
+    }
+    if (found->requirements == requirements) {
+        return true;
+    }
+    Remember();
+    found->requirements = std::move(requirements);
     StoreRules();
     return true;
 }

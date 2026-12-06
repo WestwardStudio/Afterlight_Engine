@@ -16,6 +16,7 @@ inline constexpr std::size_t kMaximumPoseDatabaseClipRules = 8192U;
 inline constexpr std::size_t kMaximumPoseDatabaseIdentifierBytes = 128U;
 inline constexpr std::size_t kMaximumPoseDatabaseSchemaBytes = 256U * 1024U;
 inline constexpr std::size_t kMaximumPoseDatabaseTags = 32U;
+inline constexpr std::size_t kMaximumPoseDatabaseRequirements = 16U;
 inline constexpr std::size_t kMaximumPoseDatabasePayloadBytes = 16U * 1024U * 1024U;
 
 /// What a Pose Database does with one clip of its animation library. A clip with no rule is used as is (enabled, not
@@ -26,6 +27,9 @@ struct PoseDatabaseClipRule final {
     bool looping = false;
     /// Tag names (from the schema's tags) every sample of the clip carries.
     std::vector<std::string> tags;
+    /// What must hold around the character for the clip to be played, as text the PoseDrive plugin reads
+    /// ("env.wallDistance=0.2..1.0"). The engine stores and bounds it; it does not interpret it.
+    std::vector<std::string> requirements;
     [[nodiscard]] bool operator==(const PoseDatabaseClipRule&) const noexcept = default;
 };
 

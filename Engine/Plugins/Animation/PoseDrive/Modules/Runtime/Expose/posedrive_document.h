@@ -53,11 +53,16 @@ struct DocumentIo final {
 [[nodiscard]] bool CreateStarterPoseDatabase(const DocumentIo& io, const std::filesystem::path& path);
 
 /// What a Pose Database stores (the engine's `.aeposedb` payload, "ae-pose-database-v1").
+inline constexpr std::size_t kMaximumRuleRequirements = 16U;
+
 struct ClipRule final {
     AssetId clip = 0U;
     bool enabled = true;
     bool looping = false;
     std::vector<std::string> tags;
+    /// What must hold around the character for the clip to be played ("env.wallDistance=0.2..1.0"; see
+    /// ParseRequirement): the clip's capability. Empty: it can be played anywhere.
+    std::vector<std::string> requirements;
     [[nodiscard]] bool operator==(const ClipRule&) const noexcept = default;
 };
 
@@ -89,6 +94,7 @@ struct DocumentClip final {
     bool enabled = true;
     bool looping = false;
     std::vector<std::string> tags;
+    std::vector<std::string> requirements;
     /// The clip's file could not be found.
     bool missing = false;
 };
@@ -164,6 +170,8 @@ public:
     [[nodiscard]] bool SetClipEnabled(AssetId clip, bool enabled);
     [[nodiscard]] bool SetClipLooping(AssetId clip, bool looping);
     [[nodiscard]] bool SetClipTags(AssetId clip, std::vector<std::string> tags);
+    /// Sets what must hold for a clip to be played. False for an unknown clip or a requirement that cannot be read.
+    [[nodiscard]] bool SetClipRequirements(AssetId clip, std::vector<std::string> requirements);
     [[nodiscard]] bool SetAllClipsEnabled(bool enabled);
     [[nodiscard]] bool SetQuantization(const std::string& quantization);
     [[nodiscard]] bool SetIndex(const std::string& index);

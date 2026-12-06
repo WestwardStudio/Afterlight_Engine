@@ -42,8 +42,13 @@ bool IsPoseDatabaseAssetValid(const PoseDatabaseAsset& asset) noexcept {
     std::unordered_set<std::uint64_t> seen;
     for (const PoseDatabaseClipRule& rule : asset.clipRules) {
         if (rule.clip == kInvalidAssetGuid || !seen.insert(rule.clip.value).second ||
-            rule.tags.size() > kMaximumPoseDatabaseTags) {
+            rule.tags.size() > kMaximumPoseDatabaseTags || rule.requirements.size() > kMaximumPoseDatabaseRequirements) {
             return false;
+        }
+        for (const std::string& requirement : rule.requirements) {
+            if (!GoodName(requirement)) {
+                return false;
+            }
         }
         for (const std::string& tag : rule.tags) {
             if (!GoodName(tag)) {
@@ -69,6 +74,9 @@ bool SavePoseDatabaseAsset(const PoseDatabaseAsset& asset, const std::filesystem
     for (const PoseDatabaseClipRule& rule : asset.clipRules) {
         document["clipRules"].push_back(
             {{"clip", rule.clip.value}, {"enabled", rule.enabled}, {"looping", rule.looping}, {"tags", rule.tags}});
+        if (!rule.requirements.empty()) {
+            document["clipRules"].back()["requires"] = rule.requirements;
+        }
     }
     const std::string serialized = document.dump();
     if (serialized.size() > kMaximumPoseDatabasePayloadBytes) {
@@ -107,6 +115,9 @@ bool LoadPoseDatabaseAsset(const std::filesystem::path& path, PoseDatabaseAsset&
             rule.enabled = value.at("enabled").get<bool>();
             rule.looping = value.at("looping").get<bool>();
             rule.tags = value.at("tags").get<std::vector<std::string>>();
+            if (value.contains("requires")) {
+                rule.requirements = value.at("requires").get<std::vector<std::string>>();
+            }
             candidate.clipRules.push_back(std::move(rule));
         }
         if (!IsPoseDatabaseAssetValid(candidate)) {

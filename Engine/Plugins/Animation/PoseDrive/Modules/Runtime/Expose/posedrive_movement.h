@@ -68,6 +68,16 @@ struct MovementParseResult final {
 /// problems. A param takes `min..max` or one number.
 [[nodiscard]] MovementParseResult ParseMovementCategory(std::string_view id, std::string_view text);
 
+struct MovementConditionResult final {
+    MovementCondition condition;
+    /// Empty when the text is valid.
+    std::string problem;
+};
+
+/// Reads one requirement, "env.wallDistance=0.2..1.0" or "sliding=1": a number of the graph and the range it must be in.
+/// A clip carries these (it can only be played where its requirements hold), as a category carries `param.` ones.
+[[nodiscard]] MovementConditionResult ParseRequirement(std::string_view text);
+
 /// Whether the state is inside a category, its limits widened by the margins.
 [[nodiscard]] bool MovementContains(const MovementCategory& category, const MovementState& state,
                                     const MovementMargins& margins = {});

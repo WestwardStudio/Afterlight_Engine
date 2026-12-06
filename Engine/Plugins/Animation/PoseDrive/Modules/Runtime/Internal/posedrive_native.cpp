@@ -85,7 +85,8 @@ struct PdSearchRequest {
     std::uint32_t forbid;
     std::uint32_t backend;
     std::uint32_t kernel;
-    std::uint32_t reserved;
+    std::uint32_t allowed_clip_count;
+    const std::uint8_t* allowed_clips;
 };
 
 struct PdSearchStats {
@@ -122,7 +123,7 @@ static_assert(sizeof(PdFeatureBlock) == 16U);
 static_assert(sizeof(PdClipView) == 40U);
 static_assert(sizeof(PdBuildInput) == 128U);
 static_assert(sizeof(PdDatabaseInfo) == 112U);
-static_assert(sizeof(PdSearchRequest) == 56U);
+static_assert(sizeof(PdSearchRequest) == 64U);
 static_assert(sizeof(PdSearchStats) == 24U);
 
 #endif
@@ -133,7 +134,7 @@ namespace AE::PoseDrive::Native {
 
 namespace {
 
-constexpr std::uint32_t kExpectedAbiVersion = 3U;
+constexpr std::uint32_t kExpectedAbiVersion = 4U;
 
 [[nodiscard]] Status FromCode(const int code) noexcept {
     return code >= -7 && code <= 0 ? static_cast<Status>(code) : Status::BadArgument;
@@ -309,12 +310,16 @@ Status Search(const std::span<const std::byte> image, const SearchRequest& reque
     if (!FitsU32(request.query.size()) || outRows.size() < request.k || outDistance.size() < request.k) {
         return Status::BadArgument;
     }
+    if (!FitsU32(request.filter.allowedClips.size())) {
+        return Status::BadArgument;
+    }
     const PdSearchRequest raw{request.query.data(),       outRows.data(),
                               outDistance.data(),         static_cast<std::uint32_t>(request.query.size()),
                               request.k,                  request.filter.requireAll,
                               request.filter.requireAny,  request.filter.forbid,
                               static_cast<std::uint32_t>(request.backend), static_cast<std::uint32_t>(request.kernel),
-                              0U};
+                              static_cast<std::uint32_t>(request.filter.allowedClips.size()),
+                              request.filter.allowedClips.data()};
     PdSearchStats stats{};
     const Status status = FromCode(pd_database_search(Bytes(image.data()), image.size(), &raw, &stats));
     if (status == Status::Ok) {

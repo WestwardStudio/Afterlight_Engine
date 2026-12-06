@@ -3,6 +3,7 @@
 #include "posedrive_search.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -326,6 +327,23 @@ TEST(PoseDriveSearchCacheTest, RepeatedQueriesAreAnsweredFromTheCacheUntilTheyAr
     EXPECT_FALSE(cache.Search(database, other, three, 104U).fromCache);
     other.filter.requireAll = 1U;
     EXPECT_FALSE(cache.Search(database, other, three, 104U).fromCache);
+
+    // The clips a search may use are part of the question too; the bytes are copied, not kept.
+    static constexpr std::array<std::uint8_t, 1> kClipAllowed{1U};
+    static constexpr std::array<std::uint8_t, 1> kClipRefused{0U};
+    SearchQuery clips = request;
+    clips.filter.allowedClips = kClipAllowed;
+    std::vector<SearchHit> allowed(4U);
+    SearchOutcome allowedOutcome = cache.Search(database, clips, allowed, 104U);
+    ASSERT_TRUE(allowedOutcome.IsOk());
+    EXPECT_FALSE(allowedOutcome.fromCache);
+    EXPECT_EQ(allowed, first) << "the only clip allowed holds every row";
+    EXPECT_TRUE(cache.Search(database, clips, allowed, 104U).fromCache);
+    clips.filter.allowedClips = kClipRefused;
+    allowedOutcome = cache.Search(database, clips, allowed, 104U);
+    ASSERT_TRUE(allowedOutcome.IsOk());
+    EXPECT_FALSE(allowedOutcome.fromCache);
+    EXPECT_EQ(allowedOutcome.found, 0U) << "the only clip is refused";
 
     cache.Clear();
     EXPECT_EQ(cache.Size(), 0U);

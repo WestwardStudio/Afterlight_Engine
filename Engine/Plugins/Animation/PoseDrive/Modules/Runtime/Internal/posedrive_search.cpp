@@ -92,6 +92,8 @@ std::uint64_t SearchCache::KeyOf(const PoseDatabase& database, const SearchQuery
     MixValue(hash, query.filter.requireAll);
     MixValue(hash, query.filter.requireAny);
     MixValue(hash, query.filter.forbid);
+    MixValue(hash, query.filter.allowedClips.size());
+    Mix(hash, query.filter.allowedClips.data(), query.filter.allowedClips.size());
     MixValue(hash, query.backend);
     MixValue(hash, query.kernel);
     MixValue(hash, query.normalized);
@@ -102,7 +104,10 @@ std::uint64_t SearchCache::KeyOf(const PoseDatabase& database, const SearchQuery
 bool SearchCache::Same(const Entry& entry, const PoseDatabase& database, const SearchQuery& query) noexcept {
     return entry.layoutHash == database.LayoutHash() && entry.k == query.k &&
            entry.filter.requireAll == query.filter.requireAll && entry.filter.requireAny == query.filter.requireAny &&
-           entry.filter.forbid == query.filter.forbid && entry.backend == query.backend && entry.kernel == query.kernel &&
+           entry.filter.forbid == query.filter.forbid &&
+           entry.allowedClips.size() == query.filter.allowedClips.size() &&
+           std::equal(entry.allowedClips.begin(), entry.allowedClips.end(), query.filter.allowedClips.begin()) &&
+           entry.backend == query.backend && entry.kernel == query.kernel &&
            entry.normalized == query.normalized &&
            entry.features.size() == query.features.size() &&
            std::memcmp(entry.features.data(), query.features.data(), query.features.size_bytes()) == 0;
@@ -145,6 +150,8 @@ SearchOutcome SearchCache::Search(const PoseDatabase& database, const SearchQuer
     entry.features.assign(query.features.begin(), query.features.end());
     entry.k = query.k;
     entry.filter = query.filter;
+    entry.filter.allowedClips = {};
+    entry.allowedClips.assign(query.filter.allowedClips.begin(), query.filter.allowedClips.end());
     entry.backend = query.backend;
     entry.kernel = query.kernel;
     entry.normalized = query.normalized;

@@ -572,24 +572,37 @@ pub struct Stats {
 }
 
 /// Which rows a search may return, by tag mask: all of `require_all`, at least one of `require_any` (when non-zero),
-/// none of `forbid`.
+/// none of `forbid`. When `clips` is present it holds one byte per clip (non-zero: the clip may be returned); a row
+/// whose clip lies beyond the slice is refused.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Filter {
+pub struct Filter<'a> {
     pub require_all: u32,
     pub require_any: u32,
     pub forbid: u32,
+    pub clips: Option<&'a [u8]>,
 }
 
-impl Filter {
+impl Filter<'_> {
     fn accepts(&self, tags: u32) -> bool {
         tags & self.require_all == self.require_all && (self.require_any == 0 || tags & self.require_any != 0) && tags & self.forbid == 0
+    }
+
+    fn accepts_clip(&self, clip: u32) -> bool {
+        match self.clips {
+            None => true,
+            Some(allowed) => allowed.get(clip as usize).is_some_and(|flag| *flag != 0),
+        }
+    }
+
+    fn is_trivial(&self) -> bool {
+        self.require_all == 0 && self.require_any == 0 && self.forbid == 0 && self.clips.is_none()
     }
 }
 
 struct Search<'a, 'b> {
     source: &'b Source<'a>,
     query: &'b Buf,
-    filter: Filter,
+    filter: Filter<'b>,
     top: TopK,
     scratch: Buf,
     evaluated: u32,
@@ -601,8 +614,16 @@ impl<'a, 'b> Search<'a, 'b> {
         get_u32(self.source.data, self.source.info.sample_offset as usize + row as usize * SAMPLE_ENTRY_BYTES + 4)
     }
 
+    fn clip_of(&self, row: u32) -> u32 {
+        get_u32(self.source.data, self.source.info.sample_offset as usize + row as usize * SAMPLE_ENTRY_BYTES)
+    }
+
+    fn allowed(&self, row: u32) -> bool {
+        self.filter.accepts(self.tags_of(row)) && self.filter.accepts_clip(self.clip_of(row))
+    }
+
     fn consider(&mut self, row: u32) {
-        if row >= self.source.info.sample_count || !self.filter.accepts(self.tags_of(row)) {
+        if row >= self.source.info.sample_count || !self.allowed(row) {
             return;
         }
         let bound = self.top.worst();
@@ -612,11 +633,10 @@ impl<'a, 'b> Search<'a, 'b> {
     }
 
     fn linear(&mut self) {
-        let trivial = self.filter.require_all == 0 && self.filter.require_any == 0 && self.filter.forbid == 0;
-        let tags_at = self.source.info.sample_offset as usize + 4;
+        let trivial = self.filter.is_trivial();
         let mut bound = f32::INFINITY;
         for row in 0..self.source.info.sample_count {
-            if !trivial && !self.filter.accepts(get_u32(self.source.data, tags_at + row as usize * SAMPLE_ENTRY_BYTES)) {
+            if !trivial && !self.allowed(row) {
                 continue;
             }
             let distance = self.source.distance(self.query, row, bound, &mut self.scratch);
@@ -687,7 +707,7 @@ impl<'a, 'b> Search<'a, 'b> {
         self.nodes += 1;
         // The vantage point is a candidate like any other, and its true distance steers the descent.
         let squared = self.source.distance(self.query, vantage, f32::INFINITY, &mut self.scratch);
-        if self.filter.accepts(self.tags_of(vantage)) {
+        if self.allowed(vantage) {
             self.evaluated += 1;
             self.top.offer(vantage, squared);
         }
@@ -715,7 +735,7 @@ pub struct Query<'a> {
     /// `dims` values in the database's normalized, weighted space.
     pub values: &'a [f32],
     pub k: usize,
-    pub filter: Filter,
+    pub filter: Filter<'a>,
 }
 
 /// Runs a search over a structurally valid image. `out_rows` and `out_distance` receive up to `k` results, best first;
@@ -980,7 +1000,7 @@ mod tests {
     fn make_image(rows: usize, dims: usize, quantization: u32, shape: Shape, seed: u64, kind: u32) -> Vec<u8> {
         let data = features(rows, dims, shape, seed);
         let weights = vec![1.0f32; dims];
-        let clip = vec![0u32; rows];
+        let clip: Vec<u32> = (0..rows).map(|i| (i * 4 / rows) as u32).collect();
         let time: Vec<f32> = (0..rows).map(|i| i as f32).collect();
         let mut rng = Rng(seed ^ 0xABCD);
         let tags: Vec<u32> = (0..rows).map(|_| (rng.next() % 8) as u32).collect();
@@ -990,7 +1010,7 @@ mod tests {
             dims: dims as u32,
             quantization,
             sample_count: rows as u32,
-            clip_count: 1,
+            clip_count: 4,
             sample_rate: 30.0,
             layout_hash: 7,
             features: &data,
@@ -1031,11 +1051,11 @@ mod tests {
         out
     }
 
-    fn reference(image: &[u8], info: &Info, query: &[f32], k: usize, filter: Filter) -> Vec<(u32, f64)> {
+    fn reference(image: &[u8], info: &Info, query: &[f32], k: usize, filter: Filter<'_>) -> Vec<(u32, f64)> {
         let mut all = Vec::new();
         for row in 0..info.sample_count as usize {
-            let tags = database::sample_entry(image, info, row).unwrap().tags;
-            if !filter.accepts(tags) {
+            let entry = database::sample_entry(image, info, row).unwrap();
+            if !filter.accepts(entry.tags) || !filter.accepts_clip(entry.clip) {
                 continue;
             }
             let values = decoded(image, info, row);
@@ -1089,7 +1109,7 @@ mod tests {
                     *value += if q % 2 == 0 { (rng.unit() - 0.5) * 0.3 } else { (rng.unit() - 0.5) * 8.0 };
                 }
                 for &k in &[1usize, 7, 64] {
-                    for filter in [Filter::default(), Filter { require_all: 1, require_any: 0, forbid: 0 }, Filter { require_all: 0, require_any: 0b110, forbid: 0b1 }] {
+                    for filter in [Filter::default(), Filter { require_all: 1, require_any: 0, forbid: 0, clips: None }, Filter { require_all: 0, require_any: 0b110, forbid: 0b1, clips: None }, Filter { clips: Some(&[0, 1, 0, 1]), ..Filter::default() }, Filter { require_all: 1, clips: Some(&[0, 0, 1]), ..Filter::default() }] {
                         let expected = reference(&plain, &info, &query, k.min(MAX_K), filter);
                         for kernel in kernels() {
                             let mut out_rows = [0u32; MAX_K];
@@ -1254,7 +1274,7 @@ mod tests {
         let query = vec![0.0f32; 8];
         let mut rows = [0u32; MAX_K];
         let mut dist = [0f32; MAX_K];
-        let stats = search(&image, &info, &Query { values: &query, k: 5, filter: Filter { require_all: 0x100, require_any: 0, forbid: 0 } }, 0, 0, &mut rows, &mut dist).unwrap();
+        let stats = search(&image, &info, &Query { values: &query, k: 5, filter: Filter { require_all: 0x100, require_any: 0, forbid: 0, clips: None } }, 0, 0, &mut rows, &mut dist).unwrap();
         assert_eq!(stats.found, 0);
     }
 

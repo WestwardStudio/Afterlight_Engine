@@ -325,6 +325,20 @@ struct Settings final {
             }
         }
     }
+    for (std::size_t clip = 0U; clip < entry.clipRequirements.size(); ++clip) {
+        for (const MovementCondition& condition : entry.clipRequirements[clip]) {
+            if (condition.parameter.rfind("env.", 0U) != 0U) {
+                continue;
+            }
+            const std::string& clipId = entry.database->Clips()[clip].id;
+            if (!IsEnvironmentName(condition.parameter)) {
+                return "the clip \"" + clipId + "\" requires \"" + condition.parameter + "\", which is not an environment number";
+            }
+            if (settings.probePosition.empty()) {
+                return "the clip \"" + clipId + "\" requires \"" + condition.parameter + "\": the node needs \"probe.position\"";
+            }
+        }
+    }
     for (const auto& [channel, parameter] : settings.bindings) {
         const bool exists = std::any_of(schema.channels.begin(), schema.channels.end(),
                                         [&](const FeatureChannel& c) { return c.id == channel; });
@@ -444,6 +458,17 @@ public:
         std::string notes;
         FillBound(*entry, context, query, notes);
         Native::SearchFilter filter = m_filter;
+        // The numbers conditions read: what the rays found, then the graph's own.
+        std::function<bool(const std::string&, double&)> numbers = context.numberParameter;
+        if (!m_settings.probePosition.empty() && (!m_categoryMasks.empty() || entry->hasRequirements)) {
+            MeasureEnvironment(context, notes);
+            numbers = [this, &context](const std::string& name, double& out) {
+                if (EnvironmentValue(m_environment, name, out)) {
+                    return m_environmentKnown;
+                }
+                return context.numberParameter && context.numberParameter(name, out);
+            };
+        }
         if (!m_categoryMasks.empty()) {
             MovementState state;
             PlanarVector wanted;
@@ -454,16 +479,7 @@ public:
                 state.speed = input.speed;
                 state.directionDegrees = input.directionDegrees;
             }
-            state.number = context.numberParameter;
-            if (!m_settings.probePosition.empty()) {
-                MeasureEnvironment(context, notes);
-                state.number = [this, &context](const std::string& name, double& out) {
-                    if (EnvironmentValue(m_environment, name, out)) {
-                        return m_environmentKnown;
-                    }
-                    return context.numberParameter && context.numberParameter(name, out);
-                };
-            }
+            state.number = numbers;
             m_category = m_settings.movement.Select(state, m_category,
                                                      MovementMargins{m_settings.movementSpeedMargin, m_settings.movementDirectionMargin,
                                                                      m_settings.movementParameterMargin});
@@ -489,8 +505,22 @@ public:
         }
 
         // A pose the filter now refuses (the category changed) is left at once, whatever it would cost to switch.
-        bool playingAllowed = true;
-        if (playingRow >= 0) {
+        // A clip can only be played where its requirements hold.
+        const auto feasible = [&](const std::uint32_t clip) {
+            if (clip >= entry->clipRequirements.size()) {
+                return true;
+            }
+            for (const MovementCondition& condition : entry->clipRequirements[clip]) {
+                double value = 0.0;
+                if (!numbers || !numbers(condition.parameter, value) || !std::isfinite(value) || value < condition.min ||
+                    value > condition.max) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        bool playingAllowed = playingClip < 0 || feasible(static_cast<std::uint32_t>(playingClip));
+        if (playingRow >= 0 && playingAllowed) {
             const std::uint32_t tags = database.Sample(static_cast<std::uint32_t>(playingRow)).tags;
             playingAllowed = (tags & filter.requireAll) == filter.requireAll &&
                              (filter.requireAny == 0U || (tags & filter.requireAny) != 0U) && (tags & filter.forbid) == 0U;
@@ -501,6 +531,18 @@ public:
         request.features = query;
         request.k = m_settings.candidates;
         request.filter = filter;
+        // Clips whose requirements do not hold here never reach the search, so they cannot crowd out the ones that do.
+        std::uint32_t infeasible = 0U;
+        if (entry->hasRequirements) {
+            m_allowedClips.assign(database.Clips().size(), 1U);
+            for (std::uint32_t clip = 0U; clip < m_allowedClips.size(); ++clip) {
+                if (!feasible(clip)) {
+                    m_allowedClips[clip] = 0U;
+                    ++infeasible;
+                }
+            }
+            request.filter.allowedClips = m_allowedClips;
+        }
         request.normalized = true;
         const SearchOutcome outcome = m_cache.Search(database, request, hits, m_frame);
         if (!outcome.IsOk()) {
@@ -514,8 +556,8 @@ public:
         bool skippedNeighbor = false;
         for (std::uint32_t i = 0U; i < outcome.found; ++i) {
             const SearchHit& hit = hits[i];
-            ++considered;
             const DatabaseSample sample = database.Sample(hit.row);
+            ++considered;
             const bool nearPlaying = playingClip >= 0 && static_cast<std::int32_t>(sample.clip) == playingClip &&
                                      std::fabs(static_cast<double>(sample.time) - context.playingTimeSeconds) <=
                                          static_cast<double>(m_settings.neighborhood);
@@ -532,6 +574,9 @@ public:
         decision.candidatesConsidered = considered;
         decision.rowsEvaluated = outcome.stats.rowsEvaluated;
         decision.fromCache = outcome.fromCache;
+        if (infeasible > 0U) {
+            notes += (notes.empty() ? "" : "; ") + std::to_string(infeasible) + " clip(s) refused by their requirements";
+        }
         decision.message = notes;
         if (outcome.found == 0U) {
             decision.reason = PoseSearchReason::NoCandidate;
@@ -769,6 +814,7 @@ private:
     std::shared_ptr<PoseDatabaseLibrary> m_library;
     Settings m_settings;
     SearchCache m_cache;
+    std::vector<std::uint8_t> m_allowedClips;
     std::shared_ptr<const LibraryEntry> m_entry;
     Native::SearchFilter m_filter;
     std::vector<std::uint32_t> m_categoryMasks;

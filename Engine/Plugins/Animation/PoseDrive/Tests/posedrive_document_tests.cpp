@@ -199,6 +199,45 @@ TEST_F(PoseDatabaseDocumentTest, ASchemaEditIsKeptEvenWhenItIsNotValidYetButIsNo
     EXPECT_EQ(document.SchemaProblem(), "");
 }
 
+TEST_F(PoseDatabaseDocumentTest, AClipsRequirementsAreKeptCheckedAndSaved) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipRequirements(101U, {"env.wallDistance=0.2..1.0", "env.obstacleHeight=0.5..1.4"}));
+    EXPECT_FALSE(document.SetClipRequirements(101U, {"env.wallDistance"})) << "not name=range";
+    EXPECT_FALSE(document.SetClipRequirements(101U, {"env.wallDistance=2..1"})) << "min above max";
+    EXPECT_FALSE(document.SetClipRequirements(999U, {"env.slope=0..5"})) << "no such clip";
+    EXPECT_FALSE(document.SetClipRequirements(101U, std::vector<std::string>(kMaximumRuleRequirements + 1U, "env.slope=0..5")));
+    EXPECT_EQ(document.Clips()[1].requirements.size(), 2U) << "a refused edit changes nothing";
+    ASSERT_TRUE(document.Save().IsOk());
+    PoseDatabaseDocument again(Resolver());
+    ASSERT_TRUE(again.Open(assetPath).IsOk());
+    ASSERT_TRUE(again.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    EXPECT_EQ(again.Clips()[1].requirements, (std::vector<std::string>{"env.wallDistance=0.2..1.0", "env.obstacleHeight=0.5..1.4"}));
+    EXPECT_TRUE(again.Clips()[0].requirements.empty());
+    EXPECT_TRUE(document.Undo());
+    EXPECT_TRUE(document.Clips()[1].requirements.empty());
+}
+
+TEST(PoseDriveDocumentFile, AFileWithoutRequirementsStillLoadsAndABadOneDoesNot) {
+    PoseDatabaseFile file;
+    file.databaseId = "db";
+    file.clipRules = {ClipRule{5U, true, false, {}, {}}};
+    const std::string plain = SerializePoseDatabaseFile(file);
+    EXPECT_EQ(plain.find("requires"), std::string::npos) << "nothing written when there are none";
+    PoseDatabaseFile read;
+    ASSERT_TRUE(ParsePoseDatabaseFile(plain, read));
+    EXPECT_TRUE(read.clipRules[0].requirements.empty());
+
+    file.clipRules[0].requirements = {"env.dropAhead=0.5..3"};
+    ASSERT_TRUE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), read));
+    EXPECT_EQ(read.clipRules[0].requirements, file.clipRules[0].requirements);
+
+    file.clipRules[0].requirements = {"nonsense"};
+    EXPECT_FALSE(IsPoseDatabaseFileValid(file));
+    EXPECT_FALSE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), read));
+}
+
 TEST_F(PoseDatabaseDocumentTest, RemovingATagTakesItOffTheClips) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());

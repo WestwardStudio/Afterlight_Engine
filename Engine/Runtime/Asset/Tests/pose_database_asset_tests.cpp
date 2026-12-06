@@ -27,7 +27,7 @@ PoseDatabaseAsset MakeAsset() {
     asset.schemaJson = R"({"id":"s"})";
     asset.quantization = "float16";
     asset.index = "vp";
-    asset.clipRules = {PoseDatabaseClipRule{AssetGuid{7U}, true, true, {"walk"}},
+    asset.clipRules = {PoseDatabaseClipRule{AssetGuid{7U}, true, true, {"walk"}, {"env.wallDistance=0..1"}},
                        PoseDatabaseClipRule{AssetGuid{9U}, false, false, {}}};
     return asset;
 }
@@ -73,6 +73,10 @@ TEST(PoseDatabaseAssetTest, ValidationRefusesWhatCannotBeStored) {
     EXPECT_TRUE(invalid([](PoseDatabaseAsset& a) { a.clipRules[0].clip = kInvalidAssetGuid; }));
     EXPECT_TRUE(invalid([](PoseDatabaseAsset& a) { a.clipRules[0].tags = {""}; }));
     EXPECT_TRUE(invalid([](PoseDatabaseAsset& a) { a.clipRules[0].tags.assign(kMaximumPoseDatabaseTags + 1U, "t"); }));
+    EXPECT_TRUE(invalid([](PoseDatabaseAsset& a) { a.clipRules[0].requirements = {""}; }));
+    EXPECT_TRUE(invalid([](PoseDatabaseAsset& a) {
+        a.clipRules[0].requirements.assign(kMaximumPoseDatabaseRequirements + 1U, "env.slope=0..5");
+    }));
 }
 
 TEST(PoseDatabaseAssetTest, AnInvalidAssetIsNotWritten) {
