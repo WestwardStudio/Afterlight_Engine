@@ -223,32 +223,37 @@ void Editor::BuildColliderOverlay(std::vector<ViewportColliderLine>& outLines) c
         return;
     }
 
-    if (!m_viewportOverlayState.collisionShapesVisible) {
-        return;
+    // The selected object's own collision shape is always drawn, whether or not "Show Collision"
+    // is on - selecting a floor or a prop should show what is solid about it, the same way it shows
+    // its outline. The toggle is for seeing every collider in the level at once. A collider that sits
+    // on a child of the selection (a Collider3D under a MeshInstance3D) is drawn too, because that
+    // is where an author puts it and it is what they are looking for when they pick the mesh.
+    std::vector<Scene::Entity> shown;
+    shown.push_back(Scene::ResolveCharacterShapeEntity(entities, m_services->GetSceneGraph(), selected));
+    for (const Scene::Entity child : m_services->GetSceneGraph().GetChildren(entities, selected)) {
+        shown.push_back(child);
     }
-
-    const Scene::Entity highlighted =
-        Scene::ResolveCharacterShapeEntity(entities, m_services->GetSceneGraph(), selected);
-    if (!entities.HasComponent<Scene::ColliderComponent>(highlighted) ||
-        !entities.HasComponent<Scene::WorldTransformComponent>(highlighted)) {
-        return;
-    }
-    const Scene::ColliderComponent& collider =
-        entities.GetComponent<Scene::ColliderComponent>(highlighted);
-    if (!Scene::Collider3D::IsParticipating(collider)) {
-        return;
-    }
-    const Scene::WorldTransformComponent& worldTransform =
-        entities.GetComponent<Scene::WorldTransformComponent>(highlighted);
-    Scene::ColliderDebugSceneSettings settings;
-    const Physics::ColliderDebugBuildResult built = Physics::BuildColliderDebugLines(
-        collider, worldTransform.worldPosition, worldTransform.worldRotation,
-        std::span<Physics::ColliderDebugLine>{highlight.data(), highlight.size()}, settings.style,
-        worldTransform.worldScale);
-    for (std::size_t index = 0U; index < built.lineCount; ++index) {
-        const Physics::ColliderDebugLine& line = highlight[index];
-        outLines.push_back(ViewportColliderLine{{line.from.x, line.from.y, line.from.z},
-                                                   {line.to.x, line.to.y, line.to.z}, true});
+    for (const Scene::Entity candidate : shown) {
+        if (!entities.IsAlive(candidate) || !entities.HasComponent<Scene::ColliderComponent>(candidate) ||
+            !entities.HasComponent<Scene::WorldTransformComponent>(candidate)) {
+            continue;
+        }
+        const Scene::ColliderComponent& collider = entities.GetComponent<Scene::ColliderComponent>(candidate);
+        if (!Scene::Collider3D::IsParticipating(collider)) {
+            continue;
+        }
+        const Scene::WorldTransformComponent& worldTransform =
+            entities.GetComponent<Scene::WorldTransformComponent>(candidate);
+        Scene::ColliderDebugSceneSettings settings;
+        const Physics::ColliderDebugBuildResult built = Physics::BuildColliderDebugLines(
+            collider, worldTransform.worldPosition, worldTransform.worldRotation,
+            std::span<Physics::ColliderDebugLine>{highlight.data(), highlight.size()}, settings.style,
+            worldTransform.worldScale);
+        for (std::size_t index = 0U; index < built.lineCount; ++index) {
+            const Physics::ColliderDebugLine& line = highlight[index];
+            outLines.push_back(ViewportColliderLine{{line.from.x, line.from.y, line.from.z},
+                                                       {line.to.x, line.to.y, line.to.z}, true});
+        }
     }
 }
 

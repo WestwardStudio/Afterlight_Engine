@@ -61,6 +61,9 @@ prism::Ref<prism::Widget> EditorViewToolbar::Build(const bool gizmoOnly, prism::
     m_gridButton = ToolButton(prism::Icon::Grid, "Show grid");
     m_gridButton->setCheckable(true);
     m_gridButton->onToggle = [this](const bool on) { m_editor.m_viewportOverlayState.gridVisible = on; };
+    m_collisionButton = ToolButton(prism::Icon::Collider, "Show collision: draws every collider in the level (the selected object's is always shown)");
+    m_collisionButton->setCheckable(true);
+    m_collisionButton->onToggle = [this](const bool on) { static_cast<void>(m_editor.SetViewportCollisionShapes(on)); };
     settings->add(m_snapButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     // How far a snap steps: the grid for moves, the angle for rotations, and the scale step (whose
     // own magnet sits beside Scale in Details).
@@ -68,6 +71,7 @@ prism::Ref<prism::Widget> EditorViewToolbar::Build(const bool gizmoOnly, prism::
     m_snapLevelButton->onClick = [this] { ShowSnapLevels(); };
     settings->add(m_snapLevelButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     settings->add(m_gridButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
+    settings->add(m_collisionButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     if (prism::Ref<prism::Widget> controls = MakeTouchControlsButton()) {   // touch screens only
         settings->add(controls, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     }
@@ -331,6 +335,9 @@ void EditorViewToolbar::Refresh() {
     }
     if (m_gridButton) {
         m_gridButton->setChecked(m_editor.m_viewportOverlayState.gridVisible);
+    }
+    if (m_collisionButton) {
+        m_collisionButton->setChecked(m_editor.m_viewportOverlayState.collisionShapesVisible);
     }
     {
         const Editor::ViewportOverlayState& state = m_editor.m_viewportOverlayState;
