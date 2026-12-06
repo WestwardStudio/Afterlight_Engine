@@ -1391,11 +1391,17 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                                     localFrustum = Math::Frustum::FromViewProjection(
                                         frameUniforms.viewProjection * modelMatrix);
                                 }
+                                // The whole grid at full detail. The CDLOD patches are picked for the camera and
+                                // frustum of the moment the mesh is built and cached until the terrain is edited, so
+                                // moving the camera left holes, doubled patches and hanging skirt teeth at the edge.
+                                // Up to 257 points a side one mesh draws easily; bigger terrains keep the CDLOD patches.
                                 Asset::MeshAsset cdlodMesh{};
-                                if (!Scene::Terrain3D::GenerateCdlodMesh(
-                                        terrain, localCam, localFrustum, cdlodMesh, 9U, 4U) ||
+                                constexpr std::uint32_t kFullGridMaxResolution = 257U;
+                                if (terrain.resolution > kFullGridMaxResolution ||
+                                    !Scene::Terrain3D::GenerateMesh(terrain, 0U, cdlodMesh) ||
                                     cdlodMesh.vertices.empty() || cdlodMesh.indices.empty()) {
-                                    if (!Scene::Terrain3D::GenerateMesh(terrain, 0U, cdlodMesh) ||
+                                    if (!Scene::Terrain3D::GenerateCdlodMesh(
+                                            terrain, localCam, localFrustum, cdlodMesh, 9U, 4U) ||
                                         cdlodMesh.vertices.empty() || cdlodMesh.indices.empty()) {
                                         return;
                                     }
