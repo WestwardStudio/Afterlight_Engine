@@ -159,7 +159,7 @@ prism::Icon IconNamed(const std::string& name) {
         {"error", prism::Icon::Error},       {"filter", prism::Icon::Filter},     {"refresh", prism::Icon::Refresh},
         {"duplicate", prism::Icon::Duplicate}, {"compile", prism::Icon::Compile}, {"skeleton", prism::Icon::Skeleton},
         {"anim_clip", prism::Icon::AnimClip}, {"anim_library", prism::Icon::AnimLibrary},
-        {"pose_database", prism::Icon::PoseDatabase}, {"layers", prism::Icon::Layers}, {"dots", prism::Icon::Dots},
+        {"pose_database", prism::Icon::PoseDatabase}, {"pose_router", prism::Icon::PoseRouter}, {"layers", prism::Icon::Layers}, {"dots", prism::Icon::Dots},
         {"skip_start", prism::Icon::SkipStart}, {"skip_end", prism::Icon::SkipEnd},
     };
     const auto it = kIcons.find(name);
@@ -310,14 +310,24 @@ void WireEvents(const std::shared_ptr<Listeners>& listeners, prism::Widget& widg
         };
     } else if (auto* table = dynamic_cast<prism::TableView*>(&widget)) {
         table->onSelect = [listeners](const std::vector<int>&) { Fire(listeners, Event(AE_EVENT_SELECT)); };
-        table->onActivate = [listeners](const int row) {
+        table->onActivate = [listeners, view = table](const int row) {
             AeUiEvent event = Event(AE_EVENT_ACTIVATE);
             event.row = row;
+            event.column = view->pressedColumn();
             Fire(listeners, event);
         };
-        table->onContext = [listeners](const int row, const prism::Vec2 at) {
+        table->onContext = [listeners, view = table](const int row, const prism::Vec2 at) {
             AeUiEvent event = Event(AE_EVENT_CONTEXT);
             event.row = row;
+            event.column = view->pressedColumn();
+            event.x = at.x;
+            event.y = at.y;
+            Fire(listeners, event);
+        };
+        table->onCellClick = [listeners](const int row, const int column, const prism::Vec2 at) {
+            AeUiEvent event = Event(AE_EVENT_CELL);
+            event.row = row;
+            event.column = column;
             event.x = at.x;
             event.y = at.y;
             Fire(listeners, event);
@@ -352,7 +362,7 @@ bool EventFits(const AeWidgetKind kind, const AeEventKind event) {
     case AE_WIDGET_SEGMENTED:
         return event == AE_EVENT_CHANGED;
     case AE_WIDGET_TABLE:
-        return event == AE_EVENT_SELECT || event == AE_EVENT_ACTIVATE || event == AE_EVENT_CONTEXT;
+        return event == AE_EVENT_SELECT || event == AE_EVENT_ACTIVATE || event == AE_EVENT_CONTEXT || event == AE_EVENT_CELL;
     default:
         return false;
     }
@@ -743,6 +753,17 @@ AeResult SetNumber(const AeHost* host, const AeWidget handle, const AeNumberProp
     case AE_NUM_ROWS:
         if (auto* table = dynamic_cast<prism::TableView*>(&widget)) {
             table->setRowCount(std::max(0, static_cast<int>(value)));
+            return AE_OK;
+        }
+        return AE_ERR_UNSUPPORTED;
+    case AE_NUM_SORTABLE:
+        if (auto* table = dynamic_cast<prism::TableView*>(&widget)) {
+            for (int column = 0; column < table->columnCount(); ++column) {
+                table->column(column).sortable = number != 0.0;
+            }
+            if (number == 0.0) {
+                table->sortBy(-1, prism::SortState::None);
+            }
             return AE_OK;
         }
         return AE_ERR_UNSUPPORTED;

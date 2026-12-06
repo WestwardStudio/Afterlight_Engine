@@ -401,6 +401,11 @@ void drawIcon(Canvas& c, Icon icon, Rect box, Color color, float stroke) {
     p.dot(3.9f, 13.3f, 1.6f);
     p.line(5.2f, 6.5f, 11.4f, 6.5f);
   } break;
+  case Icon::PoseRouter: {   // one way in, three ways out: a table that picks the road
+    p.dot(2.6f, 8, 1.5f); p.line(4, 8, 8.2f, 8);
+    p.poly({{8.2f, 8}, {10.2f, 3.6f}, {12.4f, 3.6f}}); p.poly({{8.2f, 8}, {12.4f, 8}}); p.poly({{8.2f, 8}, {10.2f, 12.4f}, {12.4f, 12.4f}});
+    p.dot(13.6f, 3.6f, 1.3f); p.dot(13.6f, 8, 1.3f); p.dot(13.6f, 12.4f, 1.3f);
+  } break;
   case Icon::Curve:
     p.line(2, 13, 2, 3); p.line(2, 13, 14, 13);
     p.poly({{3.5f, 11.5f}, {5.5f, 10.8f}, {7, 8.5f}, {8.5f, 6}, {10.5f, 4.6f}, {13, 4.2f}}); break;

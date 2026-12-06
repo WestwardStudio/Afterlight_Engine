@@ -144,6 +144,10 @@ TEST(PluginUiService, APluginWrittenWithTheCppWrapperWorksAndLeavesNothingBehind
     EXPECT_EQ(button->text(), "Go");
     EXPECT_EQ(table->rowCount(), 3);
     EXPECT_EQ(table->cellText(1, 0), "r1c0");
+    EXPECT_FALSE(table->column(0).sortable) << "a plugin can keep the order it gives";
+    Notes().clear();
+    table->onCellClick(2, 0, prism::Vec2{7.0F, 9.0F});
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"cell 2,0 at 7"}));
 
     Notes().clear();
     button->onClick();

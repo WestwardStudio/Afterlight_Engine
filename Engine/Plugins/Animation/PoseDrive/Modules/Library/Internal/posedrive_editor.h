@@ -9,9 +9,11 @@ namespace AE::PoseDrive {
 
 /// The asset type PoseDrive registers.
 inline constexpr std::string_view kPoseDatabaseExtension = ".aeposedb";
+/// The Pose Router asset type.
+inline constexpr std::string_view kPoseRouterExtension = ".aeposerouter";
 
-/// Adds PoseDrive to the editor through the plugin SDK's services: the Pose Database asset type (the + Add menu entry
-/// under Animation, Open), its windows, and what it adds to an Entity Editor. False when the editor has no asset
+/// Adds PoseDrive to the editor through the plugin SDK's services: the Pose Database and Pose Router asset types (the + Add menu
+/// entries under Animation, Open), its windows, and what it adds to an Entity Editor. False when the editor has no asset
 /// service to register with (a game, a build without an editor).
 [[nodiscard]] bool RegisterEditor();
 

@@ -2738,7 +2738,7 @@ static void testGoldenImages(Application& app, const std::string& assets) {
   CHECK(goldenCheck(dir, "icons", ic.pixels(), ic.width(), ic.height(), ic.width()));
   // one glyph per concept: every dedicated icon draws something, and no two icons in the set draw the same picture
   {
-    const int first = int(Icon::AnimClip), last = int(Icon::BlueprintClass);
+    const int first = int(Icon::AnimClip), last = int(Icon::PoseRouter);
     std::vector<uint64_t> hashes;
     for (int i = 1; i <= last; i++) {
       Canvas one; one.resize(32, 32);
@@ -3336,6 +3336,23 @@ static void testTableView(Application& app) {
   CHECK(got.size() == 1);
   ke.key = Key::A; ke.mods = ModCtrl; t->onKeyDown(ke);
   CHECK(got.size() == 4);
+  // a plain left click reports the cell: the data column under the pointer (the columns were reordered above)
+  {
+    int cellRow = -2, cellCol = -2, cells = 0;
+    t->onCellClick = [&](int row, int col, Vec2) { cellRow = row; cellCol = col; cells++; };
+    const float second = t->headerCell(0).x + 10;             // "Name" is now the second display column
+    MouseEvent click; click.button = MouseButton::Left;
+    click.pos = {second, t->headerHeight() + 5};
+    t->onMouseDown(click);
+    CHECK(cells == 1 && cellRow == 0 && cellCol == 0 && t->pressedColumn() == 0);
+    click.pos = {5, t->headerHeight() + 5};
+    t->onMouseDown(click);
+    CHECK(cells == 2 && cellCol == 2);
+    CHECK(t->columnAtX(5) == 2 && t->columnAtX(100000) == -1);
+    click.mods = ModCtrl; t->onMouseDown(click);              // a ctrl click selects, it does not click a cell
+    CHECK(cells == 2);
+    t->onCellClick = nullptr;
+  }
   // scrolling a long table stays virtual and clamped
   auto big = make<TableView>();
   big->addColumn({"n", "N", 80});

@@ -180,6 +180,9 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     if (extension == ".aeposedb") {
         return AssetTableItemType::PoseDatabase;
     }
+    if (extension == ".aeposerouter") {
+        return AssetTableItemType::PoseRouter;
+    }
     if (extension == ".aefx") {
         return AssetTableItemType::ParticleSystem;
     }
@@ -256,6 +259,8 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Animation Library";
         case AssetTableItemType::PoseDatabase:
             return "Pose Database";
+        case AssetTableItemType::PoseRouter:
+            return "Pose Router";
         case AssetTableItemType::ParticleSystem:
             return "Particle System";
         case AssetTableItemType::MotionMontage:

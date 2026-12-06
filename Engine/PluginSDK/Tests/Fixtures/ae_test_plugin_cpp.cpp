@@ -32,6 +32,10 @@ int Initialize() {
         return "r" + std::to_string(row) + "c" + std::to_string(column);
     });
     table.Rows(3);
+    table.Sortable(false);
+    table.OnCellClick([](const ae::Event& event) {
+        Note("cell " + std::to_string(event.row) + "," + std::to_string(event.column) + " at " + std::to_string(static_cast<int>(event.x)));
+    });
     g_root.Add(input).Add(button).Add(table, ae::Slot::Fill());
     Note("root=" + std::to_string(g_root.Id()));
     return 0;

@@ -396,6 +396,10 @@ public:
     Widget& OnContext(Handler fn) {
         return On(AE_EVENT_CONTEXT, std::move(fn));
     }
+    /// Table: a left click on a cell (`row`, `column`, and the click's `x`, `y` to place a menu at).
+    Widget& OnCellClick(Handler fn) {
+        return On(AE_EVENT_CELL, std::move(fn));
+    }
 
 private:
     struct Handle final {
@@ -541,6 +545,11 @@ public:
     }
     Table& Rows(const int count) {
         Set(AE_NUM_ROWS, count);
+        return *this;
+    }
+    /// Whether a click on a header sorts the rows (on by default). Set it after `Columns`.
+    Table& Sortable(const bool on) {
+        Set(AE_NUM_SORTABLE, on ? 1.0 : 0.0);
         return *this;
     }
     [[nodiscard]] std::vector<int> Selection() const {

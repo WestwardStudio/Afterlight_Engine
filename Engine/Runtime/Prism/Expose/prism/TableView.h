@@ -49,6 +49,9 @@ public:
   Callback<const std::vector<int>&> onSelect;
   Callback<int> onActivate;                             // double click / Enter (model row)
   Callback<int, Vec2> onContext;                        // right click on a row
+  Callback<int, int, Vec2> onCellClick;                 // plain left click on a cell (model row, data column, position)
+  int pressedColumn() const { return m_pressedCol; }    // data column under the last press in the body (-1: none)
+  int columnAtX(float windowX) const;                   // data column under a window x, -1 outside the columns
   Callback<> onColumnsChanged;                          // resize / reorder
   // -- geometry helpers (also used by tests)
   float headerHeight() const { return m_headerH; }
@@ -94,6 +97,7 @@ private:
   std::set<int> m_sel; int m_anchor = -1;
   float m_headerH = 24, m_rowH = 22, m_scrollX = 0, m_scrollY = 0;
   int m_hoverRow = -1, m_hoverHdr = -1;
+  int m_pressedCol = -1;
   // header interaction
   enum class Drag { None, Resize, Reorder, VBar, TouchScroll } m_drag = Drag::None;
   int m_dragCol = -1; float m_dragStartX = 0, m_dragStartW = 0, m_dragMouseX = 0; bool m_dragMoved = false;

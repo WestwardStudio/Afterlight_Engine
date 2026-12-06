@@ -77,6 +77,7 @@ typedef int32_t AeNumberProp;
 #define AE_NUM_MIN_WIDTH 13
 #define AE_NUM_MIN_HEIGHT 14
 #define AE_NUM_STYLE 15 /* buttons: 0 default, 1 primary, 2 flat, 3 toolbar */
+#define AE_NUM_SORTABLE 16 /* table: 1 (the default) lets a header click sort the rows, 0 keeps the order the plugin gives */
 
 #define AE_ALIGN_FILL 0
 #define AE_ALIGN_START 1
@@ -100,8 +101,9 @@ typedef int32_t AeEventKind;
 #define AE_EVENT_CHANGED 2  /* input text edited (text), checkbox (value 0/1), combo / segmented (row = index), slider (value) */
 #define AE_EVENT_COMMIT 3   /* input: Enter or focus lost (text); slider: released (value) */
 #define AE_EVENT_SELECT 4   /* table: the selection changed */
-#define AE_EVENT_ACTIVATE 5 /* table: double click / Enter on a row (row) */
-#define AE_EVENT_CONTEXT 6  /* table: right click (row, x, y) */
+#define AE_EVENT_ACTIVATE 5 /* table: double click / Enter on a row (row; column when it was a click, else -1) */
+#define AE_EVENT_CONTEXT 6  /* table: right click (row, column, x, y) */
+#define AE_EVENT_CELL 7     /* table: left click on a cell (row, column, x, y) */
 
 typedef struct AeUiEvent {
     uint32_t structSize;

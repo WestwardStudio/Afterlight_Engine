@@ -5,6 +5,7 @@
 #include "ae_plugin.hpp"
 #include "posedrive_database_editor.h"
 #include "posedrive_editor_io.h"
+#include "posedrive_router_editor.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -93,6 +94,81 @@ bool OpenInWindow(const std::string& path) {
         }
     });
     Windows()[path] = OpenWindow{std::move(editor), window};
+    window.Focus();
+    return true;
+}
+
+/// A Pose Router in a window of its own, the same way.
+struct OpenRouterWindow final {
+    std::shared_ptr<RouterEditor> editor;
+    ae::Window window;
+};
+
+std::map<std::string, OpenRouterWindow>& RouterWindows() {
+    static std::map<std::string, OpenRouterWindow> windows;
+    return windows;
+}
+
+std::vector<std::shared_ptr<RouterEditor>>& ClosedRouters() {
+    static std::vector<std::shared_ptr<RouterEditor>> closed;
+    return closed;
+}
+
+void CloseRouterWindow(const std::string& path) {
+    const auto found = RouterWindows().find(path);
+    if (found == RouterWindows().end()) {
+        return;
+    }
+    found->second.window.Close();
+    ClosedRouters().push_back(std::move(found->second.editor));
+    RouterWindows().erase(found);
+}
+
+bool OpenRouterInWindow(const std::string& path) {
+    if (const auto open = RouterWindows().find(path); open != RouterWindows().end()) {
+        open->second.window.Focus();
+        return true;
+    }
+    ClosedRouters().clear();
+    auto editor = std::make_shared<RouterEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return false;
+    }
+    ae::WindowSpec spec;
+    spec.title = "Pose Router - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
+    spec.icon = "pose_router";
+    spec.width = 1180;
+    spec.height = 720;
+    spec.body = editor->Body();
+    spec.toolbar = editor->Toolbar();
+    spec.menus = editor->Menus();
+    const std::weak_ptr<RouterEditor> weak = editor;
+    spec.onFrame = [weak] {
+        if (const auto self = weak.lock()) {
+            self->Frame();
+        }
+    };
+    spec.onCloseRequested = [weak, path] {
+        if (const auto self = weak.lock()) {
+            self->RequestClose([path] { CloseRouterWindow(path); });
+        }
+    };
+    ae::Window window = ae::Window::Open(std::move(spec));
+    if (!window) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Pose Router window could not be opened.");
+        return false;
+    }
+    editor->OnDirtyChanged([weak, path](const bool dirty) {
+        if (const auto self = weak.lock()) {
+            const auto found = RouterWindows().find(path);
+            if (found != RouterWindows().end()) {
+                found->second.window.SetDirty(dirty);
+            }
+        }
+    });
+    RouterWindows()[path] = OpenRouterWindow{std::move(editor), window};
     window.Focus();
     return true;
 }
@@ -325,6 +401,15 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(type))) {
         return false;
     }
+    ae::AssetType router;
+    router.extension = std::string(kPoseRouterExtension);
+    router.label = "Pose Router";
+    router.group = "Animation";
+    router.create = [](const std::string& path) { return CreateStarterPoseRouter(MakeEditorIo(), PathFromUtf8(path)); };
+    router.open = [](const std::string& path) { return OpenRouterInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(router))) {
+        return false;
+    }
     // The entity's session ends with its Entity Editor; the tab and the slot go with it.
     return ae::RegisterEntitySessions([](ae::EntitySession& session) { EntityOpened(session); },
                                       [](const AeEntitySession id) { Entities().erase(id); });
@@ -335,6 +420,11 @@ void ShutdownEditor() {
         open.window.Close();
     }
     Windows().clear();
+    for (auto& [path, open] : RouterWindows()) {
+        open.window.Close();
+    }
+    RouterWindows().clear();
+    ClosedRouters().clear();
     Entities().clear();
     Closed().clear();
 }

@@ -258,6 +258,7 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::ParticleSystem: return prism::Icon::Light;
         case ItemType::MontageLibrary: return prism::Icon::MontageLibrary;
         case ItemType::PoseDatabase: return prism::Icon::PoseDatabase;
+        case ItemType::PoseRouter: return prism::Icon::PoseRouter;
         case ItemType::Blueprint: return prism::Icon::BlueprintClass;
         case ItemType::WidgetBlueprint: return prism::Icon::BlueprintClass;
         case ItemType::Audio: return prism::Icon::NodeSound;
@@ -287,6 +288,7 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::ParticleSystem: return {"Particle System", "VFX"};
         case ItemType::MontageLibrary: return {"Motion Montage Library", "ACL"};
         case ItemType::PoseDatabase: return {"Pose Database", "PDB"};
+        case ItemType::PoseRouter: return {"Pose Router", "PRT"};
         case ItemType::Blueprint: return {"Blueprint Class", "BP"};
         case ItemType::WidgetBlueprint: return {"Widget Blueprint", "WBP"};
         case ItemType::Audio: return {"Audio", "AUD"};
@@ -310,6 +312,7 @@ prism::Color EditorAssetTable::TintFor(const ItemType type) {
         case ItemType::Animation:
         case ItemType::AnimationLibrary:
         case ItemType::PoseDatabase:
+        case ItemType::PoseRouter:
         case ItemType::MotionMontage:
         case ItemType::MontageLibrary: return prism::Color(90, 200, 200);
         case ItemType::ParticleSystem: return prism::Color(240, 130, 70);
@@ -1821,10 +1824,13 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     };
     // Asset types a plugin registered go under the submenu they name (Pose Database sits with the libraries).
     std::vector<prism::MenuItem> pluginGroups;
+    const auto extensionIcon = [](const EditorAssetTypeExtension& extension) {
+        return extension.extension == ".aeposerouter" ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
+    };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
         prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension] { CreateExtensionAsset(ext); },
-                                                      "", prism::Icon::PoseDatabase);
-        if (const EditorIcons::Image image = m_icons.ContentType(extension.label, 16, prism::Icon::PoseDatabase); image) {
+                                                      "", extensionIcon(extension));
+        if (const EditorIcons::Image image = m_icons.ContentType(extension.label, 16, extensionIcon(extension)); image) {
             entry.withImage(image.pixels, image.size);
         }
         if (extension.addGroup == "Animation") {
@@ -2438,6 +2444,9 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::PoseDatabase) {
         add(prism::MenuItem::Item("Open Pose Database", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseDatabase));
     }
+    if (type == ItemType::PoseRouter) {
+        add(prism::MenuItem::Item("Open Pose Router", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseRouter));
+    }
     if (type == ItemType::ParticleSystem) {
         add(prism::MenuItem::Item("Open in Particle System Editor", [this, entryIndex] { OpenEntry(entryIndex); }, "",
                                   prism::Icon::Light));
@@ -2949,6 +2958,11 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
         case ItemType::PoseDatabase:
             if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeposedb"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Database Editor.";
+            }
+            break;
+        case ItemType::PoseRouter:
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeposerouter"); !handler.open || !handler.open(full)) {
+                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Router Editor.";
             }
             break;
         case ItemType::AnimationLibrary:

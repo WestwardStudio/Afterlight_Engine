@@ -2348,6 +2348,8 @@ private:
         MontageLibrary,
         /// A Pose Database (`.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
         PoseDatabase,
+        /// A Pose Router (`.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
+        PoseRouter,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
