@@ -579,7 +579,7 @@ The engine has a ragdoll (`Ragdoll3DComponent`: Kinematic, Active, Simulating, B
 |---|---|---|
 | K1 | `posedrive_takedown_set` | The `.aetakedown` data: rows chosen by ranges of `partner.*` numbers (front, rear, side are the author's ranges, never names in code), each a pair of roles, an anchor side, tolerances, and a handoff for each character at the exit and at an interruption; strict JSON reader and writer, validation, `TakedownLibrary`. **Done.** |
 | K2 | asset kind 25 and loader | `PoseTakedown = 25` (envelope, registry, importer, cooker, SDK header, `pose_takedown_asset` with tests) and the plugin's scan into `LoadedTakedowns()`. **Done.** |
-| K3 | `posedrive_takedown_search` | Which row fits the two characters where they stand (over `SearchPair`; the attacker always leads). |
+| K3 | `posedrive_takedown_search` | Which row fits the two characters where they stand (over `SearchPair`; the attacker always leads). **Done (§20.24).** |
 | K4 | `posedrive_takedown_contact` | Where the anchor goes, where each character has to stand for the clip, and whether both are within the row's tolerances (over `pair_math` and `PairGroup`). |
 | K5 | `posedrive_takedown_flow` | Approach, play, exit and interruption: the state of one takedown and the handoffs it gives (over `PairSync`). |
 | K6 | `posedrive_takedown_editor` | The Takedown Editor (waits for the user's "go"). |
@@ -589,3 +589,13 @@ K1: a row has `id`, `attacker` and `victim` (roles of its pair), `pair` (the int
 K2: the loader behaves as the others: unchanged files are not read again, a refused file is warned once per stamp, a removed file leaves the library. The loading test puts a good set and an empty one in the project. Asset tests: 5.
 
 Honest limits so far: nothing reads the sets yet (K3 to K5); no editor asset type, icon or asset-table entry (K6, waits for "go"); the ragdoll handoff is only data until the SDK has a service for it.
+
+### 20.24 Step K3 done: posedrive_takedown_search (2026-12-06)
+
+`SearchTakedown(sets, attacker, victim, graphNumbers)` finds the rows that fit. Every row's pair is run through `SearchPair` (Phase 7) with the attacker leading and the victim never allowed to lead (`eitherLeads` off), so the numbers are measured from the attacker's pose to the victim's and the ranges and margins are the interaction ones. A candidate keeps its set alive and names its row (`Row()`); candidates come the most comfortable first, a tie going to the lower row id and then the earlier set; the numbers the graph did not give and a non-finite pose are reported as in the pair search.
+
+Audit finding while writing the tests: with only `partner.bearing` and `partner.facing` (signed) a front row needs two ranges (one each side of pi) and a side row two as well. Two numbers were added to the partner set, which also help every interaction set: `partner.angle` (the size of the bearing, 0 to pi) and `partner.turn` (the size of the facing, 0 to pi). A rear row is then a small angle and a small turn (the victim ahead, facing away), a front row a small angle and a large turn, a side row a large angle, all in one row each. They are derived from the measured numbers (nothing stored), `IsPartnerName` accepts them, and tests of the interaction set and search cover them.
+
+Tests: 5 for the search (front, rear and side by ranges on both sides, back to set and row, margin order with an always-fitting row, the attacker leading with graph numbers, bad poses and no sets) and the two new numbers in the interaction tests.
+
+Honest limits: the rows are tried against the attacker and victim poses only (not against the victim's state: whether it is aware, alive or already in a takedown is the caller's or the flow's decision); no cooldown or preference beyond the margin.

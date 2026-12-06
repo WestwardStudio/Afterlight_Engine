@@ -65,6 +65,10 @@ TEST(InteractionSearchTest, PartnerNumbersAreReadByName) {
     EXPECT_EQ(value, 0.25);
     ASSERT_TRUE(PartnerNumber(numbers, "partner.facing", value));
     EXPECT_EQ(value, -0.75);
+    ASSERT_TRUE(PartnerNumber(numbers, "partner.angle", value));
+    EXPECT_EQ(value, 0.25) << "the size of the bearing";
+    ASSERT_TRUE(PartnerNumber(numbers, "partner.turn", value));
+    EXPECT_EQ(value, 0.75) << "the size of the facing, whichever side";
     EXPECT_FALSE(PartnerNumber(numbers, "partner.speed", value));
     EXPECT_FALSE(PartnerNumber(numbers, "speed", value));
 }

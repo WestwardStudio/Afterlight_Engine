@@ -28,6 +28,10 @@ bool PartnerNumber(const PartnerNumbers& numbers, const std::string_view name, d
         out = numbers.bearing;
     } else if (name == "partner.facing") {
         out = numbers.facing;
+    } else if (name == "partner.angle") {
+        out = std::fabs(numbers.bearing);
+    } else if (name == "partner.turn") {
+        out = std::fabs(numbers.facing);
     } else {
         return false;
     }

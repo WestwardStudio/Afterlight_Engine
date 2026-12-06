@@ -31,7 +31,8 @@ struct PartnerNumbers final {
     float facing = 0.0F;
 };
 [[nodiscard]] PartnerNumbers MeasurePartner(const PlanarPose& leader, const PlanarPose& partner) noexcept;
-/// The value of a `partner.*` number by name; false when the name is not one.
+/// The value of a `partner.*` number by name (`partner.angle` and `partner.turn` are the sizes of the bearing and the
+/// facing); false when the name is not one.
 [[nodiscard]] bool PartnerNumber(const PartnerNumbers& numbers, std::string_view name, double& out) noexcept;
 
 /// A set that fits, and who plays what.

@@ -78,7 +78,9 @@ struct InteractionSet final {
 /// The numbers about the partner a start condition can read, measured from the leader's pose to the partner's:
 /// `partner.distance` (metres on the ground), `partner.height` (the partner above the leader), `partner.bearing`
 /// (where the partner is, relative to the way the leader faces, radians, positive toward the leader's right) and
-/// `partner.facing` (the way the partner faces relative to the leader, radians).
+/// `partner.facing` (the way the partner faces relative to the leader, radians). Two more are the same without the
+/// side, so one range covers both: `partner.angle` (the size of the bearing, 0 to pi: ahead is small, behind is large)
+/// and `partner.turn` (the size of the facing, 0 to pi: facing away is small, facing each other is large).
 [[nodiscard]] bool IsPartnerName(std::string_view name) noexcept;
 
 enum class InteractionCode : std::uint8_t {

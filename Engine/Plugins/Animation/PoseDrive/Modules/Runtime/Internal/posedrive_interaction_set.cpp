@@ -98,7 +98,8 @@ constexpr float kMaximumLinkWeight = 1000.0F;
 } // namespace
 
 bool IsPartnerName(const std::string_view name) noexcept {
-    return name == "partner.distance" || name == "partner.height" || name == "partner.bearing" || name == "partner.facing";
+    return name == "partner.distance" || name == "partner.height" || name == "partner.bearing" || name == "partner.facing" ||
+           name == "partner.angle" || name == "partner.turn";
 }
 
 const InteractionRole* FindRole(const InteractionSet& set, const std::string_view roleId) noexcept {

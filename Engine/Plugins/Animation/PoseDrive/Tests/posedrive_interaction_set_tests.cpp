@@ -110,6 +110,8 @@ TEST(InteractionSetTest, StartConditionsAreWellFormedAndPartnerNamesExist) {
     EXPECT_NE(problem([](InteractionSet& s) { s.start[0].max = std::nan(""); }).find("finite"), std::string::npos);
     EXPECT_EQ(problem([](InteractionSet& s) { s.start.push_back(Range("alert", 1.0, 1.0)); }), "") << "any graph number may be read";
     EXPECT_TRUE(IsPartnerName("partner.facing"));
+    EXPECT_TRUE(IsPartnerName("partner.angle"));
+    EXPECT_TRUE(IsPartnerName("partner.turn"));
     EXPECT_FALSE(IsPartnerName("partner."));
 }
 
