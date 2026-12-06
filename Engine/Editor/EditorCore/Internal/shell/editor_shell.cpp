@@ -364,6 +364,7 @@ void EditorShell::UpdateTypingStrip(const float reportedKeyboard) {
         if (field != nullptr && KeyboardCoversField(field->rect(), windowHeight, keyboard)) {
             // The field is under the keys: type in the strip instead, the window stays where it is.
             m_typingTarget = std::static_pointer_cast<prism::TextInput>(field->shared_from_this());
+            field->setTypingDelegated(true);   // the strip types for it: losing focus must not end its edit
             m_typingLabel->setText(field->placeholder().empty() ? std::string("Typing") : field->placeholder());
             m_typingProxy->setText(field->text());
             m_typingStrip->setVisible(true);
@@ -384,10 +385,15 @@ void EditorShell::UpdateTypingStrip(const float reportedKeyboard) {
 }
 
 void EditorShell::CloseTypingStrip(const bool commit) {
-    if (const std::shared_ptr<prism::TextInput> target = m_typingTarget.lock(); target && commit && m_typingProxy) {
-        target->setText(m_typingProxy->text(), false);
-        if (target->onCommit) {
-            target->onCommit(target->text());
+    if (const std::shared_ptr<prism::TextInput> target = m_typingTarget.lock()) {
+        target->setTypingDelegated(false);
+        if (commit && m_typingProxy) {
+            target->setText(m_typingProxy->text(), false);
+            if (target->onCommit) {
+                target->onCommit(target->text());
+            }
+        } else if (target->onCancel) {
+            target->onCancel();   // a number field puts its old value back
         }
     }
     m_typingTarget.reset();

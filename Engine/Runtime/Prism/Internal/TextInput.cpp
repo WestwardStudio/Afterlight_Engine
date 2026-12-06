@@ -225,7 +225,7 @@ void TextInput::onFocusChanged(bool f) {
       ti->invalidate();
       return true;
     });
-  } else if (onBlur) {
+  } else if (onBlur && !m_delegated) {
     onBlur();
   }
   invalidate();
