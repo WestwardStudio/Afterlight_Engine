@@ -4,6 +4,7 @@
 
 #include "posedrive_interaction_library.h"
 #include "posedrive_pose_search_node.h"
+#include "posedrive_takedown_set.h"
 
 #include <functional>
 #include <optional>
@@ -40,6 +41,32 @@ using ClipByName = std::function<ClipGuid(const std::string&)>;
 /// Why the settings cannot be used (empty: they can): the set is not in the library, has no such role, the role's clip is
 /// not known, or a number is out of range or the names are empty.
 [[nodiscard]] std::string ValidateRoleSettings(const RoleSettings& settings, const InteractionLibrary& library, const ClipByName& clipOf);
+
+/// The graph node type that plays one side of a takedown row.
+inline constexpr std::string_view kTakedownRoleNodeType = "posedrive.takedown_role";
+
+/// One side of a takedown row: the row names its attacker and victim roles, and the node says which of the two it plays,
+/// so the victim's graph needs no animation of its own, only this node.
+struct TakedownRoleSettings final {
+    std::string set;
+    std::string row;
+    /// "attacker" or "victim".
+    std::string side;
+    /// The start of the graph number names (`<parameters>.active`, `.time`, `.rate`).
+    std::string parameters = "takedown";
+    float driftSeconds = 0.12F;
+    float fadeSeconds = 0.15F;
+};
+
+struct ResolvedRole final {
+    /// Why the side cannot be played (empty: it can).
+    std::string problem;
+    /// The settings and clip to make a `RolePlayer` of.
+    RoleSettings settings;
+    ClipGuid clip = 0U;
+};
+/// Finds the set, the row and the role of the side in the library and the clip of the role by `clipOf`.
+[[nodiscard]] ResolvedRole ResolveTakedownRole(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf);
 
 struct RoleInput final {
     bool playing = false;

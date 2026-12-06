@@ -51,6 +51,53 @@ std::string ValidateRoleSettings(const RoleSettings& settings, const Interaction
     return {};
 }
 
+ResolvedRole ResolveTakedownRole(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf) {
+    ResolvedRole resolved;
+    resolved.settings.parameters = settings.parameters;
+    resolved.settings.driftSeconds = settings.driftSeconds;
+    resolved.settings.fadeSeconds = settings.fadeSeconds;
+    resolved.settings.set = settings.set;
+    // Number names, drift and fade are checked as for an interaction role.
+    if (!GoodParameters(settings.parameters)) {
+        resolved.problem = "the number names (parameters) must be 1 to 64 characters without control characters";
+    } else if (!(settings.driftSeconds > 0.0F) || settings.driftSeconds > kMaximumSeconds) {
+        resolved.problem = "drift must be above 0 and at most 10 seconds";
+    } else if (!(settings.fadeSeconds >= 0.0F) || settings.fadeSeconds > kMaximumSeconds) {
+        resolved.problem = "fade must be from 0 to 10 seconds";
+    } else if (settings.set.empty()) {
+        resolved.problem = "no takedown set is named";
+    } else if (settings.side != "attacker" && settings.side != "victim") {
+        resolved.problem = "side must be \"attacker\" or \"victim\"";
+    }
+    if (!resolved.problem.empty()) {
+        return resolved;
+    }
+    const std::shared_ptr<const TakedownSet> set = library.Find(settings.set);
+    if (set == nullptr) {
+        resolved.problem = "the takedown set \"" + settings.set + "\" is not in the project";
+        return resolved;
+    }
+    const TakedownRow* row = FindRow(*set, settings.row);
+    if (row == nullptr) {
+        resolved.problem = "the takedown set \"" + settings.set + "\" has no row \"" + settings.row + "\"";
+        return resolved;
+    }
+    const std::string& roleId = settings.side == "attacker" ? row->attacker : row->victim;
+    const InteractionRole* role = FindRole(row->pair, roleId);
+    if (role == nullptr) {
+        resolved.problem = "the row \"" + settings.row + "\" has no role \"" + roleId + "\"";
+        return resolved;
+    }
+    resolved.clip = clipOf ? clipOf(role->clip) : 0U;
+    if (resolved.clip == 0U) {
+        resolved.problem = "the clip \"" + role->clip + "\" of the " + settings.side + " is not in the animation library";
+        return resolved;
+    }
+    resolved.settings.set = settings.set + "/" + settings.row;
+    resolved.settings.role = settings.side;
+    return resolved;
+}
+
 RolePlayer::RolePlayer(RoleSettings settings, const ClipGuid clip) : m_settings(std::move(settings)), m_clip(clip) {}
 
 std::optional<Playback> RolePlayer::Step(const RoleInput& input) {

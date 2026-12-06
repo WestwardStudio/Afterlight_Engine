@@ -285,6 +285,46 @@ private:
     }
 };
 
+TakedownRoleSettings ReadTakedownRoleSettings(const ae::GraphNode& node) {
+    TakedownRoleSettings settings;
+    node.Text("takedown.set", settings.set);
+    node.Text("takedown.row", settings.row);
+    node.Text("takedown.side", settings.side);
+    if (std::string parameters; node.Text("takedown.parameters", parameters) && !parameters.empty()) {
+        settings.parameters = std::move(parameters);
+    }
+    settings.driftSeconds = static_cast<float>(node.NumberOr("takedown.drift", settings.driftSeconds));
+    settings.fadeSeconds = static_cast<float>(node.NumberOr("takedown.fade", settings.fadeSeconds));
+    return settings;
+}
+
+/// The node that plays one side (attacker or victim) of a takedown row while the game says the takedown is on.
+class TakedownRoleNodeType final : public ae::GraphNodeType {
+public:
+    [[nodiscard]] std::string Name() const override {
+        return std::string(kTakedownRoleNodeType);
+    }
+    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
+        return Resolve(node).problem;
+    }
+    [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
+        const ResolvedRole resolved = Resolve(node);
+        if (!resolved.problem.empty()) {
+            return nullptr;
+        }
+        return std::make_unique<RoleInstance>(RolePlayer(resolved.settings, resolved.clip));
+    }
+
+private:
+    static ResolvedRole Resolve(const ae::GraphNode& node) {
+        if (std::string id; node.Text("takedown.set", id) && !id.empty() && LoadedTakedowns()->Find(id) == nullptr) {
+            static_cast<void>(LoadProjectDatabases());
+        }
+        const std::vector<ClipName> names = ReadClipNames(node);
+        return ResolveTakedownRole(ReadTakedownRoleSettings(node), *LoadedTakedowns(), [&names](const std::string& id) { return ClipOfName(names, id); });
+    }
+};
+
 } // namespace
 
 std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases() {
@@ -319,7 +359,8 @@ std::shared_ptr<TakedownLibrary> LoadedTakedowns() {
 
 bool RegisterPoseSearchGraphNode() {
     return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true)) &&
-           ae::RegisterGraphNodeType(std::make_shared<RoleNodeType>());
+           ae::RegisterGraphNodeType(std::make_shared<RoleNodeType>()) &&
+           ae::RegisterGraphNodeType(std::make_shared<TakedownRoleNodeType>());
 }
 
 } // namespace AE::PoseDrive

@@ -167,5 +167,64 @@ TEST(RolePlayerTest, TheParameterNamesFollowTheSetting) {
     EXPECT_DOUBLE_EQ(started->timeSeconds, 2.0);
 }
 
+std::unique_ptr<TakedownLibrary> MakeTakedowns() {
+    TakedownSet set;
+    set.id = "silent";
+    TakedownRow row;
+    row.id = "front";
+    row.attacker = "actor";
+    row.victim = "target";
+    row.pair.id = "front";
+    row.pair.leader = "actor";
+    row.pair.roles = {InteractionRole{"actor", "give", PlanarPose{}, {}}, InteractionRole{"target", "take", PlanarPose{}, {}}};
+    set.rows = {row};
+    auto library = std::make_unique<TakedownLibrary>();
+    EXPECT_EQ(library->Set(set), "");
+    return library;
+}
+
+TEST(TakedownRoleTest, EachSideGetsTheClipOfItsRoleInTheRow) {
+    const std::unique_ptr<TakedownLibrary> library = MakeTakedowns();
+    TakedownRoleSettings settings;
+    settings.set = "silent";
+    settings.row = "front";
+    settings.side = "victim";
+    ResolvedRole victim = ResolveTakedownRole(settings, *library, ClipOf);
+    EXPECT_EQ(victim.problem, "");
+    EXPECT_EQ(victim.clip, kTakeClip);
+    EXPECT_EQ(victim.settings.parameters, "takedown");
+    settings.side = "attacker";
+    EXPECT_EQ(ResolveTakedownRole(settings, *library, ClipOf).clip, 41U);
+    // The resolved role drives a player like any other.
+    RolePlayer player(victim.settings, victim.clip);
+    Numbers numbers;
+    numbers.values = {{"takedown.active", 1.0}, {"takedown.time", 0.4}};
+    const std::optional<Playback> started = player.Step(numbers.Input());
+    ASSERT_TRUE(started.has_value());
+    EXPECT_EQ(started->clip, kTakeClip);
+    EXPECT_NE(player.Explain().find("silent/front"), std::string::npos) << player.Explain();
+}
+
+TEST(TakedownRoleTest, NamesWhatCannotWork) {
+    const std::unique_ptr<TakedownLibrary> library = MakeTakedowns();
+    const auto problem = [&](const auto& change) {
+        TakedownRoleSettings settings;
+        settings.set = "silent";
+        settings.row = "front";
+        settings.side = "victim";
+        change(settings);
+        return ResolveTakedownRole(settings, *library, ClipOf).problem;
+    };
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.set.clear(); }).find("no takedown set"), std::string::npos);
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.set = "other"; }).find("not in the project"), std::string::npos);
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.row = "rear"; }).find("no row"), std::string::npos);
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.side = "bystander"; }).find("side must be"), std::string::npos);
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.parameters.clear(); }).find("number names"), std::string::npos);
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.driftSeconds = 0.0F; }).find("drift"), std::string::npos);
+    EXPECT_NE(problem([](TakedownRoleSettings& s) { s.fadeSeconds = 11.0F; }).find("fade"), std::string::npos);
+    EXPECT_NE(ResolveTakedownRole(TakedownRoleSettings{"silent", "front", "victim", "takedown", 0.12F, 0.15F}, *library, ClipByName{}).problem.find("not in the animation library"),
+              std::string::npos);
+}
+
 } // namespace
 } // namespace AE::PoseDrive

@@ -644,3 +644,11 @@ Behaviour: while active, the clip is started (with the fade) where `time` says w
 Tests: 8 role player, 3 clip names, plus the node block in the runtime loading test.
 
 Honest limits: the node does not move the character; something has to write the three numbers from the hub or flow directives, and place the root; one node per role (a pair is two characters, two graphs); a looping or clip-length end is the game's to turn the pair off.
+
+### 21.3 Step G2 done: the `posedrive.takedown_role` node (2026-12-06)
+
+A takedown holds both roles of a row, each with its clip, in one asset; the characters have no animation of their own for it. The node `posedrive.takedown_role` has the settings `takedown.set`, `takedown.row`, `takedown.side` (`attacker` or `victim`), `animation.library`, and optionally `takedown.parameters` (default `takedown`), `takedown.drift` and `takedown.fade`. `ResolveTakedownRole` finds the row's attacker or victim role and the clip it names (by its name in the animation library) and gives a `RolePlayer` (§21.2), so the graph numbers are `takedown.active`, `.time` and `.rate`, written by the game from the flow's directives. A victim's graph therefore needs only this node, not the clip. Validation names a missing set, row or clip, a bad side, bad number names and out-of-range drift or fade.
+
+Tests: 2 for the resolution and refusals, and a block in the runtime loading test (the victim and the attacker each play the clip of their role in the project's takedown set; a row the set lacks is refused).
+
+Honest limits: as §21.2. The node does not start the takedown, move the characters or start the ragdoll handoff; the host has to run `TakedownFlow`, write the numbers into both graphs and place the roots, which needs the SDK extensions flagged in §21.1.

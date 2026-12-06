@@ -160,7 +160,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     row.victim = "target";
     row.pair.id = "front";
     row.pair.leader = "actor";
-    row.pair.roles = {InteractionRole{"actor", "strike", PlanarPose{}, {}}, InteractionRole{"target", "fall", PlanarPose{}, {}}};
+    row.pair.roles = {InteractionRole{"actor", "Walk0", PlanarPose{}, {}}, InteractionRole{"target", "Walk1", PlanarPose{}, {}}};
     silent.rows = {row};
     ASSERT_EQ(ValidateTakedownSet(silent), "");
     ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{silent.id, WriteTakedownSetJson(silent)}, root / "Silent.aetakedown"));
@@ -326,6 +326,40 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     EXPECT_NE(roleType->Validate(roleNode).find("\"nothing\" is not in the project"), std::string::npos);
     roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "taker")};
     EXPECT_NE(roleType->Validate(roleNode).find("not in the animation library"), std::string::npos);
+
+    // The takedown node plays one side of a row: the victim needs no animation of its own, only the node, and gets the clip
+    // the row gives its role.
+    const auto takedownType = Scene::AnimationExternalNodes().Find(std::string(kTakedownRoleNodeType));
+    ASSERT_NE(takedownType, nullptr);
+    Scene::AnimationGraphNode victimNode = node;
+    victimNode.externalType = std::string(kTakedownRoleNodeType);
+    victimNode.externalParameters = {text("takedown.set", "silent"), text("takedown.row", "front"), text("takedown.side", "victim"),
+                                     text("animation.library", "Animations/moves.aeanimlib")};
+    EXPECT_EQ(takedownType->Validate(victimNode), "");
+    auto victim = takedownType->Create(victimNode);
+    ASSERT_NE(victim, nullptr);
+    std::vector<Scene::AnimationParameter> takedownNumbers(2U);
+    takedownNumbers[0].name = "takedown.active";
+    takedownNumbers[0].type = Scene::AnimationParameterType::Float;
+    takedownNumbers[0].value = 1.0F;
+    takedownNumbers[1].name = "takedown.time";
+    takedownNumbers[1].type = Scene::AnimationParameterType::Float;
+    takedownNumbers[1].value = 0.3F;
+    Scene::AnimationExternalContext falling{victimNode, takedownNumbers, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    const auto fell = victim->Step(falling);
+    ASSERT_TRUE(fell.has_value()) << victim->Explain();
+    EXPECT_EQ(fell->clip.value, clipGuids[1]) << "the victim plays the clip the row gives the victim role";
+    victimNode.externalParameters = {text("takedown.set", "silent"), text("takedown.row", "front"), text("takedown.side", "attacker"),
+                                     text("animation.library", "Animations/moves.aeanimlib")};
+    auto striker = takedownType->Create(victimNode);
+    ASSERT_NE(striker, nullptr);
+    const auto struck = striker->Step(falling);
+    ASSERT_TRUE(struck.has_value());
+    EXPECT_EQ(struck->clip.value, clipGuids[0]);
+    victimNode.externalParameters = {text("takedown.set", "silent"), text("takedown.row", "back"), text("takedown.side", "victim"),
+                                     text("animation.library", "Animations/moves.aeanimlib")};
+    EXPECT_NE(takedownType->Validate(victimNode).find("no row \"back\""), std::string::npos);
+    EXPECT_EQ(takedownType->Create(victimNode), nullptr);
 
     // A database that is not in the project stays missing.
     databaseId.text = "Nope";
