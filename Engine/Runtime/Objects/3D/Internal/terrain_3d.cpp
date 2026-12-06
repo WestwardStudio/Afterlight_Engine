@@ -7,6 +7,7 @@
 #include <cstring>
 #include <vector>
 
+#include "aabb.h"
 #include "i_entity_manager.h"
 #include "abstract_objects_3d.h"
 
@@ -129,6 +130,52 @@ bool Terrain3D::BuildHeightfieldCollider(const Terrain3DComponent& terrain, Coll
     out.convexPoints.clear();
     out.compoundChildren.clear();
     return IsColliderComponentValid(out);
+}
+
+bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vector3& origin,
+                                const Math::Vector3& direction, const float maxDistance,
+                                float& outDistance) noexcept {
+    if (terrain.heightData.empty() || terrain.resolution < 2U || terrain.size.x <= 0.0F ||
+        terrain.size.y <= 0.0F || !(maxDistance > 0.0F)) {
+        return false;
+    }
+    const float halfX = terrain.size.x * 0.5F;
+    const float halfZ = terrain.size.y * 0.5F;
+    Math::Aabb box{};
+    box.min = Math::Vector3{-halfX, 0.0F, -halfZ};
+    box.max = Math::Vector3{halfX, std::max(terrain.heightScale, 0.0F), halfZ};
+    const auto entry = Math::IntersectRay(Math::Ray{origin, direction}, box, maxDistance);
+    if (!entry.has_value()) {
+        return false;
+    }
+    const float enter = entry->distance;
+    const auto above = [&](const float t) {
+        const Math::Vector3 p = origin + direction * t;
+        return p.y > SampleHeightLocal(terrain, p.x, p.z);
+    };
+    if (!above(enter)) {
+        outDistance = enter;
+        return true;
+    }
+    const float cell = std::max(std::min(terrain.size.x, terrain.size.y) /
+                                    static_cast<float>(terrain.resolution - 1U), 0.05F);
+    const float step = cell * 0.5F;
+    float previous = enter;
+    while (previous < maxDistance) {
+        const float next = std::min(previous + step, maxDistance);
+        if (!above(next)) {
+            float lo = previous;
+            float hi = next;
+            for (int i = 0; i < 24; ++i) {
+                const float mid = 0.5F * (lo + hi);
+                (above(mid) ? lo : hi) = mid;
+            }
+            outDistance = 0.5F * (lo + hi);
+            return true;
+        }
+        previous = next;
+    }
+    return false;
 }
 
 std::uint64_t Terrain3D::ColliderSourceKey(const Terrain3DComponent& terrain) noexcept {

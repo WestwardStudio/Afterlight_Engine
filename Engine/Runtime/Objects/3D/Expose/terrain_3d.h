@@ -94,6 +94,13 @@ public:
     [[nodiscard]] static float SampleHeightLocal(const Terrain3DComponent& terrain,
                                                     float localX, float localZ) noexcept;
 
+    /// First point where a ray (in the terrain's local space, `direction` unit length) meets the
+    /// surface within `maxDistance`; false for a miss. A ray that starts under the surface hits at
+    /// its entry into the terrain's box, so clicking the ground from below still finds it.
+    [[nodiscard]] static bool RaycastLocal(const Terrain3DComponent& terrain, const Math::Vector3& origin,
+                                              const Math::Vector3& direction, float maxDistance,
+                                              float& outDistance) noexcept;
+
     /// Samples the surface normal at local XZ coordinates via central finite differences.
     [[nodiscard]] static Math::Vector3 SampleNormalLocal(const Terrain3DComponent& terrain,
                                                                float localX, float localZ) noexcept;
