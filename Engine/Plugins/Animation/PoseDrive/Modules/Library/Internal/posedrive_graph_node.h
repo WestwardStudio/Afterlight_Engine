@@ -3,6 +3,7 @@
 #pragma once
 
 #include "posedrive_library.h"
+#include "posedrive_router.h"
 
 #include <memory>
 
@@ -10,6 +11,9 @@ namespace AE::PoseDrive {
 
 /// The pose databases this plugin has loaded, which Pose Search nodes search.
 [[nodiscard]] std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases();
+
+/// The pose routers this plugin has loaded, which Pose Search nodes with a `router` setting follow.
+[[nodiscard]] std::shared_ptr<RouterLibrary> LoadedRouters();
 
 /// Registers the "posedrive.pose_search" node type with the engine's graph service. False when the service is not
 /// there or the type could not be registered.

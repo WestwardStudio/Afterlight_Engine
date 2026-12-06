@@ -6,6 +6,10 @@
 #include "posedrive_pose_search_node.h"
 #include "posedrive_runtime_databases.h"
 
+#include <set>
+#include <string>
+#include <vector>
+
 namespace AE::PoseDrive {
 
 namespace {
@@ -93,6 +97,32 @@ void EnsureDatabase(const ae::GraphNode& node) {
     if (node.Text("database", id) && !id.empty()) {
         static_cast<void>(LoadProjectDatabaseIfMissing(id));
     }
+    // A node that follows a router needs the router, and then every database it can give.
+    if (node.Text("router", id) && !id.empty()) {
+        if (LoadedRouters()->Find(id) == nullptr) {
+            static_cast<void>(LoadProjectDatabases());
+        }
+        std::vector<std::string> pending{id};
+        std::set<std::string> seen;
+        while (!pending.empty()) {
+            const std::string current = std::move(pending.back());
+            pending.pop_back();
+            if (!seen.insert(current).second) {
+                continue;
+            }
+            const std::shared_ptr<const Router> router = LoadedRouters()->Find(current);
+            if (router == nullptr) {
+                continue;
+            }
+            for (const RouterRoute& route : router->routes) {
+                if (!route.database.empty()) {
+                    static_cast<void>(LoadProjectDatabaseIfMissing(route.database));
+                } else {
+                    pending.push_back(route.router);
+                }
+            }
+        }
+    }
 }
 
 class NodeType final : public ae::GraphNodeType {
@@ -102,11 +132,11 @@ public:
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
-        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{});
+        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get());
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
-        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{});
+        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{}, LoadedRouters());
         if (!made) {
             return nullptr;
         }
@@ -118,6 +148,11 @@ public:
 
 std::shared_ptr<PoseDatabaseLibrary> LoadedDatabases() {
     static const std::shared_ptr<PoseDatabaseLibrary> library = std::make_shared<PoseDatabaseLibrary>();
+    return library;
+}
+
+std::shared_ptr<RouterLibrary> LoadedRouters() {
+    static const std::shared_ptr<RouterLibrary> library = std::make_shared<RouterLibrary>();
     return library;
 }
 

@@ -64,6 +64,8 @@ enum class AssetKind : std::uint32_t {
     ParticleSystem = 19,
     /// `.aeposedb`: a Pose Database definition (the animation library it is built from, its schema and per-clip rules).
     PoseDatabase = 20,
+    /// `.aeposerouter`: a Pose Router, the table that says which pose database a character searches from its state.
+    PoseRouter = 21,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

@@ -11,7 +11,9 @@
 #include "plugin_services_runtime.h"
 #include "posedrive_database_builder.h"
 #include "posedrive_document_io_support.h"
+#include "pose_router_asset.h"
 #include "posedrive_pose_search_node.h"
+#include "posedrive_router.h"
 #include "project_file_index.h"
 
 #include <filesystem>
@@ -101,6 +103,15 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_TRUE(job->Finish(report));
     ASSERT_TRUE(report.ok) << report.message;
 
+    // A router in the project: gait Walk gives the "Moves" database, Run one that does not exist.
+    Router router;
+    router.id = "gait";
+    router.inputs = {RouterInput{"gait", RouterInputKind::Enum, {{"Walk", 0.0}, {"Run", 1.0}}}};
+    router.routes = {RouterRoute{"walk", {RouterCell{RouterCellOp::Is, {"Walk"}, 0.0, 0.0}}, "Moves", {}},
+                     RouterRoute{"run", {RouterCell{RouterCellOp::Is, {"Run"}, 0.0, 0.0}}, "NoSuchDatabase", {}}};
+    ASSERT_EQ(ValidateRouter(router), "");
+    ASSERT_TRUE(Asset::SavePoseRouterAsset(Asset::PoseRouterAsset{router.id, WriteRouterJson(router)}, root / "Gait.aeposerouter"));
+
     Asset::ProjectFileIndex index(root);
     ASSERT_TRUE(index.Refresh(database));
     Plugins::PluginServiceRegistry services;
@@ -133,6 +144,30 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_TRUE(playback.has_value()) << instance->Explain();
     EXPECT_TRUE(playback->clip.value == clipGuids[0] || playback->clip.value == clipGuids[1])
         << "the node plays a clip of the project, by its asset guid";
+
+    // A node that follows the router finds it in the project and plays what its database offers.
+    Scene::AnimationExternalParameter routerName;
+    routerName.name = "router";
+    routerName.kind = Scene::AnimationExternalValueKind::Text;
+    routerName.text = "gait";
+    node.externalParameters = {routerName};
+    EXPECT_EQ(type->Validate(node), "");
+    auto routed = type->Create(node);
+    ASSERT_NE(routed, nullptr);
+    std::vector<Scene::AnimationParameter> gait(1U);
+    gait[0].name = "gait";
+    gait[0].type = Scene::AnimationParameterType::Float;
+    gait[0].value = 0.0F;
+    Scene::AnimationExternalContext routedContext{node, gait, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    const auto routedPlayback = routed->Step(routedContext);
+    ASSERT_TRUE(routedPlayback.has_value()) << routed->Explain();
+    EXPECT_TRUE(routedPlayback->clip.value == clipGuids[0] || routedPlayback->clip.value == clipGuids[1]);
+    // Without the graph's input no row holds, and the node says so.
+    auto lost = type->Create(node);
+    ASSERT_NE(lost, nullptr);
+    Scene::AnimationExternalContext lostContext{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    EXPECT_FALSE(lost->Step(lostContext).has_value());
+    EXPECT_NE(lost->Explain().find("no route"), std::string::npos) << lost->Explain();
 
     // A database that is not in the project stays missing.
     databaseId.text = "Nope";

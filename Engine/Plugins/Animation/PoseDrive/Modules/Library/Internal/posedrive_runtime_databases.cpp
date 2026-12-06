@@ -35,6 +35,9 @@ struct State final {
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> loaded;
     /// Files that could not be used, and what they looked like then: said once, not at every scan.
     std::map<std::filesystem::path, Stamp> refused;
+    /// The same for the routers (`.aeposerouter`), by router id.
+    std::map<std::string, std::pair<std::filesystem::path, Stamp>> routersLoaded;
+    std::map<std::filesystem::path, Stamp> routersRefused;
     std::chrono::steady_clock::time_point lastScan{};
     bool scanned = false;
 };
@@ -103,6 +106,55 @@ bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string&
     return true;
 }
 
+/// Loads the project's routers the same way: by id, again only when the file changed, dropped when it went away.
+void ScanRouters(State& state, const std::string& root) {
+    std::set<std::string> present;
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeposerouter")) {
+        const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
+        Stamp stamp;
+        if (!StampOf(absolute, stamp)) {
+            continue;
+        }
+        const auto refused = state.routersRefused.find(absolute);
+        if (refused != state.routersRefused.end() && refused->second == stamp) {
+            continue;
+        }
+        const auto warn = [&](const std::string& why) {
+            ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "The router " + PathToUtf8(absolute.filename()) + " was not loaded: " + why);
+            state.routersRefused[absolute] = stamp;
+        };
+        const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), AE_ASSET_KIND_POSE_ROUTER);
+        if (!payload) {
+            warn("it is not a pose router file.");
+            continue;
+        }
+        Router router;
+        if (const RouterResult parsed = ParseRouter(*payload, router); !parsed.IsValid()) {
+            warn(parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message);
+            continue;
+        }
+        present.insert(router.id);
+        const auto known = state.routersLoaded.find(router.id);
+        if (known != state.routersLoaded.end() && known->second.first == absolute && known->second.second == stamp) {
+            continue;
+        }
+        if (std::string problem = LoadedRouters()->Set(router); !problem.empty()) {
+            warn(problem);
+            continue;
+        }
+        state.routersRefused.erase(absolute);
+        state.routersLoaded[router.id] = {absolute, stamp};
+    }
+    for (auto it = state.routersLoaded.begin(); it != state.routersLoaded.end();) {
+        if (present.contains(it->first)) {
+            ++it;
+        } else {
+            LoadedRouters()->Remove(it->first);
+            it = state.routersLoaded.erase(it);
+        }
+    }
+}
+
 std::size_t Scan(State& state) {
     state.scanned = true;
     state.lastScan = std::chrono::steady_clock::now();
@@ -146,6 +198,7 @@ std::size_t Scan(State& state) {
             it = state.loaded.erase(it);
         }
     }
+    ScanRouters(state, root);
     return state.loaded.size();
 }
 
@@ -178,6 +231,11 @@ void UnloadProjectDatabases() {
     }
     state.loaded.clear();
     state.refused.clear();
+    for (const auto& entry : state.routersLoaded) {
+        LoadedRouters()->Remove(entry.first);
+    }
+    state.routersLoaded.clear();
+    state.routersRefused.clear();
     state.scanned = false;
 }
 

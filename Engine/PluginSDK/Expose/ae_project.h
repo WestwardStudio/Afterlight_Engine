@@ -49,6 +49,7 @@ typedef struct AeProjectService {
 /* The kind numbers of asset files a plugin meets (the `kind` of readAssetFile and of ae.assets' writeAssetFile). */
 #define AE_ASSET_KIND_ANIMATION_LIBRARY 14u /* `.aeanimlib`: JSON payload "ae-animation-library-v1" */
 #define AE_ASSET_KIND_POSE_DATABASE 20u     /* `.aeposedb` */
+#define AE_ASSET_KIND_POSE_ROUTER 21u       /* `.aeposerouter`: JSON payload, the plugin reads it */
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -2,6 +2,8 @@
 
 #include "posedrive_pose_search_node.h"
 
+#include "posedrive_router.h"
+
 #include "posedrive_environment.h"
 #include "posedrive_movement.h"
 #include "posedrive_trajectory.h"
@@ -22,6 +24,10 @@ constexpr std::string_view kCategoryPrefix = "category.";
 /// A node's settings, read from its parameter bag.
 struct Settings final {
     std::string database;
+    /// Instead of one database: the router that picks the database from the graph's state, and how long a change of
+    /// route must hold before the node follows it.
+    std::string router;
+    float routerHold = 0.15F;
     float searchInterval = 0.1F;
     float minimumImprovement = 0.1F;
     float minimumSwitch = 0.2F;
@@ -90,6 +96,12 @@ struct Settings final {
         if (name == "database") {
             problem = needText();
             settings.database = parameter.text;
+        } else if (name == "router") {
+            problem = needText();
+            settings.router = parameter.text;
+        } else if (name == "router.hold") {
+            problem = needFloat(0.0F, 10.0F);
+            settings.routerHold = parameter.value;
         } else if (name == "searchInterval") {
             problem = needFloat(0.0F, 10.0F);
             settings.searchInterval = parameter.value;
@@ -228,8 +240,8 @@ struct Settings final {
             return problem;
         }
     }
-    if (settings.database.empty()) {
-        return "the node needs a \"database\" setting";
+    if (settings.database.empty() == settings.router.empty()) {
+        return "the node needs a \"database\" or a \"router\" setting, and not both";
     }
     const bool path = !settings.pathTarget.empty();
     if (path != !settings.pathPosition.empty()) {
@@ -355,8 +367,9 @@ struct Settings final {
 
 class Instance final : public PoseSearchNode {
 public:
-    Instance(std::shared_ptr<PoseDatabaseLibrary> library, SearchSettings defaults, Settings settings)
-        : m_library(std::move(library)), m_settings(std::move(settings)),
+    Instance(std::shared_ptr<PoseDatabaseLibrary> library, std::shared_ptr<RouterLibrary> routers, SearchSettings defaults,
+             Settings settings)
+        : m_library(std::move(library)), m_routers(std::move(routers)), m_settings(std::move(settings)),
           m_cache(MakeCacheSettings(m_settings, defaults)) {}
 
     [[nodiscard]] std::unique_ptr<PoseSearchNode> Clone() const override {
@@ -371,6 +384,9 @@ public:
     }
     [[nodiscard]] std::uint64_t CacheHits() const noexcept override {
         return m_cache.Hits();
+    }
+    [[nodiscard]] std::string DatabaseName() const override {
+        return m_databaseName;
     }
     [[nodiscard]] std::string MovementCategoryId() const override {
         return m_category >= 0 ? m_settings.movement.Categories()[static_cast<std::size_t>(m_category)].id : std::string{};
@@ -407,9 +423,57 @@ public:
         m_sinceSearch += context.deltaSeconds;
         m_sinceSwitch += context.deltaSeconds;
 
-        const std::shared_ptr<const LibraryEntry> entry = m_library->Find(m_settings.database);
+        std::string route;
+        m_route.clear();
+        if (!m_settings.router.empty()) {
+            const std::shared_ptr<const Router> router = m_routers != nullptr ? m_routers->Find(m_settings.router) : nullptr;
+            if (router == nullptr) {
+                Decide(PoseSearchReason::NoDatabase, "the router \"" + m_settings.router + "\" is not loaded");
+                return std::nullopt;
+            }
+            const RouterMatch match = EvaluateRouter(*router, context.numberParameter, m_routers->Lookup());
+            if (!match.Found()) {
+                std::string why = "no row of the router \"" + m_settings.router + "\" holds";
+                if (!match.missingInputs.empty()) {
+                    why += "; missing input";
+                    for (const std::string& name : match.missingInputs) {
+                        why += " \"" + name + "\"";
+                    }
+                }
+                if (!match.problem.empty()) {
+                    why += "; " + match.problem;
+                }
+                m_route.clear();
+                Decide(PoseSearchReason::NoRoute, std::move(why));
+                return std::nullopt;
+            }
+            route = match.path.back() + "/" + match.routeId;
+            m_route = route;
+            if (match.database != m_databaseName && !m_databaseName.empty()) {
+                // A new route has to hold for a moment before the node follows it, so an input hovering at a
+                // boundary does not make it hop between databases.
+                if (match.database != m_pendingDatabase) {
+                    m_pendingDatabase = match.database;
+                    m_pendingSeconds = 0.0F;
+                }
+                m_pendingSeconds += context.deltaSeconds;
+                if (m_pendingSeconds >= m_settings.routerHold) {
+                    m_databaseName = match.database;
+                    m_routeChanged = true;
+                }
+            } else if (m_databaseName.empty()) {
+                m_databaseName = match.database;
+            } else {
+                m_pendingDatabase.clear();
+            }
+        } else {
+            m_databaseName = m_settings.database;
+        }
+
+        const std::shared_ptr<const LibraryEntry> entry = m_library->Find(m_databaseName);
         if (entry == nullptr) {
-            Decide(PoseSearchReason::NoDatabase, "the database \"" + m_settings.database + "\" is not loaded");
+            Decide(PoseSearchReason::NoDatabase, "the database \"" + m_databaseName + "\" is not loaded");
+            m_decision.route = m_route;
             return std::nullopt;
         }
         if (entry != m_entry) {
@@ -581,6 +645,7 @@ public:
             notes += (notes.empty() ? "" : "; ") + std::to_string(infeasible) + " clip(s) refused by their requirements";
         }
         decision.message = notes;
+        decision.route = m_route;
         if (outcome.found == 0U) {
             decision.reason = PoseSearchReason::NoCandidate;
             m_decision = std::move(decision);
@@ -595,8 +660,11 @@ public:
         decision.candidateCost = best->distance;
 
         bool take = false;
-        if (!context.playing || playingRow < 0) {
+        if (!context.playing) {
             decision.reason = PoseSearchReason::Initial;
+            take = true;
+        } else if (playingRow < 0) {
+            decision.reason = m_routeChanged ? PoseSearchReason::RouteChanged : PoseSearchReason::Initial;
             take = true;
         } else if (clipEnded) {
             decision.reason = PoseSearchReason::ClipEnded;
@@ -624,6 +692,7 @@ public:
         decision.switched = true;
         m_decision = std::move(decision);
         m_sinceSwitch = 0.0F;
+        m_routeChanged = false;
 
         Playback playback;
         playback.clip = entry->clipGuids[sample.clip];
@@ -646,6 +715,7 @@ private:
         m_decision = PoseSearchDecision{};
         m_decision.reason = reason;
         m_decision.message = std::move(message);
+        m_decision.route = m_route;
     }
 
     /// Resolves the tag filter and checks the bindings against a database.
@@ -815,7 +885,15 @@ private:
     }
 
     std::shared_ptr<PoseDatabaseLibrary> m_library;
+    std::shared_ptr<RouterLibrary> m_routers;
     Settings m_settings;
+    /// The database the node follows now, the one a changed route points to and for how long it has, and whether the
+    /// last change of database came from the router.
+    std::string m_databaseName;
+    std::string m_route;
+    std::string m_pendingDatabase;
+    float m_pendingSeconds = 0.0F;
+    bool m_routeChanged = false;
     SearchCache m_cache;
     std::vector<std::uint8_t> m_allowedClips;
     std::shared_ptr<const LibraryEntry> m_entry;
@@ -854,6 +932,10 @@ std::string_view PoseSearchReasonName(const PoseSearchReason reason) noexcept {
         return "no candidate passed the filter";
     case PoseSearchReason::NoDatabase:
         return "no database";
+    case PoseSearchReason::NoRoute:
+        return "no route";
+    case PoseSearchReason::RouteChanged:
+        return "the router chose another database";
     case PoseSearchReason::InvalidSettings:
         return "invalid settings";
     }
@@ -861,25 +943,62 @@ std::string_view PoseSearchReasonName(const PoseSearchReason reason) noexcept {
 }
 
 std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& nodeSettings, const PoseDatabaseLibrary& library,
-                                       const SearchSettings& defaults) {
+                                       const SearchSettings& defaults, const RouterLibrary* routers) {
     Settings settings;
     if (std::string problem = ReadSettings(nodeSettings, defaults, settings); !problem.empty()) {
         return problem;
     }
+    if (!settings.router.empty() && routers == nullptr) {
+        return "the node follows a router, but there is no router library";
+    }
     // Names that cannot be checked until the database is loaded are not an error before that.
-    if (const std::shared_ptr<const LibraryEntry> entry = library.Find(settings.database); entry != nullptr) {
-        return CheckAgainst(settings, *entry);
+    std::vector<std::string> databases;
+    if (settings.router.empty()) {
+        databases.push_back(settings.database);
+    } else {
+        // Every database the router (and the routers it names) can give.
+        std::vector<std::string> pending{settings.router};
+        std::unordered_set<std::string> seen;
+        while (!pending.empty()) {
+            const std::string id = std::move(pending.back());
+            pending.pop_back();
+            if (!seen.insert(id).second) {
+                continue;
+            }
+            const std::shared_ptr<const Router> router = routers->Find(id);
+            if (router == nullptr) {
+                continue;
+            }
+            for (const RouterRoute& route : router->routes) {
+                if (!route.database.empty()) {
+                    databases.push_back(route.database);
+                } else {
+                    pending.push_back(route.router);
+                }
+            }
+        }
+    }
+    for (const std::string& name : databases) {
+        if (const std::shared_ptr<const LibraryEntry> entry = library.Find(name); entry != nullptr) {
+            if (std::string problem = CheckAgainst(settings, *entry); !problem.empty()) {
+                return settings.router.empty() ? problem : "database \"" + name + "\": " + problem;
+            }
+        }
     }
     return {};
 }
 
 std::unique_ptr<PoseSearchNode> CreatePoseSearchNode(const std::vector<NodeSetting>& nodeSettings,
-                                                     std::shared_ptr<PoseDatabaseLibrary> library, const SearchSettings& defaults) {
+                                                     std::shared_ptr<PoseDatabaseLibrary> library, const SearchSettings& defaults,
+                                                     std::shared_ptr<RouterLibrary> routers) {
     Settings settings;
     if (library == nullptr || !ReadSettings(nodeSettings, defaults, settings).empty()) {
         return nullptr;
     }
-    return std::make_unique<Instance>(std::move(library), defaults, std::move(settings));
+    if (!settings.router.empty() && routers == nullptr) {
+        return nullptr;
+    }
+    return std::make_unique<Instance>(std::move(library), std::move(routers), defaults, std::move(settings));
 }
 
 } // namespace AE::PoseDrive

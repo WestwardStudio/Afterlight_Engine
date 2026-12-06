@@ -3,6 +3,7 @@
 #pragma once
 
 #include "posedrive_library.h"
+#include "posedrive_router.h"
 #include "posedrive_search.h"
 
 #include <cstdint>
@@ -23,7 +24,10 @@ namespace AE::PoseDrive {
 // for any clip. The node holds no pose of its own.
 //
 // What the node does is set by its parameters, never by code:
-//   database             Text   name of a database in the `PoseDatabaseLibrary` (required)
+//   database             Text   name of a database in the `PoseDatabaseLibrary` (this or `router`, not both)
+//   router               Text   name of a Pose Router (posedrive_router.h): its rows read the graph's number parameters and
+//                               say which database to search; a changed route must hold `router.hold` seconds (default 0.15)
+//                               before the node follows it
 //   bind.<channelId>     Text   the graph's Vector3 parameter that supplies that schema channel's values; for a channel
 //                               with several offsets the parameters are `<name>.0`, `<name>.1`, ... (one per offset).
 //                               Position and velocity channels read (x, y, z); trajectory channels read (x, z).
@@ -103,6 +107,10 @@ enum class PoseSearchReason : std::uint8_t {
     NoCandidate,
     /// The named database is not in the library.
     NoDatabase,
+    /// The node follows a router and no row of it holds for the graph's inputs now.
+    NoRoute,
+    /// The router chose another database, and the playing clip is not one of its clips: took its best match.
+    RouteChanged,
     /// The node's settings cannot be used with the database (see the message).
     InvalidSettings,
 };
@@ -122,6 +130,8 @@ struct PoseSearchDecision final {
     std::uint32_t rowsEvaluated = 0U;
     bool fromCache = false;
     bool switched = false;
+    /// With a router: the router and row that decided, as "router/row".
+    std::string route;
     std::string message;
 };
 
@@ -177,14 +187,17 @@ public:
     [[nodiscard]] virtual std::uint64_t CacheHits() const noexcept = 0;
     /// The movement category the last search used (empty when the node has none or none fit).
     [[nodiscard]] virtual std::string MovementCategoryId() const = 0;
+    /// The database the node is searching now (empty before its first step).
+    [[nodiscard]] virtual std::string DatabaseName() const = 0;
 };
 
 /// Why `settings` cannot be used (empty: they can). Names that need the database are checked once it is in `library`.
 [[nodiscard]] std::string ValidatePoseSearchSettings(const std::vector<NodeSetting>& settings, const PoseDatabaseLibrary& library,
-                                                     const SearchSettings& defaults);
+                                                     const SearchSettings& defaults, const RouterLibrary* routers = nullptr);
 /// A node for `settings`, or null when they cannot be used.
 [[nodiscard]] std::unique_ptr<PoseSearchNode> CreatePoseSearchNode(const std::vector<NodeSetting>& settings,
                                                                    std::shared_ptr<PoseDatabaseLibrary> library,
-                                                                   const SearchSettings& defaults);
+                                                                   const SearchSettings& defaults,
+                                                                   std::shared_ptr<RouterLibrary> routers = nullptr);
 
 } // namespace AE::PoseDrive

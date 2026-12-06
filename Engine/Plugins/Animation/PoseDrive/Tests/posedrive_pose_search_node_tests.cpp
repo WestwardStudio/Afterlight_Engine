@@ -729,5 +729,141 @@ TEST_F(PoseSearchNodeTest, ACopyDoesNotShareASearch) {
     EXPECT_EQ(copy->Searches(), node->Searches());
 }
 
+// Routers -------------------------------------------------------------------------------------------------------
+
+/// Two databases (one clip each) and a router "gait" that picks between them from the graph number `gait`.
+class RouterNodeTest : public PoseSearchNodeTest {
+protected:
+    void SetUp() override {
+        PoseSearchNodeTest::SetUp();
+        routers = std::make_shared<RouterLibrary>();
+    }
+    std::shared_ptr<PoseDatabase> BuildOne(const std::shared_ptr<PlainClip>& clip) {
+        const std::vector<BuildClip> clips{BuildClip{clip.get(), true, 1U, {}}};
+        BuildOptions options;
+        options.index = IndexChoice::VpTree;
+        auto database = std::make_shared<PoseDatabase>();
+        EXPECT_TRUE(BuildPoseDatabase(fixture.schema, clips, options, *database).IsOk());
+        return database;
+    }
+    void LoadBoth() {
+        const std::vector<LibraryClip> slow{LibraryClip{"slow", kSlowGuid}};
+        const std::vector<LibraryClip> fast{LibraryClip{"fast", kFastGuid}};
+        if (library->Find("walk_set") == nullptr) {
+            ASSERT_TRUE(library->Add("walk_set", BuildOne(fixture.slow), slow).IsOk());
+        }
+        if (library->Find("run_set") == nullptr) {
+            ASSERT_TRUE(library->Add("run_set", BuildOne(fixture.fast), fast).IsOk());
+        }
+        Router router;
+        router.id = "gait";
+        router.inputs = {RouterInput{"gait", RouterInputKind::Enum, {{"Walk", 0.0}, {"Run", 1.0}}}};
+        RouterCell walk{RouterCellOp::Is, {"Walk"}, 0.0, 0.0};
+        RouterCell run{RouterCellOp::Is, {"Run"}, 0.0, 0.0};
+        router.routes = {RouterRoute{"walk", {walk}, "walk_set", {}}, RouterRoute{"run", {run}, "run_set", {}}};
+        ASSERT_EQ(routers->Set(router), "");
+    }
+    void MakeRouted(const float hold = 0.15F) {
+        node = CreatePoseSearchNode({Text("router", "gait"), Text("bind.velocity", "move"), Number("router.hold", hold),
+                                     Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F), Number("blend", 0.0F)},
+                                    library, SearchSettings{}, routers);
+        ASSERT_NE(node, nullptr);
+        playing = false;
+    }
+    std::shared_ptr<RouterLibrary> routers;
+};
+
+TEST_F(RouterNodeTest, TheRouterPicksTheDatabaseAndAChangeOfRouteIsFollowed) {
+    LoadBoth();
+    MakeRouted();
+    numbers["gait"] = 0.0;
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+    EXPECT_EQ(Node().DatabaseName(), "walk_set");
+    EXPECT_EQ(Node().LastDecision().route, "gait/walk");
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::Initial);
+
+    numbers["gait"] = 1.0;
+    for (int i = 0; i < 4; ++i) {
+        Step();
+    }
+    EXPECT_EQ(Node().DatabaseName(), "run_set");
+    EXPECT_EQ(playingClip, kFastGuid) << "its clips are the only ones left to play";
+    EXPECT_EQ(Node().LastDecision().route, "gait/run");
+}
+
+TEST_F(RouterNodeTest, AChangeOfRouteHasToHoldBeforeItIsFollowed) {
+    LoadBoth();
+    MakeRouted(0.5F);
+    numbers["gait"] = 0.0;
+    SetMove(1.0F);
+    ASSERT_TRUE(Step());
+    // An input that flips every step never stays long enough.
+    for (int i = 0; i < 20; ++i) {
+        numbers["gait"] = (i % 2 == 0) ? 1.0 : 0.0;
+        Step();
+        EXPECT_EQ(Node().DatabaseName(), "walk_set") << "step " << i;
+    }
+    // Held, it is followed once the time has passed (0.5 s is five 0.1 s steps).
+    numbers["gait"] = 1.0;
+    for (int i = 0; i < 4; ++i) {
+        Step();
+        EXPECT_EQ(Node().DatabaseName(), "walk_set") << "step " << i;
+    }
+    Step();
+    Step();
+    EXPECT_EQ(Node().DatabaseName(), "run_set");
+    EXPECT_EQ(playingClip, kFastGuid);
+}
+
+TEST_F(RouterNodeTest, WhenNoRowHoldsTheNodeSaysWhyAndKeepsPlaying) {
+    LoadBoth();
+    MakeRouted();
+    numbers["gait"] = 0.0;
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    const ClipGuid before = playingClip;
+    numbers.clear();   // the graph no longer has the input
+    EXPECT_TRUE(Step());
+    EXPECT_EQ(playingClip, before);
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::NoRoute);
+    EXPECT_NE(Node().LastDecision().message.find("missing input \"gait\""), std::string::npos) << Node().LastDecision().message;
+}
+
+TEST_F(RouterNodeTest, ARouterThatIsNotLoadedOrADatabaseThatIsMissingIsReported) {
+    LoadBoth();
+    MakeRouted();
+    routers->Remove("gait");
+    numbers["gait"] = 0.0;
+    SetMove(0.5F);
+    EXPECT_FALSE(Step());
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::NoDatabase);
+    EXPECT_NE(Node().LastDecision().message.find("router"), std::string::npos);
+
+    LoadBoth();   // the router is back, but now the walk database goes away
+    library->Remove("walk_set");
+    MakeRouted();
+    EXPECT_FALSE(Step());
+    EXPECT_EQ(Node().LastDecision().reason, PoseSearchReason::NoDatabase);
+    EXPECT_NE(Node().LastDecision().message.find("walk_set"), std::string::npos);
+}
+
+TEST_F(RouterNodeTest, SettingsNeedExactlyOneOfDatabaseAndRouter) {
+    LoadBoth();
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{}, routers.get());
+    };
+    EXPECT_EQ(problem({Text("router", "gait"), Text("bind.velocity", "move")}), "");
+    EXPECT_NE(problem({Text("database", "walk_set"), Text("router", "gait")}), "") << "both";
+    EXPECT_NE(problem({Text("bind.velocity", "move")}), "") << "neither";
+    EXPECT_NE(ValidatePoseSearchSettings({Text("router", "gait")}, *library, SearchSettings{}, nullptr), "") << "no router library";
+    EXPECT_NE(problem({Text("router", "gait"), Number("router.hold", -1.0F)}), "");
+    // Settings are checked against every database the router can give.
+    const std::string bad = problem({Text("router", "gait"), Text("requireTags", "no_such_tag")});
+    EXPECT_NE(bad.find("walk_set"), std::string::npos) << bad;
+    EXPECT_EQ(CreatePoseSearchNode({Text("router", "gait")}, library, SearchSettings{}, nullptr), nullptr);
+}
+
 } // namespace
 } // namespace AE::PoseDrive
