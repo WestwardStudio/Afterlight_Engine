@@ -448,3 +448,25 @@ Tests: 5 for the asset (extension and kind mapping, round trip, validation, an i
 Audit first: graph nodes in this engine can read the graph's parameters and ask the graph to play a clip, but cannot write a parameter or an output, so a node that only "reports" a traversal to the graph is not possible without changing the graph service (not done). What a separate node adds is a different behaviour: the existing Pose Search node with traversal rules (§20.8) still searches normally when no rule fits; the new node type acts only while a rule fits. It is registered next to `posedrive.pose_search` and runs the same code with the setting `traversal.only` on (the type adds it; a hand-written `traversal.only` on the Pose Search node does the same). Validation: `traversal.only` needs `traversal.rules` (and so `probe.position`) and must be a switch. With nothing to traverse (no rule fits, the graph's `traversal.request` is off or unanswered, or no rays) it plays nothing, changes nothing and says `no traversal to play` with the reason; when a rule fits it searches only the clips that serve it. A clip already playing is not cut when the rule stops fitting (a vault in progress is finished by the clip, not by the node). The type is removed when the plugin unloads.
 
 Tests: 2 on the node (open ground plays nothing, a hurdle plays the clip tagged for it; validation incl. a number is not a switch), and the plugin and run-time-loading tests now cover the new type (registered, validates, removed on unload, loads its rule set from the project and reports `no traversal to play`). Phase 6 is done except the Traversal Editor (T6, when the user says go) and the trajectory fit to the obstacle.
+
+### 20.11 Phase 7 Interaction split into steps (2026-12-06)
+
+Audit first: the engine's graph nodes read parameters and play a clip, so two characters acting together (a pair) is built from a pure core (math, data, search, sync), a service that finds the partner and starts the pair, and graph nodes (Phase 9). Names are those of §20.2; each is one `.h` and one `.cpp`, flat, no hardcoded animation mapping.
+
+| Step | Name | What it is |
+|---|---|---|
+| I1 | `posedrive_pair_math` | Planar poses (position, yaw), compose/inverse/relative, placing a clip by its anchor, pose gap and tolerance, contact fitting (least squares on the ground), correction ramp. Engine-free. **Done (§20.12).** |
+| I2 | `posedrive_interaction_set` | The `.aeinteraction` data: named roles, per role the clip, anchor (in the clip's root frame), contacts, start conditions, correction window; strict JSON reader and writer. |
+| I3 | `posedrive_pairing_check` | Validator of a set against the clips: clips exist, durations match, anchors and contacts lie on the skeleton, roles complete; one line per problem. |
+| I4 | `posedrive_interaction_library` | Loaded sets by id (like the traversal library) plus the new asset kind and loader. |
+| I5 | `posedrive_interaction_search` | Picks the set and the roles from the relative position, direction and conditions of two characters (data, with margins like the traversal rules). |
+| I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. |
+| I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. |
+| I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. |
+| I9 | `posedrive_interaction_editor` | Interaction Editor and viewport (when the user says go). |
+
+### 20.12 Step I1 done: posedrive_pair_math (2026-12-06)
+
+`PlanarPose{position, yaw}` with the same convention as the obstacle shape (+Y up, yaw 0 along +Z, positive toward +X). `Compose`, `Inverse`, `Relative`, `TransformPoint`; `PlaceByAnchor(worldAnchor, clipAnchor)` gives the clip root such that the clip's own anchor lands on the world anchor; `Gap` and `WithinGap` (ground metres, height metres, turn in radians, the turn always the short way); `FitContacts` finds the planar pose that carries a set of weighted source points best onto their targets (closed-form least squares: turn from the centred points, translation from the centroids, height the weighted mean), says when the turn cannot be known (one point, or all on one spot), and returns the weighted RMS residual; a non-finite point, no pair or zero weights fail without a result. `CorrectionWeight` is a smoothstep between two progress limits (an instant window waits for its moment), `CorrectionBetween` and `ApplyCorrection` spread the last offset and the shortest turn over the clip. No clip, skeleton or engine type is used.
+
+Tests: 11 (the yaw convention, wrap, compose/inverse, relative, anchor placement, gap and tolerances, exact rigid contacts, weighted contacts with residual, one contact and unusable input, the ramp, the correction the short way). Limits: planar only (no pitch or roll: characters stand on the ground), contacts are points, not surfaces.
