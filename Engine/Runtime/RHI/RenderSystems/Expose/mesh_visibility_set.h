@@ -162,6 +162,13 @@ struct MeshVisibilitySet final {
     /// references are held. Indexed by MeshVisibilityCandidate::assetPairIndex.
     std::vector<MeshVisibilityAssetPair> assetPairs;
 
+    /// Meshes and materials a walk asked for that are still loading. Nothing else holds them: a
+    /// pairing is only recorded once both halves are usable, and a load nobody holds is dropped when
+    /// it lands, so a material that only an Override or Overlay names would start over every frame
+    /// and never arrive. Replaced at the end of each walk; deliberately not cleared by Clear().
+    std::vector<Asset::AssetHandle<Asset::MeshAsset>> pendingMeshHandles;
+    std::vector<Asset::AssetHandle<Asset::MaterialAsset>> pendingMaterialHandles;
+
     /// Last frame's placement per entity, reused when nothing about that entity changed.
     ///
     /// WHY THIS EXISTS. Measured on this engine's own maths: recomputing a placement costs about

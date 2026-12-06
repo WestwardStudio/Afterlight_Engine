@@ -1992,6 +1992,40 @@ TEST_F(MeshRendererTest, BuildVisibilitySet_MaterialOverrideReplacesTheMeshMater
     ASSERT_EQ(queue.transparentItems.size(), 1U);
 }
 
+TEST_F(MeshRendererTest, ExtractRenderQueue_OverrideMaterialThatNobodyElseHolds_ArrivesInsteadOfReloadingForever) {
+    // The override is the only thing naming this material, so no pairing or handle outside the walk
+    // keeps it alive while it loads. A frame loop that collects unreferenced assets between walks
+    // would drop it every time it landed and start the load again, so it never drew.
+    assetManager.RegisterLoader<Asset::MeshAsset>([](const std::filesystem::path&, Asset::MeshAsset& mesh) {
+        mesh.localBounds =
+            Math::Aabb::FromCenterExtents(Math::Vector3{0.0F, 0.0F, 0.0F}, Math::Vector3{0.5F, 0.5F, 0.5F});
+        return true;
+    });
+    assetManager.RegisterLoader<Asset::MaterialAsset>([](const std::filesystem::path& path, Asset::MaterialAsset& material) {
+        if (path.generic_string().find("slow_override") != std::string::npos) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        material.isTransparent = false;
+        return true;
+    });
+    const Asset::AssetGuid meshGuid = assetDatabase.Register("mesh_renderer_tests_slow.aemodel");
+    const Asset::AssetGuid baseMaterial = assetDatabase.Register("mesh_renderer_tests_slow_base.aemat");
+    static_cast<void>(assetDatabase.Register("mesh_renderer_tests_slow_override.aemat"));
+    const Scene::Entity entity = MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, meshGuid, baseMaterial);
+    Scene::SurfaceInstanceComponent surface{};
+    surface.materialOverridePath = "mesh_renderer_tests_slow_override.aemat";
+    entityManager.AddComponent<Scene::SurfaceInstanceComponent>(entity, surface);
+    WaitUntilAssetsReady(meshGuid, baseMaterial);
+
+    RenderQueue queue;
+    for (int frame = 0; frame < 400 && queue.opaqueItems.empty(); ++frame) {
+        queue = meshRenderer.ExtractRenderQueue(entityManager, assetManager, assetDatabase, MakeTestFrustum());
+        assetManager.CollectGarbage();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(queue.opaqueItems.size(), 1U);
+}
+
 TEST_F(MeshRendererTest, BuildVisibilitySet_MissingMaterialOverrideDoesNotFallBackToTheMeshMaterial) {
     RegisterImmediateLoaders(/*materialIsTransparent=*/false);
     const Asset::AssetGuid meshGuid = assetDatabase.Register("mesh_renderer_tests_surf_miss.aemodel");
