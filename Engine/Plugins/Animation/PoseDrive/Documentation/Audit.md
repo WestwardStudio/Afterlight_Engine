@@ -734,3 +734,16 @@ Audit: the benchmark (`posedrive_search_benchmark.cpp`) printed a table and noth
 What the measurement taught: the first design gated p99 at 3x and the AVX2 scan at 0.85 x scalar; a second run on the same shared machine failed both with no code change (a 4x tail spike on one kd-tree case, and an f32 64-dim scan that is memory bound and only 8 % faster that time). The gate now uses p50 for latency, a wide tail rule, and "just faster" for f32 rows (narrow rows must win by 2x). Two runs of the final rules both pass.
 
 Honest limits: the gate is a script, not yet a CI job (the workflow needs a Release build of the plugin tests, about 15 minutes cold here; adding it blind to `ci.yml` was left out because it could not be run); the baseline is one machine class, a different class needs `--update`; 1M-sample cases and real-clip timings are not gated; memory is gated only as image size, not as process memory. The Windows/Android platform pass and the documentation pass of Phase 10 are still open.
+
+### 21.13 Step S10: platform audit and documentation pass (Phase 10) (2026-12-06)
+
+Platform audit, what this container can and cannot show:
+
+- Linux x86-64: built and tested every step (Debug and, for the gate, Release). The Rust crate's 50 tests pass (`cargo test`).
+- AArch64: the `aarch64-unknown-linux-gnu` standard library is installed, so `cargo check --tests --target aarch64-unknown-linux-gnu` was run for the core and for the plugin's static library: both compile, NEON kernels included. They were not executed (no emulator here), so the NEON kernels' equivalence with the scalar kernel is untested on hardware. Every x86-only block is behind `cfg(target_arch)` with a scalar fallback (`sqrt_f32`, kernel choice, the distance dispatch).
+- Windows and Android: the Rust standard library for those targets is not installed and there is no network, so nothing could be built or run. A grep of the C++ and Rust sources for platform-specific calls (POSIX headers, `aligned_alloc`, `M_PI`, `mmap`, `__builtin`, `ssize_t`, hard-coded separators) found none; aligned storage uses C++17 aligned `new`.
+- `plugin.json` names libraries for linux and windows only. An `android` entry was deliberately not added: whether a plugin library can be loaded from an Android package is not something this audit could check, and an entry would claim it. On Android the plugin manager reports "plugin.json names no library for android", which is the truth today.
+
+Documentation: the plugin README was 20 lines about the folder layout. It now says what PoseDrive does, how a game starts a takedown (the five commands with their arguments and answers, the Blueprint and script route, entity ids), how to debug one (recording, explain, replay), the tests and gates, and the platform state above.
+
+Phase 10 is done as far as this machine allows: fuzzing (21.11) and the benchmark gate (21.12) are in; what is open is exactly what needs other machines: a Windows build, an Android package, NEON on hardware, and the gate as a CI job on a runner that has a Release build.
