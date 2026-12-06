@@ -428,7 +428,15 @@ prism::Ref<prism::Widget> EditorEntityEditor::Build() {
     m_dockSpace = std::make_unique<prism::DockSpace>(m_widgetMode ? "widget-editor" : "entity-editor");
     m_dockSpace->attach(*m_componentsTabs);
     m_dockSpace->attach(*detailsTabs);
-    m_dockSpace->onChanged = [] {
+    // A panel area whose tabs were all dragged out (floating, or docked elsewhere) goes away instead of staying behind
+    // as an empty "Drop a tab here" box; it comes back as soon as a tab is put in it again.
+    m_dockSpace->onChanged = [components = std::weak_ptr<prism::TabView>(m_componentsTabs),
+                              details = std::weak_ptr<prism::TabView>(detailsTabs)] {
+        for (const std::weak_ptr<prism::TabView>& area : {components, details}) {
+            if (const auto view = area.lock()) {
+                view->setVisible(view->count() > 0);
+            }
+        }
         if (prism::Application::exists()) {
             prism::Application::get().invalidateLayout();
         }

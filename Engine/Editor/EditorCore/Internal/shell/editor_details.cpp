@@ -1108,7 +1108,15 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                 }
             };
             // Content-relative, as these rows have always stored it; a file outside Content keeps its full path.
-            const std::function<void(const std::filesystem::path&)> useFile = [this, e, p, scriptSlot, skySlot](const std::filesystem::path& absolute) {
+            const std::function<void(const std::filesystem::path&)> useFile = [this, e, p, scriptSlot, skySlot](const std::filesystem::path& picked) {
+                // A shader graph picked for a material slot stands for the material made for it.
+                std::filesystem::path absolute = picked;
+                if (Lower(picked.extension().string()) == ".aematgraph") {
+                    absolute = PathOfGuid(MaterialForGraph(picked));
+                    if (absolute.empty()) {
+                        return;
+                    }
+                }
                 const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
                 std::error_code error;
                 std::filesystem::path relative = std::filesystem::relative(absolute, root, error);

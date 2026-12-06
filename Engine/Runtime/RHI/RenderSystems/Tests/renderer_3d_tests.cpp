@@ -469,6 +469,54 @@ TEST_F(Renderer3DTest, SceneCaptureDrawsTheSceneIntoAPictureOfItsOwnAndLetsGoWhe
     EXPECT_EQ(pictures(), 0) << "a capture that is switched off gives its picture back";
 }
 
+TEST_F(Renderer3DTest, SceneCaptureSurvivesEveryKindOfSettingEditBetweenFrames) {
+    // What an author does in the Details while the scope is on screen: drag the size, retype the slot,
+    // switch it off and on, move the camera, delete the lens. None of it may crash or leak a picture.
+    const Scene::Entity camera = MakeCameraEntity();
+    const Scene::Entity lens = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, lens, Scene::TransformComponent{});
+    entityManager.AddComponent<Scene::CameraComponent>(lens, Scene::CameraComponent{});
+    const Scene::Entity second = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, second, Scene::TransformComponent{});
+    entityManager.AddComponent<Scene::CameraComponent>(second, Scene::CameraComponent{});
+    entityManager.AddComponent<Scene::SceneCaptureComponent>(lens, Scene::SceneCaptureComponent{});
+    entityManager.AddComponent<Scene::SceneCaptureComponent>(second, Scene::SceneCaptureComponent{});
+    sceneGraph.Update(entityManager);
+
+    renderer3D->RenderFrame(entityManager, camera);
+    entityManager.GetComponent<Scene::SceneCaptureComponent>(lens).enabled = false;
+    entityManager.GetComponent<Scene::SceneCaptureComponent>(second).enabled = false;
+    renderer3D->RenderFrame(entityManager, camera);
+    const std::size_t baselineTextures = renderDevice.GetLiveTextureDescs().size();
+    entityManager.GetComponent<Scene::SceneCaptureComponent>(lens).enabled = true;
+    entityManager.GetComponent<Scene::SceneCaptureComponent>(second).enabled = true;
+    const std::uint32_t sizes[] = {16U, 2048U, 512U, 0U, 5U, 4096U, 16U, 33U, 1024U, 16U};
+    const char* const slots[] = {"Scope", "", "Scope", "Monitor", "Scope"};
+    for (int i = 0; i < 40; ++i) {
+        auto& a = entityManager.GetComponent<Scene::SceneCaptureComponent>(lens);
+        auto& b = entityManager.GetComponent<Scene::SceneCaptureComponent>(second);
+        a.width = sizes[i % 10];
+        a.height = sizes[(i * 3 + 1) % 10];
+        a.slotName = slots[i % 5];
+        a.enabled = (i % 4) != 3;
+        a.transparentBackground = (i % 2) == 0;
+        b.width = sizes[(i + 4) % 10];
+        b.height = sizes[(i + 7) % 10];
+        b.slotName = slots[(i + 2) % 5];
+        b.enabled = (i % 3) != 0;
+        renderer3D->RenderFrame(entityManager, camera);
+    }
+    entityManager.DestroyEntity(lens);
+    renderer3D->RenderFrame(entityManager, camera);
+    entityManager.GetComponent<Scene::SceneCaptureComponent>(second).enabled = false;
+    renderer3D->RenderFrame(entityManager, camera);
+    for (int settle = 0; settle < 8; ++settle) {
+        renderer3D->RenderFrame(entityManager, camera);
+    }
+    // Sized target sets are cached per size and bounded; dragging the size through many values must not grow without limit.
+    EXPECT_LE(renderDevice.GetLiveTextureDescs().size(), baselineTextures + 8U * 16U) << "edited sizes do not pile up";
+}
+
 TEST_F(Renderer3DTest, RenderFrame_ADecalOnAMeshIsProjectedAndReportedInTheFrameDiagnostics) {
     // The decal pass end to end through the frame the renderer actually builds: the wall's assets
     // are registered the way every other mesh in these tests registers them, the decal authors the

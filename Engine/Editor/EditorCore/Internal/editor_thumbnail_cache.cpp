@@ -1182,6 +1182,9 @@ std::uintptr_t Editor::GetMaterialThumbnail(const std::filesystem::path& relativ
                 m_materialThumbnailRequests.erase(queued);
                 const Asset::ProjectFileSnapshot latest = m_services->GetProjectFileIndex().GetSnapshot();
                 if (latest.contentRoot != contentRoot || latest.refreshGeneration != refreshGeneration) return;
+                // The renderer is shared with the Material Graph Editor's preview: a thumbnail never inherits its shape,
+                // camera or values.
+                m_materialThumbnailRenderer.ResetPreview();
                 static_cast<void>(m_materialThumbnailRenderer.SetGraphSnippet(
                     payload->graphSnippet, payload->graphMaskCutoff, payload->graphUnlit));
                 const std::uintptr_t texture = m_materialThumbnailRenderer.RenderThumbnail(

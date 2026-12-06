@@ -20,6 +20,7 @@
 #include "primitive_mesh_component.h"
 #include "physics_interpolation_component.h"
 #include "surface_instance_component.h"
+#include "scene_capture_component.h"
 #include "terrain_3d.h"
 #include "transform_component.h"
 #include "visibility_component.h"
@@ -1592,6 +1593,26 @@ TEST(SceneComponentMetadataTest, EveryComponentEntryNamesItsCppType) {
     ASSERT_FALSE(names.empty());
     std::sort(names.begin(), names.end());
     EXPECT_EQ(std::adjacent_find(names.begin(), names.end()), names.end());
+}
+
+TEST(SceneComponentMetadataTest, ASceneCapturePictureSizeIsEditedWithinWhatTheComponentAccepts) {
+    // A number dragged below the smallest size or past the largest would turn the picture off (or wrap): the Inspector
+    // must clamp to the range the component itself accepts.
+    for (const TypeMetadataEntry& entry : GetSceneComponentMetadataRegistry().GetSnapshot().entries) {
+        if (entry.typeIndex != std::type_index(typeid(SceneCaptureComponent))) {
+            continue;
+        }
+        std::size_t checked = 0U;
+        for (const TypeMetadataProperty& property : entry.properties) {
+            if (property.name == "width" || property.name == "height") {
+                EXPECT_TRUE(property.range.enabled) << property.name;
+                EXPECT_EQ(property.range.minimum, static_cast<double>(kMinimumSceneCaptureSize));
+                EXPECT_EQ(property.range.maximum, static_cast<double>(kMaximumSceneCaptureSize));
+                ++checked;
+            }
+        }
+        EXPECT_EQ(checked, 2U);
+    }
 }
 
 } // namespace

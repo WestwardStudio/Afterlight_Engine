@@ -37,6 +37,7 @@ enum class ColorChannel { R, G, B, H, S, V, I, A, Count };
 class ColorPicker : public Widget {
 public:
   explicit ColorPicker(Color initialColor = Color(75, 140, 240));
+  ~ColorPicker() override;
 
   void setColor(Color c, bool notify = true);
   Color color() const { return m_color; }

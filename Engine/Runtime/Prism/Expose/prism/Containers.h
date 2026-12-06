@@ -74,6 +74,8 @@ public:
   int paneCount() const { return int(m_panes.size()); }
   Pane* paneAt(int i) { return i >= 0 && i < int(m_panes.size()) ? &m_panes[size_t(i)] : nullptr; }
   Orientation orientation() const { return m_orient; }
+  /// A wider handle with a "<>" (or up/down for a stacked split) mark on it, so the bar reads as something to grab.
+  void setGrip(bool on) { m_grip = on; relayout(); }
   std::vector<float> paneSizes() const;
   void setPaneSizes(const std::vector<float>& sizes);
   std::function<void()> onChange;
@@ -95,6 +97,7 @@ private:
   int m_drag = -1, m_dragPane = -1, m_dragPaneB = -1;
   float m_dragStart = 0, m_dragSize = 0, m_dragSizeB = 0, m_dragSign = 1;
   bool m_draggingCounted = false;
+  bool m_grip = false;
 };
 
 // Shared vertical scrollbar behaviour (used by ScrollView and virtualised lists).

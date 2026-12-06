@@ -662,6 +662,10 @@ void BuildPreviewSphere(std::vector<PreviewVertex>& outVertices, std::vector<std
 
 } // namespace
 
+/// The preview camera's default angle (radians).
+constexpr float kDefaultPreviewYaw = 0.6245F;
+constexpr float kDefaultPreviewPitch = 0.3500F;
+
 /// The shared GL proc table, the compiled shader program and its resolved uniform locations, the
 /// preview sphere's GPU buffers, and the scratch render target - kept out of the public header for
 /// the reasons that header documents.
@@ -677,8 +681,8 @@ struct MaterialThumbnailRenderer::GlState {
     MaterialPreviewShape shape = MaterialPreviewShape::Sphere;
     bool shapeDirty = false;
     /// The preview camera: where it looks from (radians) and how far (1 = the default framing).
-    float cameraYaw = 0.6245F;
-    float cameraPitch = 0.3500F;
+    float cameraYaw = kDefaultPreviewYaw;
+    float cameraPitch = kDefaultPreviewPitch;
     float cameraZoom = 1.0F;
     GLint graphTimeLocation = -1;
     float graphTime = 0.0F;
@@ -1073,6 +1077,19 @@ void MaterialThumbnailRenderer::SetGraphParameters(const std::vector<MaterialThu
     for (const MaterialThumbnailGraphValue& value : values) {
         m_gl->graphValues.push_back(GlState::GraphValue{value.uniform, value.isFloat, value.value});
     }
+}
+
+void MaterialThumbnailRenderer::ResetPreview() {
+    if (!m_gl) {
+        return;
+    }
+    // What a plain Asset Table thumbnail looks like: the sphere from the default angle, no graph values, time 0.
+    SetPreviewShape(MaterialPreviewShape::Sphere);
+    m_gl->cameraYaw = kDefaultPreviewYaw;
+    m_gl->cameraPitch = kDefaultPreviewPitch;
+    m_gl->cameraZoom = 1.0F;
+    m_gl->graphValues.clear();
+    m_gl->graphTime = 0.0F;
 }
 
 void MaterialThumbnailRenderer::SetGraphTime(const float seconds) noexcept {

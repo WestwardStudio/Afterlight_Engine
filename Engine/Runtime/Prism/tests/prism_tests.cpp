@@ -4002,6 +4002,101 @@ static void testScrollDirection(Application& app, TestPlatform& plat) {
   app.hostResize(600, 400);
 }
 
+static void testTouchScrollBoxDrag(Application& app, TestPlatform& plat) {
+  SECTION("touch_scroll_box_drag");
+  plat.single = true;
+  app.hostResize(320, 200);
+  auto box = make<ScrollBox>();
+  auto rows = vbox(4.0f);
+  for (int i = 0; i < 20; ++i) {
+    auto row = make<Button>("Row " + std::to_string(i));
+    row->setFixedHeight(40.0f);
+    rows->add(row);
+  }
+  box->setContent(rows);
+  app.setRoot(box);
+  app.tick();
+  app.render();
+  CHECK(box->scrollOffset().y == 0.0f);
+  // A finger dragged up moves the content up with it: further into the list.
+  const Vec2 start{100.0f, 150.0f};
+  app.hostMouseMove(start);
+  app.hostMouseButton(start, MouseButton::Left, true);
+  app.hostMouseMove({101.0f, 120.0f});
+  app.hostMouseMove({101.0f, 80.0f});
+  app.hostMouseButton({101.0f, 80.0f}, MouseButton::Left, false);
+  CHECK(box->scrollOffset().y > 50.0f);
+  const float after = box->scrollOffset().y;
+  app.tick();
+  app.render();
+  // Dragged down: back towards the top.
+  const Vec2 back{100.0f, 70.0f};  // inside a row (a press in the gap between rows has nothing under it)
+  app.hostMouseMove(back);
+  app.hostMouseButton(back, MouseButton::Left, true);
+  app.hostMouseMove({101.0f, 90.0f});
+  app.hostMouseMove({101.0f, 130.0f});
+  app.hostMouseButton({101.0f, 130.0f}, MouseButton::Left, false);
+  CHECK(box->scrollOffset().y < after);
+  plat.single = false;
+  app.hostResize(600, 400);
+}
+
+static void testScrollBoxPressOutsideTheBarDoesNotScroll(Application& app, TestPlatform& plat) {
+  SECTION("scroll_box_press_outside_bar");
+  plat.single = false;
+  app.hostResize(320, 200);
+  auto box = make<ScrollBox>();
+  auto rows = vbox(4.0f);
+  for (int i = 0; i < 20; ++i) {
+    auto row = make<Border>();
+    row->setBackground(&Theme::panel);
+    row->setChild(make<Spacer>(100, 32));
+    rows->add(row);
+  }
+  box->setContent(rows);
+  app.setRoot(box);
+  app.tick();
+  app.render();
+  // A press (and a drag) on a plain row is not the scroll bar's: it neither pages the box nor drags it like the thumb.
+  const Vec2 on{60.0f, 150.0f};
+  app.hostMouseMove(on);
+  app.hostMouseButton(on, MouseButton::Left, true);
+  app.hostMouseMove({60.0f, 190.0f});
+  app.hostMouseButton({60.0f, 190.0f}, MouseButton::Left, false);
+  CHECK(box->scrollOffset().y == 0.0f);
+  app.hostResize(600, 400);
+}
+
+static void testSplitterGripAndColorPickerTeardown(Application& app, TestPlatform& plat) {
+  SECTION("splitter_grip_and_color_picker_teardown");
+  plat.single = false;
+  app.hostResize(600, 300);
+  auto plain = make<Splitter>(Orientation::Horizontal);
+  plain->add(make<Spacer>(100, 100), Splitter::Pane{200, 50, 400, false});
+  plain->add(make<Spacer>(100, 100), Splitter::Pane{100, 50, 1e9f, true});
+  app.setRoot(plain);
+  app.tick();
+  const float plainRight = plain->children()[1]->rect().x;
+  auto grip = make<Splitter>(Orientation::Horizontal);
+  grip->add(make<Spacer>(100, 100), Splitter::Pane{200, 50, 400, false});
+  grip->add(make<Spacer>(100, 100), Splitter::Pane{100, 50, 1e9f, true});
+  grip->setGrip(true);
+  app.setRoot(grip);
+  app.tick();
+  app.render();
+  CHECK(grip->children()[1]->rect().x > plainRight + 5.0f);   // the grip bar is wider than the plain hairline
+
+  // A picker closed while a field still holds the keyboard: the field's blur must not reach the gone picker.
+  auto picker = make<ColorPicker>(Color(10, 20, 30));
+  app.setRoot(picker);
+  app.tick();
+  app.render();
+  app.setFocus(picker->children().front().get());
+  app.setRoot(make<Spacer>(10, 10));
+  app.tick();
+  CHECK(true);
+}
+
 static void testTouchScrollViewDragAndButtonCancel(Application& app, TestPlatform& plat) {
   SECTION("touch_scroll_drag_and_button_cancel");
   plat.single = true;
@@ -4339,6 +4434,9 @@ int main(int argc, char** argv) {
   testTypingStripHandsNumberBack(app);
   testNarrowButtonClipping();
   testTouchScrollViewDragAndButtonCancel(app, *plat);
+  testTouchScrollBoxDrag(app, *plat);
+  testScrollBoxPressOutsideTheBarDoesNotScroll(app, *plat);
+  testSplitterGripAndColorPickerTeardown(app, *plat);
   testScrollDirection(app, *plat);
   testTouchScrubDoesNotScroll(app, *plat);
   testRetinaGpuBatchAndFlingScroll(app, *plat);

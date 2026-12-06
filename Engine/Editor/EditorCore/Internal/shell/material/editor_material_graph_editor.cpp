@@ -1435,6 +1435,7 @@ void EditorMaterialGraphEditor::Frame() {
                 std::uintptr_t texture = renderer.RenderThumbnail(surface, maps, width, height);
                 // Back to the plain material so an Asset Table thumbnail never shows this graph.
                 static_cast<void>(renderer.SetGraphSnippet(std::string()));
+                renderer.ResetPreview();
                 if (texture != 0U) {
                     int w = 0;
                     int h = 0;

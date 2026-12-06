@@ -836,6 +836,7 @@ void EditorAssetTable::ApplySplitMode() {
             m_split->add(m_sidebar, prism::Splitter::Pane{stacked ? 220.0F : std::max(kSidebarMinWidth, ratio * 640.0F),
                                                           stacked ? 120.0F : kSidebarMinWidth, stacked ? 600.0F : 700.0F, false});
             m_split->add(m_items, prism::Splitter::Pane{600.0F, 160.0F, 1e9F, true});
+            m_split->setGrip(true);
             EditorLayoutStore::Instance().BindSplitter(stacked ? "assetTable.splitV" : "assetTable.splitH", *m_split);
             m_root->setChild(m_split);
             break;

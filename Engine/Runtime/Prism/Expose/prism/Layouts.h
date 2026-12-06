@@ -216,10 +216,20 @@ public:
   bool onMouseMove(const MouseEvent& e) override;
   bool onMouseUp(const MouseEvent& e) override;
   bool onMouseWheel(const MouseEvent& e) override;
+  /// On a single-surface (touch) host a finger dragged mostly up or down scrolls the content with it, like a
+  /// ScrollView: the content follows the finger.
+  Reply onPreviewMouseDown(const MouseEvent& e) override;
+  Reply onPreviewMouseMove(const MouseEvent& e) override;
+  Reply onPreviewMouseUp(const MouseEvent& e) override;
 
 private:
   Orientation m_orientation = Orientation::Vertical;
   Ref<Widget> m_content;
+  bool m_touchArmed = false;
+  bool m_touchDragging = false;
+  float m_touchStartX = 0.0f;
+  float m_touchStartY = 0.0f;
+  float m_touchLastY = 0.0f;
   Vec2 m_scroll{0, 0};
   Vec2 m_contentSize{0, 0};
   VScrollbar m_vbar;
