@@ -2,6 +2,7 @@
 
 #include "posedrive_database_builder.h"
 #include "posedrive_build_key.h"
+#include "posedrive_mirror_table.h"
 #include "posedrive_shared_scaling.h"
 
 #include "posedrive_feature_vector.h"
@@ -68,7 +69,7 @@ struct RowSink final {
 [[nodiscard]] BuildResult AppendClip(const PoseSchema& schema, const CompiledSchema& compiled, const BuildClip& entry,
                                      const std::int32_t index, const std::uint32_t clipIndex,
                                      const BuildOptions& options, const std::uint32_t allowedTags, RowSink& sink,
-                                     std::vector<WorldBone>& world, BuildKeyHasher* keyHasher = nullptr) {
+                                     std::vector<WorldBone>& world, const ClipVariant& variant = {}, BuildKeyHasher* keyHasher = nullptr) {
     const std::uint32_t dims = compiled.dimensions;
     if (entry.clip == nullptr || entry.clip->Id().empty() || !std::isfinite(entry.clip->Duration()) ||
         entry.clip->Duration() < 0.0) {
@@ -91,24 +92,20 @@ struct RowSink final {
                         index);
         }
     }
-    ClipRig rig;
-    std::string problem;
-    if (!ResolveRig(clip, schema, compiled, rig, problem)) {
-        return Fail(BuildCode::MissingJoint, problem, index);
-    }
-
-    const std::uint32_t count = SampleCountFor(clip.Duration(), schema.sampleRate, entry.looping);
+    const std::uint32_t count = VariantSampleCount(clip, schema, entry.looping, variant);
     if (static_cast<std::uint64_t>(sink.sampleClip.size()) + count > options.maxSamples) {
         return Fail(BuildCode::TooManySamples, "The database would hold more than " +
                                                     std::to_string(options.maxSamples) + " samples.", index);
     }
 
     SampledClip sampled;
-    if (const SampleOutcome outcome = SampleClip(clip, schema, compiled, rig, entry.looping, count, world, sampled); !outcome.ok) {
-        return Fail(BuildCode::InvalidClip, outcome.problem, index);
+    if (const VariantOutcome outcome = SampleVariant(clip, schema, compiled, options.mirror, variant, entry.looping, count, world, sampled);
+        !outcome.ok) {
+        return Fail(outcome.missingJoint ? BuildCode::MissingJoint : (variant.mirrored ? BuildCode::InvalidCopies : BuildCode::InvalidClip),
+                    outcome.problem, index);
     }
     if (keyHasher != nullptr) {
-        keyHasher->AddClip(entry, sampled);
+        keyHasher->AddClip(entry, sampled, variant);
     }
     const Native::ClipSamples view = sampled.View(entry.looping);
     Native::ExtractedRows rows;
@@ -124,9 +121,11 @@ struct RowSink final {
             continue;
         }
         const float time = static_cast<float>(static_cast<double>(i) / static_cast<double>(schema.sampleRate));
+        // Tag ranges are in the source clip's time; a copy's row time is stretched by its speed.
+        const float sourceTime = static_cast<float>(static_cast<double>(time) * static_cast<double>(variant.speed));
         std::uint32_t tags = entry.tags;
         for (const TagRange& range : entry.ranges) {
-            if (time >= range.startSeconds && time <= range.endSeconds) {
+            if (sourceTime >= range.startSeconds && sourceTime <= range.endSeconds) {
                 tags |= range.tags;
             }
         }
@@ -403,7 +402,29 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
 
     const std::uint32_t dims = compiled.dimensions;
     const std::uint32_t allowedTags = AllowedTagMask(schema.tags.size());
-    SetTotal(options, clips.size());
+    std::vector<std::vector<ClipVariant>> variantsOf(clips.size());
+    std::size_t totalVariants = 0U;
+    for (std::size_t clipIndex = 0U; clipIndex < clips.size(); ++clipIndex) {
+        std::string problem;
+        variantsOf[clipIndex] = VariantsOf(clips[clipIndex], problem);
+        if (variantsOf[clipIndex].empty()) {
+            return Fail(BuildCode::InvalidCopies, problem, static_cast<std::int32_t>(clipIndex));
+        }
+        if (clips[clipIndex].addMirrored) {
+            if (options.mirror == nullptr) {
+                return Fail(BuildCode::InvalidCopies, "A clip asks for a mirrored copy but there is no mirror table.",
+                            static_cast<std::int32_t>(clipIndex));
+            }
+            if (!ValidateMirrorTable(*options.mirror, problem)) {
+                return Fail(BuildCode::InvalidCopies, problem, static_cast<std::int32_t>(clipIndex));
+            }
+        }
+        totalVariants += variantsOf[clipIndex].size();
+    }
+    if (totalVariants > kMaximumClips) {
+        return Fail(BuildCode::TooManyClips, "With its copies the database would hold more clips than it can.");
+    }
+    SetTotal(options, totalVariants);
     RowSink sink;
     std::vector<DatabaseClip> databaseClips;
     std::vector<WorldBone> world;
@@ -412,16 +433,18 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
     try {
         for (std::size_t clipIndex = 0U; clipIndex < clips.size(); ++clipIndex) {
             const std::int32_t index = static_cast<std::int32_t>(clipIndex);
-            if (IsCancelled(options)) {
-                return Cancelled();
+            for (const ClipVariant& variant : variantsOf[clipIndex]) {
+                if (IsCancelled(options)) {
+                    return Cancelled();
+                }
+                const BuildResult appended = AppendClip(schema, compiled, clips[clipIndex], index, static_cast<std::uint32_t>(databaseClips.size()),
+                                                        options, allowedTags, sink, world, variant, &keyHasher);
+                if (!appended.IsOk()) {
+                    return appended;
+                }
+                CountDone(options);
+                databaseClips.push_back(DatabaseClip{clips[clipIndex].clip->Id(), clips[clipIndex].looping, variant.mirrored, variant.speed});
             }
-            const BuildResult appended = AppendClip(schema, compiled, clips[clipIndex], index, static_cast<std::uint32_t>(clipIndex), options,
-                                                    allowedTags, sink, world, &keyHasher);
-            if (!appended.IsOk()) {
-                return appended;
-            }
-            CountDone(options);
-            databaseClips.push_back(DatabaseClip{clips[clipIndex].clip->Id(), clips[clipIndex].looping});
         }
 
         if (sink.sampleClip.empty()) {
@@ -496,7 +519,12 @@ BuildResult UpdatePoseDatabase(const PoseDatabase& existing, const std::span<con
             if (found == oldClips.end()) {
                 return Fail(BuildCode::UnknownClip, "The database has no clip \"" + id + "\".");
             }
-            removed[static_cast<std::size_t>(found - oldClips.begin())] = true;
+            // A clip's mirrored and time-warped copies share its id and go with it.
+            for (std::size_t c = 0U; c < oldClips.size(); ++c) {
+                if (oldClips[c].id == id) {
+                    removed[c] = true;
+                }
+            }
         }
         std::vector<std::uint32_t> newNumber(oldClips.size(), 0U);
         std::vector<DatabaseClip> clips;
@@ -511,6 +539,10 @@ BuildResult UpdatePoseDatabase(const PoseDatabase& existing, const std::span<con
             const BuildClip& entry = addClips[i];
             if (entry.clip == nullptr || entry.clip->Id().empty()) {
                 return Fail(BuildCode::InvalidClip, "The clip is missing or has no id.", static_cast<std::int32_t>(i));
+            }
+            if (entry.addMirrored || !entry.timeWarps.empty()) {
+                return Fail(BuildCode::InvalidCopies, "An update cannot add mirrored or time-warped copies; rebuild the database.",
+                            static_cast<std::int32_t>(i));
             }
             const std::string& id = entry.clip->Id();
             if (std::any_of(clips.begin(), clips.end(), [&](const DatabaseClip& c) { return c.id == id; })) {

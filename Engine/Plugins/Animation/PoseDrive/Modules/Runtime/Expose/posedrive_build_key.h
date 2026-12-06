@@ -4,6 +4,7 @@
 
 #include "posedrive_database_builder.h"
 #include "posedrive_feature_vector.h"
+#include "posedrive_mirror_table.h"
 
 #include <cstdint>
 #include <span>
@@ -27,7 +28,7 @@ class BuildKeyHasher final {
 public:
     BuildKeyHasher(const PoseSchema& schema, const BuildOptions& options);
     /// The clip and what sampling it gave.
-    void AddClip(const BuildClip& clip, const SampledClip& sampled);
+    void AddClip(const BuildClip& clip, const SampledClip& sampled, const ClipVariant& variant = {});
     /// The key; never 0 (0 means "no key" in a database).
     [[nodiscard]] std::uint64_t Result() const noexcept;
 

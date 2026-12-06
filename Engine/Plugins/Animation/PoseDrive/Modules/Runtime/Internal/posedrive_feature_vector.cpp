@@ -91,7 +91,8 @@ Native::ClipSamples SampledClip::View(const bool looping) const noexcept {
 }
 
 SampleOutcome SampleClip(const PoseClip& clip, const PoseSchema& schema, const CompiledSchema& compiled, const ClipRig& rig,
-                         const bool looping, const std::uint32_t count, std::vector<WorldBone>& world, SampledClip& out) {
+                         const bool looping, const std::uint32_t count, std::vector<WorldBone>& world, SampledClip& out,
+                         const double speed) {
     out = SampledClip{};
     out.sampleCount = count;
     out.jointCount = static_cast<std::uint32_t>(rig.jointBones.size());
@@ -107,7 +108,7 @@ SampleOutcome SampleClip(const PoseClip& clip, const PoseSchema& schema, const C
     float lastX = 0.0F;
     float lastZ = 1.0F;
     for (std::uint32_t i = 0U; i < count; ++i) {
-        const double time = static_cast<double>(i) / static_cast<double>(schema.sampleRate);
+        const double time = static_cast<double>(i) / static_cast<double>(schema.sampleRate) * speed;
         if (!PoseSkeleton(clip, time, looping, local, world)) {
             return {false, "The clip could not be sampled."};
         }

@@ -48,8 +48,14 @@ inline constexpr std::uint64_t kMaximumDatabaseFileBytes = 1ULL << 31;
 
 /// A clip as recorded in a database.
 struct DatabaseClip final {
+    /// The clip this one plays; a mirrored or time-warped copy keeps the id of the clip it was made from.
     std::string id;
     bool looping = false;
+    /// A left/right mirrored copy of `id`: the rows describe the clip with its left and right swapped.
+    bool mirrored = false;
+    /// How much faster than `id` this copy plays (1 for the clip itself). Row times are in the copy's own time, so the
+    /// time to play in `id` is `time * speed`.
+    float speed = 1.0F;
 
     [[nodiscard]] bool operator==(const DatabaseClip&) const noexcept = default;
 };

@@ -65,9 +65,10 @@ struct SampleOutcome final {
     std::string problem;
 };
 
-/// Poses `count` samples of `clip` at the schema's rate. `world` is scratch the caller keeps between clips.
+/// Poses `count` samples of `clip` at the schema's rate. `world` is scratch the caller keeps between clips. A `speed`
+/// other than 1 plays the clip that much faster: sample `i` poses the clip at `i / rate * speed` seconds.
 [[nodiscard]] SampleOutcome SampleClip(const PoseClip& clip, const PoseSchema& schema, const CompiledSchema& compiled,
                                        const ClipRig& rig, bool looping, std::uint32_t count, std::vector<WorldBone>& world,
-                                       SampledClip& out);
+                                       SampledClip& out, double speed = 1.0);
 
 } // namespace AE::PoseDrive

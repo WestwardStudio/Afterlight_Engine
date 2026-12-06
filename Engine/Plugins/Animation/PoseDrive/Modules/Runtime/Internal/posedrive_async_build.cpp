@@ -14,7 +14,7 @@ namespace {
     std::vector<BuildClip> view;
     view.reserve(clips.size());
     for (const AsyncClip& entry : clips) {
-        view.push_back(BuildClip{entry.clip.get(), entry.looping, entry.tags, entry.ranges});
+        view.push_back(BuildClip{entry.clip.get(), entry.looping, entry.tags, entry.ranges, entry.addMirrored, entry.timeWarps});
     }
     return view;
 }
@@ -26,9 +26,14 @@ std::size_t g_jobsRunning = 0U;
 } // namespace
 
 std::shared_ptr<DatabaseBuildJob> DatabaseBuildJob::StartBuild(PoseSchema schema,
-                                                               std::vector<AsyncClip> clips, BuildOptions options) {
+                                                               std::vector<AsyncClip> clips, BuildOptions options,
+                                                               std::optional<MirrorTable> mirror) {
     std::shared_ptr<DatabaseBuildJob> job(new DatabaseBuildJob());
     job->m_schema = std::move(schema);
+    if (mirror) {
+        job->m_mirror = std::move(*mirror);
+        options.mirror = &job->m_mirror;
+    }
     job->m_clips = std::move(clips);
     job->m_options = std::move(options);
     job->m_options.control = &job->m_control;

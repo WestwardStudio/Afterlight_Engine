@@ -61,6 +61,8 @@ struct LibraryEntry final {
     std::vector<std::vector<MovementCondition>> clipRequirements;
     /// Whether any clip has requirements.
     bool hasRequirements = false;
+    /// The database holds mirrored copies. The host cannot play a mirrored clip yet, so the node never picks one.
+    bool hasMirrored = false;
     /// The movement categories the database offers, in the order it lists them.
     std::vector<MovementCategory> categories;
     /// Every block of the schema, in row order.

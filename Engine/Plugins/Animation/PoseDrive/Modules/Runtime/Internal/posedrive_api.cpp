@@ -7,6 +7,7 @@
 #include "posedrive_database_builder.h"
 
 #include <algorithm>
+#include <optional>
 #include <system_error>
 #include <utility>
 
@@ -201,11 +202,20 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
     std::vector<AsyncClip> clips;
     clips.reserve(request.clips.size());
     for (BuildClip& clip : request.clips) {
-        clips.push_back(AsyncClip{std::move(clip.clip), clip.looping, clip.tags, {}});
+        clips.push_back(AsyncClip{std::move(clip.clip), clip.looping, clip.tags, {}, clip.addMirrored, clip.timeWarps});
     }
     BuildOptions options;
     options.quantization = QuantizationOf(request.quantization);
     options.index = IndexOf(request.index);
+    std::optional<MirrorTable> mirror;
+    if (!request.mirrorPairs.empty()) {
+        mirror.emplace();
+        mirror->axis = request.mirrorAxis == "z" ? MirrorAxis::Z : MirrorAxis::X;
+        for (const auto& pair : request.mirrorPairs) {
+            mirror->pairs.push_back(MirrorPair{pair.first, pair.second});
+        }
+        options.mirror = &*mirror;
+    }
     if (request.skipIfCurrent) {
         PoseDatabase existing;
         if (std::error_code ignored; std::filesystem::exists(request.output, ignored) &&
@@ -213,7 +223,7 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
             std::vector<PoseDrive::BuildClip> view;
             view.reserve(clips.size());
             for (const AsyncClip& entry : clips) {
-                view.push_back(PoseDrive::BuildClip{entry.clip.get(), entry.looping, entry.tags, entry.ranges});
+                view.push_back(PoseDrive::BuildClip{entry.clip.get(), entry.looping, entry.tags, entry.ranges, entry.addMirrored, entry.timeWarps});
             }
             const BuildKeyResult key = ComputeBuildKey(request.schema, options, view);
             if (key.ok && key.key == existing.BuildKey()) {
@@ -223,7 +233,7 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
             }
         }
     }
-    std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options);
+    std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options, std::move(mirror));
     if (!job) {
         return nullptr;
     }

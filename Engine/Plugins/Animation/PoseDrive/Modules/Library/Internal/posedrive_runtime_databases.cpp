@@ -83,6 +83,10 @@ bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string&
             state.refused[pddb] = stamp;
             return false;
         }
+        // A mirrored or time-warped copy plays the asset of the clip it was made from: it is bound once.
+        if (std::ranges::any_of(clips, [&](const LibraryClip& c) { return c.clipId == clip.id; })) {
+            continue;
+        }
         LibraryClip bound{clip.id, *guid, {}};
         if (const auto rule = std::ranges::find_if(authored.clipRules, [&](const ClipRule& r) { return r.clip == *guid; });
             rule != authored.clipRules.end()) {

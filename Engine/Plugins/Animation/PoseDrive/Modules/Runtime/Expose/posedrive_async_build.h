@@ -3,11 +3,13 @@
 #pragma once
 
 #include "posedrive_database_builder.h"
+#include "posedrive_mirror_table.h"
 
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,8 @@ struct AsyncClip final {
     bool looping = false;
     std::uint32_t tags = 0U;
     std::vector<TagRange> ranges;
+    bool addMirrored = false;
+    std::vector<float> timeWarps;
 };
 
 enum class JobState : std::uint8_t {
@@ -51,7 +55,8 @@ public:
     /// Queues a full build of `clips` under `schema`.
     [[nodiscard]] static std::shared_ptr<DatabaseBuildJob> StartBuild(PoseSchema schema,
                                                                        std::vector<AsyncClip> clips,
-                                                                       BuildOptions options);
+                                                                       BuildOptions options,
+                                                                       std::optional<MirrorTable> mirror = std::nullopt);
     /// Queues an update of `existing` (see `UpdatePoseDatabase`); the job keeps `existing` alive.
     [[nodiscard]] static std::shared_ptr<DatabaseBuildJob> StartUpdate(
                                                                         std::shared_ptr<const PoseDatabase> existing,
@@ -88,6 +93,7 @@ private:
 
     BuildControl m_control;
     BuildOptions m_options;
+    MirrorTable m_mirror;
     PoseSchema m_schema;
     std::vector<AsyncClip> m_clips;
     std::shared_ptr<const PoseDatabase> m_existing;

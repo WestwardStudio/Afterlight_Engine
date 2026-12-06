@@ -70,6 +70,7 @@ namespace {
         }
         entry.clipGuids.push_back(found->second);
         entry.clipRequirements.push_back(requirementsById[clip.id]);
+        entry.hasMirrored = entry.hasMirrored || clip.mirrored;
         entry.hasRequirements = entry.hasRequirements || !entry.clipRequirements.back().empty();
     }
 

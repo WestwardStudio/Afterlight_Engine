@@ -52,6 +52,12 @@ std::string MakeDatabaseMetadata(const PoseSchema& schema, const std::vector<Dat
         Json::Value entry = Json::Value::object();
         entry["id"] = clip.id;
         entry["looping"] = clip.looping;
+        if (clip.mirrored) {
+            entry["mirrored"] = true;
+        }
+        if (clip.speed != 1.0F) {
+            entry["speed"] = clip.speed;
+        }
         list.push_back(std::move(entry));
     }
     root["clips"] = std::move(list);
@@ -105,11 +111,19 @@ DatabaseResult PoseDatabase::FromImage(const std::span<const std::byte> image, P
         return Fail(DatabaseCode::SchemaMismatch, "The stored schema does not describe the stored rows.");
     }
     for (const Json::Value& entry : root["clips"]) {
-        if (!entry.is_object() || entry.size() != 2U || !entry.contains("id") || !entry["id"].is_string() ||
-            !entry.contains("looping") || !entry["looping"].is_boolean()) {
+        const bool hasMirrored = entry.is_object() && entry.contains("mirrored");
+        const bool hasSpeed = entry.is_object() && entry.contains("speed");
+        if (!entry.is_object() || entry.size() != 2U + (hasMirrored ? 1U : 0U) + (hasSpeed ? 1U : 0U) || !entry.contains("id") ||
+            !entry["id"].is_string() || !entry.contains("looping") || !entry["looping"].is_boolean() ||
+            (hasMirrored && !(entry["mirrored"].is_boolean() && entry["mirrored"].get<bool>())) ||
+            (hasSpeed && !entry["speed"].is_number())) {
             return Fail(DatabaseCode::InvalidMetadata, "A stored clip entry is malformed.");
         }
-        DatabaseClip clip{entry["id"].get<std::string>(), entry["looping"].get<bool>()};
+        DatabaseClip clip{entry["id"].get<std::string>(), entry["looping"].get<bool>(), hasMirrored,
+                          hasSpeed ? entry["speed"].get<float>() : 1.0F};
+        if (!(clip.speed >= 0.25F && clip.speed <= 4.0F)) {
+            return Fail(DatabaseCode::InvalidMetadata, "A stored clip speed is out of range.");
+        }
         if (clip.id.empty() || clip.id.size() > kMaximumClipIdBytes) {
             return Fail(DatabaseCode::InvalidMetadata, "A stored clip id has an unusable length.");
         }

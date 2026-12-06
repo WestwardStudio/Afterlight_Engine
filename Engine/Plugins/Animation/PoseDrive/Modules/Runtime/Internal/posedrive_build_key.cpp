@@ -43,9 +43,11 @@ BuildKeyHasher::BuildKeyHasher(const PoseSchema& schema, const BuildOptions& opt
     }
 }
 
-void BuildKeyHasher::AddClip(const BuildClip& clip, const SampledClip& sampled) {
+void BuildKeyHasher::AddClip(const BuildClip& clip, const SampledClip& sampled, const ClipVariant& variant) {
     Text(clip.clip->Id());
     Value(clip.looping);
+    Value(variant.mirrored);
+    Value(variant.speed);
     Value(clip.tags);
     const std::uint64_t ranges = clip.ranges.size();
     Value(ranges);
@@ -80,17 +82,20 @@ BuildKeyResult ComputeBuildKey(const PoseSchema& schema, const BuildOptions& opt
         if (entry.clip == nullptr || !entry.clip->Skeletal() || entry.clip->Bones().empty()) {
             return {false, 0U, "A clip is missing or has no skeleton."};
         }
-        ClipRig rig;
         std::string problem;
-        if (!ResolveRig(*entry.clip, schema, compiled, rig, problem)) {
+        const std::vector<ClipVariant> variants = VariantsOf(entry, problem);
+        if (variants.empty()) {
             return {false, 0U, problem};
         }
-        const std::uint32_t count = SampleCountFor(entry.clip->Duration(), schema.sampleRate, entry.looping);
-        SampledClip sampled;
-        if (const SampleOutcome outcome = SampleClip(*entry.clip, schema, compiled, rig, entry.looping, count, world, sampled); !outcome.ok) {
-            return {false, 0U, outcome.problem};
+        for (const ClipVariant& variant : variants) {
+            const std::uint32_t count = VariantSampleCount(*entry.clip, schema, entry.looping, variant);
+            SampledClip sampled;
+            if (const VariantOutcome outcome = SampleVariant(*entry.clip, schema, compiled, options.mirror, variant, entry.looping, count, world, sampled);
+                !outcome.ok) {
+                return {false, 0U, outcome.problem};
+            }
+            hasher.AddClip(entry, sampled, variant);
         }
-        hasher.AddClip(entry, sampled);
     }
     return {true, hasher.Result(), {}};
 }

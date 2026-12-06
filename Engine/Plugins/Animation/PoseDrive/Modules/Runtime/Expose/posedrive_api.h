@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 /// The one door between PoseDrive's editor and its runtime. The editor module includes this header and no other
@@ -29,6 +30,10 @@ struct BuildClip final {
     std::shared_ptr<const PoseClip> clip;
     bool looping = false;
     std::uint32_t tags = 0U;
+    /// Also build a left/right mirrored copy (needs `BuildRequest::mirrorPairs`).
+    bool addMirrored = false;
+    /// Also build a copy at each of these speeds (0.25 to 4, not 1).
+    std::vector<float> timeWarps;
 };
 
 struct BuildRequest final {
@@ -43,6 +48,9 @@ struct BuildRequest final {
     /// When the database already at `output` was made from exactly these inputs (its build key matches), do not build:
     /// the build finishes at once with `BuildReport::upToDate` set and the file is left alone.
     bool skipIfCurrent = false;
+    /// Left and right joint names of each pair, and the plane ("x" or "z") the mirrored copies are reflected in.
+    std::vector<std::pair<std::string, std::string>> mirrorPairs;
+    std::string mirrorAxis = "x";
 };
 
 enum class BuildState : std::uint8_t {

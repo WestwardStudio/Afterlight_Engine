@@ -508,6 +508,7 @@ public:
         }
         if (entry != m_entry) {
             m_entry = entry;
+            m_chosenClip = -1;
             m_cache.Clear();
             m_sinceSearch = m_settings.searchInterval;   // search at once against the new database
             if (std::string problem = Prepare(*entry); !problem.empty()) {
@@ -525,15 +526,22 @@ public:
         // What is playing, as a row of this database (if it is one of its clips).
         std::int32_t playingClip = -1;
         std::int64_t playingRow = -1;
+        // The playing time in the timeline of the database clip's rows (a time-warped copy is stretched).
+        double playingRowTime = context.playingTimeSeconds;
         bool clipEnded = false;
         if (context.playing) {
-            playingClip = entry->ClipOf(context.playingClip);
+            // Time-warped copies share their clip's asset; the copy this node chose last is the one playing.
+            playingClip = m_chosenClip >= 0 && static_cast<std::size_t>(m_chosenClip) < entry->clipGuids.size() &&
+                                  entry->clipGuids[static_cast<std::size_t>(m_chosenClip)] == context.playingClip
+                              ? m_chosenClip
+                              : entry->ClipOf(context.playingClip);
             if (playingClip >= 0) {
                 const std::uint32_t clip = static_cast<std::uint32_t>(playingClip);
-                playingRow = entry->NearestRow(clip, context.playingTimeSeconds);
+                playingRowTime = context.playingTimeSeconds / static_cast<double>(database.Clips()[clip].speed);
+                playingRow = entry->NearestRow(clip, playingRowTime);
                 if (playingRow >= 0 && !database.Clips()[clip].looping) {
                     const double lastTime = static_cast<double>(database.Sample(entry->clipEndRow[clip] - 1U).time);
-                    clipEnded = context.playingTimeSeconds > lastTime + 1.0 / static_cast<double>(database.Schema().sampleRate);
+                    clipEnded = playingRowTime > lastTime + 1.0 / static_cast<double>(database.Schema().sampleRate);
                 }
             }
         }
@@ -630,10 +638,12 @@ public:
         request.filter = filter;
         // Clips whose requirements do not hold here never reach the search, so they cannot crowd out the ones that do.
         std::uint32_t infeasible = 0U;
-        if (entry->hasRequirements) {
+        if (entry->hasRequirements || entry->hasMirrored) {
             m_allowedClips.assign(database.Clips().size(), 1U);
             for (std::uint32_t clip = 0U; clip < m_allowedClips.size(); ++clip) {
-                if (!feasible(clip)) {
+                if (database.Clips()[clip].mirrored) {
+                    m_allowedClips[clip] = 0U;   // not playable by the host yet
+                } else if (!feasible(clip)) {
                     m_allowedClips[clip] = 0U;
                     ++infeasible;
                 }
@@ -656,7 +666,7 @@ public:
             const DatabaseSample sample = database.Sample(hit.row);
             ++considered;
             const bool nearPlaying = playingClip >= 0 && static_cast<std::int32_t>(sample.clip) == playingClip &&
-                                     std::fabs(static_cast<double>(sample.time) - context.playingTimeSeconds) <=
+                                     std::fabs(static_cast<double>(sample.time) - playingRowTime) <=
                                          static_cast<double>(m_settings.neighborhood);
             if (nearPlaying) {
                 skippedNeighbor = true;
@@ -726,8 +736,10 @@ public:
 
         Playback playback;
         playback.clip = entry->clipGuids[sample.clip];
-        playback.timeSeconds = static_cast<double>(sample.time);
-        playback.speed = m_settings.playbackSpeed;
+        const float clipSpeed = database.Clips()[sample.clip].speed;
+        m_chosenClip = static_cast<std::int32_t>(sample.clip);
+        playback.timeSeconds = static_cast<double>(sample.time) * static_cast<double>(clipSpeed);
+        playback.speed = m_settings.playbackSpeed * clipSpeed;
         playback.loop = database.Clips()[sample.clip].looping;
         playback.fadeSeconds = context.playing ? m_settings.blend : 0.0F;
         return playback;
@@ -939,6 +951,8 @@ private:
     SearchCache m_cache;
     std::vector<std::uint8_t> m_allowedClips;
     std::shared_ptr<const LibraryEntry> m_entry;
+    /// The database clip (a copy, possibly time-warped) this node last asked the host to play; -1 before any.
+    std::int32_t m_chosenClip = -1;
     Native::SearchFilter m_filter;
     std::vector<std::uint32_t> m_categoryMasks;
     /// The categories in force for the database being searched.

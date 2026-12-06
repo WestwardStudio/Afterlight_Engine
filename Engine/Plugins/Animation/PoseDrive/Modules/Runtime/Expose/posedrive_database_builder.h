@@ -16,6 +16,7 @@
 namespace AE::PoseDrive {
 
 struct SharedScaling;
+struct MirrorTable;
 
 // Cooks animation clips into a pose database. Each clip is resampled at the schema's rate, its skeleton is posed
 // from the clip's own rest pose, the root's ground position and facing are taken from the schema's root joint, and the
@@ -37,6 +38,13 @@ struct BuildClip final {
     std::uint32_t tags = 0U;
     /// Tags only some samples carry.
     std::vector<TagRange> ranges;
+    /// Also build a left/right mirrored copy of the clip (needs `BuildOptions::mirror`). Its rows are flagged in the
+    /// database (`DatabaseClip::mirrored`).
+    bool addMirrored = false;
+    /// Also build a copy of the clip played at each of these speeds (for example 0.8 and 1.25), each at least 0.25 and
+    /// at most 4. A copy's rows are timed in its own, stretched time (`DatabaseClip::speed`). Applies to the mirrored
+    /// copy too.
+    std::vector<float> timeWarps;
 };
 
 /// Which search index a built database carries.
@@ -76,6 +84,8 @@ struct BuildOptions final {
     /// Optional; must outlive the call. When set, the rows are normalized with these means and spreads instead of the
     /// ones of the clips being built (see posedrive_shared_scaling.h); a mismatch with the schema is refused.
     const SharedScaling* scaling = nullptr;
+    /// Optional; must outlive the call. Names the left/right joint pairs and the mirror plane for `BuildClip::addMirrored`.
+    const MirrorTable* mirror = nullptr;
 };
 
 /// What timing one search backend on a database gave.
@@ -116,6 +126,8 @@ enum class BuildCode : std::uint8_t {
     Cancelled,
     /// `BuildOptions::scaling` was made for another layout than the schema's, or holds unusable numbers.
     ScalingMismatch,
+    /// A clip asks for copies the build cannot make (no mirror table, a bad table or a speed out of range).
+    InvalidCopies,
 };
 
 struct BuildResult final {

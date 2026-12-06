@@ -4,6 +4,7 @@
 
 #include "posedrive_database_builder.h"
 #include "posedrive_fake_world.h"
+#include "posedrive_mirror_table.h"
 #include "posedrive_test_clip.h"
 
 #include <map>
@@ -332,6 +333,45 @@ TEST_F(PoseSearchNodeTest, TheQueryPicksTheClipThatMatchesAndSwitchesWhenItChang
     EXPECT_EQ(Node().LastDecision().clipId, "fast");
     EXPECT_NE(Node().Explain().find("better match"), std::string::npos) << Node().Explain();
     EXPECT_GE(Node().Searches(), 2U);
+}
+
+TEST_F(PoseSearchNodeTest, ATimeWarpedCopyPlaysItsClipFasterAndMirroredCopiesAreNeverPlayed) {
+    // Both clips with a mirrored copy and a copy at twice the speed; no joint is paired because the schema reads none.
+    MirrorTable table;
+    table.pairs = {MirrorPair{"LeftHand", "RightHand"}};
+    BuildClip slow{fixture.slow.get(), true, 1U, {}};
+    BuildClip fast{fixture.fast.get(), true, 2U, {}};
+    for (BuildClip* clip : {&slow, &fast}) {
+        clip->addMirrored = true;
+        clip->timeWarps = {2.0F};
+    }
+    BuildOptions options;
+    options.index = IndexChoice::Linear;
+    options.mirror = &table;
+    fixture.database = std::make_shared<PoseDatabase>();
+    ASSERT_TRUE(BuildPoseDatabase(fixture.schema, std::vector<BuildClip>{slow, fast}, options, *fixture.database).IsOk());
+    ASSERT_EQ(fixture.database->Clips().size(), 8U);
+    Load();
+    MakeNode(Standard());
+
+    // 4 m/s is what the fast clip gives at twice its speed.
+    SetMove(4.0F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kFastGuid);
+    EXPECT_FLOAT_EQ(speed, 2.0F);
+    const DatabaseClip& chosen = fixture.database->Clips()[static_cast<std::size_t>(library->Find("moves")->ClipOf(kFastGuid))];
+    EXPECT_EQ(chosen.id, "fast");
+
+    // The next steps keep that copy as the playing one: no needless switch back to the clip at its own speed.
+    for (int i = 0; i < 6; ++i) {
+        ASSERT_TRUE(Step());
+    }
+    EXPECT_FLOAT_EQ(speed, 2.0F);
+    EXPECT_EQ(playingClip, kFastGuid);
+
+    // Whatever was chosen along the way, it was never a mirrored copy.
+    const DatabaseSample sample = fixture.database->Sample(Node().LastDecision().row);
+    EXPECT_FALSE(fixture.database->Clips()[sample.clip].mirrored);
 }
 
 TEST_F(PoseSearchNodeTest, ATagFilterRestrictsTheChoice) {
