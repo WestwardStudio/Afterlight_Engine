@@ -9,6 +9,7 @@
 #include <memory>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 
 #include "Support/test_scratch.h"
 
@@ -92,6 +93,86 @@ TEST(VfxEditorGraphTest, BuildThenExtract_RoundTripsEveryTemplateEmitter) {
             extracted = stripPlacement(std::move(extracted));
             EXPECT_TRUE(extracted == ref) << "template " << static_cast<int>(kind) << " emitter " << i;
         }
+    }
+}
+
+TEST(VfxEditorGraphTest, BuildThenExtract_PreservesDisabledModuleState) {
+    EnsurePrismHosted();
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+
+    Asset::ParticleModule* disabledModule = nullptr;
+    Asset::ParticleEmitterAsset& emitter = system.emitters.front();
+    for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn,
+                        &emitter.particleUpdate, &emitter.render}) {
+        if (!stage->empty()) {
+            disabledModule = &stage->front();
+            break;
+        }
+    }
+    ASSERT_NE(disabledModule, nullptr) << "the Sparks template must contain an executable module";
+    const std::uint32_t disabledId = disabledModule->id;
+    disabledModule->enabled = false;
+
+    prism::BlueprintGraph graph;
+    BuildEmitterGraph(system, 0U, graph);
+    Asset::ParticleEmitterAsset extracted;
+    ASSERT_TRUE(ExtractEmitterFromGraph(graph, system, 0U, extracted));
+
+    const auto findModule = [disabledId](const Asset::ParticleEmitterAsset& source)
+        -> const Asset::ParticleModule* {
+        for (const auto* stage : {&source.emitterUpdate, &source.particleSpawn,
+                                  &source.particleUpdate, &source.render, &source.detached}) {
+            const auto it = std::find_if(stage->begin(), stage->end(),
+                                         [disabledId](const Asset::ParticleModule& module) {
+                                             return module.id == disabledId;
+                                         });
+            if (it != stage->end()) {
+                return &*it;
+            }
+        }
+        return nullptr;
+    };
+    const Asset::ParticleModule* const roundTripped = findModule(extracted);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_FALSE(roundTripped->enabled);
+}
+
+TEST(VfxEditorGraphTest, BuildThenExtract_PreservesEmitterStackModuleOrder) {
+    EnsurePrismHosted();
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+    Asset::ParticleEmitterAsset& emitter = system.emitters.front();
+
+    std::vector<Asset::ParticleModule>* orderedStage = nullptr;
+    std::size_t stageIndex = 0U;
+    std::array<std::vector<Asset::ParticleModule>*, 4U> stages{
+        &emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate, &emitter.render};
+    for (std::size_t i = 0U; i < stages.size(); ++i) {
+        if (stages[i]->size() >= 2U) {
+            orderedStage = stages[i];
+            stageIndex = i;
+            break;
+        }
+    }
+    ASSERT_NE(orderedStage, nullptr) << "the Sparks template must contain a stage with multiple modules";
+
+    std::iter_swap(orderedStage->begin(), std::next(orderedStage->begin()));
+    std::vector<std::uint32_t> expectedIds;
+    for (const Asset::ParticleModule& module : *orderedStage) {
+        expectedIds.push_back(module.id);
+    }
+
+    prism::BlueprintGraph graph;
+    BuildEmitterGraph(system, 0U, graph);
+    Asset::ParticleEmitterAsset extracted;
+    ASSERT_TRUE(ExtractEmitterFromGraph(graph, system, 0U, extracted));
+
+    const std::array<const std::vector<Asset::ParticleModule>*, 4U> extractedStages{
+        &extracted.emitterUpdate, &extracted.particleSpawn, &extracted.particleUpdate, &extracted.render};
+    ASSERT_EQ(extractedStages[stageIndex]->size(), expectedIds.size());
+    for (std::size_t i = 0U; i < expectedIds.size(); ++i) {
+        EXPECT_EQ((*extractedStages[stageIndex])[i].id, expectedIds[i]) << "module order at index " << i;
     }
 }
 

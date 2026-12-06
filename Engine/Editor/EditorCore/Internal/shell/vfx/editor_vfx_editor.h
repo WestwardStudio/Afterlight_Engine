@@ -41,7 +41,7 @@ class VfxTimelineWidget;
 ///   [#1 logo] [title bar: File Edit Window Help | drag strip | - [] x]
 ///   [       ] [#2 the particle system's document tab                 ]
 ///   [ Save | Undo Redo | Compile | FixedSeed Grid Bounds | status    ]
-///   [ Left: 3D Preview + Transport + Timeline / Emitters | Centre: Particle Graph / Compile Results | Right: Inspector / User Parameters ]
+///   [ Left: 3D Preview + Transport + Timeline / Emitters | Centre: Particle Graph / Emitter Stack + Compile Results | Right: Inspector / User Parameters ]
 class EditorVfxEditor final {
 public:
     EditorVfxEditor(Editor& editor, EditorHost& host);
@@ -70,6 +70,7 @@ private:
     void RequestClose();
     void Refresh();
     void RebuildEmittersList();
+    void RebuildStackList();
     void RebuildParametersList();
     void RebuildGraphFromAsset();
     void SyncGraphToAsset();
@@ -96,6 +97,7 @@ private:
     std::shared_ptr<prism::Widget> m_leftColumn;
     std::shared_ptr<prism::Widget> m_rightColumn;
     std::shared_ptr<prism::Widget> m_compilePanel;
+    std::shared_ptr<prism::Widget> m_stackPanel;
     bool m_graphFocus = false;
     void SetGraphFocus(bool on);
     std::shared_ptr<prism::ComboBox> m_speedCombo;
@@ -106,6 +108,7 @@ private:
     std::shared_ptr<prism::Label> m_status;
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
+    std::shared_ptr<prism::ScrollBox> m_stackScroll;
     std::shared_ptr<prism::Button> m_addEmitterButton;
     std::shared_ptr<prism::ScrollBox> m_parametersScroll;
 

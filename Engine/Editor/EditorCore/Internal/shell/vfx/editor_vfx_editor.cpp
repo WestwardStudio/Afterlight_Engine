@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -161,6 +162,7 @@ void EditorVfxEditor::SelectModuleId(const std::uint32_t moduleId) {
     if (m_graph && moduleId != 0U) {
         m_graph->select(static_cast<int>(moduleId));
     }
+    RebuildStackList();
     if (m_window != 0 && m_host.IsReady()) {
         m_host.App().runInWindow(m_window, [this] { RebuildInspector(); });
     }
@@ -183,6 +185,8 @@ void EditorVfxEditor::Sync() {
         m_compileTable.reset();
         m_compileSummaryLabel.reset();
         m_emittersScroll.reset();
+        m_stackScroll.reset();
+        m_stackPanel.reset();
         m_addEmitterButton.reset();
         m_parametersScroll.reset();
         m_inspectorScroll.reset();
@@ -427,7 +431,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildTitleBar() {
 
 void EditorVfxEditor::SetGraphFocus(const bool on) {
     m_graphFocus = on;
-    for (const std::shared_ptr<prism::Widget>& panel : {m_leftColumn, m_rightColumn, m_compilePanel}) {
+    for (const std::shared_ptr<prism::Widget>& panel : {m_leftColumn, m_rightColumn, m_compilePanel, m_stackPanel}) {
         if (panel) {
             panel->setVisible(!on);
         }
@@ -712,6 +716,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         if (picked != m_selectedModuleId) {
             m_selectedModuleId = picked;
             m_shownModuleId = picked;
+            RebuildStackList();
             RebuildInspector();
         }
     };
@@ -795,10 +800,27 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     compileBox->add(MakeSectionHeader(std::move(compileHeader)));
     compileBox->add(m_compileTable, prism::Slot{1.0F});
 
-    auto centreSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
-    centreSplit->add(Panel(graphBox), prism::Splitter::Pane{590.0F, 260.0F, 1e9F, true});
+    // The lower workspace pairs the module stack with diagnostics. Both are views over the
+    // same session/asset; the graph remains authoritative for execution order and connections.
+    auto stackHeader = prism::hbox(6.0F);
+    stackHeader->setPadding(prism::Margin(8.0F, 4.0F, 8.0F, 4.0F));
+    stackHeader->add(prism::make<prism::Label>("Emitter Stack", prism::FontRole::Medium), CentreSlot());
+    stackHeader->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+    stackHeader->add(prism::make<prism::Label>("Execution order", prism::FontRole::Small), CentreSlot());
+    m_stackScroll = prism::make<prism::ScrollBox>();
+    auto stackBox = prism::vbox(0.0F);
+    stackBox->add(MakeSectionHeader(std::move(stackHeader)));
+    stackBox->add(m_stackScroll, prism::Slot{1.0F});
+    m_stackPanel = Panel(stackBox);
+
+    auto lowerSplit = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
+    lowerSplit->add(m_stackPanel, prism::Splitter::Pane{360.0F, 220.0F, 1e9F, false});
     m_compilePanel = Panel(compileBox);
-    centreSplit->add(m_compilePanel, prism::Splitter::Pane{165.0F, 110.0F, 360.0F, false});
+    lowerSplit->add(m_compilePanel, prism::Splitter::Pane{500.0F, 220.0F, 1e9F, true});
+
+    auto centreSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
+    centreSplit->add(Panel(graphBox), prism::Splitter::Pane{590.0F, 300.0F, 1e9F, true});
+    centreSplit->add(lowerSplit, prism::Splitter::Pane{245.0F, 170.0F, 420.0F, false});
     EditorLayoutStore::Instance().BindSplitter("vfx.centre", *centreSplit);
     return centreSplit;
 }
@@ -1082,6 +1104,154 @@ void EditorVfxEditor::RebuildEmittersList() {
     }
 
     m_emittersScroll->setContent(prism::make<FitWidth>(list));
+}
+
+void EditorVfxEditor::RebuildStackList() {
+    if (!m_stackScroll) {
+        return;
+    }
+    Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+    if (session == nullptr || session->selectedEmitter >= session->system.emitters.size()) {
+        m_stackScroll->setContent(prism::make<prism::Label>("No emitter selected.", prism::FontRole::Small));
+        return;
+    }
+
+    const std::size_t emitterIndex = session->selectedEmitter;
+    const Asset::ParticleEmitterAsset& emitter = session->system.emitters[emitterIndex];
+    auto list = prism::vbox(3.0F);
+    list->setPadding(prism::Margin(6.0F));
+
+    const auto addStage = [this, &list, emitterIndex](
+                              const char* stageName,
+                              const std::vector<Asset::ParticleModule>& modules,
+                              const bool allowReorder) {
+        if (modules.empty()) {
+            return;
+        }
+        auto header = prism::hbox();
+        auto label = prism::make<prism::Label>(stageName, prism::FontRole::Small);
+        label->setColor(prism::ThemeColor(&prism::Theme::textDim));
+        header->add(label, CentreSlot());
+        header->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+        header->add(prism::make<prism::Label>(std::to_string(modules.size()), prism::FontRole::Mono), CentreSlot());
+        list->add(MakeSectionHeader(std::move(header)));
+
+        for (std::size_t moduleIndex = 0U; moduleIndex < modules.size(); ++moduleIndex) {
+            const Asset::ParticleModule& module = modules[moduleIndex];
+            const Asset::ParticleModuleDescriptor* const descriptor =
+                Asset::FindParticleModuleDescriptor(module.type);
+            const std::string moduleName = descriptor != nullptr
+                                               ? std::string(descriptor->displayName)
+                                               : "Unknown Module";
+            auto row = prism::hbox(4.0F);
+            row->setPadding(prism::Margin(2.0F, 1.0F, 2.0F, 1.0F));
+
+            auto enabled = prism::make<prism::CheckBox>("", module.enabled);
+            enabled->setTooltip("Enable or disable this module");
+            enabled->onChange = [this, emitterIndex, moduleId = module.id](const bool value) {
+                m_editor.EditVfxSystem([emitterIndex, moduleId, value](Asset::ParticleSystemAsset& system) {
+                    if (emitterIndex >= system.emitters.size()) {
+                        return;
+                    }
+                    Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                    const auto setEnabled = [moduleId, value](std::vector<Asset::ParticleModule>& stage) {
+                        for (Asset::ParticleModule& candidate : stage) {
+                            if (candidate.id == moduleId) {
+                                candidate.enabled = value;
+                                return;
+                            }
+                        }
+                    };
+                    setEnabled(target.emitterUpdate);
+                    setEnabled(target.particleSpawn);
+                    setEnabled(target.particleUpdate);
+                    setEnabled(target.render);
+                    setEnabled(target.detached);
+                });
+            };
+            row->add(enabled, CentreSlot());
+
+            const bool selected = module.id == m_selectedModuleId;
+            auto select = prism::make<prism::Button>(
+                moduleName, prism::Icon::VfxGraph,
+                selected ? prism::ButtonStyle::Primary : prism::ButtonStyle::Flat);
+            select->setTooltip(descriptor != nullptr ? std::string(descriptor->description)
+                                                     : "Unknown VFX module");
+            select->onClick = [this, moduleId = module.id] {
+                SelectModuleId(moduleId);
+                if (m_graph) {
+                    m_graph->frameSelection();
+                }
+            };
+            row->add(select, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
+
+            if (allowReorder) {
+                auto moveUp = prism::make<prism::Button>("", prism::Icon::ChevronUp, prism::ButtonStyle::Flat);
+                moveUp->setTooltip("Move module earlier in this stage");
+                moveUp->setEnabled(moduleIndex > 0U);
+                moveUp->onClick = [this, emitterIndex, moduleId = module.id]() {
+                    m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
+                        if (emitterIndex >= system.emitters.size()) {
+                            return;
+                        }
+                        Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                        for (auto* stage : {&target.emitterUpdate, &target.particleSpawn,
+                                            &target.particleUpdate, &target.render}) {
+                            const auto it = std::find_if(stage->begin(), stage->end(),
+                                [moduleId](const Asset::ParticleModule& candidate) { return candidate.id == moduleId; });
+                            if (it != stage->end() && it != stage->begin()) {
+                                std::iter_swap(it, std::prev(it));
+                                return;
+                            }
+                        }
+                    });
+                };
+                auto moveDown = prism::make<prism::Button>("", prism::Icon::ChevronDown, prism::ButtonStyle::Flat);
+                moveDown->setTooltip("Move module later in this stage");
+                moveDown->setEnabled(moduleIndex + 1U < modules.size());
+                moveDown->onClick = [this, emitterIndex, moduleId = module.id]() {
+                    m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
+                        if (emitterIndex >= system.emitters.size()) {
+                            return;
+                        }
+                        Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                        for (auto* stage : {&target.emitterUpdate, &target.particleSpawn,
+                                            &target.particleUpdate, &target.render}) {
+                            const auto it = std::find_if(stage->begin(), stage->end(),
+                                [moduleId](const Asset::ParticleModule& candidate) { return candidate.id == moduleId; });
+                            if (it != stage->end() && std::next(it) != stage->end()) {
+                                std::iter_swap(it, std::next(it));
+                                return;
+                            }
+                        }
+                    });
+                };
+                row->add(moveUp, CentreSlot());
+                row->add(moveDown, CentreSlot());
+            }
+
+            auto idLabel = prism::make<prism::Label>("#" + std::to_string(module.id), prism::FontRole::Mono);
+            idLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
+            row->add(idLabel, CentreSlot());
+            list->add(row);
+        }
+    };
+
+    addStage("EMITTER UPDATE", emitter.emitterUpdate, true);
+    addStage("PARTICLE SPAWN", emitter.particleSpawn, true);
+    addStage("PARTICLE UPDATE", emitter.particleUpdate, true);
+    addStage("RENDER", emitter.render, true);
+    addStage("DETACHED", emitter.detached, false);
+
+    if (emitter.emitterUpdate.empty() && emitter.particleSpawn.empty() &&
+        emitter.particleUpdate.empty() && emitter.render.empty() && emitter.detached.empty()) {
+        auto empty = prism::make<prism::Label>("This emitter has no modules yet. Add modules from the PRISM graph.",
+                                               prism::FontRole::Small);
+        empty->setColor(prism::ThemeColor(&prism::Theme::textDim));
+        list->add(empty);
+    }
+
+    m_stackScroll->setContent(prism::make<FitWidth>(list));
 }
 
 void EditorVfxEditor::RebuildParametersList() {
@@ -1481,6 +1651,7 @@ void EditorVfxEditor::Refresh() {
         m_shownCompileCount = session->compileMessages.size();
         m_shownValid = true;
         RebuildEmittersList();
+        RebuildStackList();
         RebuildParametersList();
         RebuildGraphFromAsset();
         if (emitterChanged && m_graph) {
@@ -1492,6 +1663,7 @@ void EditorVfxEditor::Refresh() {
         if (selectionChanged) {
             // Selection changes update only the Inspector; never rebuild the graph mid-drag.
             m_shownModuleId = m_selectedModuleId;
+            RebuildStackList();
             RebuildInspector();
         }
         if (m_shownCompileCount != session->compileMessages.size()) {
