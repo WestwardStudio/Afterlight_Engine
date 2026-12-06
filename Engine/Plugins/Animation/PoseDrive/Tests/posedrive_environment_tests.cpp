@@ -63,6 +63,28 @@ TEST(PoseDriveEnvironment, AWallAheadIsFoundWithItsDistanceAndHeight) {
     EXPECT_GT(sample.wallDistance, 1.9F);
 }
 
+TEST(PoseDriveEnvironment, WallsToTheSidesAreFoundOnTheCorrectHand) {
+    FakeWorld world = Floor();
+    world.Add({0.8F, 0.0F, -2.0F}, {1.0F, 2.0F, 2.0F});    // a wall 0.8 m to +X, tall enough for the waist ray
+    EnvironmentSample sample = ProbeEnvironment({0.0F, 0.0F, 0.0F}, 0.0F, {}, Caster(world));
+    EXPECT_NEAR(sample.wallRight, 0.8F, 1.0e-4F) << "facing +Z, +X is the right hand";
+    EXPECT_FLOAT_EQ(sample.wallLeft, ProbeSettings{}.sideRange);
+    EXPECT_FLOAT_EQ(sample.wallDistance, ProbeSettings{}.wallRange) << "nothing ahead";
+
+    // Turned around, the same wall is on the left.
+    sample = ProbeEnvironment({0.0F, 0.0F, 0.0F}, std::numbers::pi_v<float>, {}, Caster(world));
+    EXPECT_NEAR(sample.wallLeft, 0.8F, 1.0e-3F);
+    EXPECT_FLOAT_EQ(sample.wallRight, ProbeSettings{}.sideRange);
+
+    // A wall farther than the side range is not reported, and a step below the waist is not a wall.
+    ProbeSettings near;
+    near.sideRange = 0.5F;
+    EXPECT_FLOAT_EQ(ProbeEnvironment({0.0F, 0.0F, 0.0F}, 0.0F, near, Caster(world)).wallRight, 0.5F);
+    FakeWorld step = Floor();
+    step.Add({0.5F, 0.0F, -2.0F}, {1.0F, 0.3F, 2.0F});
+    EXPECT_FLOAT_EQ(ProbeEnvironment({0.0F, 0.0F, 0.0F}, 0.0F, {}, Caster(step)).wallRight, ProbeSettings{}.sideRange);
+}
+
 TEST(PoseDriveEnvironment, AWallTallerThanTheLimitReadsAsTheLimit) {
     FakeWorld world = Floor();
     world.Add({-2.0F, 0.0F, 1.0F}, {2.0F, 5.0F, 1.5F});
@@ -128,7 +150,7 @@ TEST(PoseDriveEnvironment, TheNumbersHaveNamesForCategories) {
     EXPECT_DOUBLE_EQ(value, 2.0);
     EXPECT_FALSE(EnvironmentValue(sample, "env.nothing", value));
     EXPECT_FALSE(EnvironmentValue(sample, "wallDistance", value));
-    for (const char* name : {"env.groundHeight", "env.slope", "env.wallDistance", "env.obstacleHeight", "env.headClearance", "env.dropAhead"}) {
+    for (const char* name : {"env.groundHeight", "env.slope", "env.wallDistance", "env.obstacleHeight", "env.headClearance", "env.dropAhead", "env.wallLeft", "env.wallRight"}) {
         EXPECT_TRUE(IsEnvironmentName(name)) << name;
     }
     EXPECT_FALSE(IsEnvironmentName("env."));

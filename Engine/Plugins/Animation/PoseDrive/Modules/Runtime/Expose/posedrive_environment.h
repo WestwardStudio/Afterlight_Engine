@@ -41,6 +41,8 @@ struct ProbeSettings final {
     /// How far ahead the ground is checked for a drop.
     float ledgeDistance = 0.6F;
     float ledgeRange = 3.0F;
+    /// How far to each side a wall is looked for (wall run, wall slide, squeezing along a wall).
+    float sideRange = 1.5F;
 };
 
 struct EnvironmentSample final {
@@ -58,6 +60,9 @@ struct EnvironmentSample final {
     float headClearance = 0.0F;
     /// Metres the ground falls away a step ahead (0 level, negative: it rises); `ledgeRange` when there is none.
     float dropAhead = 0.0F;
+    /// Metres to a wall at waist height to the character's left / right; `sideRange` when there is none.
+    float wallLeft = 0.0F;
+    float wallRight = 0.0F;
 };
 
 /// The environment around a character standing at `position` (its feet, world space) and facing `headingRadians`
@@ -66,7 +71,7 @@ struct EnvironmentSample final {
                                                  const ProbeSettings& settings, const ProbeRayFn& cast);
 
 /// A sample's number by the name a category uses: env.groundHeight, env.slope, env.wallDistance, env.obstacleHeight,
-/// env.headClearance, env.dropAhead. False for any other name.
+/// env.headClearance, env.dropAhead, env.wallLeft, env.wallRight. False for any other name.
 [[nodiscard]] bool EnvironmentValue(const EnvironmentSample& sample, std::string_view name, double& out) noexcept;
 
 /// Whether `name` is one of the environment numbers.

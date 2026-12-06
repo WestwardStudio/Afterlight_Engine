@@ -176,6 +176,9 @@ struct Settings final {
         } else if (name == "probe.ledgeDistance") {
             problem = needFloat(0.05F, 5.0F);
             settings.probe.ledgeDistance = parameter.value;
+        } else if (name == "probe.sideRange") {
+            problem = needFloat(0.1F, 20.0F);
+            settings.probe.sideRange = parameter.value;
         } else if (name == "probe.ledgeRange") {
             problem = needFloat(0.1F, 50.0F);
             settings.probe.ledgeRange = parameter.value;

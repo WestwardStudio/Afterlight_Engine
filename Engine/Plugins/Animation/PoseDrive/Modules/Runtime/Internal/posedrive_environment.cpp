@@ -25,6 +25,8 @@ EnvironmentSample ProbeEnvironment(const Math::Vector3& position, const float he
     sample.wallDistance = settings.wallRange;
     sample.headClearance = settings.ceilingRange;
     sample.dropAhead = settings.ledgeRange;
+    sample.wallLeft = settings.sideRange;
+    sample.wallRight = settings.sideRange;
     if (!cast || !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
         !std::isfinite(headingRadians)) {
         return sample;
@@ -64,6 +66,17 @@ EnvironmentSample ProbeEnvironment(const Math::Vector3& position, const float he
              settings.stepUp + settings.ledgeRange, hit)) {
         sample.dropAhead = hit.distance - settings.stepUp;
     }
+
+    // Left is the heading turned a quarter toward -X when facing +Z; a side wall is a steep surface, like the front one.
+    const Math::Vector3 right{forwardZ, 0.0F, -forwardX};
+    const Math::Vector3 left{-forwardZ, 0.0F, forwardX};
+    const Math::Vector3 waist = Offset(position, 0.0F, settings.waistHeight, 0.0F);
+    if (cast(waist, left, settings.sideRange, hit) && std::fabs(hit.normal.y) < 0.5F) {
+        sample.wallLeft = hit.distance;
+    }
+    if (cast(waist, right, settings.sideRange, hit) && std::fabs(hit.normal.y) < 0.5F) {
+        sample.wallRight = hit.distance;
+    }
     return sample;
 }
 
@@ -80,6 +93,10 @@ bool EnvironmentValue(const EnvironmentSample& sample, const std::string_view na
         out = sample.headClearance;
     } else if (name == "env.dropAhead") {
         out = sample.dropAhead;
+    } else if (name == "env.wallLeft") {
+        out = sample.wallLeft;
+    } else if (name == "env.wallRight") {
+        out = sample.wallRight;
     } else {
         return false;
     }
