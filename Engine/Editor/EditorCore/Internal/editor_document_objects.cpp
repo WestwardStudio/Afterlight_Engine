@@ -452,6 +452,20 @@ Scene::Entity Editor::CreateDocumentSceneObject(
         m_services->GetSceneGraph().SetParent(entityManager, entity, parentObject);
         InvalidateHierarchyFilterCache();
 
+        // A Collider3D placed under an object that draws a model starts out matching that model:
+        // the author adds the collider to the floor and can walk on it, instead of finding a 1 m
+        // box in the middle of it.
+        if (kind == Scene::Objects::SceneObjectKind::Collider3D &&
+            entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
+            if (const std::optional<Asset::MeshAsset> mesh = LoadColliderSourceMesh(entity); mesh.has_value()) {
+                Scene::ColliderComponent fitted = entityManager.GetComponent<Scene::ColliderComponent>(entity);
+                if (Scene::FitColliderToMesh(*mesh, Scene::ColliderFitMode::Auto, fitted).fitted &&
+                    Scene::IsColliderComponentValid(fitted)) {
+                    entityManager.GetComponent<Scene::ColliderComponent>(entity) = std::move(fitted);
+                }
+            }
+        }
+
         // Auto-link skeleton references for BoneAttachment3D, IK, and Ragdoll3D across parent,
         // ancestors, and subtree descendants (handles nested Model -> Skeleton3D hierarchies).
         const auto findSkeletonInSubtree = [&](const Scene::Entity rootCandidate) -> Scene::Entity {
