@@ -4002,6 +4002,45 @@ static void testScrollDirection(Application& app, TestPlatform& plat) {
   app.hostResize(600, 400);
 }
 
+static void testTouchScrollBoxDrag(Application& app, TestPlatform& plat) {
+  SECTION("touch_scroll_box_drag");
+  plat.single = true;
+  app.hostResize(320, 200);
+  auto box = make<ScrollBox>();
+  auto rows = vbox(4.0f);
+  for (int i = 0; i < 20; ++i) {
+    auto row = make<Button>("Row " + std::to_string(i));
+    row->setFixedHeight(40.0f);
+    rows->add(row);
+  }
+  box->setContent(rows);
+  app.setRoot(box);
+  app.tick();
+  app.render();
+  CHECK(box->scrollOffset().y == 0.0f);
+  // A finger dragged up moves the content up with it: further into the list.
+  const Vec2 start{100.0f, 150.0f};
+  app.hostMouseMove(start);
+  app.hostMouseButton(start, MouseButton::Left, true);
+  app.hostMouseMove({101.0f, 120.0f});
+  app.hostMouseMove({101.0f, 80.0f});
+  app.hostMouseButton({101.0f, 80.0f}, MouseButton::Left, false);
+  CHECK(box->scrollOffset().y > 50.0f);
+  const float after = box->scrollOffset().y;
+  app.tick();
+  app.render();
+  // Dragged down: back towards the top.
+  const Vec2 back{100.0f, 70.0f};  // inside a row (a press in the gap between rows has nothing under it)
+  app.hostMouseMove(back);
+  app.hostMouseButton(back, MouseButton::Left, true);
+  app.hostMouseMove({101.0f, 90.0f});
+  app.hostMouseMove({101.0f, 130.0f});
+  app.hostMouseButton({101.0f, 130.0f}, MouseButton::Left, false);
+  CHECK(box->scrollOffset().y < after);
+  plat.single = false;
+  app.hostResize(600, 400);
+}
+
 static void testTouchScrollViewDragAndButtonCancel(Application& app, TestPlatform& plat) {
   SECTION("touch_scroll_drag_and_button_cancel");
   plat.single = true;
@@ -4339,6 +4378,7 @@ int main(int argc, char** argv) {
   testTypingStripHandsNumberBack(app);
   testNarrowButtonClipping();
   testTouchScrollViewDragAndButtonCancel(app, *plat);
+  testTouchScrollBoxDrag(app, *plat);
   testScrollDirection(app, *plat);
   testTouchScrubDoesNotScroll(app, *plat);
   testRetinaGpuBatchAndFlingScroll(app, *plat);

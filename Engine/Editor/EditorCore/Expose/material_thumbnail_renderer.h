@@ -113,6 +113,10 @@ public:
     /// The values the graph's named parameters have in the preview (what the nodes hold, or what the material sets).
     void SetGraphParameters(const std::vector<MaterialThumbnailGraphValue>& values);
 
+    /// Back to what an Asset Table thumbnail needs: the sphere from the default angle, no graph values, time 0. The
+    /// renderer is shared, so whoever changes the preview shape or camera hands it back this way.
+    void ResetPreview();
+
     /// The seconds a graph's Time node reads (`uGraphTime`) on the next render.
     void SetGraphTime(float seconds) noexcept;
 

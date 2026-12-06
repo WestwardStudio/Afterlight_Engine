@@ -66,8 +66,9 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.loadable = {".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
     } else if (has(".aemat") || has(".aematerial")) {
         spec.title = "Material";
-        spec.listed = {".aemat", ".aematerial"};
-        spec.loadable = {".aemat", ".aematerial"};
+        // A shader graph is a surface too: picking one gives the slot the material made for it (PublishPicked).
+        spec.listed = {".aemat", ".aematerial", ".aematgraph"};
+        spec.loadable = {".aemat", ".aematerial", ".aematgraph"};
         spec.newMaterial = true;
     } else if (has(".aetex") || has(".png")) {
         spec.title = "Texture";
@@ -103,7 +104,40 @@ Asset::AssetGuid EditorDetails::PublishPicked(const std::filesystem::path& absol
     if (HasExtension(kImageSources, absolute)) {
         return m_editor.PublishTextureSource(absolute);
     }
+    if (Lower(absolute.extension().string()) == ".aematgraph") {
+        return MaterialForGraph(absolute);
+    }
     const Asset::AssetGuid guid = m_editor.m_services->GetAssetDatabase().Register(absolute);
+    m_editor.RefreshProjectFileIndex();
+    return guid;
+}
+
+Asset::AssetGuid EditorDetails::MaterialForGraph(const std::filesystem::path& graphPath) {
+    Asset::IAssetDatabase& database = m_editor.m_services->GetAssetDatabase();
+    const Asset::AssetGuid graphGuid = database.Register(graphPath);
+    if (graphGuid == Asset::AssetGuid{}) {
+        return {};
+    }
+    // A material beside the graph that already shows it is reused, so picking the same graph on many objects
+    // shares one material (and its settings) instead of littering the folder.
+    const std::filesystem::path folder = graphPath.parent_path();
+    std::error_code error;
+    const std::filesystem::path sameName = folder / (graphPath.stem().string() + ".aemat");
+    Asset::MaterialAsset existing{};
+    if (std::filesystem::is_regular_file(sameName, error) && Asset::LoadMaterialAsset(sameName, existing) &&
+        existing.shaderGraph == graphGuid) {
+        const Asset::AssetGuid reused = database.Register(sameName);
+        m_editor.RefreshProjectFileIndex();
+        return reused;
+    }
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, graphPath.stem().string(), ".aemat");
+    Asset::MaterialAsset material{};
+    material.shaderGraph = graphGuid;
+    if (!Asset::SaveMaterialAsset(material, path)) {
+        m_editor.m_contentStatusMessage = "Could not make a material for " + graphPath.filename().string() + ".";
+        return {};
+    }
+    const Asset::AssetGuid guid = database.Register(path);
     m_editor.RefreshProjectFileIndex();
     return guid;
 }

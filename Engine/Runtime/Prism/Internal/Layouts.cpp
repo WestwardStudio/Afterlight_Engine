@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "prism/Layouts.h"
+#include "prism/Application.h"
 #include <algorithm>
 #include <cmath>
 
@@ -545,6 +546,14 @@ bool ScrollBox::onMouseDown(const MouseEvent& e) {
 }
 
 bool ScrollBox::onMouseMove(const MouseEvent& e) {
+  if (m_touchDragging) {
+    const float dy = e.pos.y - m_touchLastY;
+    m_touchLastY = e.pos.y;
+    m_scroll.y = std::clamp(m_scroll.y - dy, 0.0f, std::max(0.0f, m_contentSize.y - m_rect.h));
+    relayout();
+    invalidate();
+    return true;
+  }
   if (m_vbar.dragging) {
     if (m_vbar.mouseMove(e.pos, m_rect, m_contentSize.y, m_scroll.y)) {
       relayout();
@@ -559,7 +568,50 @@ bool ScrollBox::onMouseUp(const MouseEvent& /*e*/) {
     m_vbar.mouseUp();
     return true;
   }
+  if (m_touchDragging) {
+    m_touchDragging = false;
+    return true;
+  }
   return false;
+}
+
+Reply ScrollBox::onPreviewMouseDown(const MouseEvent& e) {
+  m_touchArmed = false;
+  m_touchDragging = false;
+  if (e.button == MouseButton::Left && Application::exists() && Application::get().platform().singleSurface() &&
+      VScrollbar::needed(m_contentSize.y, m_rect.h) && e.pos.x < m_rect.right() - VScrollbar::W) {
+    m_touchArmed = true;
+    m_touchStartX = e.pos.x;
+    m_touchStartY = m_touchLastY = e.pos.y;
+  }
+  return Reply::unhandled();
+}
+
+Reply ScrollBox::onPreviewMouseMove(const MouseEvent& e) {
+  constexpr float kTouchScrollSlop = 6.0f;
+  if (!m_touchArmed) return Reply::unhandled();
+  if (!m_touchDragging) {
+    const float movedX = std::abs(e.pos.x - m_touchStartX);
+    const float movedY = std::abs(e.pos.y - m_touchStartY);
+    // Sideways belongs to what is under the finger (a number being scrubbed, a slider).
+    if (movedX >= kTouchScrollSlop && movedX > movedY) {
+      m_touchArmed = false;
+      return Reply::unhandled();
+    }
+    if (movedY < kTouchScrollSlop || movedY < movedX * 2.0f) return Reply::unhandled();
+    m_touchDragging = true;
+  }
+  const float dy = e.pos.y - m_touchLastY;
+  m_touchLastY = e.pos.y;
+  m_scroll.y = std::clamp(m_scroll.y - dy, 0.0f, std::max(0.0f, m_contentSize.y - m_rect.h));
+  relayout();
+  invalidate();
+  return Reply::handled().captureMouse(this);
+}
+
+Reply ScrollBox::onPreviewMouseUp(const MouseEvent&) {
+  m_touchArmed = false;
+  return Reply::unhandled();
 }
 
 bool ScrollBox::onMouseWheel(const MouseEvent& e) {
