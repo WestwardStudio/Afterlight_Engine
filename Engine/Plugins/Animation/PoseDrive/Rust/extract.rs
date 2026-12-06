@@ -7,6 +7,7 @@
 //! character's own frame at the row's sample (origin at the root, +Z along its facing), so a pose looks the same
 //! wherever and however it faces in the clip.
 
+use crate::math::{atan2_f64, sqrt_f32};
 use crate::{PD_ERR_BAD_ARG, PD_ERR_CAPACITY, PD_ERR_LIMIT, PD_ERR_NON_FINITE};
 
 /// A joint's position relative to the root (3 values).
@@ -19,6 +20,14 @@ pub const KIND_ROOT_VELOCITY: u32 = 2;
 pub const KIND_TRAJECTORY_POSITION: u32 = 3;
 /// The root's facing (x, z) at the offset sample, relative to the row's facing (2 values).
 pub const KIND_TRAJECTORY_FACING: u32 = 4;
+
+/// The root's facing at the offset sample as a signed angle from the row's facing, in radians, positive to the
+/// right (+x), in `(-pi, pi]` (1 value). It wraps at half a turn, so use it for turns, not for a full circle.
+pub const KIND_FACING_ANGLE: u32 = 5;
+/// Seconds from the start of the clip to the offset sample; a looping clip wraps (1 value).
+pub const KIND_CLIP_TIME: u32 = 6;
+/// The distance in metres between two joints at the offset sample (1 value).
+pub const KIND_JOINT_DISTANCE: u32 = 7;
 
 /// The most feature values one row may hold.
 pub const MAX_DIMENSIONS: usize = 256;
@@ -35,6 +44,8 @@ pub struct Block {
     pub kind: u32,
     /// Index into the clip's joint list; must be 0 for kinds that name no joint.
     pub joint: u32,
+    /// The second joint of a [`KIND_JOINT_DISTANCE`] block; must be 0 for every other kind.
+    pub other_joint: u32,
     /// Samples from the row's own sample (negative is the past).
     pub offset_samples: i32,
     /// Applied to this block's values after normalization (see the database image); carried here so a schema's
@@ -61,6 +72,7 @@ pub fn kind_dimensions(kind: u32) -> Option<usize> {
     match kind {
         KIND_JOINT_POSITION | KIND_JOINT_VELOCITY | KIND_ROOT_VELOCITY => Some(3),
         KIND_TRAJECTORY_POSITION | KIND_TRAJECTORY_FACING => Some(2),
+        KIND_FACING_ANGLE | KIND_CLIP_TIME | KIND_JOINT_DISTANCE => Some(1),
         _ => None,
     }
 }
@@ -78,8 +90,10 @@ pub fn dimensions(blocks: &[Block]) -> Result<usize, i32> {
         if !block.weight.is_finite() || block.weight < 0.0 {
             return Err(PD_ERR_BAD_ARG);
         }
-        let names_joint = block.kind == KIND_JOINT_POSITION || block.kind == KIND_JOINT_VELOCITY;
-        if !names_joint && block.joint != 0 {
+        if !names_joint(block.kind) && block.joint != 0 {
+            return Err(PD_ERR_BAD_ARG);
+        }
+        if block.kind != KIND_JOINT_DISTANCE && block.other_joint != 0 {
             return Err(PD_ERR_BAD_ARG);
         }
         total += count;
@@ -88,6 +102,11 @@ pub fn dimensions(blocks: &[Block]) -> Result<usize, i32> {
         return Err(PD_ERR_LIMIT);
     }
     Ok(total)
+}
+
+/// Whether blocks of `kind` read the joint named by `joint`.
+fn names_joint(kind: u32) -> bool {
+    kind == KIND_JOINT_POSITION || kind == KIND_JOINT_VELOCITY || kind == KIND_JOINT_DISTANCE
 }
 
 fn all_finite(values: &[f32]) -> bool {
@@ -148,8 +167,10 @@ pub fn extract(
         return Err(PD_ERR_BAD_ARG);
     }
     for block in blocks {
-        let names_joint = block.kind == KIND_JOINT_POSITION || block.kind == KIND_JOINT_VELOCITY;
-        if names_joint && (block.joint as usize) >= clip.joint_count {
+        if names_joint(block.kind) && (block.joint as usize) >= clip.joint_count {
+            return Err(PD_ERR_BAD_ARG);
+        }
+        if block.kind == KIND_JOINT_DISTANCE && (block.other_joint as usize) >= clip.joint_count {
             return Err(PD_ERR_BAD_ARG);
         }
     }
@@ -214,13 +235,29 @@ pub fn extract(
                     row[cursor + 1] = v[2];
                     cursor += 2;
                 }
-                _ => {
-                    // KIND_TRAJECTORY_FACING: dims() has refused every other kind.
+                KIND_TRAJECTORY_FACING => {
                     let (gx, gz) = forward(at);
                     let v = to_frame(gx, 0.0, gz, frame);
                     row[cursor] = v[0];
                     row[cursor + 1] = v[2];
                     cursor += 2;
+                }
+                KIND_FACING_ANGLE => {
+                    let (gx, gz) = forward(at);
+                    let v = to_frame(gx, 0.0, gz, frame);
+                    row[cursor] = atan2_f64(v[0] as f64, v[2] as f64) as f32;
+                    cursor += 1;
+                }
+                KIND_CLIP_TIME => {
+                    row[cursor] = at as f32 / sample_rate;
+                    cursor += 1;
+                }
+                _ => {
+                    // KIND_JOINT_DISTANCE: dimensions() has refused every other kind.
+                    let (a, b) = (joint(at, block.joint as usize), joint(at, block.other_joint as usize));
+                    let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+                    row[cursor] = sqrt_f32(dx * dx + dy * dy + dz * dz);
+                    cursor += 1;
                 }
             }
         }
@@ -265,7 +302,7 @@ mod tests {
     }
 
     fn block(kind: u32, joint: u32, offset: i32) -> Block {
-        Block { kind, joint, offset_samples: offset, weight: 1.0 }
+        Block { kind, joint, other_joint: 0, offset_samples: offset, weight: 1.0 }
     }
 
     fn assert_close(actual: &[f32], expected: &[f32]) {
@@ -416,6 +453,57 @@ mod tests {
         assert_eq!(dimensions(&blocks[..85]), Ok(255));
         assert_eq!(dimensions(&vec![block(KIND_TRAJECTORY_FACING, 0, 0); MAX_BLOCKS + 1]), Err(PD_ERR_BAD_ARG));
         assert_eq!(kind_dimensions(KIND_TRAJECTORY_POSITION), Some(2));
-        assert_eq!(kind_dimensions(5), None);
+        assert_eq!(kind_dimensions(KIND_FACING_ANGLE), Some(1));
+        assert_eq!(kind_dimensions(8), None);
+    }
+
+    #[test]
+    fn facing_angle_reads_the_turn_and_wraps_at_half_a_turn() {
+        // Turns 90 degrees to the right over 4 samples: from sample 0 the facing at sample 4 is +pi/2 to the right.
+        let mut root = Vec::new();
+        let mut forward = Vec::new();
+        for i in 0..5 {
+            root.extend_from_slice(&[0.0, 0.0, 0.0]);
+            let angle = (i as f32) * core::f32::consts::FRAC_PI_2 / 4.0;
+            forward.extend_from_slice(&[angle.sin(), angle.cos()]);
+        }
+        let clip = Clip { sample_count: 5, joint_count: 0, looping: false, root_position: &root, root_forward: &forward, joint_position: &[] };
+        let (features, valid, dims) = run(&[block(KIND_FACING_ANGLE, 0, 4), block(KIND_FACING_ANGLE, 0, 0)], &clip);
+        assert_eq!((dims, valid[0], valid[1]), (2, 1, 0));
+        assert_close(&features[0..2], &[core::f32::consts::FRAC_PI_2, 0.0]);
+    }
+
+    #[test]
+    fn clip_time_is_the_offset_samples_time_and_wraps_in_a_loop() {
+        let (root, forward, joint) = walking(10);
+        let open = Clip { sample_count: 10, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint };
+        let (features, valid, _) = run(&[block(KIND_CLIP_TIME, 0, 0)], &open);
+        assert!(valid.iter().all(|v| *v == 1));
+        assert_close(&features[3..4], &[0.3]);
+        let looped = Clip { looping: true, ..open };
+        let (features, _, _) = run(&[block(KIND_CLIP_TIME, 0, 3)], &looped);
+        assert_close(&features[8..9], &[0.1]); // sample 8 + 3 wraps to sample 1
+    }
+
+    #[test]
+    fn joint_distance_is_the_length_between_two_joints() {
+        let (root, forward, _) = walking(3);
+        // Two joints: (0, 0, 0) and (3, 4, 0) at every sample.
+        let mut joints = Vec::new();
+        for _ in 0..3 {
+            joints.extend_from_slice(&[0.0, 0.0, 0.0, 3.0, 4.0, 0.0]);
+        }
+        let clip = Clip { sample_count: 3, joint_count: 2, looping: false, root_position: &root, root_forward: &forward, joint_position: &joints };
+        let blocks = [Block { kind: KIND_JOINT_DISTANCE, joint: 0, other_joint: 1, offset_samples: 0, weight: 1.0 }];
+        let (features, valid, dims) = run(&blocks, &clip);
+        assert_eq!((dims, valid.as_slice()), (1, &[1u8, 1, 1][..]));
+        assert_close(&features, &[5.0, 5.0, 5.0]);
+        // The second joint must exist, and only this kind may name one.
+        let mut f = vec![0.0f32; 3];
+        let mut v = vec![0u8; 3];
+        let missing = [Block { other_joint: 2, ..blocks[0] }];
+        assert_eq!(extract(&missing, &clip, RATE, &mut f, &mut v), Err(PD_ERR_BAD_ARG));
+        assert_eq!(dimensions(&[Block { kind: KIND_JOINT_POSITION, other_joint: 1, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
+        assert_eq!(dimensions(&[Block { kind: KIND_CLIP_TIME, joint: 1, ..blocks[0] }]), Err(PD_ERR_BAD_ARG));
     }
 }

@@ -32,6 +32,13 @@ enum class ChannelKind : std::uint8_t {
     TrajectoryPosition,
     /// Which way the root faces at an offset in time, in the current root frame (2 values).
     TrajectoryFacing,
+    /// Which way the root faces at an offset in time, as one signed angle from the current facing in radians (1 value,
+    /// positive to the right; wraps at half a turn, so it suits turns and not a full circle).
+    FacingAngle,
+    /// Seconds from the start of the clip to the sample at the offset (1 value; a looping clip wraps).
+    ClipTime,
+    /// The distance in metres between `joint` and `otherJoint` at an offset in time (1 value).
+    JointDistance,
 };
 
 inline constexpr std::uint32_t kSchemaVersion = 1U;
@@ -55,6 +62,8 @@ struct FeatureChannel final {
     std::vector<float> offsetsSeconds{0.0F};
     /// How much this channel counts in a distance, relative to the others.
     float weight = 1.0F;
+    /// The second joint of a JointDistance channel. Empty for the other kinds.
+    std::string otherJoint;
 
     [[nodiscard]] bool operator==(const FeatureChannel&) const noexcept = default;
 };
@@ -109,6 +118,8 @@ struct FeatureBlock final {
     std::uint32_t jointIndex = 0U;
     std::int32_t offsetSamples = 0;
     float weight = 1.0F;
+    /// Index of the second joint of a JointDistance block; 0 otherwise.
+    std::uint32_t otherJointIndex = 0U;
 
     [[nodiscard]] bool operator==(const FeatureBlock&) const noexcept = default;
 };
@@ -130,6 +141,8 @@ struct CompiledSchema final {
 [[nodiscard]] std::string_view ChannelKindName(ChannelKind kind) noexcept;
 /// Whether the kind names a joint.
 [[nodiscard]] bool ChannelKindUsesJoint(ChannelKind kind) noexcept;
+/// Whether the kind names a second joint.
+[[nodiscard]] bool ChannelKindUsesOtherJoint(ChannelKind kind) noexcept;
 
 /// Checks a schema built in code with the same rules the parser applies.
 [[nodiscard]] SchemaResult ValidatePoseSchema(const PoseSchema& schema);

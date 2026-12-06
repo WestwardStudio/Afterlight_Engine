@@ -13,6 +13,7 @@ extern "C" {
 struct PdFeatureBlock {
     std::uint32_t kind;
     std::uint32_t joint;
+    std::uint32_t other_joint;
     std::int32_t offset_samples;
     float weight;
 };
@@ -119,7 +120,7 @@ int pd_database_search(const std::uint8_t* data, std::size_t len, const PdSearch
                        PdSearchStats* out_stats);
 }
 
-static_assert(sizeof(PdFeatureBlock) == 16U);
+static_assert(sizeof(PdFeatureBlock) == 20U);
 static_assert(sizeof(PdClipView) == 40U);
 static_assert(sizeof(PdBuildInput) == 128U);
 static_assert(sizeof(PdDatabaseInfo) == 112U);
@@ -134,7 +135,7 @@ namespace AE::PoseDrive::Native {
 
 namespace {
 
-constexpr std::uint32_t kExpectedAbiVersion = 4U;
+constexpr std::uint32_t kExpectedAbiVersion = 5U;
 
 [[nodiscard]] Status FromCode(const int code) noexcept {
     return code >= -7 && code <= 0 ? static_cast<Status>(code) : Status::BadArgument;
@@ -148,7 +149,7 @@ constexpr std::uint32_t kExpectedAbiVersion = 4U;
     std::vector<PdFeatureBlock> out;
     out.reserve(blocks.size());
     for (const FeatureBlock& block : blocks) {
-        out.push_back({static_cast<std::uint32_t>(block.kind), block.jointIndex, block.offsetSamples, block.weight});
+        out.push_back({static_cast<std::uint32_t>(block.kind), block.jointIndex, block.otherJointIndex, block.offsetSamples, block.weight});
     }
     return out;
 }

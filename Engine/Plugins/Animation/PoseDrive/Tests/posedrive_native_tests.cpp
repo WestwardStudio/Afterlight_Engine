@@ -77,6 +77,39 @@ TEST(PoseDriveNativeTest, ExtractsRowsInTheRootFrame) {
     EXPECT_NEAR(row[7], 0.3F, 1.0e-4F);
 }
 
+TEST(PoseDriveNativeTest, ExtractsTheOneValueKinds) {
+    SKIP_WITHOUT_RUST();
+    const Walk walk;
+    // Facing never changes in the walk, so the angle is 0; the clip time is the sample's own time; the joint is 1 m
+    // above and 0.5 m beside the root, so the root-joint distance is not asked for here, but a joint to itself would be
+    // 0. Two joints are needed for a distance, so the walk gets a second joint 3 m above the first.
+    std::vector<float> two;
+    for (std::uint32_t i = 0; i < Walk::kSamples; ++i) {
+        two.insert(two.end(), {walk.jointPosition[i * 3U], walk.jointPosition[i * 3U + 1U], walk.jointPosition[i * 3U + 2U],
+                               walk.jointPosition[i * 3U], walk.jointPosition[i * 3U + 1U] + 3.0F, walk.jointPosition[i * 3U + 2U]});
+    }
+    const ClipSamples clip{Walk::kSamples, 2U, false, walk.rootPosition, walk.rootForward, two};
+    FeatureBlock distance{ChannelKind::JointDistance, 0U, 0, 1.0F};
+    distance.otherJointIndex = 1U;
+    const std::vector<FeatureBlock> blocks = {{ChannelKind::FacingAngle, 0U, 2, 1.0F}, {ChannelKind::ClipTime, 0U, 0, 1.0F}, distance};
+    std::uint32_t dimensions = 0U;
+    ASSERT_EQ(FeatureDimensions(blocks, dimensions), Status::Ok);
+    EXPECT_EQ(dimensions, 3U);
+    ExtractedRows rows;
+    ASSERT_EQ(ExtractClip(blocks, clip, 10.0F, rows), Status::Ok);
+    ASSERT_EQ(rows.features.size(), Walk::kSamples * 3U);
+    const float* row = rows.features.data() + 5U * 3U;
+    EXPECT_NEAR(row[0], 0.0F, 1.0e-5F);
+    EXPECT_NEAR(row[1], 0.5F, 1.0e-5F);
+    EXPECT_NEAR(row[2], 3.0F, 1.0e-5F);
+
+    // A second joint outside the clip is refused.
+    FeatureBlock outside = distance;
+    outside.otherJointIndex = 2U;
+    ExtractedRows refused;
+    EXPECT_EQ(ExtractClip(std::vector<FeatureBlock>{outside}, clip, 10.0F, refused), Status::BadArgument);
+}
+
 TEST(PoseDriveNativeTest, RowsPastTheEndOfAnOpenClipAreInvalidAndALoopWraps) {
     SKIP_WITHOUT_RUST();
     const Walk walk;

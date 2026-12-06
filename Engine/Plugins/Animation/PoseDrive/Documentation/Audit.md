@@ -318,7 +318,7 @@ Rule from the user: every name is exactly one `.h` and one `.cpp`. Names that ma
 
 ### 19.2 Feature channels (kinds beyond the five existing ones)
 
-Existing: joint position, joint velocity, root velocity, trajectory position, trajectory facing. To add, each with its own tests, in this order (a kind changes the schema version and the layout hash, so older databases refuse to load with a clear message instead of silently mismatching):
+Existing: joint position, joint velocity, root velocity, trajectory position, trajectory facing. To add, each with its own tests, in this order (a new kind is added at the end of the enum, so existing schemas, databases and their layout hashes do not change; a database that uses a new kind carries it in its layout hash, so a query for a different layout is refused as before):
 
 1. `FacingAngle` (root facing as an angle at an offset), `ClipTime` (time inside the clip, optionally wrapped for loops), `JointDistance` (distance between two joints, or a joint to the ground).
 2. `JointRotation` ("pose": a joint's rotation as a 6D value), `JointAcceleration`, `AngularVelocity`.
@@ -335,3 +335,7 @@ A. channels group 1, B. channels group 2, C. `posedrive_feature_vector` split, D
 ### 19.4 Router in the Entity Editor (2026-12-06)
 
 The Pose Router now behaves like the Pose Database: opened from the level editor's asset table it gets its own window; in an Entity Editor the tab row has a second slot ("Pose Router") beside the database slot, and the router opens as a tab of that row (save, dirty mark and close prompt like the database tab). The choice is remembered beside the entity in `<entity>.poserouter` (same format as `<entity>.posedrive`) and reopened with the entity. Build verified; not yet seen in a running editor.
+
+### 19.5 Step A done: FacingAngle, ClipTime, JointDistance (2026-12-06)
+
+Three one-value channel kinds (`facingAngle`, `clipTime`, `jointDistance` in the schema JSON). `jointDistance` names two joints (`joint`, `otherJoint`; the second is refused on every other kind, and the two must differ). Rust: extraction in `extract.rs` (the angle uses an own `atan2` because the crate is `no_std`, tested against the standard library to 1e-11 in every quadrant), the feature block grows a second joint (20 bytes), ABI version 5. C++: schema, compile, JSON, layout hash (the second joint is hashed only for the kind that has one, so older databases keep their hash), the channel dialog of the database editor (new kinds and an "Other joint" field), and the Pose Search node binds a one-value channel to a number parameter (`bind.<channel>`, `.<n>` per offset) instead of a Vector3. Tests: Rust 43, schema (3 new), native extraction, and a node test that asks a ClipTime database for 2 s and 0.5 s.

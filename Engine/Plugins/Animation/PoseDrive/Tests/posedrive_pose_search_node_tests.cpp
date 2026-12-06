@@ -362,6 +362,29 @@ TEST_F(PoseSearchNodeTest, AnUnboundChannelKeepsTheContinuingPose) {
     EXPECT_EQ(playingClip, first) << "with no demand there is nothing to pull it away";
 }
 
+TEST_F(PoseSearchNodeTest, AOneValueChannelIsBoundToANumberParameter) {
+    // A database that knows only when in its clips a pose is: asking for 2 s lands near 2 s, asking for 0.5 s near 0.5 s.
+    fixture.schema = MoveSchema();
+    FeatureChannel time;
+    time.id = "time";
+    time.kind = ChannelKind::ClipTime;
+    fixture.schema.channels = {time};
+    ASSERT_TRUE(fixture.Build());
+    library = std::make_shared<PoseDatabaseLibrary>();
+    Load();
+    MakeNode({Text("database", "moves"), Text("bind.time", "when"), Number("searchInterval", 0.1F), Number("minimumSwitch", 0.0F),
+              Number("blend", 0.0F)});
+    numbers["when"] = 2.0;
+    ASSERT_TRUE(Step(0.0F));
+    EXPECT_NEAR(playingTime, 2.0, 0.1);
+    node = CreatePoseSearchNode({Text("database", "moves"), Text("bind.time", "when"), Number("searchInterval", 0.1F),
+                                 Number("minimumSwitch", 0.0F), Number("blend", 0.0F)}, library, SearchSettings{});
+    playing = false;
+    numbers["when"] = 0.5;
+    ASSERT_TRUE(Step(0.0F));
+    EXPECT_NEAR(playingTime, 0.5, 0.1);
+}
+
 // Trajectory prediction -----------------------------------------------------------------------------------------
 
 class PredictedPathTest : public PoseSearchNodeTest {

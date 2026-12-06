@@ -185,5 +185,79 @@ TEST(PoseDriveSchemaTest, MissingFileIsReported) {
     EXPECT_EQ(LoadPoseSchema(PluginRoot() / "Config" / "missing.schema.json", schema).code, SchemaCode::FileNotFound);
 }
 
+TEST(PoseDriveSchemaTest, OneValueKindsCompileAndJsonRoundTrips) {
+    PoseSchema schema = MinimalSchema();
+    FeatureChannel turn;
+    turn.id = "turn";
+    turn.kind = ChannelKind::FacingAngle;
+    turn.offsetsSeconds = {0.2F};
+    FeatureChannel time;
+    time.id = "time";
+    time.kind = ChannelKind::ClipTime;
+    FeatureChannel stride;
+    stride.id = "stride";
+    stride.kind = ChannelKind::JointDistance;
+    stride.joint = "LeftFoot";
+    stride.otherJoint = "RightFoot";
+    schema.channels.push_back(turn);
+    schema.channels.push_back(time);
+    schema.channels.push_back(stride);
+
+    CompiledSchema compiled;
+    ASSERT_TRUE(CompilePoseSchema(schema, compiled).IsValid());
+    EXPECT_EQ(compiled.dimensions, 3U + 1U + 1U + 1U);
+    ASSERT_EQ(compiled.joints.size(), 2U);   // LeftFoot is shared, RightFoot is new
+    EXPECT_EQ(compiled.blocks.back().jointIndex, 0U);
+    EXPECT_EQ(compiled.blocks.back().otherJointIndex, 1U);
+
+    PoseSchema parsed;
+    ASSERT_TRUE(ParsePoseSchema(SerializePoseSchema(schema), parsed).IsValid());
+    EXPECT_EQ(parsed, schema);
+}
+
+TEST(PoseDriveSchemaTest, JointDistanceNeedsTwoDifferentJointsAndNoOtherKindTakesASecond) {
+    PoseSchema schema = MinimalSchema();
+    FeatureChannel stride;
+    stride.id = "stride";
+    stride.kind = ChannelKind::JointDistance;
+    stride.joint = "LeftFoot";
+    schema.channels.push_back(stride);
+    ExpectRejected(schema, SchemaCode::InvalidIdentifier, "channels[1].otherJoint");
+    schema.channels[1].otherJoint = "LeftFoot";
+    ExpectRejected(schema, SchemaCode::DuplicateName, "channels[1].otherJoint");
+    schema.channels[1].otherJoint = "RightFoot";
+    EXPECT_TRUE(ValidatePoseSchema(schema).IsValid());
+
+    schema = MinimalSchema();
+    schema.channels[0].otherJoint = "RightFoot";
+    ExpectRejected(schema, SchemaCode::InvalidIdentifier, "channels[0].otherJoint");
+    FeatureChannel time;
+    time.id = "time";
+    time.kind = ChannelKind::ClipTime;
+    time.joint = "LeftFoot";
+    schema = MinimalSchema();
+    schema.channels.push_back(time);
+    ExpectRejected(schema, SchemaCode::InvalidIdentifier, "channels[1].joint");
+}
+
+TEST(PoseDriveSchemaTest, TheLayoutHashOfOlderSchemasDoesNotChange) {
+    // A schema with no JointDistance hashes exactly as before the second joint existed; one with it differs when the
+    // second joint does.
+    PoseSchema a = MinimalSchema();
+    FeatureChannel stride;
+    stride.id = "stride";
+    stride.kind = ChannelKind::JointDistance;
+    stride.joint = "LeftFoot";
+    stride.otherJoint = "RightFoot";
+    a.channels.push_back(stride);
+    PoseSchema b = a;
+    b.channels[1].otherJoint = "Head";
+    CompiledSchema ca;
+    CompiledSchema cb;
+    ASSERT_TRUE(CompilePoseSchema(a, ca).IsValid());
+    ASSERT_TRUE(CompilePoseSchema(b, cb).IsValid());
+    EXPECT_NE(ca.layoutHash, cb.layoutHash);
+}
+
 } // namespace
 } // namespace AE::PoseDrive

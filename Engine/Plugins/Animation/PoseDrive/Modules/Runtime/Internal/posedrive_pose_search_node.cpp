@@ -782,6 +782,17 @@ private:
                     continue;
                 }
                 const std::string name = span.offsetCount > 1U ? binding + "." + std::to_string(span.offsetIndex) : binding;
+                if (span.dimensions == 1U) {
+                    // A one-value channel (facing angle, clip time, joint distance) is bound to a number parameter.
+                    double number = 0.0;
+                    if (!context.numberParameter || !context.numberParameter(name, number)) {
+                        notes += (notes.empty() ? "" : "; ") + std::string{"no number parameter \""} + name + "\"";
+                        continue;
+                    }
+                    const DatabaseDimension dimension = database.Dimension(span.firstDimension);
+                    query[span.firstDimension] = ((static_cast<float>(number) - dimension.mean) / dimension.std) * dimension.weight;
+                    continue;
+                }
                 Math::Vector3 vector;
                 if (!context.vectorParameter || !context.vectorParameter(name, vector)) {
                     notes += (notes.empty() ? "" : "; ") + std::string{"no Vector3 parameter \""} + name + "\"";

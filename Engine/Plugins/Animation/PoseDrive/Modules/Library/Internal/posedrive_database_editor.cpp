@@ -25,9 +25,10 @@ namespace {
 
 constexpr std::array<const char*, 3> kQuantizationNames{"float32", "float16", "uint8"};
 constexpr std::array<const char*, 4> kIndexNames{"auto", "linear", "kd", "vp"};
-constexpr std::array<ChannelKind, 5> kChannelKinds{ChannelKind::JointPosition, ChannelKind::JointVelocity,
+constexpr std::array<ChannelKind, 8> kChannelKinds{ChannelKind::JointPosition, ChannelKind::JointVelocity,
                                                    ChannelKind::RootVelocity, ChannelKind::TrajectoryPosition,
-                                                   ChannelKind::TrajectoryFacing};
+                                                   ChannelKind::TrajectoryFacing, ChannelKind::FacingAngle,
+                                                   ChannelKind::ClipTime, ChannelKind::JointDistance};
 
 [[nodiscard]] std::string Trim(std::string_view text) {
     std::size_t begin = 0U;
@@ -1296,24 +1297,27 @@ void DatabaseEditor::EditChannel(const int index) {
     }
     const ae::Widget id = ae::TextInput(channel.id, "Channel id");
     const ae::Widget kind = ae::Combo(kindNames, kindSelected);
-    const ae::Widget joint = ae::TextInput(channel.joint, "Joint (position and velocity channels)");
+    const ae::Widget joint = ae::TextInput(channel.joint, "Joint (position, velocity and distance channels)");
+    const ae::Widget otherJoint = ae::TextInput(channel.otherJoint, "Second joint (distance channels)");
     const ae::Widget offsets = ae::TextInput(JoinFloats(channel.offsetsSeconds), "Seconds, comma separated");
     const ae::Widget weight = ae::TextInput(FormatFloat(channel.weight), "Weight");
     ae::Widget form = ae::VBox(6.0);
     form.Padding(8.0);
     form.Add(Row("Id", id));
     form.Add(Row("Kind", kind, "What the channel measures"));
-    form.Add(Row("Joint", joint, "Only joint position and joint velocity read a joint"));
+    form.Add(Row("Joint", joint, "Joint position, joint velocity and joint distance read a joint"));
+    form.Add(Row("Other joint", otherJoint, "Only joint distance: the joint it measures to"));
     form.Add(Row("Offsets", offsets, "When to read it: 0 is now, negative is the past"));
     form.Add(Row("Weight", weight, "How much it counts in a distance, relative to the others"));
     const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
     ae::ShowDialog(isNew ? "Add Channel" : "Edit Channel", form,
                    {{"Cancel", false, {}},
-                    {isNew ? "Add" : "Apply", true, Guard(weak, [index, isNew, id, kind, joint, offsets, weight](DatabaseEditor& self) {
+                    {isNew ? "Add" : "Apply", true, Guard(weak, [index, isNew, id, kind, joint, otherJoint, offsets, weight](DatabaseEditor& self) {
                          FeatureChannel edited;
                          edited.id = Trim(id.GetText());
                          edited.kind = kChannelKinds[static_cast<std::size_t>(std::clamp(kind.SelectedIndex(), 0, static_cast<int>(kChannelKinds.size()) - 1))];
-                         edited.joint = Trim(joint.GetText());
+                         edited.joint = ChannelKindUsesJoint(edited.kind) ? Trim(joint.GetText()) : std::string{};
+                         edited.otherJoint = ChannelKindUsesOtherJoint(edited.kind) ? Trim(otherJoint.GetText()) : std::string{};
                          edited.offsetsSeconds.clear();
                          for (const std::string& item : SplitList(offsets.GetText())) {
                              float value = 0.0F;

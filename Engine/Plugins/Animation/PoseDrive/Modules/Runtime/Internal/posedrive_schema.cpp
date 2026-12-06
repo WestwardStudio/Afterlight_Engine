@@ -60,7 +60,8 @@ namespace {
 
 [[nodiscard]] bool ParseKind(const std::string_view text, ChannelKind& out) noexcept {
     for (const ChannelKind kind : {ChannelKind::JointPosition, ChannelKind::JointVelocity, ChannelKind::RootVelocity,
-                                   ChannelKind::TrajectoryPosition, ChannelKind::TrajectoryFacing}) {
+                                   ChannelKind::TrajectoryPosition, ChannelKind::TrajectoryFacing, ChannelKind::FacingAngle,
+                                   ChannelKind::ClipTime, ChannelKind::JointDistance}) {
         if (text == ChannelKindName(kind)) {
             out = kind;
             return true;
@@ -117,6 +118,10 @@ std::uint32_t ChannelKindDimensions(const ChannelKind kind) noexcept {
     case ChannelKind::TrajectoryPosition:
     case ChannelKind::TrajectoryFacing:
         return 2U;
+    case ChannelKind::FacingAngle:
+    case ChannelKind::ClipTime:
+    case ChannelKind::JointDistance:
+        return 1U;
     }
     return 0U;
 }
@@ -133,12 +138,22 @@ std::string_view ChannelKindName(const ChannelKind kind) noexcept {
         return "trajectoryPosition";
     case ChannelKind::TrajectoryFacing:
         return "trajectoryFacing";
+    case ChannelKind::FacingAngle:
+        return "facingAngle";
+    case ChannelKind::ClipTime:
+        return "clipTime";
+    case ChannelKind::JointDistance:
+        return "jointDistance";
     }
     return "unknown";
 }
 
 bool ChannelKindUsesJoint(const ChannelKind kind) noexcept {
-    return kind == ChannelKind::JointPosition || kind == ChannelKind::JointVelocity;
+    return kind == ChannelKind::JointPosition || kind == ChannelKind::JointVelocity || kind == ChannelKind::JointDistance;
+}
+
+bool ChannelKindUsesOtherJoint(const ChannelKind kind) noexcept {
+    return kind == ChannelKind::JointDistance;
 }
 
 SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
@@ -197,6 +212,14 @@ SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
             return Fail(SchemaCode::InvalidIdentifier, path + ".joint",
                         ChannelKindUsesJoint(channel.kind) ? "A joint channel needs a joint name of 1 to 128 characters."
                                                            : "This kind of channel names no joint.");
+        }
+        if (ChannelKindUsesOtherJoint(channel.kind) ? !IsName(channel.otherJoint) : !channel.otherJoint.empty()) {
+            return Fail(SchemaCode::InvalidIdentifier, path + ".otherJoint",
+                        ChannelKindUsesOtherJoint(channel.kind) ? "A distance channel needs a second joint name of 1 to 128 characters."
+                                                                : "This kind of channel names no second joint.");
+        }
+        if (ChannelKindUsesOtherJoint(channel.kind) && channel.otherJoint == channel.joint) {
+            return Fail(SchemaCode::DuplicateName, path + ".otherJoint", "A distance needs two different joints.");
         }
         if (!std::isfinite(channel.weight) || channel.weight < 0.0F || channel.weight > kMaximumChannelWeight) {
             return Fail(SchemaCode::OutOfRange, path + ".weight", "Expected 0 to " + std::to_string(static_cast<int>(kMaximumChannelWeight)) + ".");
@@ -300,7 +323,7 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         if (!json.is_object()) {
             return Fail(SchemaCode::WrongType, path, "Expected an object.");
         }
-        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "offsets", "weight"}));
+        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "offsets", "weight"}));
         if (!result.IsValid()) {
             return result;
         }
@@ -315,6 +338,9 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         }
         if (result.IsValid()) {
             result = FromJson(Json::ReadString(json, path, "joint", false, channel.joint));
+        }
+        if (result.IsValid()) {
+            result = FromJson(Json::ReadString(json, path, "otherJoint", false, channel.otherJoint));
         }
         if (result.IsValid()) {
             double weight = channel.weight;
@@ -391,6 +417,9 @@ std::string SerializePoseSchema(const PoseSchema& schema) {
         if (!channel.joint.empty()) {
             entry["joint"] = channel.joint;
         }
+        if (!channel.otherJoint.empty()) {
+            entry["otherJoint"] = channel.otherJoint;
+        }
         entry["offsets"] = channel.offsetsSeconds;
         entry["weight"] = channel.weight;
         channels.push_back(std::move(entry));
@@ -408,17 +437,26 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
     for (std::size_t i = 0U; i < schema.channels.size(); ++i) {
         const FeatureChannel& channel = schema.channels[i];
         std::uint32_t jointIndex = 0U;
-        if (ChannelKindUsesJoint(channel.kind)) {
-            const auto found = std::find(compiled.joints.begin(), compiled.joints.end(), channel.joint);
-            jointIndex = static_cast<std::uint32_t>(found - compiled.joints.begin());
+        std::uint32_t otherJointIndex = 0U;
+        const auto indexOf = [&compiled](const std::string& name) {
+            const auto found = std::find(compiled.joints.begin(), compiled.joints.end(), name);
+            const auto index = static_cast<std::uint32_t>(found - compiled.joints.begin());
             if (found == compiled.joints.end()) {
-                compiled.joints.push_back(channel.joint);
+                compiled.joints.push_back(name);
             }
+            return index;
+        };
+        if (ChannelKindUsesJoint(channel.kind)) {
+            jointIndex = indexOf(channel.joint);
+        }
+        if (ChannelKindUsesOtherJoint(channel.kind)) {
+            otherJointIndex = indexOf(channel.otherJoint);
         }
         for (const float offset : channel.offsetsSeconds) {
             FeatureBlock block;
             block.kind = channel.kind;
             block.jointIndex = jointIndex;
+            block.otherJointIndex = otherJointIndex;
             block.weight = channel.weight;
             if (!OffsetToSamples(offset, schema.sampleRate, block.offsetSamples)) {
                 return Fail(SchemaCode::OffsetNotOnSamplePeriod, "channels[" + std::to_string(i) + "].offsets",
@@ -451,6 +489,9 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
         const std::uint32_t kind = static_cast<std::uint32_t>(block.kind);
         hash.Value(kind);
         hash.Value(block.jointIndex);
+        if (ChannelKindUsesOtherJoint(block.kind)) {
+            hash.Value(block.otherJointIndex);   // only for the kind that has one: older databases keep their hash
+        }
         hash.Value(block.offsetSamples);
         hash.Value(block.weight);
     }
