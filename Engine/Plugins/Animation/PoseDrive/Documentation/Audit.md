@@ -714,3 +714,15 @@ Audit: a takedown that goes wrong in a game left nothing to look at (the session
 Tests: 9 in `posedrive_takedown_replay_tests.cpp` (a full run and an interrupted one replay to the same calls and end; changed anchor data, a changed clip and an extra recorded call are each found; unreplayable recordings refused; the bound; recording off; the JSON round trip, replay of the parsed text and ten strict-parse refusals; explain; the two commands).
 
 Honest limits: the replay checks the driver's calls, not the engine (a fake world answers from the recording, so engine-side causes such as `setPose` overwritten by a movement system show up as the recorded answers, not as a divergence); the sets must be the ones the game had (a changed set is reported as a divergence, which is the point, but the old set is not stored in the recording); there is no editor view of the explain lines yet (editors wait for the user's go).
+
+### 21.11 Step S8: fuzzing of the loader and the JSON entry points (Phase 10) (2026-12-06)
+
+Audit: `cargo fuzz` is not installed here (no network to add it), so the fuzzing is a deterministic mutation harness inside `AETests` (`posedrive_fuzz_tests.cpp`): the same inputs on every run and every platform (seeded xorshift), no new toolchain, run by the normal gate.
+
+- Cooked database (`PoseDatabase::FromImage`, which goes through the Rust `pd_database_validate`): every byte of a valid image set three ways (0x00, 0xFF, high bit flipped), every shorter length, an image with a tail, 6000 seeded bursts of up to 8 changed bytes, 2000 buffers of random bytes. An accepted image is then read through its whole public surface (samples, rows, dimensions, clips, raw rows, a search); a refused one leaves nothing loaded.
+- Recording JSON: 3000 seeded cuts, character changes and deletions of a real recording's text; whatever parses is replayed and explained.
+- Takedown commands: 6000 mutated or cut argument texts over all five commands and unknown names; every answer is one JSON object with `ok`.
+
+Result: no crash, no hang, no read outside the data; 4 tests, about 3 s. No defect was found, so no code changed.
+
+Honest limits: this is mutation of valid inputs, not coverage-guided; the memory checks need the sanitizer build (the tests are the corpus for it); the FFI entry points other than validate/read/search (`pd_database_build`, `pd_extract_clip`, index build) are reached only with the builder's own inputs. CI benchmark gates, the Windows/Android pass and the docs pass of Phase 10 are still open.
