@@ -4384,6 +4384,13 @@ struct Renderer3D::Impl {
                 if (chosenMaterial == Asset::kInvalidAssetGuid && entityManager.HasComponent<Scene::MeshComponent>(entity)) {
                     chosenMaterial = entityManager.GetComponent<Scene::MeshComponent>(entity).materialGuid;
                 }
+                // The Override slot replaces whatever the object's own Material is, as it does on a mesh.
+                if (surface != nullptr && !surface->materialOverridePath.empty()) {
+                    const Asset::AssetGuid overrideGuid = assetDatabase.Register(surface->materialOverridePath);
+                    if (overrideGuid != Asset::kInvalidAssetGuid) {
+                        chosenMaterial = overrideGuid;
+                    }
+                }
                 if (chosenMaterial != Asset::kInvalidAssetGuid) {
                     materialGuid = chosenMaterial;
                     namedPrimitiveMaterials[materialGuid] = true;
@@ -4538,8 +4545,12 @@ struct Renderer3D::Impl {
         entityManager.ForEach<Scene::WorldTransformComponent, Scene::PrimitiveMeshComponent>(
             [&](Scene::Entity entity, const Scene::WorldTransformComponent& worldTransform,
                 const Scene::PrimitiveMeshComponent& primitive) {
-                if (entityManager.HasComponent<Scene::Terrain3DComponent>(entity)) {
-                    return; // its plane shape is not what it looks like
+                const Scene::Terrain3DComponent* const terrain =
+                    entityManager.HasComponent<Scene::Terrain3DComponent>(entity)
+                        ? &entityManager.GetComponent<Scene::Terrain3DComponent>(entity)
+                        : nullptr;
+                if (terrain != nullptr && !Scene::IsTerrain3DComponentValid(*terrain)) {
+                    return;
                 }
                 if (worldTransform.dirty || !Scene::IsPrimitiveMeshComponentValid(primitive) ||
                     IsHiddenInHierarchy(entityManager, entity) ||
@@ -4563,6 +4574,17 @@ struct Renderer3D::Impl {
                 if (!TryComputePrimitivePlacement(worldTransform, primitive, worldMatrix, worldBounds)) {
                     return;
                 }
+                const MeshGpuResources* ground = nullptr;
+                if (terrain != nullptr) {
+                    // The sculpted ground casts the shadow, not the flat plane it replaced.
+                    worldBounds = Scene::Terrain3D::LocalBounds(*terrain).Transform(worldMatrix);
+                    TerrainGpuCache* const cachedGround = EnsureTerrainGeometry(
+                        entity, *terrain, worldMatrix, Math::Vector3{}, lightFrustum, worldMatrix);
+                    if (cachedGround == nullptr) {
+                        return;
+                    }
+                    ground = &cachedGround->resources;
+                }
                 if (surface != nullptr) {
                     Scene::ExpandSurfaceInstance3DCullBounds(*surface, worldBounds);
                 }
@@ -4570,7 +4592,7 @@ struct Renderer3D::Impl {
                     return;
                 }
                 outDraws.push_back(ShadowPrimitiveDraw{
-                    worldMatrix, primitive.kind, Asset::kInvalidAssetGuid, nullptr, nullptr,
+                    worldMatrix, primitive.kind, Asset::kInvalidAssetGuid, nullptr, ground,
                     primitive.materialGuid});
             });
 

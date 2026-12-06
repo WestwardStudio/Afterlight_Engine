@@ -161,14 +161,22 @@ bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vect
     const float cell = std::max(std::min(terrain.size.x, terrain.size.y) /
                                     static_cast<float>(terrain.resolution - 1U), 0.05F);
     const float step = cell * 0.5F;
-    float previous = enter;
-    while (previous < maxDistance) {
-        // Past the edge of the terrain there is no ground: the clamped height sampling would invent some.
-        const Math::Vector3 here = origin + direction * previous;
-        if (std::abs(here.x) > halfX || std::abs(here.z) > halfZ) {
-            return false;
+    // Where the ray leaves the footprint: a step that ends beyond it is cut there, so the clamped edge
+    // height outside the terrain can never be mistaken for ground.
+    float exitDistance = maxDistance;
+    const auto limitByAxis = [&](const float originAxis, const float directionAxis, const float half) {
+        if (std::abs(directionAxis) > 1e-9F) {
+            const float t = ((directionAxis > 0.0F ? half : -half) - originAxis) / directionAxis;
+            if (t >= 0.0F) {
+                exitDistance = std::min(exitDistance, t);
+            }
         }
-        const float next = std::min(previous + step, maxDistance);
+    };
+    limitByAxis(origin.x, direction.x, halfX);
+    limitByAxis(origin.z, direction.z, halfZ);
+    float previous = enter;
+    while (previous < exitDistance) {
+        const float next = std::min(previous + step, exitDistance);
         if (!above(next)) {
             float lo = previous;
             float hi = next;
@@ -276,8 +284,9 @@ bool Terrain3D::GenerateMesh(const Terrain3DComponent& terrain,
     }
 
     const std::uint32_t stride = 1U << std::min(lodLevel, 4U);
-    const std::uint32_t gridCols = (terrain.resolution - 1U) / stride + 1U;
-    const std::uint32_t gridRows = (terrain.resolution - 1U) / stride + 1U;
+    // Rounded up, so the last row and column (clamped to the final sample) always close the edge.
+    const std::uint32_t gridCols = (terrain.resolution - 1U + stride - 1U) / stride + 1U;
+    const std::uint32_t gridRows = gridCols;
 
     if (gridCols < 2U || gridRows < 2U) {
         return false;
