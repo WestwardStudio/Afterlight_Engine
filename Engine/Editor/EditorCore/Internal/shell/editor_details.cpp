@@ -549,6 +549,12 @@ void EditorDetails::Rebuild(const Scene::Entity entity) {
             if (!visible || (property.flags.Has(TypeFlags::RuntimeState) && !simulating)) {
                 continue;
             }
+            // The shape of a collider the Terrain generated is not a setting; Layer, Mask and Friction stay.
+            if (entry->typeIndex == std::type_index(typeid(Scene::ColliderComponent)) && property.name == "shapeType" &&
+                em.HasComponent<Scene::Terrain3DComponent>(entity) &&
+                static_cast<const Scene::ColliderComponent*>(instance)->shapeType == Scene::ColliderShapeType::Heightfield) {
+                continue;
+            }
             const bool companion = std::any_of(entry->properties.begin(), entry->properties.end(),
                                                [&](const Property& other) { return other.resolvedByProperty == property.name; });
             if (companion) {

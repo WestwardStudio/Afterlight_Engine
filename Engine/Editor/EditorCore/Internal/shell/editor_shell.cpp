@@ -341,6 +341,23 @@ void EditorShell::BuildTypingStrip(prism::Overlay& root) {
     root.add(m_typingStrip, prism::Slot{0.0F, {}, prism::HAlign::Fill, prism::VAlign::Bottom});
 }
 
+void EditorShell::ReleaseTypingTarget() {
+    // A field whose edit the strip was typing for must not keep ignoring blur once the strip moves on.
+    if (const std::shared_ptr<prism::TextInput> target = m_typingTarget.lock()) {
+        target->setTypingDelegated(false);
+        // Moving on is what a blur does to an ordinary field: what was typed is kept, not thrown away.
+        if (m_typingProxy) {
+            target->setText(m_typingProxy->text(), false);
+        }
+        if (target->onCommit) {
+            target->onCommit(target->text());
+        } else if (target->onCancel) {
+            target->onCancel();
+        }
+    }
+    m_typingTarget.reset();
+}
+
 void EditorShell::UpdateTypingStrip(const float reportedKeyboard) {
     if (!m_typingStrip || !m_typingProxy) {
         return;
@@ -363,6 +380,7 @@ void EditorShell::UpdateTypingStrip(const float reportedKeyboard) {
         auto* const field = dynamic_cast<prism::TextInput*>(focus);
         if (field != nullptr && KeyboardCoversField(field->rect(), windowHeight, keyboard)) {
             // The field is under the keys: type in the strip instead, the window stays where it is.
+            ReleaseTypingTarget();
             m_typingTarget = std::static_pointer_cast<prism::TextInput>(field->shared_from_this());
             field->setTypingDelegated(true);   // the strip types for it: losing focus must not end its edit
             m_typingLabel->setText(field->placeholder().empty() ? std::string("Typing") : field->placeholder());
@@ -371,7 +389,7 @@ void EditorShell::UpdateTypingStrip(const float reportedKeyboard) {
             app.setFocus(m_typingProxy.get());
         } else if (m_typingStrip->visible()) {
             m_typingStrip->setVisible(false);
-            m_typingTarget.reset();
+            ReleaseTypingTarget();
         }
     } else if (keyboard <= 0.0F && SimulatedKeyboardHeight() <= 0.0F) {
         // The system closed its keyboard: the strip goes with it.

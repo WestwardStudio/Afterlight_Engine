@@ -1610,6 +1610,91 @@ TEST_F(Renderer3DTest, RenderFrame_PrimitiveWithAssignedMaterial_ShadesThroughTh
     EXPECT_FLOAT_EQ(*floatUniform("uRoughness"), 0.75F);
 }
 
+// The Override slot replaces the object's Material, and the Overlay slot adds one more pass over the same
+// geometry. Both are Surface Instance settings, so they have to work on a Basic Mesh and on a Terrain too.
+TEST_F(Renderer3DTest, RenderFrame_PrimitiveWithAnOverrideMaterial_ShadesThroughTheOverride) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const Asset::AssetGuid overrideGuid = assetDatabase.Register("renderer3d_primitive_override.aemat");
+    const Asset::AssetGuid unusedMeshGuid = assetDatabase.Register("renderer3d_primitive_override_mesh.aemodel");
+    const Scene::Entity entity = MakePrimitiveEntity(
+        Math::Vector3{0.0F, 0.0F, -10.0F},
+        Scene::PrimitiveMeshComponent{Scene::PrimitiveMeshKind::Plane, Math::Vector3{0.9F, 0.9F, 0.9F}});
+    Scene::SurfaceInstanceComponent surface{};
+    surface.materialOverridePath = "renderer3d_primitive_override.aemat";
+    entityManager.AddComponent<Scene::SurfaceInstanceComponent>(entity, surface);
+    WaitUntilAssetsReady(unusedMeshGuid, overrideGuid);
+    for (int iteration = 0; iteration < kMaxPollIterations; ++iteration) {
+        shaderManager.Update(0.0);
+        if (shaderManager.GetPendingJobCount() == 0U) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    EXPECT_EQ(renderer3D->GetLastFrameDiagnostics().primitiveDrawCallsRecorded, 1U);
+    const std::vector<RecordedCommand>& commands = renderDevice.GetLastSubmittedCommands();
+    const auto found = std::find_if(commands.cbegin(), commands.cend(), [](const RecordedCommand& command) {
+        return std::holds_alternative<SetUniformVector3Command>(command) &&
+               std::get<SetUniformVector3Command>(command).name == "uAlbedoColor";
+    });
+    ASSERT_NE(found, commands.cend());
+    EXPECT_EQ(std::get<SetUniformVector3Command>(*found).value, (Math::Vector3{0.2F, 0.4F, 0.6F}))
+        << "the override's own albedo, not the plane's base colour";
+}
+
+TEST_F(Renderer3DTest, RenderFrame_PrimitiveWithAnOverlayMaterial_DrawsTheGeometryASecondTime) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const Asset::AssetGuid baseGuid = assetDatabase.Register("renderer3d_primitive_base.aemat");
+    const Asset::AssetGuid overlayGuid = assetDatabase.Register("renderer3d_primitive_overlay.aemat");
+    Scene::PrimitiveMeshComponent component{Scene::PrimitiveMeshKind::Plane, Math::Vector3{0.9F, 0.9F, 0.9F}};
+    component.materialGuid = baseGuid;
+    const Scene::Entity entity = MakePrimitiveEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, component);
+    Scene::SurfaceInstanceComponent surface{};
+    surface.materialOverlayPath = "renderer3d_primitive_overlay.aemat";
+    entityManager.AddComponent<Scene::SurfaceInstanceComponent>(entity, surface);
+    const Asset::AssetGuid unusedMeshGuid = assetDatabase.Register("renderer3d_primitive_overlay_mesh.aemodel");
+    WaitUntilAssetsReady(unusedMeshGuid, baseGuid);
+    WaitUntilAssetsReady(unusedMeshGuid, overlayGuid);
+    for (int iteration = 0; iteration < kMaxPollIterations; ++iteration) {
+        shaderManager.Update(0.0);
+        if (shaderManager.GetPendingJobCount() == 0U) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+    // The first frame may find the overlay material still loading and draw only the surface; once it is
+    // there the geometry is drawn again with it.
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    EXPECT_EQ(renderer3D->GetLastFrameDiagnostics().primitiveDrawCallsRecorded, 2U);
+}
+
+TEST_F(Renderer3DTest, RenderFrame_PlaneWithATerrain_DrawsTheSculptedGroundThroughItsOwnPath) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const Scene::Entity entity = MakePrimitiveEntity(
+        Math::Vector3{0.0F, 0.0F, -10.0F},
+        Scene::PrimitiveMeshComponent{Scene::PrimitiveMeshKind::Plane, Math::Vector3{0.9F, 0.9F, 0.9F}});
+    Scene::Terrain3DComponent terrain{};
+    terrain.resolution = 17U;
+    terrain.size = Math::Vector2{8.0F, 8.0F};
+    Scene::Terrain3D::InitializeHeightData(terrain);
+    entityManager.AddComponent<Scene::Terrain3DComponent>(entity, terrain);
+    for (int iteration = 0; iteration < kMaxPollIterations; ++iteration) {
+        shaderManager.Update(0.0);
+        if (shaderManager.GetPendingJobCount() == 0U) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.primitiveDrawCallsRecorded, 1U);
+    EXPECT_EQ(diagnostics.primitiveTrianglesRecorded, 16U * 16U * 2U)
+        << "the terrain's own grid, not the plane's two triangles";
+}
+
 // A primitive's material is its whole look, and an author editing that .aemat expects the object
 // in the viewport to change without being reassigned. The mesh path rebuilds its GPU resources
 // from the asset every frame; the primitive path keeps a handle so the payload stays alive between

@@ -90,6 +90,16 @@ public:
     /// Allocates and initializes flat heightfield and default splat weights for the configured resolution.
     static void InitializeHeightData(Terrain3DComponent& terrain);
 
+    /// How much the drawn grid is coarsened for a resolution: the LOD whose grid has at most 257 points per
+    /// side. The renderer draws with it and the click follows the same grid.
+    [[nodiscard]] static std::uint32_t DrawnLodForResolution(std::uint32_t resolution) noexcept {
+        std::uint32_t lod = 0U;
+        while (resolution > 1U && ((resolution - 1U) >> lod) + 1U > 257U && lod < 4U) {
+            ++lod;
+        }
+        return lod;
+    }
+
     /// Samples the heightfield at local XZ coordinates using bilinear filtering.
     [[nodiscard]] static float SampleHeightLocal(const Terrain3DComponent& terrain,
                                                     float localX, float localZ) noexcept;
