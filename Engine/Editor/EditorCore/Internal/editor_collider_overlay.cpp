@@ -19,6 +19,9 @@
 #include "editor.h"
 
 #include "hierarchy_component.h"
+#include "mesh_component.h"
+#include "primitive_mesh_component.h"
+#include "terrain_3d.h"
 #include "world_transform_component.h"
 #include "character_3d.h"
 #include "collider_3d.h"
@@ -223,9 +226,8 @@ void Editor::BuildColliderOverlay(std::vector<ViewportColliderLine>& outLines) c
         return;
     }
 
-    // The selected object's own collision shape is always drawn, whether or not "Show Collision"
-    // is on - selecting a floor or a prop should show what is solid about it, the same way it shows
-    // its outline. The toggle is for seeing every collider in the level at once. A collider that sits
+    // A selected Collider3D node always shows its shape, whether or not "Show Collision" is on.
+    // A mesh keeps only its outline (Show Collision draws its collider). The toggle is for seeing every collider in the level at once. A collider that sits
     // on a child of the selection (a Collider3D under a MeshInstance3D) is drawn too, because that
     // is where an author puts it and it is what they are looking for when they pick the mesh.
     std::vector<Scene::Entity> shown;
@@ -236,6 +238,13 @@ void Editor::BuildColliderOverlay(std::vector<ViewportColliderLine>& outLines) c
     for (const Scene::Entity candidate : shown) {
         if (!entities.IsAlive(candidate) || !entities.HasComponent<Scene::ColliderComponent>(candidate) ||
             !entities.HasComponent<Scene::WorldTransformComponent>(candidate)) {
+            continue;
+        }
+        // A mesh, a Basic Mesh or a Terrain shows only its clean outline when picked: the green
+        // wireframe is for a Collider3D node itself, or for every collider through Show Collision.
+        if (entities.HasComponent<Scene::PrimitiveMeshComponent>(candidate) ||
+            entities.HasComponent<Scene::MeshComponent>(candidate) ||
+            entities.HasComponent<Scene::Terrain3DComponent>(candidate)) {
             continue;
         }
         const Scene::ColliderComponent& collider = entities.GetComponent<Scene::ColliderComponent>(candidate);
