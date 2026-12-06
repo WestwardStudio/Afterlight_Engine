@@ -159,12 +159,19 @@ std::size_t Terrain3D::SyncColliders(IEntityManager& entityManager) {
     for (const Entity entity : terrains) {
         const Terrain3DComponent& terrain = entityManager.GetComponent<Terrain3DComponent>(entity);
         const bool hasCollider = entityManager.HasComponent<ColliderComponent>(entity);
-        const bool ours = entityManager.HasComponent<TerrainColliderStateComponent>(entity);
+        // The marker is never saved, so a terrain that was saved and reopened has lost it. A
+        // heightfield on a terrain is the terrain's own shape whether or not the marker survived;
+        // any other shape on it is the author's and is left alone.
+        const bool hasMarker = entityManager.HasComponent<TerrainColliderStateComponent>(entity);
+        const bool ours = hasMarker ||
+                          (hasCollider && entityManager.GetComponent<ColliderComponent>(entity).shapeType ==
+                                              ColliderShapeType::Heightfield);
         if (hasCollider && !ours) {
             continue; // the author's own collider
         }
         const std::uint64_t key = ColliderSourceKey(terrain);
-        if (hasCollider && entityManager.GetComponent<TerrainColliderStateComponent>(entity).sourceKey == key) {
+        if (hasCollider && hasMarker &&
+            entityManager.GetComponent<TerrainColliderStateComponent>(entity).sourceKey == key) {
             continue;
         }
         ColliderComponent collider = hasCollider ? entityManager.GetComponent<ColliderComponent>(entity)
@@ -177,7 +184,7 @@ std::size_t Terrain3D::SyncColliders(IEntityManager& entityManager) {
         } else {
             entityManager.AddComponent<ColliderComponent>(entity, std::move(collider));
         }
-        if (ours) {
+        if (hasMarker) {
             entityManager.GetComponent<TerrainColliderStateComponent>(entity).sourceKey = key;
         } else {
             entityManager.AddComponent<TerrainColliderStateComponent>(entity, TerrainColliderStateComponent{key});

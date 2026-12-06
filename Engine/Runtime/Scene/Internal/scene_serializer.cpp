@@ -12,6 +12,7 @@
 #include "pawn.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstring>
 #include <cstddef>
@@ -58,6 +59,7 @@
 #include "canvas_component.h"
 #include "character_controller_component.h"
 #include "collider_component.h"
+#include "terrain_3d.h"
 #include "morph_target_component.h"
 #include "skin_component.h"
 #include "all_objects_3d.h"
@@ -2259,6 +2261,8 @@ struct ComponentRegistration {
     return value;
 }
 
+[[nodiscard]] nlohmann::json ToJson(const Terrain3DComponent& value);
+
 template <typename T, typename FromJsonFunc, typename ValidateFunc>
 [[nodiscard]] ComponentRegistration MakeRegistration(FromJsonFunc fromJsonFunc, ValidateFunc validateFunc) {
     return ComponentRegistration{
@@ -2637,6 +2641,211 @@ MakeMetadataRegistration(const std::string& componentName,
             entry->assignInstance(slot, instance.Get());
         },
     };
+}
+
+
+// --- Terrain and collider payloads --------------------------------------------------------------
+// A terrain's heights and a hull collider's points are bulk data the property codec has no
+// vocabulary for, so these two have their own readers. Floats and bytes travel as base64 text:
+// exact (no decimal round trip), and about a third of the size of a JSON number array.
+
+constexpr std::string_view kBase64Alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+[[nodiscard]] std::string EncodeBase64(const std::vector<std::uint8_t>& bytes) {
+    std::string text;
+    text.reserve((bytes.size() + 2U) / 3U * 4U);
+    for (std::size_t i = 0U; i < bytes.size(); i += 3U) {
+        const std::uint32_t b0 = bytes[i];
+        const std::uint32_t b1 = i + 1U < bytes.size() ? bytes[i + 1U] : 0U;
+        const std::uint32_t b2 = i + 2U < bytes.size() ? bytes[i + 2U] : 0U;
+        const std::uint32_t triple = (b0 << 16U) | (b1 << 8U) | b2;
+        text.push_back(kBase64Alphabet[(triple >> 18U) & 63U]);
+        text.push_back(kBase64Alphabet[(triple >> 12U) & 63U]);
+        text.push_back(i + 1U < bytes.size() ? kBase64Alphabet[(triple >> 6U) & 63U] : '=');
+        text.push_back(i + 2U < bytes.size() ? kBase64Alphabet[triple & 63U] : '=');
+    }
+    return text;
+}
+
+/// Decodes `text` or throws: a payload that is not valid base64 is a corrupt document, and a
+/// terrain that silently came back flat would hide it.
+[[nodiscard]] std::vector<std::uint8_t> DecodeBase64(const std::string& text, const char* what) {
+    if (text.size() % 4U != 0U) {
+        throw std::runtime_error(std::string(what) + " is not valid base64");
+    }
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(text.size() / 4U * 3U);
+    for (std::size_t i = 0U; i < text.size(); i += 4U) {
+        std::uint32_t triple = 0U;
+        std::size_t padding = 0U;
+        for (std::size_t k = 0U; k < 4U; ++k) {
+            const char c = text[i + k];
+            std::uint32_t value = 0U;
+            if (c == '=') {
+                if (i + 4U != text.size() || k < 2U) {
+                    throw std::runtime_error(std::string(what) + " is not valid base64");
+                }
+                ++padding;
+            } else {
+                if (padding != 0U) {
+                    throw std::runtime_error(std::string(what) + " is not valid base64");
+                }
+                const std::size_t index = kBase64Alphabet.find(c);
+                if (index == std::string_view::npos) {
+                    throw std::runtime_error(std::string(what) + " is not valid base64");
+                }
+                value = static_cast<std::uint32_t>(index);
+            }
+            triple = (triple << 6U) | value;
+        }
+        bytes.push_back(static_cast<std::uint8_t>((triple >> 16U) & 0xFFU));
+        if (padding < 2U) {
+            bytes.push_back(static_cast<std::uint8_t>((triple >> 8U) & 0xFFU));
+        }
+        if (padding < 1U) {
+            bytes.push_back(static_cast<std::uint8_t>(triple & 0xFFU));
+        }
+    }
+    return bytes;
+}
+
+[[nodiscard]] std::string EncodeFloats(const std::vector<float>& values) {
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(values.size() * 4U);
+    for (const float value : values) {
+        const auto bits = std::bit_cast<std::uint32_t>(value);
+        for (std::uint32_t shift = 0U; shift < 32U; shift += 8U) {
+            bytes.push_back(static_cast<std::uint8_t>((bits >> shift) & 0xFFU));
+        }
+    }
+    return EncodeBase64(bytes);
+}
+
+[[nodiscard]] std::vector<float> DecodeFloats(const std::string& text, const char* what) {
+    const std::vector<std::uint8_t> bytes = DecodeBase64(text, what);
+    if (bytes.size() % 4U != 0U) {
+        throw std::runtime_error(std::string(what) + " is not a whole number of floats");
+    }
+    std::vector<float> values;
+    values.reserve(bytes.size() / 4U);
+    for (std::size_t i = 0U; i < bytes.size(); i += 4U) {
+        const std::uint32_t bits = static_cast<std::uint32_t>(bytes[i]) |
+                                   (static_cast<std::uint32_t>(bytes[i + 1U]) << 8U) |
+                                   (static_cast<std::uint32_t>(bytes[i + 2U]) << 16U) |
+                                   (static_cast<std::uint32_t>(bytes[i + 3U]) << 24U);
+        values.push_back(std::bit_cast<float>(bits));
+    }
+    return values;
+}
+
+[[nodiscard]] nlohmann::json ToJson(const Terrain3DComponent& value) {
+    // editRevision is not written: it only tells the renderer that the data changed since it last
+    // looked, and a freshly loaded terrain has not been looked at yet.
+    nlohmann::json json = {{"resolution", value.resolution},
+                           {"size", ToJson(value.size)},
+                           {"heightScale", value.heightScale},
+                           {"materialGuid", value.materialGuid.value}};
+    if (!value.heightData.empty()) {
+        json["heightData"] = EncodeFloats(value.heightData);
+    }
+    if (!value.splatWeights.empty()) {
+        json["splatWeights"] = EncodeBase64(value.splatWeights);
+    }
+    return json;
+}
+
+[[nodiscard]] Terrain3DComponent Terrain3DFromJson(const nlohmann::json& json) {
+    Terrain3DComponent value;
+    value.resolution = json.value("resolution", value.resolution);
+    if (json.contains("size")) {
+        value.size = Vector2FromJson(json.at("size"));
+    }
+    value.heightScale = json.value("heightScale", value.heightScale);
+    value.materialGuid = Asset::AssetGuid{json.value("materialGuid", std::uint64_t{0})};
+    if (json.contains("heightData")) {
+        value.heightData = DecodeFloats(json.at("heightData").get<std::string>(), "Terrain heightData");
+    }
+    if (json.contains("splatWeights")) {
+        value.splatWeights = DecodeBase64(json.at("splatWeights").get<std::string>(), "Terrain splatWeights");
+    }
+    return value;
+}
+
+/// The collider fields the property codec cannot carry: a hull's points, a compound's children and
+/// a heightfield's grid. Written only when the shape uses them, so every box, sphere and capsule
+/// file stays byte-for-byte what it was.
+void AddColliderPayload(const ColliderComponent& collider, nlohmann::json& json) {
+    if (!collider.convexPoints.empty()) {
+        std::vector<float> flat;
+        flat.reserve(collider.convexPoints.size() * 3U);
+        for (const Math::Vector3& point : collider.convexPoints) {
+            flat.push_back(point.x);
+            flat.push_back(point.y);
+            flat.push_back(point.z);
+        }
+        json["convexPoints"] = EncodeFloats(flat);
+    }
+    if (!collider.compoundChildren.empty()) {
+        nlohmann::json children = nlohmann::json::array();
+        for (const CompoundChildCollider& child : collider.compoundChildren) {
+            children.push_back({{"shapeType", static_cast<std::int64_t>(child.shapeType)},
+                                {"localPosition", ToJson(child.localPosition)},
+                                {"localRotation", ToJson(child.localRotation)},
+                                {"halfExtents", ToJson(child.halfExtents)},
+                                {"radius", child.radius},
+                                {"height", child.height}});
+        }
+        json["compoundChildren"] = std::move(children);
+    }
+    if (collider.heightfield.columns != 0U || !collider.heightfield.heights.empty()) {
+        json["heightfield"] = {{"columns", collider.heightfield.columns},
+                               {"rows", collider.heightfield.rows},
+                               {"cellSizeX", collider.heightfield.cellSizeX},
+                               {"cellSizeZ", collider.heightfield.cellSizeZ},
+                               {"heights", EncodeFloats(collider.heightfield.heights)}};
+    }
+}
+
+void ReadColliderPayload(const nlohmann::json& json, ColliderComponent& collider) {
+    if (json.contains("convexPoints")) {
+        const std::vector<float> flat =
+            DecodeFloats(json.at("convexPoints").get<std::string>(), "Collider convexPoints");
+        if (flat.size() % 3U != 0U || flat.size() / 3U > kMaximumColliderConvexPoints) {
+            throw std::runtime_error("Collider convexPoints is the wrong size");
+        }
+        collider.convexPoints.clear();
+        collider.convexPoints.reserve(flat.size() / 3U);
+        for (std::size_t i = 0U; i < flat.size(); i += 3U) {
+            collider.convexPoints.push_back(Math::Vector3{flat[i], flat[i + 1U], flat[i + 2U]});
+        }
+    }
+    if (json.contains("compoundChildren")) {
+        const nlohmann::json& children = json.at("compoundChildren");
+        if (!children.is_array() || children.size() > kMaximumColliderCompoundChildren) {
+            throw std::runtime_error("Collider compoundChildren must be a bounded array");
+        }
+        collider.compoundChildren.clear();
+        for (const nlohmann::json& childJson : children) {
+            CompoundChildCollider child;
+            child.shapeType = static_cast<ColliderShapeType>(childJson.value("shapeType", std::int64_t{0}));
+            child.localPosition = Vector3FromJson(childJson.at("localPosition"));
+            child.localRotation = QuaternionFromJson(childJson.at("localRotation"));
+            child.halfExtents = Vector3FromJson(childJson.at("halfExtents"));
+            child.radius = childJson.value("radius", child.radius);
+            child.height = childJson.value("height", child.height);
+            collider.compoundChildren.push_back(child);
+        }
+    }
+    if (json.contains("heightfield")) {
+        const nlohmann::json& grid = json.at("heightfield");
+        collider.heightfield.columns = grid.value("columns", std::uint32_t{0});
+        collider.heightfield.rows = grid.value("rows", std::uint32_t{0});
+        collider.heightfield.cellSizeX = grid.value("cellSizeX", 1.0F);
+        collider.heightfield.cellSizeZ = grid.value("cellSizeZ", 1.0F);
+        collider.heightfield.heights =
+            DecodeFloats(grid.at("heights").get<std::string>(), "Collider heightfield heights");
+    }
 }
 
 [[nodiscard]] const std::unordered_map<std::string, ComponentRegistration>& GetRegistrationsByName() {
@@ -3351,6 +3560,17 @@ MakeMetadataRegistration(const std::string& componentName,
                           [](const nlohmann::json& json) { return PrefabInstanceFromJson(json); },
                           IsPrefabInstanceComponentValid));
 
+
+        // Terrain: bulk height and splat data, so it has its own reader (see the payload helpers).
+        table.emplace("Terrain3DComponent", MakeRegistration<Terrain3DComponent>(
+            [](const nlohmann::json& json) {
+                const Terrain3DComponent value = Terrain3DFromJson(json);
+                if (!IsTerrain3DComponentValid(value)) {
+                    throw std::runtime_error("Invalid Terrain3DComponent payload");
+                }
+                return value;
+            }, IsTerrain3DComponentValid));
+
         // --- Metadata auto-discovery (Tier 1.6) -------------------------------------------
         // Adding a component no longer touches this function: every component metadata entry
         // that qualifies gets a generic registration here, unless a hand-written one above
@@ -3367,6 +3587,36 @@ MakeMetadataRegistration(const std::string& componentName,
             auto entryCopy = std::make_shared<Core::TypeMetadataEntry>(snapshotEntry);
             table.emplace(snapshotEntry.cppName,
                           MakeMetadataRegistration(snapshotEntry.cppName, std::move(entryCopy)));
+        }
+
+
+        // Collider: the generic registration carries the flat fields; hull points, compound children
+        // and heightfield grids ride along on top of it. The generic reader validates before the
+        // payload exists (a hull with no points is invalid), so it is fed a box and the real shape
+        // and payload are put on afterwards, validated again, and refused as a whole if wrong.
+        if (const auto generic = table.find("ColliderComponent"); generic != table.end()) {
+            const ComponentRegistration base = generic->second;
+            generic->second = ComponentRegistration{
+                base.typeIndex,
+                [base](IEntityManager& entityManager, Entity entity) -> nlohmann::json {
+                    nlohmann::json json = base.toJson(entityManager, entity);
+                    AddColliderPayload(entityManager.GetComponent<ColliderComponent>(entity), json);
+                    return json;
+                },
+                base.isValid,
+                [base](IEntityManager& entityManager, Entity entity, const nlohmann::json& json) {
+                    nlohmann::json asBox = json;
+                    asBox["shapeType"] = static_cast<std::int64_t>(ColliderShapeType::Box);
+                    base.fromJson(entityManager, entity, asBox);
+                    ColliderComponent& collider = entityManager.GetComponent<ColliderComponent>(entity);
+                    collider.shapeType = static_cast<ColliderShapeType>(
+                        json.value("shapeType", static_cast<std::int64_t>(ColliderShapeType::Box)));
+                    ReadColliderPayload(json, collider);
+                    if (!IsColliderComponentValid(collider)) {
+                        throw std::runtime_error("Invalid ColliderComponent payload");
+                    }
+                },
+            };
         }
 
         return table;

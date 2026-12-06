@@ -38,6 +38,7 @@
 #include "morph_target_component.h"
 #include "character_controller_component.h"
 #include "collider_component.h"
+#include "terrain_3d.h"
 #include "disabled_component.h"
 #include "auto_translate_component.h"
 #include "editor_description_component.h"
@@ -2903,6 +2904,117 @@ TEST_F(SceneSerializerTest, SaveThenLoad_ColliderComponent_RoundTripsFrictionRes
     EXPECT_FLOAT_EQ(loaded.radius, 0.5F);
     EXPECT_FLOAT_EQ(loaded.height, 1.0F);
     EXPECT_TRUE(loaded.disabled);
+
+    std::filesystem::remove(path);
+}
+
+
+TEST_F(SceneSerializerTest, SaveThenLoad_ColliderComponent_KeepsHullCompoundAndHeightfieldPayloads) {
+    const Entity hullEntity = entityManager.CreateEntity();
+    ColliderComponent hull{};
+    hull.shapeType = ColliderShapeType::ConvexHull;
+    hull.convexPoints = {Math::Vector3{-1.0F, 0.0F, -1.0F}, Math::Vector3{1.0F, 0.0F, -1.0F},
+                         Math::Vector3{0.0F, 0.0F, 1.5F}, Math::Vector3{0.0F, 2.25F, 0.0F}};
+    hull.friction = 0.6F;
+    entityManager.AddComponent<ColliderComponent>(hullEntity, hull);
+
+    const Entity compoundEntity = entityManager.CreateEntity();
+    ColliderComponent compound{};
+    compound.shapeType = ColliderShapeType::Compound;
+    CompoundChildCollider child;
+    child.shapeType = ColliderShapeType::Box;
+    child.localPosition = Math::Vector3{0.0F, 1.0F, 0.5F};
+    child.halfExtents = Math::Vector3{2.0F, 0.1F, 3.0F};
+    compound.compoundChildren.push_back(child);
+    entityManager.AddComponent<ColliderComponent>(compoundEntity, compound);
+
+    const Entity fieldEntity = entityManager.CreateEntity();
+    ColliderComponent field{};
+    field.shapeType = ColliderShapeType::Heightfield;
+    field.heightfield.columns = 3U;
+    field.heightfield.rows = 2U;
+    field.heightfield.cellSizeX = 2.5F;
+    field.heightfield.cellSizeZ = 4.0F;
+    field.heightfield.heights = {0.0F, 0.125F, -0.5F, 1.0F, 2.0F, 0.0009765625F};
+    entityManager.AddComponent<ColliderComponent>(fieldEntity, field);
+
+    const std::filesystem::path path = "ae_scene_serializer_tests_collider_payload.aescene";
+    std::filesystem::remove(path);
+    ASSERT_TRUE(serializer.Save(entityManager, {hullEntity, compoundEntity, fieldEntity}, path,
+                                SceneAssetType::Scene));
+
+    EntityManager loadedManager(memoryManager.GetDefaultAllocator(), eventSystem);
+    const std::vector<Entity> roots = serializer.Load(loadedManager, path);
+    ASSERT_EQ(roots.size(), 3U);
+
+    const ColliderComponent& loadedHull = loadedManager.GetComponent<ColliderComponent>(roots[0]);
+    EXPECT_EQ(loadedHull.shapeType, ColliderShapeType::ConvexHull);
+    ASSERT_EQ(loadedHull.convexPoints.size(), 4U);
+    EXPECT_FLOAT_EQ(loadedHull.convexPoints[3].y, 2.25F);
+    EXPECT_FLOAT_EQ(loadedHull.friction, 0.6F);
+
+    const ColliderComponent& loadedCompound = loadedManager.GetComponent<ColliderComponent>(roots[1]);
+    EXPECT_EQ(loadedCompound.shapeType, ColliderShapeType::Compound);
+    ASSERT_EQ(loadedCompound.compoundChildren.size(), 1U);
+    EXPECT_FLOAT_EQ(loadedCompound.compoundChildren[0].localPosition.z, 0.5F);
+    EXPECT_FLOAT_EQ(loadedCompound.compoundChildren[0].halfExtents.x, 2.0F);
+
+    const ColliderComponent& loadedField = loadedManager.GetComponent<ColliderComponent>(roots[2]);
+    EXPECT_EQ(loadedField.shapeType, ColliderShapeType::Heightfield);
+    EXPECT_EQ(loadedField.heightfield.columns, 3U);
+    EXPECT_EQ(loadedField.heightfield.rows, 2U);
+    EXPECT_FLOAT_EQ(loadedField.heightfield.cellSizeZ, 4.0F);
+    EXPECT_EQ(loadedField.heightfield.heights, field.heightfield.heights);
+
+    std::filesystem::remove(path);
+}
+
+TEST_F(SceneSerializerTest, Restore_ConvexHullWithoutPoints_IsRefused) {
+    const std::string payload =
+        R"({"entities":[{"localId":0,"components":{"ColliderComponent":{"shapeType":4,"halfExtents":[0.5,0.5,0.5],"collisionLayer":1,"collisionMask":4294967295,"friction":0.0,"restitution":0.0,"density":1.0}}}]})";
+    const std::filesystem::path path = "ae_scene_serializer_tests_hull_without_points.aescene";
+    {
+        std::ofstream out(path);
+        out << payload;
+    }
+    EntityManager loadedManager(memoryManager.GetDefaultAllocator(), eventSystem);
+    EXPECT_TRUE(serializer.Load(loadedManager, path).empty());
+    std::filesystem::remove(path);
+}
+
+TEST_F(SceneSerializerTest, SaveThenLoad_Terrain3DComponent_KeepsHeightsSplatAndMaterial) {
+    const Entity entity = entityManager.CreateEntity();
+    Terrain3DComponent terrain;
+    terrain.resolution = 5U;
+    terrain.size = Math::Vector2{20.0F, 30.0F};
+    terrain.heightScale = 12.5F;
+    terrain.materialGuid = Asset::AssetGuid{4242U};
+    terrain.heightData.assign(25U, 0.0F);
+    for (std::size_t i = 0U; i < terrain.heightData.size(); ++i) {
+        terrain.heightData[i] = static_cast<float>(i) / 24.0F;
+    }
+    terrain.splatWeights.assign(25U * 4U, 0U);
+    for (std::size_t i = 0U; i < terrain.splatWeights.size(); ++i) {
+        terrain.splatWeights[i] = static_cast<std::uint8_t>((i * 7U) % 256U);
+    }
+    entityManager.AddComponent<Terrain3DComponent>(entity, terrain);
+
+    const std::filesystem::path path = "ae_scene_serializer_tests_terrain.aescene";
+    std::filesystem::remove(path);
+    ASSERT_TRUE(serializer.Save(entityManager, {entity}, path, SceneAssetType::Scene));
+
+    EntityManager loadedManager(memoryManager.GetDefaultAllocator(), eventSystem);
+    const std::vector<Entity> roots = serializer.Load(loadedManager, path);
+    ASSERT_EQ(roots.size(), 1U);
+    ASSERT_TRUE(loadedManager.HasComponent<Terrain3DComponent>(roots[0]));
+    const Terrain3DComponent& loaded = loadedManager.GetComponent<Terrain3DComponent>(roots[0]);
+    EXPECT_EQ(loaded.resolution, 5U);
+    EXPECT_FLOAT_EQ(loaded.size.x, 20.0F);
+    EXPECT_FLOAT_EQ(loaded.size.y, 30.0F);
+    EXPECT_FLOAT_EQ(loaded.heightScale, 12.5F);
+    EXPECT_EQ(loaded.materialGuid, Asset::AssetGuid{4242U});
+    EXPECT_EQ(loaded.heightData, terrain.heightData);
+    EXPECT_EQ(loaded.splatWeights, terrain.splatWeights);
 
     std::filesystem::remove(path);
 }
