@@ -138,7 +138,7 @@ namespace AE::PoseDrive::Native {
 
 namespace {
 
-constexpr std::uint32_t kExpectedAbiVersion = 8U;
+constexpr std::uint32_t kExpectedAbiVersion = 9U;
 
 [[nodiscard]] Status FromCode(const int code) noexcept {
     return code >= -7 && code <= 0 ? static_cast<Status>(code) : Status::BadArgument;

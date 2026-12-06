@@ -50,6 +50,9 @@ pub const KIND_GAIT_PHASE: u32 = 12;
 pub const KIND_TIME_TO_MARKER: u32 = 13;
 /// Like [`KIND_TIME_TO_MARKER`], for a named curve's value (1 value).
 pub const KIND_CURVE_VALUE: u32 = 14;
+/// A dimension that always holds 0 (1 value): filler that moves the blocks after it onto an aligned position in the
+/// row. It names nothing and reads nothing.
+pub const KIND_ALIGNMENT_PAD: u32 = 15;
 
 /// The most feature values one row may hold.
 pub const MAX_DIMENSIONS: usize = 256;
@@ -107,7 +110,7 @@ pub fn kind_dimensions(kind: u32) -> Option<usize> {
         KIND_TRAJECTORY_POSITION | KIND_TRAJECTORY_FACING => Some(2),
         KIND_FACING_ANGLE | KIND_CLIP_TIME | KIND_JOINT_DISTANCE | KIND_TIME_TO_MARKER | KIND_CURVE_VALUE => Some(1),
         KIND_JOINT_ACCELERATION | KIND_ANGULAR_VELOCITY => Some(3),
-        KIND_FOOT_CONTACT => Some(1),
+        KIND_FOOT_CONTACT | KIND_ALIGNMENT_PAD => Some(1),
         KIND_GAIT_PHASE => Some(2),
         KIND_JOINT_ROTATION => Some(6),
         _ => None,
@@ -406,6 +409,10 @@ pub fn extract(
                     row[cursor] = at as f32 / sample_rate;
                     cursor += 1;
                 }
+                KIND_ALIGNMENT_PAD => {
+                    row[cursor] = 0.0;
+                    cursor += 1;
+                }
                 KIND_TIME_TO_MARKER | KIND_CURVE_VALUE => {
                     row[cursor] = clip.signals[at * clip.signal_count + block.joint as usize];
                     cursor += 1;
@@ -527,6 +534,23 @@ mod tests {
 
     fn block(kind: u32, joint: u32, offset: i32) -> Block {
         Block { kind, joint, other_joint: 0, parameter: 0.0, offset_samples: offset, weight: 1.0 }
+    }
+
+    #[test]
+    fn alignment_pad_is_a_zero_dimension_between_blocks() {
+        let (root, forward, joint) = walking(20);
+        let clip = Clip { sample_count: 20, joint_count: 1, looping: false, root_position: &root, root_forward: &forward, joint_position: &joint, joint_rotation: &[], signals: &[], signal_count: 0 };
+        let blocks = [block(KIND_ROOT_VELOCITY, 0, 0), block(KIND_ALIGNMENT_PAD, 0, 0), block(KIND_ALIGNMENT_PAD, 0, 0), block(KIND_ROOT_VELOCITY, 0, 0)];
+        let (features, valid, dims) = run(&blocks, &clip);
+        assert_eq!(dims, 8);
+        for (row, ok) in features.chunks(dims).zip(&valid) {
+            if *ok == 1 {
+                assert_eq!(row[3], 0.0);
+                assert_eq!(row[4], 0.0);
+                assert_eq!(&row[0..3], &row[5..8]);
+            }
+        }
+        assert_eq!(extract(&[block(KIND_ALIGNMENT_PAD, 1, 0)], &clip, RATE, &mut vec![0.0; 64], &mut vec![0u8; 64]), Err(PD_ERR_BAD_ARG));
     }
 
     fn assert_close(actual: &[f32], expected: &[f32]) {
@@ -681,7 +705,8 @@ mod tests {
         assert_eq!(kind_dimensions(KIND_JOINT_ROTATION), Some(6));
         assert_eq!(kind_dimensions(KIND_GAIT_PHASE), Some(2));
         assert_eq!(kind_dimensions(KIND_TIME_TO_MARKER), Some(1));
-        assert_eq!(kind_dimensions(15), None);
+        assert_eq!(kind_dimensions(KIND_ALIGNMENT_PAD), Some(1));
+        assert_eq!(kind_dimensions(16), None);
     }
 
     #[test]

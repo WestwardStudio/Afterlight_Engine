@@ -126,6 +126,7 @@ std::uint32_t ChannelKindDimensions(const ChannelKind kind) noexcept {
     case ChannelKind::FootContact:
     case ChannelKind::TimeToMarker:
     case ChannelKind::CurveValue:
+    case ChannelKind::AlignmentPad:
         return 1U;
     case ChannelKind::GaitPhase:
         return 2U;
@@ -170,6 +171,8 @@ std::string_view ChannelKindName(const ChannelKind kind) noexcept {
         return "timeToMarker";
     case ChannelKind::CurveValue:
         return "curveValue";
+    case ChannelKind::AlignmentPad:
+        return "alignmentPad";
     }
     return "unknown";
 }
@@ -241,7 +244,7 @@ SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
                 return Fail(SchemaCode::DuplicateName, path + ".id", "Channel id \"" + channel.id + "\" is used twice.");
             }
         }
-        if (ChannelKindDimensions(channel.kind) == 0U) {
+        if (ChannelKindDimensions(channel.kind) == 0U || channel.kind == ChannelKind::AlignmentPad) {
             return Fail(SchemaCode::OutOfRange, path + ".kind", "Unknown channel kind.");
         }
         if (ChannelKindUsesJoint(channel.kind) ? !IsName(channel.joint) : !channel.joint.empty()) {
@@ -276,6 +279,9 @@ SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
                         channel.kind == ChannelKind::TimeToMarker ? "A marker channel needs a horizon above 0 and at most 10 seconds."
                                                                   : "Only a marker channel has a horizon.");
         }
+        if (channel.alignTo == 0U || channel.alignTo > kMaximumAlignment || (channel.alignTo & (channel.alignTo - 1U)) != 0U) {
+            return Fail(SchemaCode::OutOfRange, path + ".alignTo", "Expected 1, 2, 4, 8 or 16.");
+        }
         if (!std::isfinite(channel.weight) || channel.weight < 0.0F || channel.weight > kMaximumChannelWeight) {
             return Fail(SchemaCode::OutOfRange, path + ".weight", "Expected 0 to " + std::to_string(static_cast<int>(kMaximumChannelWeight)) + ".");
         }
@@ -293,6 +299,38 @@ SchemaResult ValidatePoseSchema(const PoseSchema& schema) {
             }
         }
     }
+    if (schema.groups.size() > kMaximumGroups) {
+        return Fail(SchemaCode::OutOfRange, "groups", "At most " + std::to_string(kMaximumGroups) + " groups.");
+    }
+    std::vector<std::string> grouped;
+    for (std::size_t g = 0U; g < schema.groups.size(); ++g) {
+        const ChannelGroup& group = schema.groups[g];
+        const std::string path = "groups[" + std::to_string(g) + "]";
+        if (!IsId(group.id)) {
+            return Fail(SchemaCode::InvalidIdentifier, path + ".id", "Expected 1 to 128 characters from a-z, 0-9, '_' and '-'.");
+        }
+        for (std::size_t other = 0U; other < g; ++other) {
+            if (schema.groups[other].id == group.id) {
+                return Fail(SchemaCode::DuplicateName, path + ".id", "Group id \"" + group.id + "\" is used twice.");
+            }
+        }
+        if (!std::isfinite(group.weight) || group.weight < 0.0F || group.weight > kMaximumChannelWeight) {
+            return Fail(SchemaCode::OutOfRange, path + ".weight", "Expected 0 to " + std::to_string(static_cast<int>(kMaximumChannelWeight)) + ".");
+        }
+        if (group.channels.empty() || group.channels.size() > kMaximumChannels) {
+            return Fail(SchemaCode::OutOfRange, path + ".channels", "Expected 1 to " + std::to_string(kMaximumChannels) + " channels.");
+        }
+        for (const std::string& id : group.channels) {
+            const bool exists = std::any_of(schema.channels.begin(), schema.channels.end(), [&](const FeatureChannel& c) { return c.id == id; });
+            if (!exists) {
+                return Fail(SchemaCode::InvalidIdentifier, path + ".channels", "The group holds \"" + id + "\", which is not a channel.");
+            }
+            if (std::find(grouped.begin(), grouped.end(), id) != grouped.end()) {
+                return Fail(SchemaCode::DuplicateName, path + ".channels", "Channel \"" + id + "\" is in more than one group, or twice in one.");
+            }
+            grouped.push_back(id);
+        }
+    }
     return Ok();
 }
 
@@ -308,7 +346,7 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         return Fail(SchemaCode::WrongType, {}, "Expected a JSON object at the top level.");
     }
     SchemaResult result = FromJson(Json::RejectUnknownFields(
-        root, {}, {"schemaVersion", "id", "sampleRate", "rootJoint", "forwardAxis", "tags", "channels"}));
+        root, {}, {"schemaVersion", "id", "sampleRate", "rootJoint", "forwardAxis", "tags", "channels", "groups"}));
     if (!result.IsValid()) {
         return result;
     }
@@ -378,7 +416,7 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
         if (!json.is_object()) {
             return Fail(SchemaCode::WrongType, path, "Expected an object.");
         }
-        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "height", "signal", "horizon", "offsets", "weight"}));
+        result = FromJson(Json::RejectUnknownFields(json, path, {"id", "kind", "joint", "otherJoint", "height", "signal", "horizon", "alignTo", "offsets", "weight"}));
         if (!result.IsValid()) {
             return result;
         }
@@ -415,6 +453,9 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
             result = FromJson(Json::ReadNumber(json, path, "weight", false, 0.0, true, static_cast<double>(kMaximumChannelWeight), weight));
             channel.weight = static_cast<float>(weight);
         }
+        if (result.IsValid()) {
+            result = FromJson(Json::ReadUnsigned32(json, path, "alignTo", false, channel.alignTo));
+        }
         const Json::Value* offsets = nullptr;
         if (result.IsValid()) {
             result = FromJson(Json::ReadArray(json, path, "offsets", false, offsets));
@@ -439,6 +480,50 @@ SchemaResult ParsePoseSchema(const std::string_view jsonText, PoseSchema& outSch
             }
         }
         schema.channels.push_back(std::move(channel));
+    }
+
+    result = FromJson(Json::ReadArray(root, {}, "groups", false, list));
+    if (!result.IsValid()) {
+        return result;
+    }
+    if (list != nullptr) {
+        if (list->size() > kMaximumGroups) {
+            return Fail(SchemaCode::OutOfRange, "groups", "At most " + std::to_string(kMaximumGroups) + " groups.");
+        }
+        for (std::size_t g = 0U; g < list->size(); ++g) {
+            const Json::Value& json = (*list)[g];
+            const std::string path = "groups[" + std::to_string(g) + "]";
+            if (!json.is_object()) {
+                return Fail(SchemaCode::WrongType, path, "Expected an object.");
+            }
+            result = FromJson(Json::RejectUnknownFields(json, path, {"id", "weight", "channels"}));
+            ChannelGroup group;
+            if (result.IsValid()) {
+                result = FromJson(Json::ReadString(json, path, "id", true, group.id));
+            }
+            if (result.IsValid()) {
+                double weight = group.weight;
+                result = FromJson(Json::ReadNumber(json, path, "weight", false, 0.0, true, static_cast<double>(kMaximumChannelWeight), weight));
+                group.weight = static_cast<float>(weight);
+            }
+            const Json::Value* members = nullptr;
+            if (result.IsValid()) {
+                result = FromJson(Json::ReadArray(json, path, "channels", true, members));
+            }
+            if (!result.IsValid()) {
+                return result;
+            }
+            if (members->size() > kMaximumChannels) {
+                return Fail(SchemaCode::OutOfRange, path + ".channels", "Expected 1 to " + std::to_string(kMaximumChannels) + " channels.");
+            }
+            for (const Json::Value& member : *members) {
+                if (!member.is_string()) {
+                    return Fail(SchemaCode::WrongType, path + ".channels", "Expected an array of strings.");
+                }
+                group.channels.push_back(member.get<std::string>());
+            }
+            schema.groups.push_back(std::move(group));
+        }
     }
 
     result = ValidatePoseSchema(schema);
@@ -497,11 +582,25 @@ std::string SerializePoseSchema(const PoseSchema& schema) {
         if (channel.kind == ChannelKind::TimeToMarker) {
             entry["horizon"] = channel.horizon;
         }
+        if (channel.alignTo > 1U) {
+            entry["alignTo"] = channel.alignTo;
+        }
         entry["offsets"] = channel.offsetsSeconds;
         entry["weight"] = channel.weight;
         channels.push_back(std::move(entry));
     }
     root["channels"] = std::move(channels);
+    if (!schema.groups.empty()) {   // only a schema that has some: older schemas keep their text (and build keys)
+        Json::Value groups = Json::Value::array();
+        for (const ChannelGroup& group : schema.groups) {
+            Json::Value entry = Json::Value::object();
+            entry["id"] = group.id;
+            entry["weight"] = group.weight;
+            entry["channels"] = group.channels;
+            groups.push_back(std::move(entry));
+        }
+        root["groups"] = std::move(groups);
+    }
     return root.dump();
 }
 
@@ -529,6 +628,20 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
         if (ChannelKindUsesOtherJoint(channel.kind)) {
             otherJointIndex = indexOf(channel.otherJoint);
         }
+        float groupWeight = 1.0F;
+        for (const ChannelGroup& group : schema.groups) {
+            if (std::find(group.channels.begin(), group.channels.end(), channel.id) != group.channels.end()) {
+                groupWeight = group.weight;
+            }
+        }
+        // Zero dimensions in front, so the channel starts on a multiple of `alignTo`.
+        while (compiled.dimensions % channel.alignTo != 0U) {
+            FeatureBlock pad;
+            pad.kind = ChannelKind::AlignmentPad;
+            pad.weight = 0.0F;
+            compiled.dimensions += 1U;
+            compiled.blocks.push_back(pad);
+        }
         if (ChannelKindUsesSignal(channel.kind)) {
             const SignalSpec spec{channel.kind, channel.signal, channel.horizon};
             const auto found = std::find(compiled.signals.begin(), compiled.signals.end(), spec);
@@ -543,7 +656,8 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
             block.jointIndex = jointIndex;
             block.otherJointIndex = otherJointIndex;
             block.parameter = channel.height;
-            block.weight = channel.weight;
+            block.weight = channel.weight * groupWeight;
+            block.channelIndex = static_cast<std::int32_t>(i);
             if (!OffsetToSamples(offset, schema.sampleRate, block.offsetSamples)) {
                 return Fail(SchemaCode::OffsetNotOnSamplePeriod, "channels[" + std::to_string(i) + "].offsets",
                             "An offset of " + std::to_string(offset) + " s is not a whole number of samples at " +
@@ -556,6 +670,11 @@ SchemaResult CompilePoseSchema(const PoseSchema& schema, CompiledSchema& outComp
                             "The schema expands to more than " + std::to_string(kMaximumFeatureDimensions) + " feature values.");
             }
         }
+    }
+
+    if (compiled.dimensions > kMaximumFeatureDimensions) {
+        return Fail(SchemaCode::TooManyDimensions, "channels",
+                    "The schema expands to more than " + std::to_string(kMaximumFeatureDimensions) + " feature values.");
     }
 
     Fnv1a hash;

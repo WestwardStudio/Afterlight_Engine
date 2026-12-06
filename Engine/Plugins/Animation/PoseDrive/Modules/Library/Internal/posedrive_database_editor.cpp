@@ -643,8 +643,13 @@ void DatabaseEditor::RefreshStatistics() {
     }
     const PoseSchema& schema = m_document.Schema();
     std::uint32_t dimensions = 0U;
-    for (const FeatureChannel& channel : schema.channels) {
-        dimensions += ChannelKindDimensions(channel.kind) * static_cast<std::uint32_t>(channel.offsetsSeconds.size());
+    CompiledSchema compiled;
+    if (CompilePoseSchema(schema, compiled).IsValid()) {
+        dimensions = compiled.dimensions;   // with alignment padding
+    } else {
+        for (const FeatureChannel& channel : schema.channels) {
+            dimensions += ChannelKindDimensions(channel.kind) * static_cast<std::uint32_t>(channel.offsetsSeconds.size());
+        }
     }
     std::error_code error;
     const std::filesystem::path output = m_document.OutputPath();
@@ -1288,6 +1293,45 @@ void DatabaseEditor::EditTags(std::vector<std::size_t> clips) {
                    360.0F);
 }
 
+namespace {
+
+/// Where a channel stands among the groups: the id of its group ("" for none) and that group's weight.
+std::string GroupOf(const PoseSchema& schema, const std::string& channelId, float& weight) {
+    for (const ChannelGroup& group : schema.groups) {
+        if (std::find(group.channels.begin(), group.channels.end(), channelId) != group.channels.end()) {
+            weight = group.weight;
+            return group.id;
+        }
+    }
+    return {};
+}
+
+/// Takes `channelId` out of every group, dropping a group that is left empty.
+void LeaveGroups(PoseSchema& schema, const std::string& channelId) {
+    for (ChannelGroup& group : schema.groups) {
+        group.channels.erase(std::remove(group.channels.begin(), group.channels.end(), channelId), group.channels.end());
+    }
+    schema.groups.erase(std::remove_if(schema.groups.begin(), schema.groups.end(), [](const ChannelGroup& g) { return g.channels.empty(); }),
+                        schema.groups.end());
+}
+
+/// Puts `channelId` in the group `groupId` (made when it is new) with the given weight; "" leaves it in none.
+void JoinGroup(PoseSchema& schema, const std::string& channelId, const std::string& groupId, const float weight) {
+    LeaveGroups(schema, channelId);
+    if (groupId.empty()) {
+        return;
+    }
+    auto found = std::find_if(schema.groups.begin(), schema.groups.end(), [&](const ChannelGroup& g) { return g.id == groupId; });
+    if (found == schema.groups.end()) {
+        schema.groups.push_back(ChannelGroup{groupId, weight, {}});
+        found = schema.groups.end() - 1;
+    }
+    found->weight = weight;
+    found->channels.push_back(channelId);
+}
+
+} // namespace
+
 void DatabaseEditor::EditChannel(const int index) {
     const auto& channels = m_document.Schema().channels;
     const bool isNew = index < 0 || index >= static_cast<int>(channels.size());
@@ -1314,6 +1358,12 @@ void DatabaseEditor::EditChannel(const int index) {
     const ae::Widget horizon = ae::TextInput(channel.horizon > 0.0F ? FormatFloat(channel.horizon) : std::string{}, "Seconds (time to marker)");
     const ae::Widget offsets = ae::TextInput(JoinFloats(channel.offsetsSeconds), "Seconds, comma separated");
     const ae::Widget weight = ae::TextInput(FormatFloat(channel.weight), "Weight");
+    float currentGroupWeight = 1.0F;
+    const std::string currentGroup = isNew ? std::string{} : GroupOf(m_document.Schema(), channel.id, currentGroupWeight);
+    const std::string originalId = channel.id;
+    const ae::Widget group = ae::TextInput(currentGroup, "Group id (optional)");
+    const ae::Widget groupWeight = ae::TextInput(FormatFloat(currentGroupWeight), "Group weight");
+    const ae::Widget alignTo = ae::TextInput(channel.alignTo > 1U ? std::to_string(channel.alignTo) : std::string{}, "1, 2, 4, 8 or 16 (optional)");
     ae::Widget form = ae::VBox(6.0);
     form.Padding(8.0);
     form.Add(Row("Id", id));
@@ -1325,11 +1375,15 @@ void DatabaseEditor::EditChannel(const int index) {
     form.Add(Row("Horizon", horizon, "Only time to marker: how far ahead it looks, in seconds; a marker further away reads as 1"));
     form.Add(Row("Offsets", offsets, "When to read it: 0 is now, negative is the past"));
     form.Add(Row("Weight", weight, "How much it counts in a distance, relative to the others"));
+    form.Add(Row("Group", group, "Channels with the same group id share its weight, which multiplies each channel's own"));
+    form.Add(Row("Group weight", groupWeight, "The shared weight of the whole group (it is the same for every channel in it)"));
+    form.Add(Row("Align to", alignTo, "The channel starts on a dimension that is a multiple of this; zero dimensions fill the gap"));
     const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
     ae::ShowDialog(isNew ? "Add Channel" : "Edit Channel", form,
                    {{"Cancel", false, {}},
-                    {isNew ? "Add" : "Apply", true, Guard(weak, [index, isNew, id, kind, joint, otherJoint, height, signal, horizon, offsets, weight](DatabaseEditor& self) {
+                    {isNew ? "Add" : "Apply", true, Guard(weak, [index, isNew, id, kind, joint, otherJoint, height, signal, horizon, offsets, weight, group, groupWeight, alignTo, originalId](DatabaseEditor& self) {
                          FeatureChannel edited;
+                         float alignValue = 1.0F;
                          edited.id = Trim(id.GetText());
                          edited.kind = kChannelKinds[static_cast<std::size_t>(std::clamp(kind.SelectedIndex(), 0, static_cast<int>(kChannelKinds.size()) - 1))];
                          edited.joint = ChannelKindUsesJoint(edited.kind) ? Trim(joint.GetText()) : std::string{};
@@ -1354,12 +1408,26 @@ void DatabaseEditor::EditChannel(const int index) {
                          if (!ParseFloat(weight.GetText(), edited.weight)) {
                              edited.weight = 1.0F;
                          }
+                         if (!ParseFloat(alignTo.GetText(), alignValue) || alignValue < 1.0F) {
+                             alignValue = 1.0F;
+                         }
+                         edited.alignTo = static_cast<std::uint32_t>(alignValue);
+                         const std::string groupId = Trim(group.GetText());
+                         float sharedWeight = 1.0F;
+                         if (!ParseFloat(groupWeight.GetText(), sharedWeight)) {
+                             sharedWeight = 1.0F;
+                         }
                          self.m_document.EditSchema([&](PoseSchema& schema) {
+                             const std::string newId = edited.id;
                              if (isNew) {
                                  schema.channels.push_back(std::move(edited));
                              } else if (index >= 0 && index < static_cast<int>(schema.channels.size())) {
                                  schema.channels[static_cast<std::size_t>(index)] = std::move(edited);
                              }
+                             if (!isNew) {
+                                 LeaveGroups(schema, originalId);
+                             }
+                             JoinGroup(schema, newId, groupId, sharedWeight);
                          });
                          self.Changed();
                      })}},
@@ -1370,7 +1438,11 @@ void DatabaseEditor::RemoveChannel(const int index) {
     if (index < 0 || index >= static_cast<int>(m_document.Schema().channels.size())) {
         return;
     }
-    m_document.EditSchema([index](PoseSchema& schema) { schema.channels.erase(schema.channels.begin() + index); });
+    m_document.EditSchema([index](PoseSchema& schema) {
+        const std::string id = schema.channels[static_cast<std::size_t>(index)].id;
+        schema.channels.erase(schema.channels.begin() + index);
+        LeaveGroups(schema, id);
+    });
     Changed();
 }
 

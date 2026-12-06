@@ -57,6 +57,9 @@ enum class ChannelKind : std::uint8_t {
     TimeToMarker,
     /// The value of the clip curve named `signal` at the offset (1 value). A clip that lacks the curve is refused.
     CurveValue,
+    /// Filler, never named by a schema: one dimension that always holds 0, which `CompilePoseSchema` inserts where a
+    /// channel's `alignTo` asks for the channel to start on an aligned dimension (1 value).
+    AlignmentPad,
 };
 
 inline constexpr std::uint32_t kSchemaVersion = 1U;
@@ -69,6 +72,9 @@ inline constexpr std::uint32_t kMaximumFeatureDimensions = 256U;
 inline constexpr float kMaximumChannelWeight = 100.0F;
 inline constexpr float kMaximumContactHeight = 2.0F;
 inline constexpr float kMaximumMarkerHorizon = 10.0F;
+inline constexpr std::size_t kMaximumGroups = 32U;
+/// The largest `alignTo` a channel may ask for (a power of two: 1, 2, 4, 8 or 16).
+inline constexpr std::uint32_t kMaximumAlignment = 16U;
 inline constexpr float kMaximumOffsetSeconds = 10.0F;
 inline constexpr float kMinimumSampleRate = 1.0F;
 inline constexpr float kMaximumSampleRate = 240.0F;
@@ -90,8 +96,22 @@ struct FeatureChannel final {
     std::string signal;
     /// The look-ahead of a TimeToMarker channel in seconds (above 0 and at most 10). 0 for the other kinds.
     float horizon = 0.0F;
+    /// The channel starts on a dimension that is a multiple of this (1, 2, 4, 8 or 16): zero dimensions are put in front
+    /// of it as needed. 1 means no padding. The padding counts toward the dimension limit and never changes a distance.
+    std::uint32_t alignTo = 1U;
 
     [[nodiscard]] bool operator==(const FeatureChannel&) const noexcept = default;
+};
+
+/// Channels that share one weight: the weight of a group multiplies the weight of each of its channels, so a whole set
+/// (every foot channel, say) is turned up or down with one number. A channel is in at most one group.
+struct ChannelGroup final {
+    std::string id;
+    float weight = 1.0F;
+    /// Ids of the channels it holds (one to `kMaximumChannels`).
+    std::vector<std::string> channels;
+
+    [[nodiscard]] bool operator==(const ChannelGroup&) const noexcept = default;
 };
 
 struct PoseSchema final {
@@ -106,6 +126,8 @@ struct PoseSchema final {
     /// Names of the tags a sample may carry; a sample's tag mask has bit `i` set for `tags[i]`.
     std::vector<std::string> tags;
     std::vector<FeatureChannel> channels;
+    /// Optional shared weights; empty for a schema that has none.
+    std::vector<ChannelGroup> groups;
 
     [[nodiscard]] bool operator==(const PoseSchema&) const noexcept = default;
 };
@@ -148,6 +170,9 @@ struct FeatureBlock final {
     std::uint32_t otherJointIndex = 0U;
     /// The height of a FootContact block; 0 otherwise.
     float parameter = 0.0F;
+    /// Index into the schema's channels of the channel this block belongs to; -1 for an alignment pad. Not part of the
+    /// layout hash: where a block sits is what the hash covers.
+    std::int32_t channelIndex = -1;
 
     [[nodiscard]] bool operator==(const FeatureBlock&) const noexcept = default;
 };

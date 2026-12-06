@@ -103,25 +103,30 @@ namespace {
 
     // Where each schema block sits in a row.
     const PoseSchema& schema = db.Schema();
+    // Alignment pads take dimensions but belong to no channel, so they get no span.
+    const CompiledSchema& compiled = db.Compiled();
     std::uint32_t dimension = 0U;
-    for (const FeatureChannel& channel : schema.channels) {
-        for (std::size_t offset = 0U; offset < channel.offsetsSeconds.size(); ++offset) {
+    std::vector<std::uint32_t> offsetsSeen(schema.channels.size(), 0U);
+    bool same = true;
+    for (const FeatureBlock& block : compiled.blocks) {
+        if (block.kind != ChannelKind::AlignmentPad) {
+            if (block.channelIndex < 0 || static_cast<std::size_t>(block.channelIndex) >= schema.channels.size()) {
+                same = false;
+                break;
+            }
+            const FeatureChannel& channel = schema.channels[static_cast<std::size_t>(block.channelIndex)];
             ChannelSpan span;
             span.channelId = channel.id;
-            span.kind = channel.kind;
-            span.offsetIndex = static_cast<std::uint32_t>(offset);
+            span.kind = block.kind;
+            span.offsetIndex = offsetsSeen[static_cast<std::size_t>(block.channelIndex)]++;
             span.offsetCount = static_cast<std::uint32_t>(channel.offsetsSeconds.size());
             span.firstDimension = dimension;
-            span.dimensions = ChannelKindDimensions(channel.kind);
-            dimension += span.dimensions;
+            span.dimensions = ChannelKindDimensions(block.kind);
             entry.spans.push_back(std::move(span));
         }
+        dimension += ChannelKindDimensions(block.kind);
     }
-    const CompiledSchema& compiled = db.Compiled();
-    bool same = dimension == db.Dimensions() && entry.spans.size() == compiled.blocks.size();
-    for (std::size_t i = 0U; same && i < entry.spans.size(); ++i) {
-        same = entry.spans[i].kind == compiled.blocks[i].kind;
-    }
+    same = same && dimension == db.Dimensions();
     if (!same) {
         return Fail(LibraryCode::SchemaMismatch, "The database's schema does not describe its rows.");
     }
