@@ -95,6 +95,48 @@ TEST(VfxEditorGraphTest, BuildThenExtract_RoundTripsEveryTemplateEmitter) {
     }
 }
 
+TEST(VfxEditorGraphTest, BuildThenExtract_PreservesDisabledModuleState) {
+    EnsurePrismHosted();
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+
+    Asset::ParticleModule* disabledModule = nullptr;
+    Asset::ParticleEmitterAsset& emitter = system.emitters.front();
+    for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn,
+                        &emitter.particleUpdate, &emitter.render}) {
+        if (!stage->empty()) {
+            disabledModule = &stage->front();
+            break;
+        }
+    }
+    ASSERT_NE(disabledModule, nullptr) << "the Sparks template must contain an executable module";
+    const std::uint32_t disabledId = disabledModule->id;
+    disabledModule->enabled = false;
+
+    prism::BlueprintGraph graph;
+    BuildEmitterGraph(system, 0U, graph);
+    Asset::ParticleEmitterAsset extracted;
+    ASSERT_TRUE(ExtractEmitterFromGraph(graph, system, 0U, extracted));
+
+    const auto findModule = [disabledId](const Asset::ParticleEmitterAsset& source)
+        -> const Asset::ParticleModule* {
+        for (const auto* stage : {&source.emitterUpdate, &source.particleSpawn,
+                                  &source.particleUpdate, &source.render, &source.detached}) {
+            const auto it = std::find_if(stage->begin(), stage->end(),
+                                         [disabledId](const Asset::ParticleModule& module) {
+                                             return module.id == disabledId;
+                                         });
+            if (it != stage->end()) {
+                return &*it;
+            }
+        }
+        return nullptr;
+    };
+    const Asset::ParticleModule* const roundTripped = findModule(extracted);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_FALSE(roundTripped->enabled);
+}
+
 TEST(VfxEditorCurveTest, AddMoveDeleteAndTangentsKeepKeysSortedAndBounded) {
     Asset::ParticleCurve curve;
     ApplyVfxCurvePreset(curve, VfxCurvePreset::Linear);
