@@ -5,6 +5,7 @@
 #include "ae_plugin.hpp"
 #include "posedrive_database_editor.h"
 #include "posedrive_editor_io.h"
+#include "posedrive_environment_editor.h"
 #include "posedrive_router_editor.h"
 #include "posedrive_traversal_editor.h"
 
@@ -245,6 +246,81 @@ bool OpenTraversalInWindow(const std::string& path) {
         }
     });
     TraversalWindows()[path] = OpenTraversalWindow{std::move(editor), window};
+    window.Focus();
+    return true;
+}
+
+/// Environment Profile in a window of their own, the same way.
+struct OpenEnvironmentWindow final {
+    std::shared_ptr<EnvironmentEditor> editor;
+    ae::Window window;
+};
+
+std::map<std::string, OpenEnvironmentWindow>& EnvironmentWindows() {
+    static std::map<std::string, OpenEnvironmentWindow> windows;
+    return windows;
+}
+
+std::vector<std::shared_ptr<EnvironmentEditor>>& ClosedEnvironments() {
+    static std::vector<std::shared_ptr<EnvironmentEditor>> closed;
+    return closed;
+}
+
+void CloseEnvironmentWindow(const std::string& path) {
+    const auto found = EnvironmentWindows().find(path);
+    if (found == EnvironmentWindows().end()) {
+        return;
+    }
+    found->second.window.Close();
+    ClosedEnvironments().push_back(std::move(found->second.editor));
+    EnvironmentWindows().erase(found);
+}
+
+bool OpenEnvironmentInWindow(const std::string& path) {
+    if (const auto open = EnvironmentWindows().find(path); open != EnvironmentWindows().end()) {
+        open->second.window.Focus();
+        return true;
+    }
+    ClosedEnvironments().clear();
+    auto editor = std::make_shared<EnvironmentEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return false;
+    }
+    ae::WindowSpec spec;
+    spec.title = "Environment Profile - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
+    spec.icon = "pose_environment";
+    spec.width = 1180;
+    spec.height = 720;
+    spec.body = editor->Body();
+    spec.toolbar = editor->Toolbar();
+    spec.menus = editor->Menus();
+    const std::weak_ptr<EnvironmentEditor> weak = editor;
+    spec.onFrame = [weak] {
+        if (const auto self = weak.lock()) {
+            self->Frame();
+        }
+    };
+    spec.onCloseRequested = [weak, path] {
+        if (const auto self = weak.lock()) {
+            self->RequestClose([path] { CloseEnvironmentWindow(path); });
+        }
+    };
+    ae::Window window = ae::Window::Open(std::move(spec));
+    if (!window) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Environment Profile window could not be opened.");
+        return false;
+    }
+    editor->OnDirtyChanged([weak, path](const bool dirty) {
+        if (const auto self = weak.lock()) {
+            const auto found = EnvironmentWindows().find(path);
+            if (found != EnvironmentWindows().end()) {
+                found->second.window.SetDirty(dirty);
+            }
+        }
+    });
+    EnvironmentWindows()[path] = OpenEnvironmentWindow{std::move(editor), window};
     window.Focus();
     return true;
 }
@@ -678,6 +754,15 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(traversal))) {
         return false;
     }
+    ae::AssetType environment;
+    environment.extension = std::string(kPoseEnvironmentExtension);
+    environment.label = "Environment Profile";
+    environment.group = "Animation";
+    environment.create = [](const std::string& path) { return CreateStarterEnvironmentProfile(MakeEditorIo(), PathFromUtf8(path)); };
+    environment.open = [](const std::string& path) { return OpenEnvironmentInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(environment))) {
+        return false;
+    }
     // The entity's session ends with its Entity Editor; the tab and the slot go with it.
     return ae::RegisterEntitySessions([](ae::EntitySession& session) { EntityOpened(session); },
                                       [](const AeEntitySession id) { Entities().erase(id); });
@@ -698,6 +783,11 @@ void ShutdownEditor() {
     }
     TraversalWindows().clear();
     ClosedTraversals().clear();
+    for (auto& [path, open] : EnvironmentWindows()) {
+        open.window.Close();
+    }
+    EnvironmentWindows().clear();
+    ClosedEnvironments().clear();
     Entities().clear();
     Closed().clear();
 }

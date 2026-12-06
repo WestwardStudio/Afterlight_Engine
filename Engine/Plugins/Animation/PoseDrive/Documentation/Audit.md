@@ -504,8 +504,8 @@ The user chose the Environment Analysis Editor next, as a full editor in its own
 | E1 | `posedrive_environment_profile` | The `.aeenvironment` data: id, probe settings, shape settings (with the face heights) and a test scene of boxes; strict JSON reader and writer, validation, and `EnvironmentLibrary` (by id). **Done.** |
 | E2 | `posedrive_environment_scene` | A ray function over the scene's boxes and `MeasureScene`, which runs the node's own `ProbeEnvironment` and `MeasureShape` on it. **Done.** |
 | E3 | asset kind 23 and loader | `PoseEnvironment = 23` in the engine (envelope, registry, importer, cooker, SDK header, asset type with tests), the plugin's loader (`ScanEnvironments`) and the node setting `environment.profile`. **Done.** |
-| E4 | `posedrive_environment_document` | Editing with undo (settings, boxes), problems, a probe test at a point and heading. |
-| E5 | `posedrive_environment_editor` | The window: settings, scene boxes, a top-down view of the scene with the rays and the measured numbers, test, problems. |
+| E4 | `posedrive_environment_document` | Editing with undo (settings, boxes), problems, a probe test at a point and heading. **Done.** |
+| E5 | `posedrive_environment_editor` | The window: settings, scene boxes, a 3D view of the scene with the rays and the measured numbers, test, problems. **Done.** |
 
 E1: `ProbeSettings` and `ShapeSettings` gained `operator==`. A profile has `probe`, `shape` and `scene`, each optional apart from the id; absent parts keep the defaults. Probe distances keep the limits the node's `probe.*` settings keep (`ValidateProbeSettings`); shape numbers go through `ValidateShapeSettings`; a scene has at most 256 boxes with distinct ids, a size above 0 on each axis and a finite place and turn (yaw about +Y, 0 along +Z, positive toward +X). The reader is strict and names the field (`probe.wallRang`, `scene[0].center`). 5 tests.
 
@@ -514,3 +514,11 @@ E2: the ray function takes the nearest face a ray enters; a ray that starts insi
 E3: the node reads the nine other shape numbers as settings (`shape.maxWidth`, `shape.step`, `shape.topTolerance`, `shape.landingRange`, `shape.levelTolerance`, `shape.clearanceRange`, `shape.gapDepthRange`, `shape.gapMinimumDrop`, `shape.stepUp`) and `shape.faceHeights` (a comma separated list), all checked by `ValidateShapeSettings`. `NodeSettingsOfProfile` turns a profile into node settings; the graph node prepends them when `environment.profile` is set, so any setting of the node's own wins. A profile the project lacks is refused by Validate and Create. Tests: the asset (5), the loader and the node refusing an unknown profile (loading test), the new settings and the profile expansion.
 
 Honest limits: the profile has no layer mask (that stays a node setting); the test scene is boxes only (no slopes, spheres or meshes), so what it shows is what the probes would measure in a world of boxes, not in the real collision; no editor yet (E4 and E5 next).
+
+### 20.17 Steps E4 and E5 done: the Environment Profile editor (2026-12-06)
+
+E4: `EnvironmentDocument` edits a profile with undo and redo (`SetProbe`, `SetShape`, `AddBox`, `UpdateBox`, `DuplicateBox`, `RemoveBox`), refuses an edit that would make the profile invalid (the old profile stays), lists `Problems()`, and `Measure(position, heading)` runs the node's own probes on the test scene. `Segments()` gives the lines to draw (boxes, character, rays) and `Numbers()` the measured values by name. `CreateStarterEnvironmentProfile` writes a floor, a wall and a step. 6 tests.
+
+E5: the `.aeenvironment` asset type (engine kind 23, icon `pose_environment`, asset table entries, thumbnail map) opens in a window of its own: a distances table (one row per probe and shape number with its meaning, click to change, face heights as a list), a 3D view of the test scene, a boxes table (edit, duplicate, remove, add), the test character (place and facing) with the measured numbers, and the problems. Save, undo and redo in the toolbar and menus; closing asks to save.
+
+Honest limits: not seen in a running editor (built and unit-tested only); boxes only; the view is line wireframes; no mouse placing of the test character yet.

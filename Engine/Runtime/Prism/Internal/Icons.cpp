@@ -411,8 +411,13 @@ void drawIcon(Canvas& c, Icon icon, Rect box, Color color, float stroke) {
     p.poly({{2.4f, 9.6f}, {4, 6}, {8, 3.6f}, {12, 6}, {13.6f, 9.6f}});
     p.dot(2.4f, 9.6f, 1.2f); p.dot(13.6f, 9.6f, 1.2f);
   } break;
+  case Icon::PoseEnvironment: {   // what is around a character: a point that looks with rays, the ground and a block ahead
+    p.line(1.5f, 13, 14.5f, 13); p.fillRect(10, 8, 3.6f, 5);
+    p.dot(4, 9, 1.4f);
+    p.line(4, 9, 9.4f, 9); p.line(4, 9, 4, 3.4f); p.line(4, 9, 7, 12.6f);
+  } break;
   case Icon::Curve:
-    p.line(2, 13, 2, 3); p.line(2, 13, 14, 13); p.line(2, 13, 14, 13);
+    p.line(2, 13, 2, 3); p.line(2, 13, 14, 13);
     p.poly({{3.5f, 11.5f}, {5.5f, 10.8f}, {7, 8.5f}, {8.5f, 6}, {10.5f, 4.6f}, {13, 4.2f}}); break;
   case Icon::Pause: p.fillRect(4, 3, 3, 10); p.fillRect(9, 3, 3, 10); break;
   case Icon::Stop: p.fillRect(3.5f, 3.5f, 9, 9); break;

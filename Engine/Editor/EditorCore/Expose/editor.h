@@ -2352,6 +2352,8 @@ private:
         PoseRouter,
         /// Traversal rules (`.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
         PoseTraversal,
+        /// An Environment Profile (`.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
+        PoseEnvironment,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.

@@ -37,7 +37,7 @@ enum class Icon : uint8_t {
   MeshInstance, Skeleton, BoneAttachment, Object3D, Marker, Environment, DirectionalLight, Projection,
   Prefab, Bundle, Model, Shader, EntityAsset, MeshAsset, SceneAsset,
   AdditivePose, TransformTrack, ProfTimeline, ProfSpans, ProfFrame, ProfCounters, ProfBreadcrumbs, BlueprintClass,
-  PoseRouter, PoseTraversal,
+  PoseRouter, PoseTraversal, PoseEnvironment,
 };
 
 // Draws `icon` centred in `box`, scaled so a 16x16 design grid fits the shorter side.
