@@ -8,6 +8,7 @@
 #include "editor_tooling_services.h"
 #include "entity_manager.h"
 #include "event_system.h"
+#include "mesh_component.h"
 #include "memory_manager.h"
 #include "primitive_mesh_component.h"
 #include "rigid_3d_component.h"
@@ -64,6 +65,30 @@ TEST(EditorTerrainBrushTargetTest, APlaneIsConvertedAndThenSculptedWhereTheCurso
     EXPECT_FLOAT_EQ(Scene::Terrain3D::SampleHeightLocal(terrain, -8.0F, -8.0F), 0.0F) << "far from the brush stays flat";
     EXPECT_TRUE(f.em.GetComponent<Scene::WorldTransformComponent>(floor).dirty) << "the scene graph must recompute the world scale";
     EXPECT_FALSE(ConvertEditorPlaneToTerrain(f.em, floor)) << "a Terrain is not converted twice";
+}
+
+TEST(EditorTerrainBrushTargetTest, ConvertingAPlaneKeepsItsMaterialAndDropsTheEmptyMeshSlot) {
+    TerrainBrushFixture f;
+    const Scene::Entity floor = f.Plane(Math::Vector3{0.0F, 0.0F, 0.0F}, 8.0F);
+    const Asset::AssetGuid material{4242U};
+    f.em.GetComponent<Scene::PrimitiveMeshComponent>(floor).materialGuid = material;
+    f.em.AddComponent<Scene::MeshComponent>(floor, Scene::MeshComponent{});
+
+    ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
+    EXPECT_EQ(f.em.GetComponent<Scene::Terrain3DComponent>(floor).materialGuid, material)
+        << "the ground keeps the look the plane had, and the renderer now draws it";
+    EXPECT_FALSE(f.em.HasComponent<Scene::MeshComponent>(floor))
+        << "an empty Mesh slot left on a Terrain invites a second layer of ground";
+}
+
+TEST(EditorTerrainBrushTargetTest, AModelOnTheSameObjectIsKeptWhenAPlaneBecomesATerrain) {
+    TerrainBrushFixture f;
+    const Scene::Entity floor = f.Plane(Math::Vector3{0.0F, 0.0F, 0.0F}, 8.0F);
+    Scene::MeshComponent mesh{};
+    mesh.meshGuid = Asset::AssetGuid{77U};
+    f.em.AddComponent<Scene::MeshComponent>(floor, mesh);
+    ASSERT_TRUE(ConvertEditorPlaneToTerrain(f.em, floor));
+    EXPECT_TRUE(f.em.HasComponent<Scene::MeshComponent>(floor)) << "only an empty slot is removed";
 }
 
 TEST(EditorTerrainBrushTargetTest, ATerrainIsFoundThroughItsRotationAndScale) {

@@ -1425,16 +1425,46 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                                 cached.indexCount == 0U) {
                                 return;
                             }
-                            terrainProg->SetMatrix4x4("uModel", modelMatrix);
-                            terrainProg->SetMatrix3x3("uNormalMatrix",
+                            // The terrain's own material when it names one that is loaded; the
+                            // built-in green only while it names none (or it is still loading).
+                            const Asset::MaterialAsset* drawMaterial = &terrainMaterial;
+                            const MaterialGpuResources* drawResources = &terrainMatRes;
+                            Shader::ShaderProgram* drawProgram = terrainProg;
+                            bool authoredMaterial = false;
+                            if (terrain.materialGuid != Asset::kInvalidAssetGuid &&
+                                !m_impl->assetDatabase.Resolve(terrain.materialGuid).empty()) {
+                                auto materialIt = m_impl->terrainMaterialHandles.find(terrain.materialGuid);
+                                if (materialIt == m_impl->terrainMaterialHandles.end()) {
+                                    materialIt = m_impl->terrainMaterialHandles
+                                                     .emplace(terrain.materialGuid,
+                                                              m_impl->assetManager.Load<Asset::MaterialAsset>(
+                                                                  terrain.materialGuid, m_impl->assetDatabase))
+                                                     .first;
+                                }
+                                if (const Asset::MaterialAsset* loaded = materialIt->second.TryGet()) {
+                                    if (const MaterialGpuResources* resources =
+                                            m_impl->ResolveMaterialGpuResources(materialIt->second)) {
+                                        if (Shader::ShaderProgram* program = MeshColorProgram(*resources, false)) {
+                                            drawMaterial = loaded;
+                                            drawResources = resources;
+                                            drawProgram = program;
+                                            authoredMaterial = true;
+                                        }
+                                    }
+                                }
+                            }
+                            drawProgram->SetMatrix4x4("uModel", modelMatrix);
+                            drawProgram->SetMatrix3x3("uNormalMatrix",
                                                       Impl::ComputeNormalMatrix(modelMatrix));
                             m_impl->ApplyFrameAndMaterialUniforms(
-                                *terrainProg, terrainMaterial, frameUniforms, false);
-                            terrainProg->SetVector3("uAlbedoColor", Math::Vector3{0.42F, 0.56F, 0.34F});
-                            terrainProg->SetInt("uMeshRenderLayers", 1);
-                            terrainProg->SetFloat("uSurfaceOpacity", 1.0F);
-                            terrainProg->ApplyTo(commandBuffer);
-                            m_impl->BindMaterialTextures(terrainMatRes, frameUniforms, commandBuffer);
+                                *drawProgram, *drawMaterial, frameUniforms, false);
+                            if (!authoredMaterial) {
+                                drawProgram->SetVector3("uAlbedoColor", Math::Vector3{0.42F, 0.56F, 0.34F});
+                            }
+                            drawProgram->SetInt("uMeshRenderLayers", 1);
+                            drawProgram->SetFloat("uSurfaceOpacity", 1.0F);
+                            drawProgram->ApplyTo(commandBuffer);
+                            m_impl->BindMaterialTextures(*drawResources, frameUniforms, commandBuffer);
                             commandBuffer.BindVertexBuffer(cached.vertexBuffer, 0U);
                             commandBuffer.BindIndexBuffer(cached.indexBuffer);
                             commandBuffer.DrawIndexed(cached.indexCount, 1U, 0U);

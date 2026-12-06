@@ -377,6 +377,12 @@ bool ConvertEditorPlaneToTerrain(Scene::IEntityManager& entityManager, const Sce
                                     Scene::kDefaultTerrainResolution, 257U);
     Scene::Terrain3D::InitializeHeightData(terrain);
     entityManager.RemoveComponent<Scene::PrimitiveMeshComponent>(entity);
+    // A Terrain draws its own ground. The plane's Mesh slot is empty now, and leaving it behind
+    // invites a model to be set there, which would draw over the Terrain as a second layer.
+    if (entityManager.HasComponent<Scene::MeshComponent>(entity) &&
+        entityManager.GetComponent<Scene::MeshComponent>(entity).meshGuid == Asset::kInvalidAssetGuid) {
+        entityManager.RemoveComponent<Scene::MeshComponent>(entity);
+    }
     // The plane's flat collider is replaced by the terrain's own, which follows every sculpt.
     if (entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
         entityManager.RemoveComponent<Scene::ColliderComponent>(entity);

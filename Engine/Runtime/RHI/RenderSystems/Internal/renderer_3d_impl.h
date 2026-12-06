@@ -1862,6 +1862,9 @@ struct Renderer3D::Impl {
     std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MaterialAsset>>
         primitiveMaterialHandles;
     std::unordered_map<Asset::AssetGuid, bool> namedPrimitiveMaterials;
+    /// Materials terrains name through `Terrain3DComponent::materialGuid`, kept loaded across frames
+    /// (the primitive map above is pruned to what extraction named, which never includes these).
+    std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MaterialAsset>> terrainMaterialHandles;
     std::size_t pendingPrimitiveMaterials = 0U;
     std::size_t failedPrimitiveMaterials = 0U;
 
