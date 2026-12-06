@@ -94,8 +94,8 @@ PoseDrive-side: schema asset, database builder/annotator/validator, cooked DB fo
 | 4b | Pose Router: a table asset that picks which pose database (or clip set) the Pose Search node searches, from the character's state (stance, gait, direction, movement mode, any graph value); Router Editor (section 18) | Router picks the same database as the equivalent hand-written categories in tests; every row of a table is reachable or reported; no state names in code |
 | 5 | Environment analysis (S4 physics service) + capability model + Environment Analysis Editor | Probe accuracy tests incl. rotated and sloped geometry, documented AABB limits |
 | 6 | Traversal (vault/mantle/ledge/climb/wall/crawl/slide/gap/step/tight-space) + clip capability annotation + Traversal Editor | Feasibility filter rejects every infeasible candidate in a scenario corpus |
-| 7 | Interaction (anchors, position/orientation/contact matching, paired clips) + Interaction Editor | Paired selection tests |
-| 8 | Takedown (front/rear/side, sync, interruption, exit, ragdoll handoff) + Takedown Editor | Sync and interruption tests |
+| 7 | Interaction (anchors, position/orientation/contact matching, paired clips) + Interaction Editor. **Back in scope (2026-12-06), planned in section 20.** | Paired selection tests |
+| 8 | Takedown (front/rear/side, sync, interruption, exit, ragdoll handoff) + Takedown Editor. **Back in scope (2026-12-06), planned in section 20.** | Sync and interruption tests |
 | 9 | Remaining graph nodes (trajectory/environment/traversal/interaction/control families), graph debugging, record/replay | Full node catalogue evaluated in integration tests |
 | 10 | Hardening: CI benchmark gates, fuzzing of DB loader/FFI, documentation, platform pass (Windows/Linux/Android) | All three platforms green, gates enforced |
 
@@ -375,3 +375,40 @@ A build key is a 64-bit FNV-1a hash of everything a build reads: the schema (ser
 ### 19.14 Step J done: channel groups and alignment pads (2026-12-06)
 
 Both are schema features. **Groups**: `groups: [{id, weight, channels: [ids]}]` (at most 32; weight 0 to 100, default 1). A group's weight multiplies the weight of each channel in it when the schema is compiled, so a set of channels is turned up or down with one number; a channel is in at most one group, ids must exist, ids are unique; a schema without groups serializes exactly as before (no `groups` key), so older build keys and layout hashes do not move, and a group of weight 1 changes no number. **Alignment**: a channel may say `alignTo` (1, 2, 4, 8 or 16; default 1 and not written): zero dimensions are put in front of it so it starts on a multiple of that. The pad is a block of the new internal kind `AlignmentPad` (15, one dimension, weight 0, never nameable from a schema or file); Rust writes 0 for it (51 tests, ABI version 9, C++ expects 9). Pads count toward the 256-dimension limit and are in the layout hash; the stored column is constant, so it is std 1, value 0 and never moves a distance. `FeatureBlock::channelIndex` tells which channel a block is of (-1 for a pad), so the library's channel spans are made from the compiled blocks and stay right when pads shift dimensions (tested: velocity at 0, pad at 3, path at 4). The editor's channel dialog has Group, Group weight and Align to; renaming or removing a channel keeps the groups valid and drops a group left empty, and the statistics line counts padded dimensions. Tests: 12 in `posedrive_channel_group_tests.cpp` (weights, hash and text unchanged without groups, round trip, every refusal with its field, file errors, alignment rules, dimension limit, a real build with a library). Honest limits: the group weight is one number for the whole group, edited from any member's dialog; a group cannot yet be edited or removed without a member channel; alignment is per channel start only (no end padding).
+
+## 20. Phases 6, 7 and 8 split into steps, with code names (2026-12-06)
+
+The user asked where Traversal and the Interaction names went. Interaction and Takedown were set aside earlier; they are back in scope now and planned below. Rules that hold for every step: one `.h` + one `.cpp` per name (flat `Expose/` and `Internal/`), no kinds, heights or clip names in code (everything is data: schema, rule tables, clip capabilities), names that look like another engine's are changed, each step is audited first, tested, verified (AETests full log, AEditor build, test_aebt) and then committed. Editors come at the end of each phase and only when the user says go.
+
+### 20.1 Phase 6 Traversal (prefix `posedrive_traversal_`)
+
+| Step | Name (files) | What it is |
+|---|---|---|
+| T1 | `posedrive_obstacle_shape` | Measures an obstacle ahead from the physics service: height, width, depth, ledge reach, landing space, tight-space width. Numbers only, no presets. Builds on the existing environment probes. |
+| T2 | `posedrive_traversal_rules` | Data table (a `.aetraversal` file): which clip capabilities a traversal needs (obstacle height range, clearance, landing space, reach), so "vault", "mantle", "climb", "crawl" and the rest are rows of data, not code. Validator reports a row no clip can serve. |
+| T3 | `posedrive_traversal_library` | The clips that serve each row, with their capabilities, checked against the pose database's clips; reports clips that fit no row. |
+| T4 | `posedrive_traversal_search` | Given the measured obstacle, rejects every infeasible candidate and ranks the rest with the pose search (trajectory fitted to the obstacle). Exit test: infeasible candidates are never chosen in a scenario corpus. |
+| T5 | `posedrive_traversal_node` | The graph node(s) that run it (part of Phase 9's catalogue). |
+| T6 | `posedrive_traversal_editor` | Traversal Editor and viewport (when the user says go). |
+
+### 20.2 Phase 7 Interaction (prefix `posedrive_interaction_`). The user's six names, renamed where they looked borrowed
+
+| User's name | Code name | What it is |
+|---|---|---|
+| interaction asset | `posedrive_interaction_set` | The asset (`.aeinteraction`): a named set of paired or anchored clips with their anchors and contacts. |
+| interaction library | `posedrive_interaction_library` | Loaded sets by id, like the pose database library. |
+| interaction subsystem | `posedrive_interaction_hub` | The runtime service that finds a partner or anchor and starts a pair. |
+| interaction validator | `posedrive_pairing_check` | Checks a set before it is used: both clips exist, anchors and contacts lie on the skeleton, durations match. |
+| interaction utils | `posedrive_pair_math` | Anchor transforms, position and orientation matching, contact matching. |
+| interaction island | `posedrive_pair_group` | Characters that move together for one interaction (two or more), their shared start time and end condition. |
+| interaction search | `posedrive_interaction_search` | Picks the clip from position, direction and conditions. |
+| paired sync, transitions | `posedrive_pair_sync` | Keeps the characters' clocks together; interruption and exit transitions. |
+| editor | `posedrive_interaction_editor` | Interaction Editor and viewport. |
+
+### 20.3 Phase 8 Takedown (prefix `posedrive_takedown_`)
+
+`posedrive_takedown_set` (data: front, rear, side as rows chosen by the relative position, never by name), `posedrive_takedown_search` (relative position and orientation to rows), `posedrive_takedown_contact` (contact and alignment matching, reuses `posedrive_pair_math`), `posedrive_takedown_flow` (synchronization, interruption handling, exit transitions), `posedrive_takedown_editor`. Ragdoll handoff needs the engine's ragdoll; it is audited first and reported if the engine has none.
+
+### 20.4 Order
+
+Finish the open items of Phases 4 and 5 first (Movement tab badge, Trajectory view, Environment Analysis editor, mirror and time-warp UI), then Phase 6 T1 to T4, Phase 7, Phase 8, then Phase 9 (graph nodes for all of them) and Phase 10. The names above are proposals: the user can change any before its step starts.
