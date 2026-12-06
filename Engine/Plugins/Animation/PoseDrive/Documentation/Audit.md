@@ -700,3 +700,17 @@ Audit of the real animation step (`StepSkeletalAnimationGraph`, which the host c
 
 Honest limits: a clip authored with its travel baked into the root bone and a mixer on `Off` still shows the body moving away from the object, as any clip does; the row's anchors assume the clip's root starts at the anchor.
 
+
+### 21.10 Step S7: takedown recording, replay and explain (Phase 9) (2026-12-06)
+
+Audit: a takedown that goes wrong in a game left nothing to look at (the sessions kept only the end state), and a fix could not be checked against the run that failed. Added, engine-free like the rest of the takedown stack:
+
+- `RecordingWorld` (`posedrive_takedown_recorder.h/.cpp`) stands between the driver and the real `CharacterWorld`, passes every call through and keeps it with its answer (poses read, places, clips played and released, clip time, ragdoll). `RecordClipDurations` keeps each clip length the flow asked. The sessions add the frames (`Tick`, the delta) and the game's interruptions. Bounded: 8000 calls, then `truncated` is set and the rest is dropped; a recording is kept with each session's result (last 32).
+- `TakedownRecording` (`posedrive_takedown_recording.h/.cpp`): the data plus strict JSON (`WriteTakedownRecordingJson`, `ParseTakedownRecording`): schemaVersion 1, unknown fields, unknown calls, wrong member counts, non-finite numbers and oversized text are errors and leave the output untouched.
+- `ReplayTakedown` (`posedrive_takedown_replay.h/.cpp`) runs the real driver against a world made of the recording's own answers; each call the driver makes must be the next one recorded (places and clips within 1 mm / 1 ms). The first one that is not is the `divergence`, with its event index: a bug seen in a game becomes a test that fails until the code is fixed. A recording that was truncated, or whose row is gone from the set, is refused with the reason.
+- `ExplainTakedown`: the recording as lines (what was asked, then each frame's orders, a refusal marked "the world refused", the totals), capped at 200 lines.
+- Commands `ae.posedrive.takedown.recording` (the recording as JSON, refused above 900 KiB) and `.explain` (the lines), both by session id. `SessionDependencies::record` (default on) turns recording off.
+
+Tests: 9 in `posedrive_takedown_replay_tests.cpp` (a full run and an interrupted one replay to the same calls and end; changed anchor data, a changed clip and an extra recorded call are each found; unreplayable recordings refused; the bound; recording off; the JSON round trip, replay of the parsed text and ten strict-parse refusals; explain; the two commands).
+
+Honest limits: the replay checks the driver's calls, not the engine (a fake world answers from the recording, so engine-side causes such as `setPose` overwritten by a movement system show up as the recorded answers, not as a divergence); the sets must be the ones the game had (a changed set is reported as a divergence, which is the point, but the old set is not stored in the recording); there is no editor view of the explain lines yet (editors wait for the user's go).

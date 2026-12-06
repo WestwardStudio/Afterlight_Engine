@@ -3,6 +3,7 @@
 #include "posedrive_takedown_commands.h"
 
 #include "posedrive_json.h"
+#include "posedrive_takedown_replay.h"
 
 #include <cstdint>
 #include <limits>
@@ -14,7 +15,7 @@ namespace {
 
 using Json::Value;
 
-constexpr const char* kNames[] = {"start", "interrupt", "state"};
+constexpr const char* kNames[] = {"start", "interrupt", "state", "recording", "explain"};
 
 std::string Failure(const std::string& error) {
     Value answer = Value::object();
@@ -149,6 +150,27 @@ std::string TakedownCommands::Run(const std::string& command, const std::string&
         answer["finished"] = info->finished;
         answer["reason"] = info->reason;
         answer["ragdollUnavailable"] = info->ragdollUnavailable;
+        return answer.dump();
+    }
+    if (command == "recording" || command == "explain") {
+        std::uint64_t id = 0U;
+        if (!ReadId(arguments, id, problem)) {
+            return Failure(problem);
+        }
+        const std::shared_ptr<const TakedownRecording> recording = m_sessions->Recording(id);
+        if (!recording) {
+            return Failure("no recording is kept for that takedown");
+        }
+        answer["ok"] = true;
+        if (command == "explain") {
+            answer["lines"] = ExplainTakedown(*recording);
+            return answer.dump();
+        }
+        const std::string text = WriteTakedownRecordingJson(*recording);
+        if (text.size() > TakedownRecording::kMaximumBytes) {
+            return Failure("the recording is too large to hand over");
+        }
+        answer["recording"] = Value::parse(text, nullptr, false);
         return answer.dump();
     }
     return Failure("unknown command \"" + command + "\"");

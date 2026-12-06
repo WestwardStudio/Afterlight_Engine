@@ -2,6 +2,7 @@
 
 #include "posedrive_takedown_sessions.h"
 
+#include "posedrive_takedown_recorder.h"
 #include "posedrive_takedown_search.h"
 
 #include <algorithm>
@@ -37,6 +38,7 @@ void TakedownSessions::Keep(SessionInfo info) {
     const std::uint64_t id = info.id;
     m_kept[id] = std::move(info);
     while (m_kept.size() > kMaximumKept) {
+        m_recordings.erase(m_kept.begin()->first);
         m_kept.erase(m_kept.begin());
     }
 }
@@ -95,14 +97,27 @@ SessionStart TakedownSessions::Start(const StartRequest& request) {
         }
         row = static_cast<std::size_t>(named - set->rows.data());
     }
-    TakedownDriver::Started started =
-        TakedownDriver::Start(set, row, request.attacker, request.victim, m_deps.clipDuration, m_deps.world, m_now, m_deps.driver);
+    std::shared_ptr<TakedownRecording> recording;
+    std::shared_ptr<CharacterWorld> world = m_deps.world;
+    ClipDurationFn durations = m_deps.clipDuration;
+    if (m_deps.record) {
+        recording = std::make_shared<TakedownRecording>();
+        recording->set = set->id;
+        recording->row = set->rows[row].id;
+        recording->attacker = request.attacker;
+        recording->victim = request.victim;
+        recording->startClock = m_now;
+        world = std::make_shared<RecordingWorld>(world, recording);
+        durations = RecordClipDurations(durations, recording);
+    }
+    TakedownDriver::Started started = TakedownDriver::Start(set, row, request.attacker, request.victim, durations, world, m_now, m_deps.driver);
     if (!started.problem.empty()) {
         result.problem = std::move(started.problem);
         return result;
     }
     Running running;
     running.driver = std::move(started.driver);
+    running.recording = recording;
     running.info.id = m_next++;
     running.info.set = set->id;
     running.info.row = set->rows[row].id;
@@ -119,7 +134,14 @@ bool TakedownSessions::Interrupt(const std::uint64_t id, const std::string& reas
     if (found == m_running.end()) {
         return false;
     }
-    found->second.driver->Interrupt(reason.empty() ? "interrupted by the game" : reason);
+    const std::string why = reason.empty() ? "interrupted by the game" : reason;
+    if (found->second.recording) {
+        RecordedEvent event;
+        event.call = RecordedCall::Interrupt;
+        event.clip = why;
+        RecordingWorld::Note(*found->second.recording, std::move(event));
+    }
+    found->second.driver->Interrupt(why);
     return true;
 }
 
@@ -133,6 +155,14 @@ std::optional<SessionInfo> TakedownSessions::Info(const std::uint64_t id) const 
     return std::nullopt;
 }
 
+std::shared_ptr<const TakedownRecording> TakedownSessions::Recording(const std::uint64_t id) const {
+    if (const auto running = m_running.find(id); running != m_running.end()) {
+        return running->second.recording;
+    }
+    const auto kept = m_recordings.find(id);
+    return kept == m_recordings.end() ? nullptr : kept->second;
+}
+
 std::vector<std::string> TakedownSessions::TakeNotices() {
     return std::exchange(m_notices, {});
 }
@@ -144,6 +174,12 @@ void TakedownSessions::Update(const double deltaSeconds) {
     m_now += deltaSeconds;
     for (auto it = m_running.begin(); it != m_running.end();) {
         Running& running = it->second;
+        if (running.recording) {
+            RecordedEvent tick;
+            tick.call = RecordedCall::Tick;
+            tick.time = deltaSeconds;
+            RecordingWorld::Note(*running.recording, std::move(tick));
+        }
         const DriverReport report = running.driver->Update(m_now);
         running.info.state = report.state;
         running.info.reason = report.reason;
@@ -156,6 +192,9 @@ void TakedownSessions::Update(const double deltaSeconds) {
         }
         if (report.finished) {
             running.info.finished = true;
+            if (running.recording) {
+                m_recordings[running.info.id] = std::move(running.recording);
+            }
             Keep(std::move(running.info));
             it = m_running.erase(it);
         } else {

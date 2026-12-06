@@ -3,6 +3,7 @@
 #pragma once
 
 #include "posedrive_takedown_driver.h"
+#include "posedrive_takedown_recording.h"
 
 #include <cstdint>
 #include <functional>
@@ -24,6 +25,8 @@ struct SessionDependencies final {
     ClipDurationFn clipDuration;
     std::shared_ptr<CharacterWorld> world;
     TakedownDriverOptions driver;
+    /// Keep a `TakedownRecording` of every takedown (the last `kMaximumKept` stay with their results).
+    bool record = true;
 };
 
 struct StartRequest final {
@@ -71,6 +74,9 @@ public:
     [[nodiscard]] std::optional<SessionInfo> Info(std::uint64_t id) const;
     /// Advances every running takedown by `deltaSeconds`.
     void Update(double deltaSeconds);
+    /// What a takedown saw and did, for replaying it (`ReplayTakedown`) or reading it (`ExplainTakedown`); none when recording
+    /// is off or the takedown is gone.
+    [[nodiscard]] std::shared_ptr<const TakedownRecording> Recording(std::uint64_t id) const;
     [[nodiscard]] std::size_t Active() const noexcept {
         return m_running.size();
     }
@@ -81,6 +87,7 @@ private:
     struct Running final {
         SessionInfo info;
         std::shared_ptr<TakedownDriver> driver;
+        std::shared_ptr<TakedownRecording> recording;
     };
     void Keep(SessionInfo info);
     [[nodiscard]] bool InUse(const std::string& character) const;
@@ -90,6 +97,7 @@ private:
     std::uint64_t m_next = 1U;
     std::map<std::uint64_t, Running> m_running;
     std::map<std::uint64_t, SessionInfo> m_kept;
+    std::map<std::uint64_t, std::shared_ptr<const TakedownRecording>> m_recordings;
     std::vector<std::string> m_notices;
 };
 

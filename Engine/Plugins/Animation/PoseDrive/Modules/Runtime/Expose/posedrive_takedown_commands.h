@@ -19,6 +19,8 @@ namespace AE::PoseDrive {
 //   interrupt  {"id":N,"reason":"text"?}                -> {"ok":true}
 //   state      {"id":N}                                 -> {"ok":true,"state":"...","finished":bool,"reason":"...",...}
 //              {}                                       -> {"ok":true,"active":N}
+//   recording  {"id":N}  -> {"ok":true,"recording":{...}}  what the takedown saw and did, to replay it (`ReplayTakedown`)
+//   explain    {"id":N}  -> {"ok":true,"lines":["..."]}    the same, as lines to read
 //
 // A character is named by its entity id (a whole number or its decimal text); `library` is the animation library, as a
 // path from the project's content root, whose clip names the set's roles use.

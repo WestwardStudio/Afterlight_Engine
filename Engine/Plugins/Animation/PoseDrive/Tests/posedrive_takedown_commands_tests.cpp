@@ -106,7 +106,7 @@ TEST(TakedownCommandsTest, WithoutSessionsEveryCommandSaysSo) {
     EXPECT_NE(commands.Run("state", "{}").find("not set up"), std::string::npos);
     std::size_t count = 0U;
     EXPECT_NE(TakedownCommands::Names(count), nullptr);
-    EXPECT_EQ(count, 3U);
+    EXPECT_EQ(count, 5U);
 }
 
 } // namespace
