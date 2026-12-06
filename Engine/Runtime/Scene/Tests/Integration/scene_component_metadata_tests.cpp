@@ -20,6 +20,7 @@
 #include "primitive_mesh_component.h"
 #include "physics_interpolation_component.h"
 #include "surface_instance_component.h"
+#include "terrain_3d.h"
 #include "transform_component.h"
 #include "visibility_component.h"
 #include "bone_attachment_3d.h"
@@ -183,6 +184,19 @@ TEST(SceneComponentMetadataTest, SurfaceOverridesArePersistedButDrawnByTheirOwnR
     SetPropertyValue(*overrides, component, paths);
     EXPECT_EQ(component.surfaceMaterialOverridePaths, paths);
     EXPECT_EQ(GetPropertyValue<std::vector<std::string>>(*overrides, component), paths);
+}
+
+TEST(SceneComponentMetadataTest, ATerrainShowsItsMaterialSizeAndHeightButNoMeshSlot) {
+    // A converted Plane loses its Mesh and Material rows, so the Terrain has to bring its own
+    // Material row; there is deliberately no mesh row, since the terrain draws its own ground.
+    const TypeMetadataEntry* entry = FindSceneComponentMetadata(std::type_index(typeid(Terrain3DComponent)));
+    ASSERT_NE(entry, nullptr);
+    const TypeMetadataProperty* material = FindProperty(*entry, "materialGuid");
+    ASSERT_NE(material, nullptr);
+    EXPECT_EQ(material->typeId, kPropertyTypeAssetGuid);
+    EXPECT_NE(FindProperty(*entry, "size"), nullptr);
+    EXPECT_NE(FindProperty(*entry, "heightScale"), nullptr);
+    EXPECT_EQ(FindProperty(*entry, "meshGuid"), nullptr);
 }
 
 TEST(SceneComponentMetadataTest, EnumPropertiesRoundTripThroughInt64) {
