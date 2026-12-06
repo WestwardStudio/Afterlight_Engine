@@ -46,6 +46,12 @@ namespace AE::PoseDrive {
 //   probe.layerMask      Float  which collision layers the rays hit (default all)
 //   probe.stepUp, probe.groundRange, probe.waistHeight, probe.wallRange, probe.maxObstacleHeight, probe.ceilingRange,
 //   probe.ledgeDistance, probe.ledgeRange   Float  the probe's distances in metres (defaults in ProbeSettings)
+//   history.position     Text   the Vector3 parameter with where the character is (world x, z). With it the node records the
+//   history.heading             path it really took (history.heading: the number parameter with the yaw in radians, 0 along
+//   history.seconds             +Z, positive toward +X; default 0) and fills the PAST offsets (below zero) of every trajectory
+//                              and root-velocity channel without a binding from it, instead of a straight-line guess; an
+//                              offset the record does not reach yet keeps the prediction. history.seconds (Float, default 2,
+//                              at most 10) is how long the record is kept; see posedrive_pose_history.h.
 //   path.target          Text   instead of predict.velocity: the Vector3 parameter with a place to go (world x, z). The wanted
 //   path.position        Text   velocity is then the one that takes the character from the Vector3 parameter with where it is
 //                               (world x, z) to the target, in its own frame, at path.speed (default 1.5 m/s), slowing inside

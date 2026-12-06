@@ -425,6 +425,83 @@ TEST_F(PoseSearchNodeTest, AOneValueChannelIsBoundToANumberParameter) {
     EXPECT_NEAR(playingTime, 0.5, 0.1);
 }
 
+// Recorded path -------------------------------------------------------------------------------------------------
+
+class HistoryNodeTest : public PoseSearchNodeTest {
+protected:
+    /// A database that knows where the root was one second ago: 0.5 m behind in the slow clip, 2 m in the fast one.
+    void LoadPastDatabase() {
+        fixture.schema = MoveSchema();
+        FeatureChannel past;
+        past.id = "past";
+        past.kind = ChannelKind::TrajectoryPosition;
+        past.offsetsSeconds = {-1.0F};
+        fixture.schema.channels = {past};
+        ASSERT_TRUE(fixture.Build());
+        library = std::make_shared<PoseDatabaseLibrary>();
+        Load();
+    }
+    static std::vector<NodeSetting> Recording(std::vector<NodeSetting> extra = {}) {
+        std::vector<NodeSetting> settings{Text("database", "moves"), Text("history.position", "me"), Number("searchInterval", 0.1F),
+                                          Number("minimumSwitch", 0.0F), Number("blend", 0.0F)};
+        settings.insert(settings.end(), extra.begin(), extra.end());
+        return settings;
+    }
+    /// The character walks `perStep` metres each 0.1 s step along +Z, facing it, for `steps` steps.
+    void Walk(const float perStep, const int steps) {
+        for (int i = 0; i < steps; ++i) {
+            walked += perStep;
+            positions["me"] = Math::Vector3{0.0F, 0.0F, walked};
+            ASSERT_TRUE(Step());
+        }
+    }
+    float walked = 0.0F;
+};
+
+TEST_F(HistoryNodeTest, ACharacterThatReallyMovedFastLooksForTheClipThatCameFromBehind) {
+    LoadPastDatabase();
+    MakeNode(Recording());
+    Walk(0.2F, 15);   // 2 m/s for 1.5 s: one second ago it was 2 m behind
+    EXPECT_EQ(playingClip, kFastGuid);
+}
+
+TEST_F(HistoryNodeTest, ACharacterThatReallyMovedSlowlyLooksForTheSlowClip) {
+    LoadPastDatabase();
+    MakeNode(Recording());
+    Walk(0.05F, 15);   // 0.5 m/s
+    EXPECT_EQ(playingClip, kSlowGuid);
+}
+
+TEST_F(HistoryNodeTest, TheNodeSaysWhenTheRecordedPathDoesNotReachBackYet) {
+    LoadPastDatabase();
+    MakeNode(Recording());
+    Walk(0.2F, 2);
+    EXPECT_NE(Node().LastDecision().message.find("does not reach back"), std::string::npos);
+    Walk(0.2F, 12);
+    EXPECT_EQ(Node().LastDecision().message.find("does not reach back"), std::string::npos);
+}
+
+TEST_F(HistoryNodeTest, AMissingParameterIsNamedAndTheRecordStartsOver) {
+    LoadPastDatabase();
+    MakeNode(Recording());
+    Walk(0.2F, 15);
+    positions.erase("me");
+    ASSERT_TRUE(Step());
+    EXPECT_NE(Node().LastDecision().message.find("no Vector3 parameter \"me\""), std::string::npos);
+}
+
+TEST_F(HistoryNodeTest, ASettingForTheHistoryIsValidated) {
+    LoadPastDatabase();
+    const auto problem = [&](const std::vector<NodeSetting>& settings) {
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{}, nullptr);
+    };
+    EXPECT_TRUE(problem(Recording({Text("history.heading", "yaw"), Number("history.seconds", 3.0F)})).empty());
+    EXPECT_NE(problem({Text("database", "moves"), Text("history.heading", "yaw")}).find("history.position"), std::string::npos);
+    EXPECT_FALSE(problem(Recording({Number("history.seconds", 0.0F)})).empty());
+    EXPECT_FALSE(problem(Recording({Number("history.seconds", 11.0F)})).empty());
+    EXPECT_FALSE(problem({Text("database", "moves"), Text("history.position", "")}).empty());
+}
+
 // Trajectory prediction -----------------------------------------------------------------------------------------
 
 class PredictedPathTest : public PoseSearchNodeTest {

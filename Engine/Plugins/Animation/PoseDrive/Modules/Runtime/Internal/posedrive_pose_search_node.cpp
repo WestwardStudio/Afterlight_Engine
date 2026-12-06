@@ -5,6 +5,7 @@
 #include "posedrive_router.h"
 
 #include "posedrive_environment.h"
+#include "posedrive_pose_history.h"
 #include "posedrive_movement.h"
 #include "posedrive_trajectory.h"
 
@@ -12,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <unordered_set>
 
 namespace AE::PoseDrive {
@@ -70,6 +72,11 @@ struct Settings final {
     std::string probeHeading;
     std::uint32_t probeLayerMask = 0xFFFFFFFFU;
     ProbeSettings probe;
+    /// Where the character was: with `historyPosition` (a Vector3 parameter, world) the node records its path and reads
+    /// the past offsets of unbound trajectory and root-velocity channels from it. `historyHeading` is a number parameter.
+    std::string historyPosition;
+    std::string historyHeading;
+    float historySeconds = kDefaultHistorySeconds;
 };
 
 [[nodiscard]] bool InRange(const float value, const float low, const float high) noexcept {
@@ -194,6 +201,15 @@ struct Settings final {
                 problem = "\"" + name + "\" names no parameter";
             }
             (name == "probe.position" ? settings.probePosition : settings.probeHeading) = parameter.text;
+        } else if (name == "history.position" || name == "history.heading") {
+            problem = needText();
+            if (problem.empty() && parameter.text.empty()) {
+                problem = "\"" + name + "\" names no parameter";
+            }
+            (name == "history.position" ? settings.historyPosition : settings.historyHeading) = parameter.text;
+        } else if (name == "history.seconds") {
+            problem = needFloat(0.1F, kMaximumHistorySeconds);
+            settings.historySeconds = parameter.value;
         } else if (name == "probe.layerMask") {
             problem = needFloat(0.0F, 4294967040.0F);
             settings.probeLayerMask = static_cast<std::uint32_t>(parameter.value);
@@ -288,6 +304,9 @@ struct Settings final {
     }
     if (settings.probePosition.empty() && !settings.probeHeading.empty()) {
         return "\"probe.heading\" needs \"probe.position\"";
+    }
+    if (settings.historyPosition.empty() && !settings.historyHeading.empty()) {
+        return "\"history.heading\" needs \"history.position\"";
     }
     // The node's own categories are checked now; the database's (and "needs at least one") once a database is known.
     if (std::string problem = CheckMovement(settings, settings.movement, false); !problem.empty()) {
@@ -452,6 +471,7 @@ public:
         ++m_frame;
         m_sinceSearch += context.deltaSeconds;
         m_sinceSwitch += context.deltaSeconds;
+        RecordHistory(context);
 
         std::string route;
         m_route.clear();
@@ -793,6 +813,7 @@ private:
                    std::string& notes) const {
         const PoseDatabase& database = *entry.database;
         FillPredicted(entry, context, query, notes);
+        FillFromHistory(entry, query, notes);
         for (const auto& [channel, binding] : m_settings.bindings) {
             for (const ChannelSpan& span : entry.spans) {
                 if (span.channelId != channel) {
@@ -889,6 +910,85 @@ private:
         return true;
     }
 
+    /// Adds this frame to the recorded path (when the node has `history.position`).
+    void RecordHistory(const StepInput& context) {
+        if (m_settings.historyPosition.empty()) {
+            return;
+        }
+        if (!m_history || m_history->WindowSeconds() != m_settings.historySeconds) {
+            m_history.emplace(m_settings.historySeconds);
+        }
+        m_historyClock += context.deltaSeconds;
+        Math::Vector3 position;
+        if (!context.vectorParameter || !context.vectorParameter(m_settings.historyPosition, position)) {
+            m_history->Clear();
+            m_historyMissing = "no Vector3 parameter \"" + m_settings.historyPosition + "\"";
+            return;
+        }
+        double heading = 0.0;
+        if (!m_settings.historyHeading.empty() && !(context.numberParameter && context.numberParameter(m_settings.historyHeading, heading))) {
+            m_history->Clear();
+            m_historyMissing = "no number parameter \"" + m_settings.historyHeading + "\"";
+            return;
+        }
+        m_historyMissing.clear();
+        m_history->Record(m_historyClock, PlanarVector{position.x, position.z}, static_cast<float>(heading));
+    }
+
+    /// The past offsets (before now) of the trajectory and root-velocity channels nobody bound, from where the character
+    /// really was. An offset the recorded path does not reach back to keeps what the prediction (if any) gave it.
+    void FillFromHistory(const LibraryEntry& entry, std::vector<float>& query, std::string& notes) const {
+        if (m_settings.historyPosition.empty()) {
+            return;
+        }
+        if (!m_historyMissing.empty()) {
+            notes += (notes.empty() ? "" : "; ") + m_historyMissing;
+            return;
+        }
+        if (!m_history) {
+            return;
+        }
+        const PoseDatabase& database = *entry.database;
+        const auto& channels = database.Schema().channels;
+        bool notReached = false;
+        for (const ChannelSpan& span : entry.spans) {
+            if (span.kind != ChannelKind::TrajectoryPosition && span.kind != ChannelKind::TrajectoryFacing && span.kind != ChannelKind::RootVelocity) {
+                continue;
+            }
+            const bool bound = std::any_of(m_settings.bindings.begin(), m_settings.bindings.end(),
+                                           [&](const auto& binding) { return binding.first == span.channelId; });
+            const auto channel = std::find_if(channels.begin(), channels.end(), [&](const FeatureChannel& c) { return c.id == span.channelId; });
+            if (bound || channel == channels.end() || span.offsetIndex >= channel->offsetsSeconds.size()) {
+                continue;
+            }
+            const float offset = channel->offsetsSeconds[span.offsetIndex];
+            if (offset >= 0.0F) {
+                continue;
+            }
+            HistoryPoint point;
+            if (!m_history->Sample(-offset, point)) {
+                notReached = true;
+                continue;
+            }
+            std::array<float, 3> raw{};
+            if (span.kind == ChannelKind::TrajectoryPosition) {
+                raw = {point.position.x, point.position.z, 0.0F};
+            } else if (span.kind == ChannelKind::TrajectoryFacing) {
+                raw = {point.facing.x, point.facing.z, 0.0F};
+            } else {
+                raw = {point.velocity.x, 0.0F, point.velocity.z};
+            }
+            for (std::uint32_t d = 0U; d < span.dimensions && d < raw.size(); ++d) {
+                const std::uint32_t at = span.firstDimension + d;
+                const DatabaseDimension dimension = database.Dimension(at);
+                query[at] = ((raw[d] - dimension.mean) / dimension.std) * dimension.weight;
+            }
+        }
+        if (notReached) {
+            notes += (notes.empty() ? "" : "; ") + std::string{"the recorded path does not reach back far enough yet"};
+        }
+    }
+
     /// The trajectory channels nobody bound, from what the player asks for.
     void FillPredicted(const LibraryEntry& entry, const StepInput& context, std::vector<float>& query, std::string& notes) const {
         if (m_settings.predictVelocity.empty() && m_settings.pathTarget.empty()) {
@@ -963,6 +1063,9 @@ private:
     bool m_prepared = false;
     std::uint64_t m_frame = 0U;
     std::uint64_t m_searches = 0U;
+    std::optional<PoseHistory> m_history;
+    float m_historyClock = 0.0F;
+    std::string m_historyMissing;
     float m_sinceSearch = 0.0F;
     float m_sinceSwitch = 1.0e6F;
     PoseSearchDecision m_decision;
