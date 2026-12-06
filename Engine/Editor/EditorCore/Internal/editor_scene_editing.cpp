@@ -489,7 +489,11 @@ bool Editor::ApplyMeshSourceState(const Scene::Entity entity, const Scene::MeshC
     }
     entityManager.GetComponent<Scene::MeshComponent>(entity) = mesh;
     if (shape.has_value()) {
-        entityManager.AddComponent<Scene::PrimitiveMeshComponent>(entity, *shape);
+        if (entityManager.HasComponent<Scene::PrimitiveMeshComponent>(entity)) {
+            entityManager.GetComponent<Scene::PrimitiveMeshComponent>(entity) = *shape;
+        } else {
+            entityManager.AddComponent<Scene::PrimitiveMeshComponent>(entity, *shape);
+        }
         if (entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
             FitColliderToPrimitiveKind(entityManager.GetComponent<Scene::ColliderComponent>(entity), shape->kind);
         }
