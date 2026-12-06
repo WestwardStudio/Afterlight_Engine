@@ -132,6 +132,39 @@ bool Terrain3D::BuildHeightfieldCollider(const Terrain3DComponent& terrain, Coll
     return IsColliderComponentValid(out);
 }
 
+namespace {
+
+/// The height of the surface as it is DRAWN: each grid cell is two triangles split along the diagonal from
+/// its (+x, -z) corner to its (-x, +z) corner (the order GenerateMesh writes them in), so a click lands on
+/// the triangles on screen and not on the smoother bilinear surface between them.
+float SampleDrawnSurfaceHeight(const Terrain3DComponent& terrain, const float localX, const float localZ) noexcept {
+    if (terrain.heightData.empty()) {
+        return 0.0F;
+    }
+    const float u = std::clamp(localX / terrain.size.x + 0.5F, 0.0F, 1.0F);
+    const float v = std::clamp(localZ / terrain.size.y + 0.5F, 0.0F, 1.0F);
+    const float gridX = u * static_cast<float>(terrain.resolution - 1U);
+    const float gridZ = v * static_cast<float>(terrain.resolution - 1U);
+    const std::uint32_t x0 = std::min(static_cast<std::uint32_t>(gridX), terrain.resolution - 2U);
+    const std::uint32_t z0 = std::min(static_cast<std::uint32_t>(gridZ), terrain.resolution - 2U);
+    const float fx = gridX - static_cast<float>(x0);
+    const float fz = gridZ - static_cast<float>(z0);
+    const auto height = [&terrain](const std::uint32_t x, const std::uint32_t z) {
+        const std::size_t index = static_cast<std::size_t>(z) * terrain.resolution + x;
+        return (index < terrain.heightData.size() ? terrain.heightData[index] : 0.0F) * terrain.heightScale;
+    };
+    const float h00 = height(x0, z0);
+    const float h10 = height(x0 + 1U, z0);
+    const float h01 = height(x0, z0 + 1U);
+    const float h11 = height(x0 + 1U, z0 + 1U);
+    if (fx + fz <= 1.0F) {
+        return h00 + fx * (h10 - h00) + fz * (h01 - h00);
+    }
+    return h11 + (1.0F - fx) * (h01 - h11) + (1.0F - fz) * (h10 - h11);
+}
+
+} // namespace
+
 bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vector3& origin,
                                 const Math::Vector3& direction, const float maxDistance,
                                 float& outDistance) noexcept {
@@ -152,7 +185,7 @@ bool Terrain3D::RaycastLocal(const Terrain3DComponent& terrain, const Math::Vect
     const float enter = entry->distance;
     const auto above = [&](const float t) {
         const Math::Vector3 p = origin + direction * t;
-        return p.y > SampleHeightLocal(terrain, p.x, p.z);
+        return p.y > SampleDrawnSurfaceHeight(terrain, p.x, p.z);
     };
     if (!above(enter)) {
         outDistance = enter;

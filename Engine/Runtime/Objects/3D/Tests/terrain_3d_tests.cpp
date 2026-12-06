@@ -313,6 +313,22 @@ TEST(Terrain3DTest, ADownsampledMeshStillReachesTheLastRowAndColumn) {
     EXPECT_NEAR(maxZ, 15.0F, 1e-3F);
 }
 
+TEST(Terrain3DTest, AClickLandsOnTheTriangleThatIsDrawnNotOnTheSmootherSurfaceBetweenThem) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 16U;
+    terrain.size = Math::Vector2{15.0F, 15.0F};   // one metre per cell
+    terrain.heightScale = 8.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    // One corner of the cell at (5, 5) is up. The cell is drawn as two triangles split from its (+x, -z)
+    // corner to its (-x, +z) corner, so three quarters across and three quarters along (past the diagonal)
+    // the surface is at a quarter of the corner's height; a bilinear surface would give 0.1875.
+    terrain.heightData[5U * 16U + 6U] = 1.0F;
+    float distance = 0.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{-1.75F, 20.0F, -1.75F}, Math::Vector3{0.0F, -1.0F, 0.0F},
+                                        100.0F, distance));
+    EXPECT_NEAR(20.0F - distance, 2.0F, 0.01F);
+}
+
 TEST(Terrain3DTest, ATerrainWithNoHeightDataIsFlatGroundThatCanStillBeClicked) {
     Terrain3DComponent terrain{};
     terrain.resolution = 16U;

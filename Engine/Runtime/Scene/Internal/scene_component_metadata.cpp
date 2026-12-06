@@ -1419,15 +1419,24 @@ void DeclarePhysics(std::vector<TypeMetadataEntry>& entries) {
                 WithTooltip(Declare<&ColliderComponent::disabled>("disabled", "Disabled",
                                                                           kPropertyTypeBool),
                                "Off this shape is ignored by collision, rays, and areas."),
-                InGroup(DeclareEnum<&ColliderComponent::shapeType>(
-                               "shapeType", "Shape",
-                               {{0, "BoxShape3D"},
-                                {1, "SphereShape3D"},
-                                {2, "CapsuleShape3D"},
-                                {3, "CylinderShape3D"},
-                                {4, "ConvexHullShape3D"},
-                                {5, "CompoundShape3D"},
-                                {6, "HeightfieldShape3D"}}),
+                InGroup([] {
+                               TypeMetadataProperty property = DeclareEnum<&ColliderComponent::shapeType>(
+                                   "shapeType", "Shape",
+                                   {{0, "BoxShape3D"},
+                                    {1, "SphereShape3D"},
+                                    {2, "CapsuleShape3D"},
+                                    {3, "CylinderShape3D"},
+                                    {4, "ConvexHullShape3D"},
+                                    {5, "CompoundShape3D"},
+                                    {6, "HeightfieldShape3D"}});
+                               // A heightfield is generated from a Terrain's heights: its shape is not a setting,
+                               // while Layer, Mask and Friction below stay the author's.
+                               property.isVisible = +[](const void* instance) {
+                                   return static_cast<const ColliderComponent*>(instance)->shapeType !=
+                                          ColliderShapeType::Heightfield;
+                               };
+                               return property;
+                           }(),
                            "Shape"),
                 InGroup([] {
                                TypeMetadataProperty property = Declare<&ColliderComponent::halfExtents>(

@@ -3033,6 +3033,9 @@ TEST_F(SceneSerializerTest, CaptureThenRestore_ATerrainWithItsOwnCollider_Brings
     entityManager.AddComponent<Terrain3DComponent>(entity, terrain);
     ASSERT_EQ(Terrain3D::SyncColliders(entityManager), 1U);
     ASSERT_TRUE(entityManager.HasComponent<ColliderComponent>(entity));
+    // What the author set on the generated collider (layer, friction, disabled) is theirs and must survive.
+    entityManager.GetComponent<ColliderComponent>(entity).friction = 0.7F;
+    entityManager.GetComponent<ColliderComponent>(entity).collisionLayer = 4U;
 
     const std::optional<SceneSnapshot> snapshot =
         serializer.Capture(entityManager, {entity}, SceneAssetType::Scene);
@@ -3043,6 +3046,12 @@ TEST_F(SceneSerializerTest, CaptureThenRestore_ATerrainWithItsOwnCollider_Brings
     ASSERT_EQ(restored.size(), 1U) << "Undo brings the one object back";
     ASSERT_TRUE(entityManager.HasComponent<Terrain3DComponent>(restored.front()));
     EXPECT_EQ(entityManager.GetComponent<Terrain3DComponent>(restored.front()).heightData, terrain.heightData);
+    ASSERT_TRUE(entityManager.HasComponent<ColliderComponent>(restored.front()));
+    EXPECT_FLOAT_EQ(entityManager.GetComponent<ColliderComponent>(restored.front()).friction, 0.7F);
+    EXPECT_EQ(entityManager.GetComponent<ColliderComponent>(restored.front()).collisionLayer, 4U);
+    // And the heights still come from the terrain, not from the copy that was saved.
+    ASSERT_EQ(Terrain3D::SyncColliders(entityManager), 1U);
+    EXPECT_FLOAT_EQ(entityManager.GetComponent<ColliderComponent>(restored.front()).friction, 0.7F);
 }
 
 TEST_F(SceneSerializerTest, SaveThenLoad_ColliderComponent_RoundTripsSphereAndCapsuleDescriptors) {
