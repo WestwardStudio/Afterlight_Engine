@@ -1,5 +1,6 @@
 #include "integration/entity_picker.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -13,6 +14,7 @@
 #include "editor_internal_entity_component.h"
 #include "mesh_component.h"
 #include "primitive_mesh_component.h"
+#include "terrain_3d.h"
 #include "world_transform_component.h"
 #include "aabb.h"
 #include "matrix4x4.h"
@@ -114,6 +116,35 @@ void Consider(EntityPickResult& best, const Entity entity, const float distance)
         }
     }
     return nearest;
+}
+
+
+/// Distance along `worldRay` to a Terrain's surface, or a negative value for a miss. The ray is
+/// moved into the terrain's own space so rotation and scale of the object are honoured; the
+/// surface walk itself lives with the terrain (`Terrain3D::RaycastLocal`).
+[[nodiscard]] float IntersectTerrain(const Ray& worldRay, const Matrix4x4& worldMatrix,
+                                        const AE::Scene::Terrain3DComponent& terrain,
+                                        const float maxDistance) noexcept {
+    Matrix4x4 inverse{};
+    if (!AE::Math::TryInverse(worldMatrix, inverse)) {
+        return -1.0F;
+    }
+    const Vector3 localOrigin = AE::Math::TransformPoint(inverse, worldRay.origin);
+    const Vector3 localEnd =
+        AE::Math::TransformPoint(inverse, worldRay.origin + worldRay.direction * maxDistance);
+    const Vector3 localSpan = localEnd - localOrigin;
+    const float localLength = AE::Math::Length(localSpan);
+    if (!(localLength > 1e-6F)) {
+        return -1.0F;
+    }
+    const Vector3 localDirection = localSpan * (1.0F / localLength);
+    float localDistance = 0.0F;
+    if (!AE::Scene::Terrain3D::RaycastLocal(terrain, localOrigin, localDirection, localLength,
+                                               localDistance)) {
+        return -1.0F;
+    }
+    const Vector3 localHit = localOrigin + localDirection * localDistance;
+    return AE::Math::Length(AE::Math::TransformPoint(worldMatrix, localHit) - worldRay.origin);
 }
 
 } // namespace
@@ -227,6 +258,24 @@ EntityPickResult PickEntityAlongRay(AE::Scene::IEntityManager& entityManager,
             }
 
             const float distance = IntersectPrimitive(worldRay, worldMatrix, primitive.kind);
+            if (distance >= 0.0F && distance <= maxDistance) {
+                Consider(best, entity, distance);
+            }
+        });
+
+    // A Terrain is a surface of its own: it has no primitive mesh, so without this a plane that
+    // was turned into a Terrain could not be clicked any more.
+    entityManager.ForEach<AE::Scene::WorldTransformComponent, AE::Scene::Terrain3DComponent>(
+        [&](const Entity entity, const AE::Scene::WorldTransformComponent& worldTransform,
+            const AE::Scene::Terrain3DComponent& terrain) {
+            if (worldTransform.dirty) {
+                return;
+            }
+            Matrix4x4 worldMatrix{};
+            if (!TryComputeWorldMatrix(worldTransform, worldMatrix)) {
+                return;
+            }
+            const float distance = IntersectTerrain(worldRay, worldMatrix, terrain, maxDistance);
             if (distance >= 0.0F && distance <= maxDistance) {
                 Consider(best, entity, distance);
             }

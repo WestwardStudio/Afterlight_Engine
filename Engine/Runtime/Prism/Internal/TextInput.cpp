@@ -300,7 +300,10 @@ bool NumberField::onMouseMove(const MouseEvent& e) {
   if (!m_down) return false;
   if (!m_scrubbable) return true;
   float dx = e.pos.x - m_pressX;
-  if (!m_dragging && std::fabs(dx) > 3) { m_dragging = true; if (onBegin) onBegin(); }
+  // A fingertip rolls and drifts several pixels while it taps; with a mouse's 3 px a tap on a number
+  // would count as the start of a drag and typing would never begin.
+  const float slop = Application::get().pointerKind() == PointerKind::Touch ? 14.f : 3.f;
+  if (!m_dragging && std::fabs(dx) > slop) { m_dragging = true; if (onBegin) onBegin(); }
   if (m_dragging) {
     float mod = (e.mods & ModShift) ? 0.1f : ((e.mods & ModCtrl) ? 10.f : 1.f);
     float v = clampv(m_startValue + dx * m_speed * mod);

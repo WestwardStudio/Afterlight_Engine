@@ -210,5 +210,63 @@ TEST(Terrain3DTest, EverySculptAndPaintStrokeBumpsTheEditRevision) {
     EXPECT_GT(terrain.editRevision, afterSculpt);
 }
 
+TEST(Terrain3DTest, ARayFromAboveFindsTheGroundAndASculptedHillRaisesTheHit) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 64U;
+    terrain.size = Math::Vector2{20.0F, 20.0F};
+    terrain.heightScale = 10.0F;
+    Terrain3D::InitializeHeightData(terrain);
+    const Math::Vector3 down{0.0F, -1.0F, 0.0F};
+
+    float flat = -1.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{2.0F, 30.0F, 3.0F}, down, 100.0F, flat));
+    EXPECT_NEAR(flat, 30.0F, 0.01F) << "flat ground sits at height 0";
+
+    Terrain3D::Sculpt(terrain, 2.0F, 3.0F, 4.0F, 5.0F, false, 0.0F);
+    float hill = -1.0F;
+    ASSERT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{2.0F, 30.0F, 3.0F}, down, 100.0F, hill));
+    EXPECT_LT(hill, flat) << "the hill is nearer to a camera that looks down on it";
+    EXPECT_NEAR(30.0F - hill, Terrain3D::SampleHeightLocal(terrain, 2.0F, 3.0F), 0.02F);
+}
+
+TEST(Terrain3DTest, ARayThatMissesTheTerrainOrStopsShortReportsNoHit) {
+    Terrain3DComponent terrain{};
+    terrain.resolution = 32U;
+    terrain.size = Math::Vector2{10.0F, 10.0F};
+    Terrain3D::InitializeHeightData(terrain);
+    float distance = 0.0F;
+    const Math::Vector3 down{0.0F, -1.0F, 0.0F};
+    EXPECT_FALSE(Terrain3D::RaycastLocal(terrain, Math::Vector3{50.0F, 30.0F, 0.0F}, down, 100.0F, distance))
+        << "beside the terrain";
+    EXPECT_FALSE(Terrain3D::RaycastLocal(terrain, Math::Vector3{0.0F, 30.0F, 0.0F}, down, 5.0F, distance))
+        << "too short to reach it";
+    // From under the ground the click still lands on the terrain.
+    EXPECT_TRUE(Terrain3D::RaycastLocal(terrain, Math::Vector3{0.0F, -5.0F, 0.0F},
+                                          Math::Vector3{0.0F, 1.0F, 0.0F}, 50.0F, distance));
+}
+
+TEST(Terrain3DTest, TextureCoordinatesCountMetresSoATilingTextureRepeatsAtAFixedSize) {
+    Terrain3DComponent small{};
+    small.resolution = 17U;
+    small.size = Math::Vector2{8.0F, 8.0F};
+    Terrain3D::InitializeHeightData(small);
+    Terrain3DComponent big = small;
+    big.size = Math::Vector2{80.0F, 80.0F};
+    Terrain3D::InitializeHeightData(big);
+    Asset::MeshAsset smallMesh{};
+    Asset::MeshAsset bigMesh{};
+    ASSERT_TRUE(Terrain3D::GenerateMesh(small, 0U, smallMesh));
+    ASSERT_TRUE(Terrain3D::GenerateMesh(big, 0U, bigMesh));
+    for (const Asset::MeshVertex& vertex : bigMesh.vertices) {
+        EXPECT_FLOAT_EQ(vertex.u, vertex.position.x);
+        EXPECT_FLOAT_EQ(vertex.v, vertex.position.z);
+    }
+    float smallSpan = 0.0F;
+    float bigSpan = 0.0F;
+    for (const Asset::MeshVertex& vertex : smallMesh.vertices) { smallSpan = std::max(smallSpan, vertex.u); }
+    for (const Asset::MeshVertex& vertex : bigMesh.vertices) { bigSpan = std::max(bigSpan, vertex.u); }
+    EXPECT_NEAR(bigSpan / smallSpan, 10.0F, 1e-3F) << "ten times the ground, ten times the repeats";
+}
+
 } // namespace
 } // namespace AE::Scene::Tests
