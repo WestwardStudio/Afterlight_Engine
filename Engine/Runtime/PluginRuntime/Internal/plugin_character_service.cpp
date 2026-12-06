@@ -179,6 +179,7 @@ const AeCharacterService* CharacterServiceTable() noexcept {
 void BindCharacters(Scene::IEntityManager* entities, Scene::ISceneGraph* sceneGraph) {
     std::scoped_lock lock(g_mutex);
     g_bound = Bound{entities, sceneGraph};
+    BindRagdollWorld(entities);
 }
 
 void UnbindCharacters(const Scene::IEntityManager* entities) {
@@ -186,6 +187,7 @@ void UnbindCharacters(const Scene::IEntityManager* entities) {
     if (g_bound.entities == entities) {
         g_bound = Bound{};
     }
+    UnbindRagdollWorld(entities);
 }
 
 } // namespace AE::PluginRuntime

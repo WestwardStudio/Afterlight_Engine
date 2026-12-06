@@ -19,6 +19,7 @@
 #include "ae_update.h"
 #include "ae_plugin_abi.h"
 #include "ae_project.h"
+#include "ae_ragdoll.h"
 #include "ae_ui.h"
 #include "ae_viewport.h"
 #include "ae_windows.h"
@@ -64,6 +65,9 @@ public:
     [[nodiscard]] static const AeCharacterService* Character() noexcept {
         return State().character;
     }
+    [[nodiscard]] static const AeRagdollService* Ragdoll() noexcept {
+        return State().ragdoll;
+    }
     [[nodiscard]] static const AeUpdateService* Update() noexcept {
         return State().update;
     }
@@ -97,6 +101,7 @@ public:
         state.physics = Find<AePhysicsService>(host, AE_SERVICE_PHYSICS);
         state.character = Find<AeCharacterService>(host, AE_SERVICE_CHARACTER);
         state.update = Find<AeUpdateService>(host, AE_SERVICE_UPDATE);
+        state.ragdoll = Find<AeRagdollService>(host, AE_SERVICE_RAGDOLL);
         state.commands = Find<AeCommandsService>(host, AE_SERVICE_COMMANDS);
         state.viewport = Find<AeViewportService>(host, AE_SERVICE_VIEWPORT);
         state.graph = Find<AeGraphService>(host, AE_SERVICE_GRAPH);
@@ -154,6 +159,7 @@ private:
         const AePhysicsService* physics = nullptr;
         const AeCharacterService* character = nullptr;
         const AeUpdateService* update = nullptr;
+        const AeRagdollService* ragdoll = nullptr;
         const AeCommandsService* commands = nullptr;
         const AeViewportService* viewport = nullptr;
         const AeGraphService* graph = nullptr;
@@ -1435,6 +1441,28 @@ inline bool RegisterCommand(const std::string& name, std::function<std::string(c
 
 inline bool UnregisterCommand(const std::string& name) {
     return Plugin::Commands() != nullptr && Plugin::Commands()->unregisterCommand(Plugin::Host(), name.c_str()) == AE_OK;
+}
+
+/// Whether the character has a ragdoll the host can hand to the physics (see ae_ragdoll.h); false with no such service.
+[[nodiscard]] inline bool HasRagdoll(const std::uint64_t entity) {
+    return Plugin::Ragdoll() != nullptr && Plugin::Ragdoll()->hasRagdoll(Plugin::Host(), entity) != 0U;
+}
+
+/// The body goes limp (or powered), with an extra velocity in metres per second.
+inline AeResult ActivateRagdoll(const std::uint64_t entity, const float (&velocity)[3], const bool powered = false) {
+    if (Plugin::Ragdoll() == nullptr) {
+        return AE_ERR_UNSUPPORTED;
+    }
+    const AeRagdollRequest request{sizeof(AeRagdollRequest), powered ? 1 : 0, {velocity[0], velocity[1], velocity[2]}};
+    return Plugin::Ragdoll()->activate(Plugin::Host(), entity, &request);
+}
+
+inline AeResult RecoverRagdoll(const std::uint64_t entity) {
+    return Plugin::Ragdoll() == nullptr ? AE_ERR_UNSUPPORTED : Plugin::Ragdoll()->recover(Plugin::Host(), entity);
+}
+
+inline AeResult ReleaseRagdoll(const std::uint64_t entity) {
+    return Plugin::Ragdoll() == nullptr ? AE_ERR_UNSUPPORTED : Plugin::Ragdoll()->release(Plugin::Host(), entity);
 }
 
 /// A character as `ae.character.v1` sees it: where it stands and which way it faces (see ae_character.h).

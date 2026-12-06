@@ -91,9 +91,18 @@ bool AeCharacterWorld::ClipTime(const std::string& character, double& seconds) {
     return true;
 }
 
-bool AeCharacterWorld::Ragdoll(const std::string&, const Math::Vector3&, float) {
-    // The host has no ragdoll service yet (see Audit.md 21): the driver releases the character instead and says so.
-    return false;
+bool AeCharacterWorld::CanRagdoll() const noexcept {
+    return ae::Plugin::Ragdoll() != nullptr;
+}
+
+bool AeCharacterWorld::Ragdoll(const std::string& character, const Math::Vector3& worldImpulse, float) {
+    std::uint64_t entity = 0U;
+    if (!ParseEntity(character, entity) || !ae::HasRagdoll(entity)) {
+        return false;
+    }
+    // The body's blend into the physics is the ragdoll's own (its component settings), not a per-call time.
+    const float velocity[3] = {worldImpulse.x, worldImpulse.y, worldImpulse.z};
+    return ae::ActivateRagdoll(entity, velocity) == AE_OK;
 }
 
 } // namespace AE::PoseDrive

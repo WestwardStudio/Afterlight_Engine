@@ -26,9 +26,8 @@ public:
     bool PlayClip(const std::string& character, const std::string& clipId, double time, float rate, bool loop, float fadeSeconds) override;
     bool ReleaseClip(const std::string& character, float fadeSeconds) override;
     [[nodiscard]] bool ClipTime(const std::string& character, double& seconds) override;
-    [[nodiscard]] bool CanRagdoll() const noexcept override {
-        return false;
-    }
+    /// Whether the host has `ae.ragdoll.v1`; a character without a ragdoll is told apart by `Ragdoll` failing.
+    [[nodiscard]] bool CanRagdoll() const noexcept override;
     bool Ragdoll(const std::string& character, const Math::Vector3& worldImpulse, float blendSeconds) override;
 
 private:

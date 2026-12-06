@@ -11,7 +11,7 @@ namespace {
 
 const char* const kCapabilities[] = {"ae.runtime.graph", "ae.runtime.animation", "ae.project.read", "ae.editor.assets",
                                      "ae.editor.ui",     "ae.editor.windows",    "ae.editor.viewport",   "ae.physics.query", "ae.character.control",
-                                     "ae.runtime.update", "ae.runtime.commands"};
+                                     "ae.runtime.update", "ae.runtime.commands", "ae.ragdoll.control"};
 
 int Initialize() {
     if (!AE::PoseDrive::RegisterPoseSearchGraphNode()) {

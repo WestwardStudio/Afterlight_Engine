@@ -27,7 +27,10 @@
 #include "posedrive_interaction_set.h"
 #include "posedrive_takedown_set.h"
 #include "posedrive_traversal_rules.h"
+#include "hierarchy_component.h"
 #include "project_file_index.h"
+#include "ragdoll_3d.h"
+#include "skeleton_3d.h"
 #include "scene_graph.h"
 #include "transform_component.h"
 
@@ -170,7 +173,12 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     row.pair.id = "front";
     row.pair.leader = "actor";
     row.pair.roles = {InteractionRole{"actor", "Walk0", PlanarPose{}, {}}, InteractionRole{"target", "Walk1", PlanarPose{}, {}}};
-    silent.rows = {row};
+    TakedownRow fall = row;
+    fall.id = "fall";
+    fall.pair.id = "fall";
+    fall.exit.victim.kind = HandoffKind::Ragdoll;
+    fall.exit.victim.impulse = Math::Vector3{0.0F, 0.0F, 2.0F};
+    silent.rows = {row, fall};
     ASSERT_EQ(ValidateTakedownSet(silent), "");
     ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{silent.id, WriteTakedownSetJson(silent)}, root / "Silent.aetakedown"));
     ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{"empty", R"({"schemaVersion":1,"id":"empty","rows":[]})"}, root / "Empty.aetakedown"));
@@ -420,6 +428,45 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
         EXPECT_TRUE(done["finished"].get<bool>()) << done.dump();
         EXPECT_FALSE(entities.GetComponent<Scene::AnimationGraphComponent>(target).hostClip.playRequested)
             << "let go at the end (no animation step ran here, so the request was withdrawn)";
+        // A row that ends with the victim falling: the host's ragdoll takes the body over (ae.ragdoll.v1).
+        {
+            const Scene::Entity fallAttacker = character(0.0F);
+            const Scene::Entity fallVictim = character(0.0F);
+            const Scene::Entity skeletonEntity = entities.CreateEntity();
+            entities.AddComponent<Scene::TransformComponent>(skeletonEntity, Scene::TransformComponent{});
+            Scene::WorldTransformComponent skeletonWorld;
+            skeletonWorld.dirty = false;
+            entities.AddComponent<Scene::WorldTransformComponent>(skeletonEntity, skeletonWorld);
+            Scene::Skeleton3DComponent skeleton;
+            skeleton.skeletonAssetPath = "Hero.fbx";
+            const auto bone = [](const char* name, const int parent, const AE::Math::Vector3 position) {
+                Scene::SkeletonBone b;
+                b.name = name;
+                b.parentIndex = parent;
+                b.localPosition = position;
+                return b;
+            };
+            skeleton.bones = {bone("pelvis", -1, {0.0F, 1.0F, 0.0F}), bone("spine_01", 0, {0.0F, 0.2F, 0.0F}), bone("head", 1, {0.0F, 0.35F, 0.0F}),
+                              bone("thigh_l", 0, {0.1F, -0.05F, 0.0F}), bone("shin_l", 3, {0.0F, -0.42F, 0.0F}), bone("foot_l", 4, {0.0F, -0.4F, 0.0F})};
+            entities.AddComponent<Scene::Skeleton3DComponent>(skeletonEntity, skeleton);
+            const Scene::Entity ragdollEntity = entities.CreateEntity();
+            Scene::Ragdoll3DComponent ragdoll;
+            ragdoll.skeleton = skeletonEntity;
+            entities.AddComponent<Scene::Ragdoll3DComponent>(ragdollEntity, ragdoll);
+            Scene::HierarchyComponent under;
+            under.parent = fallVictim;
+            entities.AddComponent<Scene::HierarchyComponent>(ragdollEntity, under);
+            const auto fell = call(start, "{\"set\":\"silent\",\"row\":\"fall\",\"attacker\":" + std::to_string(pack(fallAttacker)) +
+                                              ",\"victim\":" + std::to_string(pack(fallVictim)) + ",\"library\":\"Animations/moves.aeanimlib\"}");
+            ASSERT_TRUE(fell["ok"].get<bool>()) << fell.dump();
+            for (int frame = 0; frame < 200; ++frame) {
+                PluginRuntime::RunPluginUpdates(0.05F);
+            }
+            const auto over = call("ae.posedrive.takedown.state", "{\"id\":" + std::to_string(fell["id"].get<std::uint64_t>()) + "}");
+            EXPECT_TRUE(over["finished"].get<bool>()) << over.dump();
+            EXPECT_TRUE(over["ragdollUnavailable"].empty()) << "the host had a ragdoll for the victim";
+            EXPECT_EQ(entities.GetComponent<Scene::Ragdoll3DComponent>(ragdollEntity).mode, Scene::RagdollMode::Simulating);
+        }
         PluginRuntime::UnbindCharacters(&entities);
     }
 

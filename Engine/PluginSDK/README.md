@@ -31,6 +31,8 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
    **ae.project.v1** (done, runtime: editor and game): the project's content root, its files with their GUIDs, an asset's file from its GUID, and the payload of an `.ae*` file by kind (`copyContentRoot`, `listFiles`, `resolveGuid`, `readAssetFile`). Capability `ae.project.read`; the engine binds it to its file index and asset database before plugins load.
    **ae.character.v1** (done, runtime): act on a character by its entity id: `isCharacter`, `pose` / `setPose` (position and yaw; unparented characters only), `playClip` / `releaseClip` / `clipState` (the host plays a clip on the character over its graph, even a bare one, with fade in and out). Capability `ae.character.control`.
 
+   **ae.ragdoll.v1** (done, runtime): `hasRagdoll`, `activate` (limp or powered, with an extra velocity), `recover`, `release`, `state` for a character's ragdoll (the Ragdoll3D on it or below it). Capability `ae.ragdoll.control`.
+
    **ae.update.v1** (done, runtime): `registerUpdate` / `unregisterUpdate`, a per-frame callback with the simulated delta while the game runs; at most 32 per plugin. Capability `ae.runtime.update`.
 
    **ae.commands.v1** (done, runtime): `registerCommand` / `unregisterCommand`, named JSON-in JSON-out commands (`plugin.command`) the game calls through `PluginRuntime::InvokePluginCommand`. Capability `ae.runtime.commands`. Scripts and blueprints reach them with `plugin.call(name, json)` and the Plugins nodes (Call Plugin Command, Answer Int/Float/Text).
@@ -48,7 +50,7 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
 
 ## Capabilities
 
-`ae.editor.assets`, `ae.editor.ui`, `ae.editor.windows`, `ae.runtime.graph`, `ae.runtime.animation`, `ae.editor.viewport`, `ae.project.read`, `ae.physics.query`, `ae.character.control`, `ae.runtime.update`, `ae.runtime.commands`. A plugin declares what it needs in its descriptor; the editor's plugin window shows them.
+`ae.editor.assets`, `ae.editor.ui`, `ae.editor.windows`, `ae.runtime.graph`, `ae.runtime.animation`, `ae.editor.viewport`, `ae.project.read`, `ae.physics.query`, `ae.character.control`, `ae.runtime.update`, `ae.runtime.commands`, `ae.ragdoll.control`. A plugin declares what it needs in its descriptor; the editor's plugin window shows them.
 
 ## The host's files
 

@@ -672,7 +672,7 @@ Game use: `InvokePluginCommand("ae.posedrive.takedown.start", {"set":"silent","r
 
 Tests: driver 11, sessions 9, commands 4, and an end-to-end block in the runtime loading test with the real PoseDrive library (commands registered, a start by entity ids, both characters get their clip requested though neither has an animation, the takedown ends and lets go).
 
-Honest limits: (1) the last hop is not built: a blueprint or script node that calls `InvokePluginCommand` is engine-side work the user must decide (the plugin API cannot add blueprint nodes); until then game code in C++ calls it. (2) No ragdoll service in the SDK: a row asking for ragdoll releases to the graph and the state says so. (3) `setPose` works on unparented characters only, and a movement system (character controller) may overwrite the pose on its next step, so the game should stop moving the two characters while a takedown runs. (4) Root motion of the clips versus the row's placement per frame is not reconciled yet; the driver places the roots, the clip's own root motion is the host clip layer's to ignore or apply. (5) The takedown needs the pair to be near the row's start (`Approaching` waits, then aborts after the timeout); the game, not PoseDrive, walks them there.
+Honest limits: (1) the last hop is not built: a blueprint or script node that calls `InvokePluginCommand` is engine-side work the user must decide (the plugin API cannot add blueprint nodes); until then game code in C++ calls it. (2) No ragdoll service in the SDK: a row asking for ragdoll releases to the graph and the state says so (answered in §21.8). (3) `setPose` works on unparented characters only, and a movement system (character controller) may overwrite the pose on its next step, so the game should stop moving the two characters while a takedown runs. (4) Root motion of the clips versus the row's placement per frame is not reconciled yet; the driver places the roots, the clip's own root motion is the host clip layer's to ignore or apply. (5) The takedown needs the pair to be near the row's start (`Approaching` waits, then aborts after the timeout); the game, not PoseDrive, walks them there.
 
 ### 21.6 Step S3: the blueprint/script bridge (2026-12-06)
 
@@ -685,4 +685,12 @@ Honest limits: the command name and the JSON are typed by the author (no PoseDri
 ### 21.7 Step S4: Object to entity id (2026-12-06)
 
 `object.entity_id(object) -> int` and the node "Get Entity Id" (category Objects): the number plugins name an entity by, `(generation << 32) | index`, the same as `ae.character.v1` and `ae.physics.v1`; -1 for no object. With it a graph builds the start arguments: Append String pieces around `str(id)` of "Get Entity Id" of Self and of the victim object, then Call Plugin Command. Test: `AnObjectsEntityIdIsTheNumberPluginsNameItBy`.
+
+### 21.8 Step S5: `ae.ragdoll.v1` and the takedown's ragdoll handoff (2026-12-06)
+
+`ae_ragdoll.h` (capability `ae.ragdoll.control`): `hasRagdoll`, `activate` (limp or powered, with an extra velocity of at most 100 m/s), `recover` (stand back up), `release` (the animation takes the skeleton at once), `state` (active, at rest). A character's ragdoll is the Ragdoll3D on it or the first below it, found the way the script host finds it. Bound with the characters (`BindCharacters`). SDK wrappers: `ae::HasRagdoll`, `ActivateRagdoll`, `RecoverRagdoll`, `ReleaseRagdoll`. PoseDrive's `AeCharacterWorld::CanRagdoll` is now true when the host has the service, and `Ragdoll` hands the victim over with the row's push (rotated into the world by the driver) and the plugin declares the capability. A character with no ragdoll still falls back to release and is reported in `ragdollUnavailable`.
+
+Tests: 5 in `plugin_ragdoll_service_tests.cpp` (finding the ragdoll, refusals, fall, recover and release, a body that cannot simulate, an unbound world) and an end-to-end block in the runtime loading test: a row whose exit gives the victim to the ragdoll leaves the victim's Ragdoll3D simulating.
+
+Honest limits: the row's `blend` of the ragdoll handoff is not used (the ragdoll component's own settings decide how it blends in); the ragdoll's start does not read the clip's last pose beyond what the engine's `ActivateRagdoll` inherits from the previous animated frames.
 
