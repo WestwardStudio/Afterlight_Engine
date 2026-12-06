@@ -2,6 +2,7 @@
 
 #include "posedrive_database_builder.h"
 #include "posedrive_build_key.h"
+#include "posedrive_shared_scaling.h"
 
 #include "posedrive_feature_vector.h"
 
@@ -395,6 +396,10 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
     if (clips.size() > kMaximumClips) {
         return Fail(BuildCode::TooManyClips, "There are more clips than a database can hold.");
     }
+    if (options.scaling != nullptr && !ScalingFits(*options.scaling, compiled)) {
+        return Fail(BuildCode::ScalingMismatch,
+                    "The shared scaling was made for another layout than this schema's, or holds unusable numbers.");
+    }
 
     const std::uint32_t dims = compiled.dimensions;
     const std::uint32_t allowedTags = AllowedTagMask(schema.tags.size());
@@ -441,6 +446,16 @@ BuildResult BuildPoseDatabase(const PoseSchema& schema, const std::span<const Bu
         input.sampleTime = sink.sampleTime;
         input.sampleTags = sink.sampleTags;
         input.metadata = std::span<const std::byte>(reinterpret_cast<const std::byte*>(metadata.data()), metadata.size());
+        if (options.scaling != nullptr) {
+            // Stored values are `((raw - mean) / std) * weight`; the writer keeps the shared means and spreads as given.
+            for (std::size_t at = 0U; at < sink.features.size(); ++at) {
+                const std::size_t d = at % dims;
+                sink.features[at] = ((sink.features[at] - options.scaling->means[d]) / options.scaling->stds[d]) * weights[d];
+            }
+            input.fixedNormalization = true;
+            input.means = options.scaling->means;
+            input.stds = options.scaling->stds;
+        }
         BuildResult result;
         if (const BuildResult finished = FinishDatabase(input, options, result, outDatabase); !finished.IsOk()) {
             return finished;

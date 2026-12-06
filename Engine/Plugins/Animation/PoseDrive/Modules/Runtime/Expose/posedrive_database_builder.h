@@ -15,6 +15,8 @@
 
 namespace AE::PoseDrive {
 
+struct SharedScaling;
+
 // Cooks animation clips into a pose database. Each clip is resampled at the schema's rate, its skeleton is posed
 // from the clip's own rest pose, the root's ground position and facing are taken from the schema's root joint, and the
 // Rust core turns that into one normalized feature row per sample.
@@ -71,6 +73,9 @@ struct BuildOptions final {
     /// For `IndexChoice::Auto`: how many sample searches time each candidate, and how many neighbours each asks for.
     std::uint32_t benchmarkQueries = 32U;
     std::uint32_t benchmarkNeighbours = 8U;
+    /// Optional; must outlive the call. When set, the rows are normalized with these means and spreads instead of the
+    /// ones of the clips being built (see posedrive_shared_scaling.h); a mismatch with the schema is refused.
+    const SharedScaling* scaling = nullptr;
 };
 
 /// What timing one search backend on a database gave.
@@ -109,6 +114,8 @@ enum class BuildCode : std::uint8_t {
     NotLoaded,
     /// `BuildControl::cancel` was set; nothing was produced.
     Cancelled,
+    /// `BuildOptions::scaling` was made for another layout than the schema's, or holds unusable numbers.
+    ScalingMismatch,
 };
 
 struct BuildResult final {

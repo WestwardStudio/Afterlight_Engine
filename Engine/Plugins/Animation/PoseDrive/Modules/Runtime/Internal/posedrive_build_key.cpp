@@ -2,6 +2,8 @@
 
 #include "posedrive_build_key.h"
 
+#include "posedrive_shared_scaling.h"
+
 #include <vector>
 
 namespace AE::PoseDrive {
@@ -29,6 +31,16 @@ BuildKeyHasher::BuildKeyHasher(const PoseSchema& schema, const BuildOptions& opt
     Value(static_cast<std::uint32_t>(options.quantization));
     Value(static_cast<std::uint32_t>(options.index));
     Value(options.requireConformed);
+    // A database built with a shared scaling holds other numbers than the same clips built alone.
+    const bool scaled = options.scaling != nullptr;
+    Value(scaled);
+    if (scaled) {
+        Value(options.scaling->layoutHash);
+        const std::uint64_t count = options.scaling->means.size();
+        Value(count);
+        Bytes(options.scaling->means.data(), options.scaling->means.size() * sizeof(float));
+        Bytes(options.scaling->stds.data(), options.scaling->stds.size() * sizeof(float));
+    }
 }
 
 void BuildKeyHasher::AddClip(const BuildClip& clip, const SampledClip& sampled) {
