@@ -580,7 +580,7 @@ The engine has a ragdoll (`Ragdoll3DComponent`: Kinematic, Active, Simulating, B
 | K1 | `posedrive_takedown_set` | The `.aetakedown` data: rows chosen by ranges of `partner.*` numbers (front, rear, side are the author's ranges, never names in code), each a pair of roles, an anchor side, tolerances, and a handoff for each character at the exit and at an interruption; strict JSON reader and writer, validation, `TakedownLibrary`. **Done.** |
 | K2 | asset kind 25 and loader | `PoseTakedown = 25` (envelope, registry, importer, cooker, SDK header, `pose_takedown_asset` with tests) and the plugin's scan into `LoadedTakedowns()`. **Done.** |
 | K3 | `posedrive_takedown_search` | Which row fits the two characters where they stand (over `SearchPair`; the attacker always leads). **Done (§20.24).** |
-| K4 | `posedrive_takedown_contact` | Where the anchor goes, where each character has to stand for the clip, and whether both are within the row's tolerances (over `pair_math` and `PairGroup`). |
+| K4 | `posedrive_takedown_contact` | Where the anchor goes, where each character has to stand for the clip, and whether both are within the row's tolerances (over `pair_math` and `PairGroup`). **Done (§20.25).** |
 | K5 | `posedrive_takedown_flow` | Approach, play, exit and interruption: the state of one takedown and the handoffs it gives (over `PairSync`). |
 | K6 | `posedrive_takedown_editor` | The Takedown Editor (waits for the user's "go"). |
 
@@ -599,3 +599,13 @@ Audit finding while writing the tests: with only `partner.bearing` and `partner.
 Tests: 5 for the search (front, rear and side by ranges on both sides, back to set and row, margin order with an always-fitting row, the attacker leading with graph numbers, bad poses and no sets) and the two new numbers in the interaction tests.
 
 Honest limits: the rows are tried against the attacker and victim poses only (not against the victim's state: whether it is aware, alive or already in a takedown is the caller's or the flow's decision); no cooldown or preference beyond the margin.
+
+### 20.25 Step K4 done: posedrive_takedown_contact (2026-12-06)
+
+`AlignTakedown(row, attackerPose, victimPose)` says where a row's clips have to start and whether the characters are there. The world anchor is put by the row's `anchor` side (between the two with `AnchorBetween`, on the attacker's pose, or on the victim's); the pair is then started as a `PairGroup` (the placement and the contact correction do not depend on the clips' lengths, so the call uses a duration of 1 s for both) and the result gives `attackerPlace` (the clip root's base placement, the attacker leads and keeps it) and `victimPlace` (where the victim stands once the correction has brought its linked contacts to the attacker's), the gap of each character from its place (`PoseGap`: ground, height, turn), `attackerReady` and `victimReady` against the row's tolerances (the ground tolerance also bounds the height) and `ready` when both are, plus the `contactResidual` left between the linked contacts. A row that is not valid or a pose that is not finite gives no alignment and says why.
+
+`StepToward(from, to, maxGround, maxTurn)` moves a pose toward another by at most that many metres and radians (the turn the short way, the height following the ground fraction) and arrives without overshooting, so the flow can bring a character to its place a little each frame; a non-finite or zero allowance leaves it where it is.
+
+Tests: 6 (ready when standing as authored, not ready when too far or turned, the anchor on each side with each clip's anchor landing on it, the victim brought to meet the attacker's contact with the attacker unmoved, bad row and pose, stepping).
+
+Honest limits: a row anchored between two characters moves its anchor when either moves, so a character that is not ready should be brought to its place with the other one still, and the alignment asked again; the correction is the planar one of the pair group (one offset and turn), not a per-frame fit; whether the place is free of walls or other characters is not checked here.
