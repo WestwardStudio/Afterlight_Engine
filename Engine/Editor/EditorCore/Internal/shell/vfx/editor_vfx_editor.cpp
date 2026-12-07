@@ -1430,36 +1430,9 @@ void EditorVfxEditor::RebuildParametersList() {
 
         auto nameField = prism::make<prism::TextInput>(param.name, "Name");
         nameField->onCommit = [this, i](const std::string& newName) {
-            if (newName.empty()) {
-                return;
-            }
+            if (newName.empty()) return;
             m_editor.EditVfxSystem([i, newName](Asset::ParticleSystemAsset& sys) {
-                if (i >= sys.parameters.size()) {
-                    return;
-                }
-                const std::string oldName = sys.parameters[i].name;
-                sys.parameters[i].name = newName;
-                for (Asset::ParticleEmitterAsset& em : sys.emitters) {
-                    for (auto* stageVec : {&em.emitterUpdate, &em.particleSpawn, &em.particleUpdate, &em.render, &em.detached}) {
-                        for (Asset::ParticleModule& mod : *stageVec) {
-                            for (auto& [pin, in] : mod.floats) {
-                                if (in.kind == Asset::ParticleValueKind::UserParameter && in.parameter == oldName) {
-                                    in.parameter = newName;
-                                }
-                            }
-                            for (auto& [pin, in] : mod.vectors) {
-                                if (in.kind == Asset::ParticleValueKind::UserParameter && in.parameter == oldName) {
-                                    in.parameter = newName;
-                                }
-                            }
-                            for (auto& [pin, in] : mod.colors) {
-                                if (in.kind == Asset::ParticleValueKind::UserParameter && in.parameter == oldName) {
-                                    in.parameter = newName;
-                                }
-                            }
-                        }
-                    }
-                }
+                static_cast<void>(RenameVfxUserParameter(sys, i, newName));
             });
         };
         topRow->add(nameField, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
@@ -1482,9 +1455,7 @@ void EditorVfxEditor::RebuildParametersList() {
         auto delBtn = prism::make<prism::Button>("", prism::Icon::Trash, prism::ButtonStyle::Flat);
         delBtn->onClick = [this, i] {
             m_editor.EditVfxSystem([i](Asset::ParticleSystemAsset& sys) {
-                if (i < sys.parameters.size()) {
-                    sys.parameters.erase(sys.parameters.begin() + static_cast<std::ptrdiff_t>(i));
-                }
+                static_cast<void>(DeleteVfxUserParameter(sys, i));
             });
         };
         topRow->add(delBtn, CentreSlot());
