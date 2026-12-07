@@ -110,6 +110,7 @@ private:
     std::shared_ptr<prism::Label> m_timecodeLabel;
     std::shared_ptr<prism::Label> m_compileSummaryLabel;
     std::shared_ptr<prism::Label> m_lowerPanelTitle;
+    std::shared_ptr<prism::Label> m_particleDetailsLabel;
     std::shared_ptr<prism::Label> m_status;
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
@@ -128,6 +129,8 @@ private:
     std::shared_ptr<prism::Button> m_diagnosticsViewButton;
     std::shared_ptr<prism::Button> m_attributesViewButton;
     bool m_showAttributeSpreadsheet = false;
+    std::optional<std::uint32_t> m_selectedParticleId;
+    std::size_t m_particleSelectionEmitter = static_cast<std::size_t>(-1);
     std::shared_ptr<prism::ScrollBox> m_inspectorScroll;
 
     std::uint32_t m_selectedModuleId = 0U;
