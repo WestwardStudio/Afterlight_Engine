@@ -427,6 +427,8 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
         VfxOwner effectiveOwner = slot.owner;
         effectiveOwner.qualityLevel = m_qualityLevel;
 
+        float instanceSpawnScale = budgetScale;
+        const Asset::ParticleScalability& scalability = slot.instance.GetScalability(m_qualityLevel);
         const auto advanceInstance = [&](const float totalDt) {
             const bool profiling = slot.instance.IsProfilingEnabled();
             if (profiling) {
@@ -438,9 +440,6 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
                 slot.instance.EndProfilingFrame();
             }
         };
-
-        float instanceSpawnScale = budgetScale;
-        const Asset::ParticleScalability& scalability = slot.instance.GetScalability(m_qualityLevel);
         if (frameView.hasCamera && scalability.cullDistance > 0.0F) {
             const float distSq = Math::LengthSquared(effectiveOwner.position - frameView.cameraPosition);
             const float cullDistSq = scalability.cullDistance * scalability.cullDistance;
