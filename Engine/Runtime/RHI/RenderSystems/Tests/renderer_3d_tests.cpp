@@ -60,6 +60,7 @@
 #include "ui_image_component.h"
 #include "ui_text_component.h"
 #include "water_3d.h"
+#include "vfx_draw_list.h"
 #include "world_transform_component.h"
 #include "entity_manager.h"
 #include "decal_3d.h"
@@ -6113,6 +6114,42 @@ TEST_F(Renderer3DTest, HiZOcclusionCullsOccludedMeshAcrossFrames) {
     const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
     EXPECT_GT(diagnostics.hizCulledItems, 0U);
     (void)occluded;
+}
+
+
+TEST_F(Renderer3DTest, VfxMeshParticleUsesStandardMeshMaterialAndDrawPipeline) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const std::string meshPath = "vfx_particle_mesh.aemodel";
+    const std::string materialPath = "vfx_particle_material.aematerial";
+    const Asset::AssetGuid meshGuid = assetDatabase.Register(meshPath);
+    const Asset::AssetGuid materialGuid = assetDatabase.Register(materialPath);
+    ASSERT_NE(meshGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(materialGuid, Asset::kInvalidAssetGuid);
+
+    VfxDrawList drawList;
+    VfxMeshBatch batch;
+    batch.meshPath = meshPath;
+    batch.materialPath = materialPath;
+    batch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{0.0F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        5.0F, 1.0F});
+    drawList.meshBatches.push_back(std::move(batch));
+    renderer3D->SetVfxDrawList(&drawList);
+
+    // The fixture loaders provide a valid static triangle mesh and a material backed by the
+    // fixture's real shader GUIDs. WaitUntilAssetsReady also primes the material program while
+    // the VFX batch is attached, so the final frame verifies the actual draw path, not only
+    // successful CPU-side extraction.
+    WaitUntilAssetsReady(meshGuid, materialGuid);
+    WaitUntilShadowProgramReady();
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.meshItemsExtracted, 1U);
+    EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 1U);
+    EXPECT_EQ(diagnostics.pendingAssetLoads, 0U);
+    EXPECT_EQ(diagnostics.failedAssetLoads, 0U);
 }
 
 } // namespace AE::Render::Tests
