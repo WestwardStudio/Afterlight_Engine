@@ -1336,7 +1336,7 @@ prism::Ref<prism::Widget> BuildVfxInspectorContent(
         grid->addRow(emCat, "Simulation Space", spaceCombo);
 
         auto targetCombo = prism::make<prism::ComboBox>(
-            std::vector<std::string>{"CPU", "GPU", "Auto"},
+            std::vector<std::string>{"CPU", "GPU (unavailable)", "Auto (CPU fallback)"},
             static_cast<int>(emitter.target));
         targetCombo->onChange = [&editor, selectedEmitterIndex, onAssetMutated](const int idx) {
             editor.EditVfxSystem([&](Asset::ParticleSystemAsset& s) {
