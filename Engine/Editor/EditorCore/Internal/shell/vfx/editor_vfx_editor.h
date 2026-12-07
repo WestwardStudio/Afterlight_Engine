@@ -123,6 +123,10 @@ private:
     std::shared_ptr<prism::BlueprintGraph> m_graph;
     std::shared_ptr<VfxTimelineWidget> m_timeline;
     std::shared_ptr<prism::TableView> m_compileTable;
+    std::shared_ptr<prism::TableView> m_attributeTable;
+    std::shared_ptr<prism::Button> m_diagnosticsViewButton;
+    std::shared_ptr<prism::Button> m_attributesViewButton;
+    bool m_showAttributeSpreadsheet = false;
     std::shared_ptr<prism::ScrollBox> m_inspectorScroll;
 
     std::uint32_t m_selectedModuleId = 0U;
