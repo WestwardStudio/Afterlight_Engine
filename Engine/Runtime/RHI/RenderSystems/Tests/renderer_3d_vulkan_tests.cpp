@@ -664,6 +664,7 @@ TEST_F(Renderer3DVulkanTest, Renderer3D_RenderFrameToTargetOnVulkan_DrawsLitScen
 
     sceneGraph.Update(entityManager);
 
+    std::filesystem::create_directories(cacheDir);
     const std::filesystem::path vfxMeshPath = cacheDir / "vfx_particle.aemodel";
     const std::filesystem::path vfxMaterialPath = cacheDir / "vfx_particle.aemat";
     {
