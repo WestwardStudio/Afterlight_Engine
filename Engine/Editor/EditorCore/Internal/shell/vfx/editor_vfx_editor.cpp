@@ -1840,6 +1840,7 @@ void EditorVfxEditor::Refresh() {
         if (m_particleSelectionEmitter != session->selectedEmitter) {
             m_particleSelectionEmitter = session->selectedEmitter;
             m_selectedParticleId.reset();
+            m_attributeTable->select({});
         }
         if (m_selectedParticleId.has_value() && state != nullptr) {
             const auto selectedIndex = FindVfxParticleIndexById(state->id, liveCount, *m_selectedParticleId);
@@ -1866,6 +1867,19 @@ void EditorVfxEditor::Refresh() {
                         " | Velocity " + value(state->velX) + ", " + value(state->velY) + ", " + value(state->velZ) +
                         " | Age " + value(state->age) + " / " + value(state->lifetime));
                 }
+            } else {
+                m_attributeTable->select({});
+                if (m_particleDetailsLabel) {
+                    m_particleDetailsLabel->setText(
+                        "Selected particle ID " + std::to_string(*m_selectedParticleId) +
+                        " is outside the first " + std::to_string(visibleCount) + " visible rows.");
+                }
+            }
+        } else if (m_selectedParticleId.has_value()) {
+            m_selectedParticleId.reset();
+            m_attributeTable->select({});
+            if (m_particleDetailsLabel) {
+                m_particleDetailsLabel->setText("No live particle data is available for this emitter.");
             }
         } else if (m_particleDetailsLabel && !m_selectedParticleId.has_value()) {
             m_particleDetailsLabel->setText("Select a particle to inspect its live attributes.");
