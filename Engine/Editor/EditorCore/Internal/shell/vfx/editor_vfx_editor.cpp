@@ -668,7 +668,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildLeftColumn() {
             return;
         }
         const int id = nodes.front()->id;
-        if (id == 0) {
+        if (id == -500) {
             return;
         }
         std::size_t emitterIndex = 0U;
@@ -999,7 +999,7 @@ void EditorVfxEditor::RebuildSystemOverview() {
     const std::string systemName = session->path.stem().empty()
                                        ? "Particle System"
                                        : session->path.stem().string();
-    prism::TreeNode* const root = m_hierarchyTree->addNode(nullptr, systemName, prism::Icon::VfxGraph, 0);
+    prism::TreeNode* const root = m_hierarchyTree->addNode(nullptr, systemName, prism::Icon::VfxGraph, -500);
     root->toggles = false;
     root->expanded = true;
 
@@ -1625,6 +1625,9 @@ void EditorVfxEditor::SyncGraphToAsset() {
         m_shownCompileCount = updated->compileMessages.size();
         ApplyVfxCompileMessagesToGraph(*m_graph, updated->compileMessages);
     }
+    RebuildEmittersList();
+    RebuildSystemOverview();
+    RebuildStackList();
     RebuildCompileTable();
     RebuildInspector();
     m_syncingGraph = false;
