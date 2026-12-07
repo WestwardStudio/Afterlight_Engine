@@ -13,6 +13,8 @@ inline constexpr std::string_view kPoseDatabaseExtension = ".aeposedb";
 inline constexpr std::string_view kPoseRouterExtension = ".aeposerouter";
 /// The Traversal Rules asset type.
 inline constexpr std::string_view kPoseTraversalExtension = ".aetraversal";
+/// The Takedown asset type.
+inline constexpr std::string_view kPoseTakedownExtension = ".aetakedown";
 /// The Environment Profile asset type.
 inline constexpr std::string_view kPoseEnvironmentExtension = ".aeenvironment";
 

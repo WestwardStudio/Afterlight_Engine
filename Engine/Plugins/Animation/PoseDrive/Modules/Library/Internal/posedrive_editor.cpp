@@ -7,6 +7,7 @@
 #include "posedrive_editor_io.h"
 #include "posedrive_environment_editor.h"
 #include "posedrive_router_editor.h"
+#include "posedrive_takedown_editor.h"
 #include "posedrive_traversal_editor.h"
 
 #include <algorithm>
@@ -246,6 +247,81 @@ bool OpenTraversalInWindow(const std::string& path) {
         }
     });
     TraversalWindows()[path] = OpenTraversalWindow{std::move(editor), window};
+    window.Focus();
+    return true;
+}
+
+/// Takedowns in a window of their own, the same way.
+struct OpenTakedownWindow final {
+    std::shared_ptr<TakedownEditor> editor;
+    ae::Window window;
+};
+
+std::map<std::string, OpenTakedownWindow>& TakedownWindows() {
+    static std::map<std::string, OpenTakedownWindow> windows;
+    return windows;
+}
+
+std::vector<std::shared_ptr<TakedownEditor>>& ClosedTakedowns() {
+    static std::vector<std::shared_ptr<TakedownEditor>> closed;
+    return closed;
+}
+
+void CloseTakedownWindow(const std::string& path) {
+    const auto found = TakedownWindows().find(path);
+    if (found == TakedownWindows().end()) {
+        return;
+    }
+    found->second.window.Close();
+    ClosedTakedowns().push_back(std::move(found->second.editor));
+    TakedownWindows().erase(found);
+}
+
+bool OpenTakedownInWindow(const std::string& path) {
+    if (const auto open = TakedownWindows().find(path); open != TakedownWindows().end()) {
+        open->second.window.Focus();
+        return true;
+    }
+    ClosedTakedowns().clear();
+    auto editor = std::make_shared<TakedownEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return false;
+    }
+    ae::WindowSpec spec;
+    spec.title = "Takedowns - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
+    spec.icon = "pose_router";
+    spec.width = 1180;
+    spec.height = 720;
+    spec.body = editor->Body();
+    spec.toolbar = editor->Toolbar();
+    spec.menus = editor->Menus();
+    const std::weak_ptr<TakedownEditor> weak = editor;
+    spec.onFrame = [weak] {
+        if (const auto self = weak.lock()) {
+            self->Frame();
+        }
+    };
+    spec.onCloseRequested = [weak, path] {
+        if (const auto self = weak.lock()) {
+            self->RequestClose([path] { CloseTakedownWindow(path); });
+        }
+    };
+    ae::Window window = ae::Window::Open(std::move(spec));
+    if (!window) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Takedowns window could not be opened.");
+        return false;
+    }
+    editor->OnDirtyChanged([weak, path](const bool dirty) {
+        if (const auto self = weak.lock()) {
+            const auto found = TakedownWindows().find(path);
+            if (found != TakedownWindows().end()) {
+                found->second.window.SetDirty(dirty);
+            }
+        }
+    });
+    TakedownWindows()[path] = OpenTakedownWindow{std::move(editor), window};
     window.Focus();
     return true;
 }
@@ -754,6 +830,15 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(traversal))) {
         return false;
     }
+    ae::AssetType takedown;
+    takedown.extension = std::string(kPoseTakedownExtension);
+    takedown.label = "Takedown";
+    takedown.group = "Animation";
+    takedown.create = [](const std::string& path) { return CreateStarterTakedownSet(MakeEditorIo(), PathFromUtf8(path)); };
+    takedown.open = [](const std::string& path) { return OpenTakedownInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(takedown))) {
+        return false;
+    }
     ae::AssetType environment;
     environment.extension = std::string(kPoseEnvironmentExtension);
     environment.label = "Environment Profile";
@@ -783,6 +868,11 @@ void ShutdownEditor() {
     }
     TraversalWindows().clear();
     ClosedTraversals().clear();
+    for (auto& [path, open] : TakedownWindows()) {
+        open.window.Close();
+    }
+    TakedownWindows().clear();
+    ClosedTakedowns().clear();
     for (auto& [path, open] : EnvironmentWindows()) {
         open.window.Close();
     }
