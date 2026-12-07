@@ -6150,6 +6150,28 @@ TEST_F(Renderer3DTest, VfxMeshParticleUsesStandardMeshMaterialAndDrawPipeline) {
     EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 1U);
     EXPECT_EQ(diagnostics.pendingAssetLoads, 0U);
     EXPECT_EQ(diagnostics.failedAssetLoads, 0U);
+
+    // A VFX-only mesh handle must participate in the same reload invalidation lifecycle as
+    // scene mesh handles. Reloading the source drops the uploaded GPU buffers; the next frame
+    // resolves the asset again and uploads fresh geometry before drawing.
+    const std::size_t uploadsBeforeReload = diagnostics.meshUploads;
+    eventSystem.Publish(Asset::AssetReloadedEvent{meshGuid});
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    const Renderer3DFrameDiagnostics afterMeshReload = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(afterMeshReload.meshDrawCallsRecorded, 1U);
+    EXPECT_GT(afterMeshReload.meshUploads, uploadsBeforeReload);
+    EXPECT_EQ(afterMeshReload.pendingAssetLoads, 0U);
+    EXPECT_EQ(afterMeshReload.failedAssetLoads, 0U);
+
+    // The VFX material handle is cached separately from the standard material pipeline cache.
+    // Reloading it must evict that handle too, while preserving a valid draw on the next frame.
+    eventSystem.Publish(Asset::AssetReloadedEvent{materialGuid});
+    PrimeMaterialProgram(*renderer3D, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    const Renderer3DFrameDiagnostics afterMaterialReload = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(afterMaterialReload.meshDrawCallsRecorded, 1U);
+    EXPECT_EQ(afterMaterialReload.pendingAssetLoads, 0U);
+    EXPECT_EQ(afterMaterialReload.failedAssetLoads, 0U);
 }
 
 } // namespace AE::Render::Tests
