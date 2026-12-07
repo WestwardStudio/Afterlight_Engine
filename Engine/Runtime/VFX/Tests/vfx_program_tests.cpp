@@ -213,12 +213,25 @@ TEST(VfxProgramTest, RejectsUnavailableGpuAndRendererBackends) {
         EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Warning));
     }
 
-    {
-        auto sys = MakeCompilableBaseSystem();
-        sys.emitters[0].render[0] = MakeDefaultParticleModule(32U, ParticleModuleType::LightRenderer);
-        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
-        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Error, 32U, true));
-    }
+}
+
+TEST(VfxProgramTest, CompilesLightRendererAndRequestsParticleColorAttributes) {
+    auto sys = MakeCompilableBaseSystem();
+    auto light = MakeDefaultParticleModule(34U, ParticleModuleType::LightRenderer);
+    light.floats["Radius"].constant = 4.5F;
+    light.floats["Intensity"].constant = 3.25F;
+    sys.emitters[0].render[0] = std::move(light);
+
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+    ASSERT_TRUE(CompileParticleEmitter(sys, 0U, program, messages));
+    ASSERT_EQ(program.renderers.size(), 1U);
+    EXPECT_EQ(program.renderers[0].type, ParticleModuleType::LightRenderer);
+    EXPECT_FLOAT_EQ(program.renderers[0].radius.constant, 4.5F);
+    EXPECT_FLOAT_EQ(program.renderers[0].intensity.constant, 3.25F);
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Position));
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Color));
+    EXPECT_TRUE(messages.empty());
 }
 
 TEST(VfxProgramTest, CompilesMeshRendererAndRetainsAssetAndOrientationSettings) {
