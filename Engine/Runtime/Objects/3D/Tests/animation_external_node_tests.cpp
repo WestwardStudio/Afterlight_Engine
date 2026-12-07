@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -282,6 +283,152 @@ TEST(AnimationExternalNodeRegistryTest, RegistersFindsAndRemoves) {
     EXPECT_TRUE(registry.Unregister("test.scripted"));
     EXPECT_FALSE(registry.Unregister("test.scripted"));
     EXPECT_EQ(registry.Count(), 0U);
+}
+
+/// A type that describes its settings, the choices of the second following the first.
+class DescribedType final : public IAnimationExternalNodeType {
+public:
+    [[nodiscard]] std::string_view TypeName() const noexcept override {
+        return "test.described";
+    }
+    [[nodiscard]] std::string Validate(const AnimationGraphNode&) const override {
+        return {};
+    }
+    [[nodiscard]] std::unique_ptr<IAnimationExternalNodeInstance> Create(const AnimationGraphNode&) const override {
+        return nullptr;
+    }
+    [[nodiscard]] std::vector<AnimationExternalField> Fields(const AnimationGraphNode& node) const override {
+        AnimationExternalField group;
+        group.name = "group";
+        group.kind = AnimationExternalField::Kind::Choice;
+        group.choices = {"a", "b"};
+        group.defaultText = "b";
+        AnimationExternalField item;
+        item.name = "item";
+        item.kind = AnimationExternalField::Kind::Choice;
+        const AnimationExternalParameter* chosen = nullptr;
+        for (const AnimationExternalParameter& setting : node.externalParameters) {
+            chosen = setting.name == "group" ? &setting : chosen;
+        }
+        item.choices = chosen != nullptr && chosen->text == "a" ? std::vector<std::string>{"a1", "a2"} : std::vector<std::string>{"b1"};
+        item.defaultText = item.choices.front();
+        AnimationExternalField speed;
+        speed.name = "speed";
+        speed.kind = AnimationExternalField::Kind::Number;
+        speed.minimum = 0.0F;
+        speed.maximum = 2.0F;
+        speed.defaultNumber = 1.0F;
+        AnimationExternalField loop;
+        loop.name = "loop";
+        loop.kind = AnimationExternalField::Kind::Bool;
+        loop.defaultNumber = 1.0F;
+        return {group, item, speed, loop};
+    }
+};
+
+TEST(AnimationExternalFieldTest, TheTextAFieldListIsReadFromKeepsGoodLinesAndDropsTheRest) {
+    const std::string text =
+        "number\tspeed\tSpeed\tHow fast\t0\t5\t0.5\t1\t\n"
+        "bogus\tx\t\t\t\t\t\t\t\n"            // unknown kind
+        "text\t\t\t\t\t\t\t\t\n"              // no name
+        "text\tspeed\t\t\t\t\t\t\t\n"         // name already given
+        "text\tshort\n"                         // too few fields
+        "choice\tmode\t\t\t\t\t\t0\tfast\tslow\t\tfast\n"   // an empty choice is left out
+        "number\tbad\t\t\t9\t1\t-1\tnan\t\n";            // limits turned round, a bad step and default
+    const std::vector<AnimationExternalField> fields = ParseAnimationExternalFields(text);
+    ASSERT_EQ(fields.size(), 3U);
+    EXPECT_EQ(fields[0].label, "Speed");
+    EXPECT_EQ(fields[0].tooltip, "How fast");
+    EXPECT_FLOAT_EQ(fields[0].maximum, 5.0F);
+    EXPECT_EQ(fields[1].kind, AnimationExternalField::Kind::Choice);
+    EXPECT_EQ(fields[1].defaultText, "fast");
+    EXPECT_EQ(fields[1].choices, (std::vector<std::string>{"slow", "fast"}));
+    EXPECT_FLOAT_EQ(fields[2].minimum, 1.0F);
+    EXPECT_FLOAT_EQ(fields[2].maximum, 9.0F);
+    EXPECT_FLOAT_EQ(fields[2].step, 0.01F);
+    EXPECT_FLOAT_EQ(fields[2].defaultNumber, 1.0F) << "not a number: zero, then into the range";
+    EXPECT_TRUE(ParseAnimationExternalFields("").empty());
+}
+
+TEST(AnimationExternalFieldTest, ASettingIsAddedOnceChangedInPlaceAndKeptInItsRange) {
+    AnimationGraphNode node;
+    node.kind = AnimationGraphNodeKind::External;
+    AnimationExternalField speed;
+    speed.name = "speed";
+    speed.kind = AnimationExternalField::Kind::Number;
+    speed.minimum = 0.0F;
+    speed.maximum = 2.0F;
+    speed.defaultNumber = 1.0F;
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, speed), 1.0F) << "nothing held: the default";
+    EXPECT_TRUE(SetAnimationExternalSetting(node, speed, 5.0F, {}));
+    EXPECT_TRUE(SetAnimationExternalSetting(node, speed, 1.5F, {}));
+    ASSERT_EQ(node.externalParameters.size(), 1U);
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, speed), 1.5F);
+    EXPECT_TRUE(SetAnimationExternalSetting(node, speed, 9.0F, {}));
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, speed), 2.0F) << "kept in range";
+
+    AnimationExternalField flag;
+    flag.name = "flag";
+    flag.kind = AnimationExternalField::Kind::Bool;
+    EXPECT_TRUE(SetAnimationExternalSetting(node, flag, 0.7F, {}));
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, flag), 1.0F);
+    EXPECT_TRUE(SetAnimationExternalSetting(node, flag, 0.2F, {}));
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, flag), 0.0F);
+
+    AnimationExternalField name;
+    name.name = "name";
+    name.kind = AnimationExternalField::Kind::Choice;
+    name.defaultText = "none";
+    EXPECT_EQ(AnimationExternalText(node, name), "none");
+    EXPECT_TRUE(SetAnimationExternalSetting(node, name, 0.0F, "walk"));
+    EXPECT_EQ(AnimationExternalText(node, name), "walk");
+    // A setting of another kind (the file was edited by hand) reads as the default and is replaced by the new kind.
+    AnimationExternalField asNumber = name;
+    asNumber.kind = AnimationExternalField::Kind::Number;
+    asNumber.defaultNumber = 3.0F;
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, asNumber), 3.0F);
+
+    // No more than the limit, and only External nodes take settings.
+    AnimationGraphNode full;
+    full.kind = AnimationGraphNodeKind::External;
+    for (std::size_t i = 0U; i < kMaximumAnimationExternalParameters; ++i) {
+        AnimationExternalField each;
+        each.name = "n" + std::to_string(i);
+        EXPECT_TRUE(SetAnimationExternalSetting(full, each, 0.0F, "x"));
+    }
+    AnimationExternalField extra;
+    extra.name = "extra";
+    EXPECT_FALSE(SetAnimationExternalSetting(full, extra, 0.0F, "x"));
+    EXPECT_FALSE(SetAnimationExternalSetting(node, AnimationExternalField{}, 0.0F, "x")) << "a field with no name";
+    AnimationGraphNode notExternal;
+    EXPECT_FALSE(SetAnimationExternalSetting(notExternal, speed, 1.0F, {}));
+}
+
+TEST(AnimationExternalFieldTest, ANewNodeOfADescribedTypeHoldsEverySettingAtItsDefault) {
+    ASSERT_TRUE(AnimationExternalNodes().Register(std::make_shared<DescribedType>()));
+    AnimationGraphNode node;
+    ASSERT_TRUE(InitializeAnimationExternalNode(node, "test.described"));
+    EXPECT_EQ(node.kind, AnimationGraphNodeKind::External);
+    EXPECT_EQ(node.externalType, "test.described");
+    ASSERT_EQ(node.externalParameters.size(), 4U);
+    const std::vector<AnimationExternalField> fields = DescribeAnimationExternalNode(node);
+    ASSERT_EQ(fields.size(), 4U);
+    EXPECT_EQ(AnimationExternalText(node, fields[0]), "b");
+    EXPECT_EQ(AnimationExternalText(node, fields[1]), "b1");
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, fields[2]), 1.0F);
+    EXPECT_FLOAT_EQ(AnimationExternalNumber(node, fields[3]), 1.0F);
+
+    // The choices of the second follow the first.
+    EXPECT_TRUE(SetAnimationExternalSetting(node, fields[0], 0.0F, "a"));
+    EXPECT_EQ(DescribeAnimationExternalNode(node)[1].choices, (std::vector<std::string>{"a1", "a2"}));
+
+    const std::vector<std::string> names = AnimationExternalNodes().Names();
+    EXPECT_NE(std::ranges::find(names, "test.described"), names.end());
+    AnimationGraphNode other;
+    EXPECT_TRUE(DescribeAnimationExternalNode(other).empty()) << "not an External node";
+    EXPECT_FALSE(InitializeAnimationExternalNode(other, "test.nothing"));
+    AnimationExternalNodes().Unregister("test.described");
+    EXPECT_TRUE(DescribeAnimationExternalNode(node).empty()) << "the type is gone";
 }
 
 } // namespace

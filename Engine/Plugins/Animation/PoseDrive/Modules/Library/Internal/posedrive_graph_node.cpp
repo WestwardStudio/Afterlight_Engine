@@ -9,6 +9,7 @@
 #include "posedrive_role_player.h"
 #include "posedrive_runtime_databases.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <iterator>
 #include <set>
@@ -249,6 +250,52 @@ private:
     RolePlayer m_player;
 };
 
+/// The animation libraries of the project, as the paths a role node's `animation.library` holds (empty when the host
+/// cannot list files, as in a game build).
+std::vector<std::string> ProjectLibraryPaths() {
+    std::vector<std::string> paths;
+    if (ae::Plugin::Assets() == nullptr) {
+        return paths;
+    }
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeanimlib")) {
+        paths.push_back(file.path);
+    }
+    std::ranges::sort(paths);
+    return paths;
+}
+
+ae::GraphField ChoiceField(std::string name, std::string label, std::string tooltip, std::vector<std::string> choices) {
+    ae::GraphField field;
+    field.kind = ae::GraphField::Kind::Choice;
+    field.name = std::move(name);
+    field.label = std::move(label);
+    field.tooltip = std::move(tooltip);
+    field.choices = std::move(choices);
+    return field;
+}
+
+ae::GraphField NumberField(std::string name, std::string label, std::string tooltip, const double minimum, const double maximum, const double value) {
+    ae::GraphField field;
+    field.kind = ae::GraphField::Kind::Number;
+    field.name = std::move(name);
+    field.label = std::move(label);
+    field.tooltip = std::move(tooltip);
+    field.minimum = minimum;
+    field.maximum = maximum;
+    field.defaultNumber = value;
+    return field;
+}
+
+ae::GraphField TextField(std::string name, std::string label, std::string tooltip, std::string value) {
+    ae::GraphField field;
+    field.kind = ae::GraphField::Kind::Text;
+    field.name = std::move(name);
+    field.label = std::move(label);
+    field.tooltip = std::move(tooltip);
+    field.defaultText = std::move(value);
+    return field;
+}
+
 /// The node that plays one role of an interaction set while the game says the pair is on.
 class RoleNodeType final : public ae::GraphNodeType {
 public:
@@ -259,6 +306,29 @@ public:
         EnsureInteraction(node);
         const std::vector<ClipName> names = ReadClipNames(node);
         return ValidateRoleSettings(ReadRoleSettings(node), *LoadedInteractions(), [&names](const std::string& id) { return ClipOfName(names, id); });
+    }
+    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode& node) const override {
+        if (LoadedInteractions()->Count() == 0U) {
+            static_cast<void>(LoadProjectDatabases());
+        }
+        std::vector<std::string> sets;
+        for (const auto& set : LoadedInteractions()->All()) {
+            sets.push_back(set->id);
+        }
+        const RoleSettings current = ReadRoleSettings(node);
+        std::vector<std::string> roles;
+        if (const std::shared_ptr<const InteractionSet> set = LoadedInteractions()->Find(current.set)) {
+            for (const InteractionRole& role : set->roles) {
+                roles.push_back(role.id);
+            }
+        }
+        const RoleSettings defaults;
+        return {ChoiceField("interaction.set", "Interaction", "The interaction (an .aeinteraction asset) this node plays a role of", std::move(sets)),
+                ChoiceField("interaction.role", "Role", "Which role of the interaction this character plays", std::move(roles)),
+                ChoiceField("animation.library", "Animation library", "The library the role's clip is found in, by the name the interaction gives it", ProjectLibraryPaths()),
+                TextField("interaction.parameters", "Graph numbers", "The start of the names of the numbers the game writes (.active, .time, .rate)", defaults.parameters),
+                NumberField("interaction.drift", "Drift", "How far (seconds) the clip may be from the game's time before it is put back", 0.0, 5.0, defaults.driftSeconds),
+                NumberField("interaction.fade", "Fade", "The blend (seconds) when the clip starts", 0.0, 5.0, defaults.fadeSeconds)};
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         EnsureInteraction(node);
@@ -302,6 +372,30 @@ public:
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         return Resolve(node).problem;
+    }
+    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode& node) const override {
+        if (LoadedTakedowns()->Count() == 0U) {
+            static_cast<void>(LoadProjectDatabases());
+        }
+        std::vector<std::string> sets;
+        for (const auto& set : LoadedTakedowns()->All()) {
+            sets.push_back(set->id);
+        }
+        const TakedownRoleSettings current = ReadTakedownRoleSettings(node);
+        std::vector<std::string> rows;
+        if (const std::shared_ptr<const TakedownSet> set = LoadedTakedowns()->Find(current.set)) {
+            for (const TakedownRow& row : set->rows) {
+                rows.push_back(row.id);
+            }
+        }
+        const TakedownRoleSettings defaults;
+        return {ChoiceField("takedown.set", "Takedown", "The takedown (an .aetakedown asset) this node plays a side of", std::move(sets)),
+                ChoiceField("takedown.row", "Row", "Which row of the takedown (the way it is done)", std::move(rows)),
+                ChoiceField("takedown.side", "Side", "Which of the two this character is", {"attacker", "victim"}),
+                ChoiceField("animation.library", "Animation library", "The library the side's clip is found in, by the name the takedown gives it", ProjectLibraryPaths()),
+                TextField("takedown.parameters", "Graph numbers", "The start of the names of the numbers the game writes (.active, .time, .rate)", defaults.parameters),
+                NumberField("takedown.drift", "Drift", "How far (seconds) the clip may be from the game's time before it is put back", 0.0, 5.0, defaults.driftSeconds),
+                NumberField("takedown.fade", "Fade", "The blend (seconds) when the clip starts", 0.0, 5.0, defaults.fadeSeconds)};
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         const ResolvedRole resolved = Resolve(node);

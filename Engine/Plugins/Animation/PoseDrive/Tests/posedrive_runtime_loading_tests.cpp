@@ -378,6 +378,32 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     EXPECT_NE(takedownType->Validate(victimNode).find("no row \"back\""), std::string::npos);
     EXPECT_EQ(takedownType->Create(victimNode), nullptr);
 
+    // What the editor shows for the nodes: the project's takedowns, interactions, rows and roles as choices that follow
+    // what is chosen, and the library choice and numbers at their defaults.
+    const auto choicesOf = [](const std::vector<Scene::AnimationExternalField>& fields, const std::string& name) {
+        const auto found = std::ranges::find(fields, name, &Scene::AnimationExternalField::name);
+        return found == fields.end() ? std::vector<std::string>{"<missing>"} : found->choices;
+    };
+    victimNode.externalParameters = {text("takedown.set", "silent")};
+    const std::vector<Scene::AnimationExternalField> takedownFields = takedownType->Fields(victimNode);
+    EXPECT_EQ(choicesOf(takedownFields, "takedown.set"), (std::vector<std::string>{"silent"})) << "the empty set is refused by the scan";
+    EXPECT_EQ(choicesOf(takedownFields, "takedown.row"), (std::vector<std::string>{"front", "fall"}));
+    EXPECT_EQ(choicesOf(takedownFields, "takedown.side"), (std::vector<std::string>{"attacker", "victim"}));
+    EXPECT_EQ(takedownFields.size(), 7U);
+    victimNode.externalParameters = {text("takedown.set", "nothing")};
+    EXPECT_TRUE(choicesOf(takedownType->Fields(victimNode), "takedown.row").empty()) << "no rows for a takedown that is not there";
+    roleNode.externalParameters = {text("interaction.set", "greeting")};
+    const std::vector<Scene::AnimationExternalField> roleFields = roleType->Fields(roleNode);
+    EXPECT_EQ(choicesOf(roleFields, "interaction.set"), (std::vector<std::string>{"greeting"}));
+    EXPECT_EQ(choicesOf(roleFields, "interaction.role"), (std::vector<std::string>{"giver", "taker"}));
+    Scene::AnimationGraphNode made;
+    ASSERT_TRUE(Scene::InitializeAnimationExternalNode(made, std::string(kTakedownRoleNodeType)));
+    EXPECT_EQ(made.externalParameters.size(), 7U) << "every described setting is there";
+    const std::vector<Scene::AnimationExternalField> madeFields = Scene::DescribeAnimationExternalNode(made);
+    const auto parametersField = std::ranges::find(madeFields, "takedown.parameters", &Scene::AnimationExternalField::name);
+    ASSERT_NE(parametersField, madeFields.end());
+    EXPECT_EQ(Scene::AnimationExternalText(made, *parametersField), "takedown");
+
     // The takedown commands: the game starts a takedown by entity ids and the two characters, which have no animation of
     // their own, play the row's clips.
     {

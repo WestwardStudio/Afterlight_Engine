@@ -76,6 +76,32 @@ TEST(PluginGraphService, APluginSuppliesAGraphNodeTypeTheEngineStepsAndRemovesOn
     EXPECT_EQ(type->Validate(node), "mode bad is not allowed");
     node.externalParameters[1].text = "fast";
 
+    // What the type describes for the editor, read from its text; the choices follow the node's own settings.
+    std::vector<Scene::AnimationExternalField> fields = type->Fields(node);
+    ASSERT_EQ(fields.size(), 2U);
+    EXPECT_EQ(fields[0].name, "scale");
+    EXPECT_EQ(fields[0].kind, Scene::AnimationExternalField::Kind::Number);
+    EXPECT_EQ(fields[0].label, "Scale");
+    EXPECT_FLOAT_EQ(fields[0].maximum, 10.0F);
+    EXPECT_FLOAT_EQ(fields[0].step, 0.5F);
+    EXPECT_FLOAT_EQ(fields[0].defaultNumber, 1.0F);
+    EXPECT_EQ(fields[1].kind, Scene::AnimationExternalField::Kind::Choice);
+    EXPECT_EQ(fields[1].defaultText, "slow");
+    EXPECT_EQ(fields[1].choices, (std::vector<std::string>{"slow", "fast", "turbo"})) << "scale is 2 here";
+    node.externalParameters[0].value = 1.0F;
+    EXPECT_EQ(type->Fields(node)[1].choices, (std::vector<std::string>{"slow", "fast"}));
+    node.externalParameters[0].value = 2.0F;
+    EXPECT_EQ(Scene::DescribeAnimationExternalNode(node).size(), 2U);
+
+    // A new node of the type holds every described setting at its default.
+    Scene::AnimationGraphNode fresh;
+    ASSERT_TRUE(Scene::InitializeAnimationExternalNode(fresh, "test.fixture_graph"));
+    ASSERT_EQ(fresh.externalParameters.size(), 2U);
+    EXPECT_EQ(fresh.externalParameters[0].kind, Scene::AnimationExternalValueKind::Float);
+    EXPECT_FLOAT_EQ(fresh.externalParameters[0].value, 1.0F);
+    EXPECT_EQ(fresh.externalParameters[1].text, "slow");
+    EXPECT_FALSE(Scene::InitializeAnimationExternalNode(fresh, "test.nothing"));
+
     auto instance = type->Create(node);
     ASSERT_NE(instance, nullptr);
     EXPECT_TRUE(Noted("create Locomotion settings=2"));
@@ -114,6 +140,7 @@ TEST(PluginGraphService, APluginSuppliesAGraphNodeTypeTheEngineStepsAndRemovesOn
     EXPECT_TRUE(host.Unload("ae.test-graph"));
     EXPECT_EQ(std::ranges::count(Notes(), "destroy"), 2) << "both live instances, destroyed by the plugin";
     EXPECT_EQ(Scene::AnimationExternalNodes().Find("test.fixture_graph"), nullptr);
+    EXPECT_TRUE(type->Fields(node).empty()) << "a type whose plugin is gone describes nothing";
     EXPECT_FALSE(instance->Step(context).has_value());
     EXPECT_EQ(instance->Explain(), "");
     Notes().clear();

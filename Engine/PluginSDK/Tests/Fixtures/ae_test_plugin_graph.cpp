@@ -97,6 +97,18 @@ uint32_t Explain(void*, void* raw, char* buffer, const uint32_t capacity) {
     return CopyReason(text, buffer, capacity);
 }
 
+/* Two settings; the choices of "mode" depend on the node's own "scale" (a node with scale above 1 may also be "turbo"). */
+uint32_t Describe(void*, const AeGraphNodeView* node, char* buffer, const uint32_t capacity) {
+    double scale = 1.0;
+    g_graph->settingNumber(node, "scale", &scale);
+    char text[256];
+    std::snprintf(text, sizeof(text),
+                  "number\tscale\tScale\tHow much\t0\t10\t0.5\t1\t\n"
+                  "choice\tmode\tMode\t\t\t\t\t0\tslow\tslow\tfast%s\n",
+                  scale > 1.0 ? "\tturbo" : "");
+    return CopyReason(text, buffer, capacity);
+}
+
 const char* const kCapabilities[] = {"ae.runtime.graph"};
 
 int32_t Initialize(const AeHost* host) {
@@ -114,6 +126,7 @@ int32_t Initialize(const AeHost* host) {
     type.destroy = &Destroy;
     type.step = &Step;
     type.explain = &Explain;
+    type.describe = &Describe;
     if (g_graph->registerNodeType(host, &type) != AE_OK) {
         return 2;
     }

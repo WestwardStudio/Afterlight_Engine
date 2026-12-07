@@ -6,6 +6,7 @@
 
 #include "editor_anim_graph_panel.h"
 
+#include "animation_external_node.h"
 #include "animation_graph_editing.h"
 #include "model_animations.h"
 #include "i_asset_database.h"
@@ -32,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace AE::Editor {
 namespace {
@@ -58,8 +60,8 @@ constexpr float kRow = 25.0F;
         case Kind::BlendSpace2D: return 6U;
         case Kind::BlendByBool: return 2U;
         case Kind::SavePose:
-        case Kind::UsePose:
-        case Kind::External: return 1U;
+        case Kind::UsePose: return 1U;
+        case Kind::External: return 0U;   // by what its type describes, see `ExternalLayout`
         case Kind::TwoBoneIK: return 7U;
         case Kind::LookAt:
         case Kind::ModifyBone: return 6U;
@@ -67,13 +69,41 @@ constexpr float kRow = 25.0F;
     return 0U;
 }
 
+/// What an External node shows: the settings its type describes, then any setting the file holds that the type does not
+/// describe (a node saved by an older plugin, or one the type leaves to the file), so nothing the node holds is hidden.
+struct ExternalLayout final {
+    std::vector<Scene::AnimationExternalField> fields;
+    std::size_t rows = 1U;   // the first row says what the node is or what is wrong with it
+};
+
+[[nodiscard]] ExternalLayout LayoutOf(const Scene::AnimationGraphNode& node) {
+    ExternalLayout layout;
+    layout.fields = Scene::DescribeAnimationExternalNode(node);
+    for (const Scene::AnimationExternalParameter& setting : node.externalParameters) {
+        if (std::ranges::any_of(layout.fields, [&setting](const Scene::AnimationExternalField& f) { return f.name == setting.name; })) {
+            continue;
+        }
+        Scene::AnimationExternalField raw;
+        raw.name = setting.name;
+        raw.kind = setting.kind == Scene::AnimationExternalValueKind::Float  ? Scene::AnimationExternalField::Kind::Number
+                   : setting.kind == Scene::AnimationExternalValueKind::Bool ? Scene::AnimationExternalField::Kind::Bool
+                                                                              : Scene::AnimationExternalField::Kind::Text;
+        layout.fields.push_back(std::move(raw));
+    }
+    layout.rows += layout.fields.size();
+    return layout;
+}
+
+constexpr float kLabelWidth = 52.0F;
+constexpr float kExternalLabelWidth = 104.0F;
+
 /// One labelled row of a node's settings.
-[[nodiscard]] prism::Ref<prism::Widget> Row(const std::string& label, const prism::Ref<prism::Widget>& control) {
+[[nodiscard]] prism::Ref<prism::Widget> Row(const std::string& label, const prism::Ref<prism::Widget>& control, const float labelWidth = kLabelWidth) {
     auto row = prism::hbox(4.0F);
     auto text = prism::make<prism::Label>(label, prism::FontRole::Small);
     text->setColor(prism::ThemeColor(&prism::Theme::textDim));
     auto textBox = prism::make<prism::SizeBox>();
-    textBox->setWidthOverride(52.0F);
+    textBox->setWidthOverride(labelWidth);
     textBox->setContent(text);
     row->add(textBox, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     row->add(control, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
@@ -86,7 +116,7 @@ constexpr float kRow = 25.0F;
 } // namespace
 
 float EditorAnimGraphPanel::BodyHeight(const Node& node) {
-    const std::size_t rows = BodyRows(node.kind);
+    const std::size_t rows = node.kind == Kind::External ? LayoutOf(node).rows : BodyRows(node.kind);
     return rows == 0U ? 0.0F : static_cast<float>(rows) * kRow + 8.0F;
 }
 
@@ -622,6 +652,79 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
                 }
             };
             body->add(Row("Pose", pose));
+            break;
+        }
+        case Kind::External: {
+            const std::shared_ptr<const Scene::IAnimationExternalNodeType> type = Scene::AnimationExternalNodes().Find(node.externalType);
+            const ExternalLayout layout = LayoutOf(node);
+            std::string status = type == nullptr ? "The plugin for " + node.externalType + " is not loaded." : Scene::ValidateAnimationExternalNode(node);
+            auto line = prism::make<prism::Label>(status.empty() ? node.externalType : status, prism::FontRole::Small);
+            line->setColor(status.empty() ? prism::ThemeColor(&prism::Theme::textDim) : prism::ThemeColor(&prism::Theme::error));
+            line->setTooltip(status.empty() ? "The type of this node" : "What is wrong with the settings");
+            body->add(line);
+            for (const Scene::AnimationExternalField& field : layout.fields) {
+                const std::string label = field.label.empty() ? field.name : field.label;
+                prism::Ref<prism::Widget> control;
+                switch (field.kind) {
+                    case Scene::AnimationExternalField::Kind::Number: {
+                        auto number = prism::make<prism::NumberField>(Scene::AnimationExternalNumber(node, field), field.step, 2);
+                        number->setRange(field.minimum, field.maximum);
+                        number->onChange = [this, id, field](const float v) {
+                            LiveNode(id, [&field, v](Node& n) { Scene::SetAnimationExternalSetting(n, field, v, {}); });
+                        };
+                        number->onCommit = [this](float) { CommitLive(); };
+                        control = number;
+                        break;
+                    }
+                    case Scene::AnimationExternalField::Kind::Bool: {
+                        auto box = prism::make<prism::CheckBox>("", Scene::AnimationExternalNumber(node, field) >= 0.5F);
+                        box->onChange = [this, id, field](const bool on) {
+                            EditNode(id, [&field, on](Node& n) { Scene::SetAnimationExternalSetting(n, field, on ? 1.0F : 0.0F, {}); });
+                        };
+                        control = box;
+                        break;
+                    }
+                    case Scene::AnimationExternalField::Kind::Text: {
+                        auto text = prism::make<prism::TextInput>(Scene::AnimationExternalText(node, field), label);
+                        text->onCommit = [this, id, field](const std::string& to) {
+                            EditNode(id, [&field, &to](Node& n) { Scene::SetAnimationExternalSetting(n, field, 0.0F, to); });
+                        };
+                        control = text;
+                        break;
+                    }
+                    case Scene::AnimationExternalField::Kind::Choice: {
+                        const std::string current = Scene::AnimationExternalText(node, field);
+                        std::vector<std::string> values{std::string{}};
+                        std::vector<std::string> items{"(none)"};
+                        int selected = 0;
+                        for (const std::string& choice : field.choices) {
+                            values.push_back(choice);
+                            items.push_back(choice);
+                            if (choice == current) {
+                                selected = static_cast<int>(items.size()) - 1;
+                            }
+                        }
+                        if (!current.empty() && selected == 0) {
+                            values.push_back(current);
+                            items.push_back(current + " (not found)");
+                            selected = static_cast<int>(items.size()) - 1;
+                        }
+                        auto combo = prism::make<prism::ComboBox>(items, selected);
+                        combo->onChange = [this, id, field, values](const int i) {
+                            if (i >= 0 && static_cast<std::size_t>(i) < values.size()) {
+                                const std::string& picked = values[static_cast<std::size_t>(i)];
+                                EditNode(id, [&field, &picked](Node& n) { Scene::SetAnimationExternalSetting(n, field, 0.0F, picked); });
+                            }
+                        };
+                        control = combo;
+                        break;
+                    }
+                }
+                if (!field.tooltip.empty()) {
+                    control->setTooltip(field.tooltip);
+                }
+                body->add(Row(label, control, kExternalLabelWidth));
+            }
             break;
         }
         case Kind::BlendByBool: {

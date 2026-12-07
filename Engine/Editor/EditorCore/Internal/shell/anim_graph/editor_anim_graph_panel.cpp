@@ -7,6 +7,7 @@
 #include "editor_state_machine_view.h"
 #include "editor_touch_controls.h"
 
+#include "animation_external_node.h"
 #include "animation_graph_editing.h"
 #include "animation_sequencer_component.h"
 #include "montage_sequencer_component.h"
@@ -45,6 +46,20 @@ constexpr std::array<Kind, 18> kAddableKinds{Kind::Clip,       Kind::Blend2,    
                                                 Kind::OneShot,    Kind::TimeScale,   Kind::TimeSeek,     Kind::StateMachine,
                                                 Kind::Slot,       Kind::TwoBoneIK,   Kind::ModifyBone,   Kind::LookAt,
                                                 Kind::SavePose,   Kind::UsePose};
+
+/// The registered External node types whose settings the type describes, by name.
+[[nodiscard]] std::vector<std::string> ExternalNodeTypesWithFields() {
+    std::vector<std::string> types;
+    for (const std::string& name : Scene::AnimationExternalNodes().Names()) {
+        Scene::AnimationGraphNode probe;
+        probe.kind = Kind::External;
+        probe.externalType = name;
+        if (!Scene::DescribeAnimationExternalNode(probe).empty()) {
+            types.push_back(name);
+        }
+    }
+    return types;
+}
 
 [[nodiscard]] prism::Slot CentreSlot() {
     return prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center};
@@ -329,7 +344,7 @@ prism::BlueprintNode EditorAnimGraphPanel::MakeNode(const Node& node) const {
         n.outputs.push_back(std::move(out));
     }
     n.bodyH = BodyHeight(node);
-    n.bodyW = n.bodyH > 0.0F ? 232.0F : 0.0F;
+    n.bodyW = n.bodyH > 0.0F ? (node.kind == Kind::External ? 300.0F : 232.0F) : 0.0F;
     n.bodySummary = Summary(node);
     return n;
 }
@@ -353,6 +368,23 @@ std::vector<prism::BlueprintNodeSpec> EditorAnimGraphPanel::NodeLibrary() const 
             Node node = made != scratch.end() ? *made : Node{};
             node.kind = kind;
             node.name = AnimationGraphKindLabel(kind);
+            return MakeNode(node);
+        };
+        library.push_back(std::move(spec));
+    }
+    // The node types plugins supply, each as the node it is. A type that describes none of its settings is not offered:
+    // a new node of it would have nothing to set (a graph that already holds one still shows what the file holds).
+    for (const std::string& type : ExternalNodeTypesWithFields()) {
+        prism::BlueprintNodeSpec spec;
+        spec.category = "Plugins";
+        spec.name = type;
+        spec.keywords = AnimationGraphKindHelp(Kind::External);
+        spec.make = [this, type] {
+            Node node;
+            node.id = 1U;
+            node.kind = Kind::External;
+            node.name = type;
+            node.externalType = type;
             return MakeNode(node);
         };
         library.push_back(std::move(spec));
@@ -530,6 +562,12 @@ int EditorAnimGraphPanel::Spawn(const prism::BlueprintNodeSpec& spec, const pris
             kind = candidate;
         }
     }
+    // A node type a plugin supplies.
+    std::string externalType;
+    if (!kind.has_value() && Scene::AnimationExternalNodes().Find(spec.name) != nullptr) {
+        kind = Kind::External;
+        externalType = spec.name;
+    }
     if (!kind.has_value() || !m_graph) {
         return -1;
     }
@@ -537,6 +575,12 @@ int EditorAnimGraphPanel::Spawn(const prism::BlueprintNodeSpec& spec, const pris
     const AnimationGraphScope scope = m_shownScope;
     if (!Edit([&](Graph& g) {
             added = AddAnimationGraphNode(g.nodes, *kind, Math::Vector2{world.x, world.y});
+            if (added != 0U && !externalType.empty()) {
+                if (const auto made = std::ranges::find(g.nodes, added, &Node::id); made != g.nodes.end()) {
+                    Scene::InitializeAnimationExternalNode(*made, externalType);
+                    made->name = externalType;
+                }
+            }
             if (added != 0U) {
                 BindNewNodeParameters(g, added);
                 // Made in a state's graph: it stays there.

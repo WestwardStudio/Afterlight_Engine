@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -156,6 +158,12 @@ private:
     void* m_handle;
 };
 
+/// How much of `AeGraphNodeType` a plugin built before `describe` filled in.
+constexpr std::uint32_t DescribeEnd() {
+    return static_cast<std::uint32_t>(offsetof(AeGraphNodeType, describe) + sizeof(AeGraphNodeType::describe));
+}
+constexpr std::uint32_t kRequiredTypeSize = static_cast<std::uint32_t>(offsetof(AeGraphNodeType, describe));
+
 class NodeType final : public Scene::IAnimationExternalNodeType {
 public:
     explicit NodeType(std::shared_ptr<Binding> binding) : m_binding(std::move(binding)) {}
@@ -178,6 +186,22 @@ public:
             },
             &call);
     }
+    [[nodiscard]] std::vector<Scene::AnimationExternalField> Fields(const Scene::AnimationGraphNode& node) const override {
+        if (!m_binding->alive.load() || m_binding->type.structSize < DescribeEnd() || m_binding->type.describe == nullptr) {
+            return {};
+        }
+        struct Call {
+            const Binding* binding;
+            AeGraphNodeView view;
+        } call{m_binding.get(), AeGraphNodeView{&node}};
+        const std::string text = TextOut(
+            [](void* raw, char* buffer, const std::uint32_t capacity) {
+                const auto* c = static_cast<Call*>(raw);
+                return c->binding->type.describe(c->binding->type.user, &c->view, buffer, capacity);
+            },
+            &call);
+        return Scene::ParseAnimationExternalFields(text);
+    }
     [[nodiscard]] std::unique_ptr<Scene::IAnimationExternalNodeInstance> Create(const Scene::AnimationGraphNode& node) const override {
         if (!m_binding->alive.load()) {
             return nullptr;
@@ -199,7 +223,7 @@ AeResult RegisterNodeType(const AeHost* host, const AeGraphNodeType* type) {
     if (context->IsShuttingDown()) {
         return AE_ERR_SHUTTING_DOWN;
     }
-    if (type == nullptr || type->structSize < sizeof(AeGraphNodeType) || type->typeName == nullptr || *type->typeName == '\0' ||
+    if (type == nullptr || type->structSize < kRequiredTypeSize || type->typeName == nullptr || *type->typeName == '\0' ||
         type->validate == nullptr || type->create == nullptr || type->clone == nullptr || type->destroy == nullptr ||
         type->step == nullptr) {
         return AE_ERR_INVALID_ARGUMENT;

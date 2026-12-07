@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -1560,10 +1561,36 @@ public:
     }
 };
 
+/// One setting a node type offers, for the editor's controls (see `GraphNodeType::Fields`).
+struct GraphField final {
+    enum class Kind { Number, Bool, Text, Choice };
+    Kind kind = Kind::Text;
+    /// The name the setting has in the node (what `GraphNode::Number` and `GraphNode::Text` are asked for).
+    std::string name;
+    /// What the author reads; the name when empty.
+    std::string label;
+    std::string tooltip;
+    /// Number: the range and the step of the field.
+    double minimum = -1.0e6;
+    double maximum = 1.0e6;
+    double step = 0.01;
+    /// What a new node starts with (the number for a Number and a Bool, the text for a Text and a Choice).
+    double defaultNumber = 0.0;
+    std::string defaultText;
+    /// Choice: what can be chosen. The empty text always stands for "none".
+    std::vector<std::string> choices;
+};
+
 class GraphNodeType {
 public:
     virtual ~GraphNodeType() = default;
     [[nodiscard]] virtual std::string Name() const = 0;
+    /// The settings an author can set on `node`, for the editor; they may depend on the node's own settings. Empty
+    /// when the type does not describe them.
+    [[nodiscard]] virtual std::vector<GraphField> Fields(const GraphNode& node) const {
+        static_cast<void>(node);
+        return {};
+    }
     /// Why the node's settings cannot be used; empty when they can.
     [[nodiscard]] virtual std::string Validate(const GraphNode& node) const = 0;
     [[nodiscard]] virtual std::unique_ptr<GraphNodeInstance> Create(const GraphNode& node) const = 0;
@@ -1610,6 +1637,31 @@ inline bool RegisterGraphNodeType(std::shared_ptr<GraphNodeType> type) {
     };
     desc.explain = [](void*, void* instance, char* buffer, const std::uint32_t capacity) -> std::uint32_t {
         return copyOut(static_cast<GraphNodeInstance*>(instance)->Explain(), buffer, capacity);
+    };
+    desc.describe = [](void* user, const AeGraphNodeView* node, char* buffer, const std::uint32_t capacity) -> std::uint32_t {
+        // A tab or a line break inside a text would shift every field after it: they become spaces.
+        const auto clean = [](std::string text) {
+            std::ranges::replace_if(text, [](const char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
+            return text;
+        };
+        const auto decimal = [](const double value) {
+            char number[48];
+            std::snprintf(number, sizeof(number), "%.9g", value);
+            return std::string(number);
+        };
+        std::string lines;
+        for (const GraphField& field : static_cast<Held*>(user)->type->Fields(GraphNode(node))) {
+            const char* kind = field.kind == GraphField::Kind::Number ? "number" : field.kind == GraphField::Kind::Bool ? "bool"
+                               : field.kind == GraphField::Kind::Text ? "text" : "choice";
+            lines += std::string(kind) + '\t' + clean(field.name) + '\t' + clean(field.label) + '\t' + clean(field.tooltip) + '\t' +
+                     decimal(field.minimum) + '\t' + decimal(field.maximum) + '\t' + decimal(field.step) + '\t' + decimal(field.defaultNumber) +
+                     '\t' + clean(field.defaultText);
+            for (const std::string& choice : field.choices) {
+                lines += '\t' + clean(choice);
+            }
+            lines += '\n';
+        }
+        return copyOut(lines, buffer, capacity);
     };
     return Plugin::Graph()->registerNodeType(Plugin::Host(), &desc) == AE_OK;
 }

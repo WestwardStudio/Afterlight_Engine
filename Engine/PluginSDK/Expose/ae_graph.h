@@ -72,6 +72,12 @@ typedef struct AeGraphNodeType {
                     AeGraphPlayback* out);
     /* Why the node does what it does, for tools (same copy-out as validate; 0: nothing to say). May be NULL. */
     uint32_t (*explain)(void* user, void* instance, char* buffer, uint32_t capacity);
+    /* The settings an author can set on the node, for the editor's controls (same copy-out as validate; 0: the type
+     * describes none). One line per setting, fields separated by a tab:
+     *   kind  name  label  tooltip  minimum  maximum  step  defaultNumber  defaultText  [choice ...]
+     * kind is "number", "bool", "text" or "choice". The numbers are plain decimals (empty: the default). A text holds
+     * no tab and no line break. May be NULL; read only when `structSize` covers it. */
+    uint32_t (*describe)(void* user, const AeGraphNodeView* node, char* buffer, uint32_t capacity);
 } AeGraphNodeType;
 
 typedef struct AeGraphService {
