@@ -189,6 +189,9 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     if (extension == ".aeenvironment") {
         return AssetTableItemType::PoseEnvironment;
     }
+    if (extension == ".aetakedown") {
+        return AssetTableItemType::PoseTakedown;
+    }
     if (extension == ".aefx") {
         return AssetTableItemType::ParticleSystem;
     }
@@ -271,6 +274,8 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Traversal Rules";
         case AssetTableItemType::PoseEnvironment:
             return "Environment Profile";
+        case AssetTableItemType::PoseTakedown:
+            return "Takedown";
         case AssetTableItemType::ParticleSystem:
             return "Particle System";
         case AssetTableItemType::MotionMontage:

@@ -261,6 +261,7 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::PoseRouter: return prism::Icon::PoseRouter;
         case ItemType::PoseTraversal: return prism::Icon::PoseTraversal;
         case ItemType::PoseEnvironment: return prism::Icon::PoseEnvironment;
+        case ItemType::PoseTakedown: return prism::Icon::PoseRouter;
         case ItemType::Blueprint: return prism::Icon::BlueprintClass;
         case ItemType::WidgetBlueprint: return prism::Icon::BlueprintClass;
         case ItemType::Audio: return prism::Icon::NodeSound;
@@ -293,6 +294,7 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::PoseRouter: return {"Pose Router", "PRT"};
         case ItemType::PoseTraversal: return {"Traversal Rules", "TRV"};
         case ItemType::PoseEnvironment: return {"Environment Profile", "ENV"};
+        case ItemType::PoseTakedown: return {"Takedown", "TKD"};
         case ItemType::Blueprint: return {"Blueprint Class", "BP"};
         case ItemType::WidgetBlueprint: return {"Widget Blueprint", "WBP"};
         case ItemType::Audio: return {"Audio", "AUD"};
@@ -319,6 +321,7 @@ prism::Color EditorAssetTable::TintFor(const ItemType type) {
         case ItemType::PoseRouter:
         case ItemType::PoseTraversal:
         case ItemType::PoseEnvironment:
+        case ItemType::PoseTakedown:
         case ItemType::MotionMontage:
         case ItemType::MontageLibrary: return prism::Color(90, 200, 200);
         case ItemType::ParticleSystem: return prism::Color(240, 130, 70);
@@ -1837,6 +1840,9 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
         if (extension.extension == ".aeenvironment") {
             return prism::Icon::PoseEnvironment;
         }
+        if (extension.extension == ".aetakedown") {
+            return prism::Icon::PoseRouter;
+        }
         return extension.extension == ".aeposerouter" ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
     };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
@@ -2465,6 +2471,9 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::PoseEnvironment) {
         add(prism::MenuItem::Item("Open Environment Profile", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseEnvironment));
     }
+    if (type == ItemType::PoseTakedown) {
+        add(prism::MenuItem::Item("Open Takedown", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseRouter));
+    }
     if (type == ItemType::ParticleSystem) {
         add(prism::MenuItem::Item("Open in Particle System Editor", [this, entryIndex] { OpenEntry(entryIndex); }, "",
                                   prism::Icon::Light));
@@ -2991,6 +3000,11 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
         case ItemType::PoseEnvironment:
             if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeenvironment"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Environment Profile Editor.";
+            }
+            break;
+        case ItemType::PoseTakedown:
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aetakedown"); !handler.open || !handler.open(full)) {
+                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Takedown Editor.";
             }
             break;
         case ItemType::AnimationLibrary:

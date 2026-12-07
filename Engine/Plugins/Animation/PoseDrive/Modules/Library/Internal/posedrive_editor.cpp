@@ -292,8 +292,8 @@ bool OpenTakedownInWindow(const std::string& path) {
     spec.title = "Takedowns - " + PathToUtf8(PathFromUtf8(path).filename());
     spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
     spec.icon = "pose_router";
-    spec.width = 1180;
-    spec.height = 720;
+    spec.width = 1360;
+    spec.height = 860;
     spec.body = editor->Body();
     spec.toolbar = editor->Toolbar();
     spec.menus = editor->Menus();

@@ -3,6 +3,8 @@
 #include "posedrive_takedown_editor.h"
 
 #include "posedrive_editor_io.h"
+#include "posedrive_ae_clip.h"
+#include "posedrive_api.h"
 #include "posedrive_library_clips.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <numbers>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -161,8 +164,7 @@ bool TakedownEditor::Start() {
     }
     m_libraries = ProjectLibraries();
     // The test starts with the characters one metre apart and facing each other.
-    m_victim.position = Math::Vector3{0.0F, 0.0F, 1.0F};
-    m_victim.yaw = 3.14159265F;
+    PlaceVictim();
     return true;
 }
 
@@ -180,11 +182,12 @@ ae::Widget TakedownEditor::Body(const bool toolbar) {
         window.Add(bar);
     }
     ae::Widget bottom = ae::SplitH();
-    bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 340.0F).Stretch(1.0F));
-    bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 300.0F).Stretch(1.0F));
+    bottom.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(2.0F));
+    bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 380.0F).Stretch(1.0F));
+    bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 260.0F).Stretch(1.0F));
     ae::Widget body = ae::SplitV();
-    body.Add(ae::Panel().Add(BuildRowsPane()), ae::Slot::Pane(0.0F, 220.0F).Stretch(1.0F));
-    body.Add(bottom, ae::Slot::Pane(270.0F, 150.0F));
+    body.Add(ae::Panel().Add(BuildRowsPane()), ae::Slot::Pane(0.0F, 150.0F).Stretch(1.0F));
+    body.Add(bottom, ae::Slot::Pane(520.0F, 300.0F));
     window.Add(body, ae::Slot::Fill());
 
     m_status = Dim("");
@@ -230,15 +233,15 @@ ae::Widget TakedownEditor::BuildRowsPane() {
     header.Add(add, Centre());
     column.Add(header);
     column.Add(Dim("A row fits when all its start conditions hold; the search ranks the rows that fit. Click a cell to edit it."));
-    m_rows.Columns({{"row", "Row", 110.0F, 60.0F, AE_ALIGN_START},
-                    {"anchor", "Pair stands", 110.0F, 70.0F, AE_ALIGN_START},
-                    {"tolerance", "Tolerance", 110.0F, 70.0F, AE_ALIGN_START},
-                    {"when", "Fits when", 230.0F, 100.0F, AE_ALIGN_START},
-                    {"attacker", "Attacker clip", 130.0F, 70.0F, AE_ALIGN_START},
-                    {"victim", "Victim clip", 130.0F, 70.0F, AE_ALIGN_START},
-                    {"exit", "At the end", 190.0F, 80.0F, AE_ALIGN_START},
-                    {"interrupted", "When interrupted", 190.0F, 80.0F, AE_ALIGN_START},
-                    {"test", "Test", 220.0F, 80.0F, AE_ALIGN_START}});
+    m_rows.Columns({{"row", "Row", 90.0F, 60.0F, AE_ALIGN_START},
+                    {"anchor", "Pair stands", 100.0F, 70.0F, AE_ALIGN_START},
+                    {"tolerance", "Tolerance", 120.0F, 70.0F, AE_ALIGN_START},
+                    {"when", "Fits when", 190.0F, 100.0F, AE_ALIGN_START},
+                    {"attacker", "Attacker clip", 120.0F, 70.0F, AE_ALIGN_START},
+                    {"victim", "Victim clip", 120.0F, 70.0F, AE_ALIGN_START},
+                    {"exit", "At the end", 150.0F, 80.0F, AE_ALIGN_START},
+                    {"interrupted", "When interrupted", 150.0F, 80.0F, AE_ALIGN_START},
+                    {"test", "Test", 200.0F, 80.0F, AE_ALIGN_START}});
     m_rows.Cells(Guard(weak, [](TakedownEditor& self, const int row, const int col) { return self.CellText(row, col); }));
     m_rows.Sortable(false);
     m_rows.OnCellClick(Guard(weak, [](TakedownEditor& self, const ae::Event& event) { self.CellClicked(event.row, event.column, event.x, event.y); }));
@@ -252,7 +255,7 @@ ae::Widget TakedownEditor::BuildTestPane() {
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
     column.Add(Heading("Test"));
-    column.Add(Dim("Where the two characters stand (x to the right, z ahead, yaw in radians). The Test column says which rows fit."));
+    column.Add(Dim("Where the two characters stand: the attacker by numbers (x right, z ahead, yaw in radians), the victim by distance, bearing and facing from the attacker. The Test column says which rows fit."));
     const auto field = [&](const std::string& label, PlanarPose TakedownEditor::*pose, const int part) {
         const PlanarPose& current = this->*pose;
         const float value = part == 0 ? current.position.x : part == 1 ? current.position.z : current.yaw;
@@ -264,6 +267,7 @@ ae::Widget TakedownEditor::BuildTestPane() {
             }
             PlanarPose& target = self.*pose;
             (part == 0 ? target.position.x : part == 1 ? target.position.z : target.yaw) = parsed;
+            self.PlaceVictim();
             self.m_testStale = true;
         }));
         column.Add(Row(label, input));
@@ -271,9 +275,24 @@ ae::Widget TakedownEditor::BuildTestPane() {
     field("Attacker x", &TakedownEditor::m_attacker, 0);
     field("Attacker z", &TakedownEditor::m_attacker, 1);
     field("Attacker yaw", &TakedownEditor::m_attacker, 2);
-    field("Victim x", &TakedownEditor::m_victim, 0);
-    field("Victim z", &TakedownEditor::m_victim, 1);
-    field("Victim yaw", &TakedownEditor::m_victim, 2);
+    const auto slider = [&](const std::string& label, const double low, const double high, const double value, ae::Widget TakedownEditor::*readout,
+                            const std::function<void(TakedownEditor&, float)>& set) {
+        ae::Widget input = ae::Slider(low, high, value);
+        input.OnChanged(Guard(weak, [set](TakedownEditor& self, const ae::Event& event) {
+            set(self, static_cast<float>(event.value));
+            self.PlaceVictim();
+            self.m_testStale = true;
+        }));
+        this->*readout = Dim("");
+        ae::Widget line = ae::HBox(6.0);
+        line.Add(input, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+        line.Add(this->*readout, ae::Slot::Aligned(AE_ALIGN_END, AE_ALIGN_CENTER));
+        column.Add(Row(label, line));
+    };
+    slider("Victim distance", 0.0, 6.0, m_distance, &TakedownEditor::m_distanceLabel, [](TakedownEditor& self, const float v) { self.m_distance = v; });
+    slider("Victim bearing", -std::numbers::pi, std::numbers::pi, m_bearing, &TakedownEditor::m_bearingLabel, [](TakedownEditor& self, const float v) { self.m_bearing = v; });
+    slider("Victim facing", -std::numbers::pi, std::numbers::pi, m_facing, &TakedownEditor::m_facingLabel, [](TakedownEditor& self, const float v) { self.m_facing = v; });
+    PlaceVictim();
     m_numberRows = ae::VBox(4.0);
     column.Add(m_numberRows);
     m_testResult = ae::Label("");
@@ -342,6 +361,7 @@ std::vector<ae::MenuItem> TakedownEditor::Menus() {
 
 void TakedownEditor::Frame() {
     Refresh();
+    TickPreview();
     if (m_document.IsDirty() != m_shownDirty) {
         m_shownDirty = m_document.IsDirty();
         if (m_onDirty) {
@@ -838,6 +858,249 @@ void TakedownEditor::AnchorsDialog(const int row) {
                          self.Report(refusal);
                      })}},
                    460.0F);
+}
+
+// ------------------------------------------------------------------------------------------------ preview
+
+ae::Widget TakedownEditor::BuildPreviewPane() {
+    const std::weak_ptr<TakedownEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(4.0);
+    column.Padding(8.0);
+    column.Add(Heading("Preview"));
+    m_previewNote = Dim("");
+    column.Add(m_previewNote);
+    if (m_view) {
+        column.Add(m_view.GetWidget(), ae::Slot::Fill());
+    } else {
+        column.Add(Dim("The editor cannot show a 3D preview."), ae::Slot::Fill());
+    }
+    ae::Widget transport = ae::HBox(6.0);
+    m_playButton = ae::ToolButton("pause", "Play or pause both clips");
+    m_playButton.OnClick(Guard(weak, [](TakedownEditor& self) { self.m_playing = !self.m_playing; }));
+    transport.Add(m_playButton, Centre());
+    m_scrubber = ae::Slider(0.0, 1.0, 0.0);
+    m_scrubber.OnChanged(Guard(weak, [](TakedownEditor& self, const ae::Event& event) {
+        self.m_seeking = true;
+        double duration = 0.0;
+        for (const auto& clip : self.m_previewClips) {
+            duration = clip ? std::max(duration, clip->Duration()) : duration;
+        }
+        self.m_time = static_cast<double>(event.value) * duration;
+    }));
+    m_scrubber.OnCommit(Guard(weak, [](TakedownEditor& self, const ae::Event&) { self.m_seeking = false; }));
+    transport.Add(m_scrubber, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    m_clock = Dim("0.00 / 0.00 s", "regular");
+    transport.Add(m_clock, Centre());
+    column.Add(transport);
+    return column;
+}
+
+int TakedownEditor::SelectedRow() const {
+    const int count = static_cast<int>(m_document.Set().rows.size());
+    for (const int row : m_rows.Selection()) {
+        if (row >= 0 && row < count) {
+            return row;
+        }
+    }
+    return 0;
+}
+
+void TakedownEditor::PlaceVictim() {
+    const float sine = std::sin(m_bearing + m_attacker.yaw);
+    const float cosine = std::cos(m_bearing + m_attacker.yaw);
+    m_victim.position = Math::Vector3{m_attacker.position.x + m_distance * sine, m_attacker.position.y, m_attacker.position.z + m_distance * cosine};
+    m_victim.yaw = m_facing;
+    char text[32];
+    if (m_distanceLabel) {
+        std::snprintf(text, sizeof(text), "%.2f m", m_distance);
+        m_distanceLabel.Text(text);
+    }
+    if (m_bearingLabel) {
+        std::snprintf(text, sizeof(text), "%.2f rad", m_bearing);
+        m_bearingLabel.Text(text);
+    }
+    if (m_facingLabel) {
+        std::snprintf(text, sizeof(text), "%.2f rad", m_facing);
+        m_facingLabel.Text(text);
+    }
+}
+
+void TakedownEditor::LoadPreviewClips() {
+    for (auto& clip : m_previewClips) {
+        clip.reset();
+    }
+    const TakedownRow* row = RowAt(m_document.Set(), SelectedRow());
+    if (row == nullptr || row->pair.roles.size() < 2U || m_checkAgainst.empty()) {
+        return;
+    }
+    const std::vector<ClipName> names = ReadLibraryClipNames(m_checkAgainst);
+    for (std::size_t who = 0U; who < 2U; ++who) {
+        const auto found = std::ranges::find_if(names, [&](const ClipName& n) { return n.name == row->pair.roles[who].clip; });
+        if (found == names.end()) {
+            continue;
+        }
+        const std::string path = ae::ResolveGuid(found->clip);
+        std::shared_ptr<const PoseClip> clip = path.empty() ? nullptr : LoadPoseClip(path);
+        if (clip != nullptr && clip->Skeletal()) {
+            m_previewClips[who] = std::move(clip);
+        }
+    }
+}
+
+namespace {
+
+void AddLine(std::vector<AeViewBone>& bones, const Math::Vector3& a, const Math::Vector3& b, const float r, const float g, const float blue) {
+    AeViewBone bone{};
+    bone.head[0] = a.x;
+    bone.head[1] = a.y;
+    bone.head[2] = a.z;
+    bone.tail[0] = b.x;
+    bone.tail[1] = b.y;
+    bone.tail[2] = b.z;
+    bone.hasColor = 1;
+    bone.color[0] = r;
+    bone.color[1] = g;
+    bone.color[2] = blue;
+    bones.push_back(bone);
+}
+
+/// A ring of `radius` metres on the ground around `centre`, and a cross at its centre.
+void AddRing(std::vector<AeViewBone>& bones, const Math::Vector3& centre, const float radius, const float r, const float g, const float b) {
+    constexpr int kSegments = 32;
+    const float lift = 0.02F;
+    for (int i = 0; i < kSegments; ++i) {
+        const float a0 = 2.0F * std::numbers::pi_v<float> * static_cast<float>(i) / kSegments;
+        const float a1 = 2.0F * std::numbers::pi_v<float> * static_cast<float>(i + 1) / kSegments;
+        AddLine(bones, Math::Vector3{centre.x + radius * std::sin(a0), lift, centre.z + radius * std::cos(a0)},
+                Math::Vector3{centre.x + radius * std::sin(a1), lift, centre.z + radius * std::cos(a1)}, r, g, b);
+    }
+}
+
+void AddCross(std::vector<AeViewBone>& bones, const Math::Vector3& at, const float arm, const float r, const float g, const float b) {
+    AddLine(bones, Math::Vector3{at.x - arm, 0.02F, at.z}, Math::Vector3{at.x + arm, 0.02F, at.z}, r, g, b);
+    AddLine(bones, Math::Vector3{at.x, 0.02F, at.z - arm}, Math::Vector3{at.x, 0.02F, at.z + arm}, r, g, b);
+}
+
+/// An arrow on the ground from `pose` along its facing.
+void AddFacing(std::vector<AeViewBone>& bones, const PlanarPose& pose, const float r, const float g, const float b) {
+    const float sine = std::sin(pose.yaw);
+    const float cosine = std::cos(pose.yaw);
+    AddLine(bones, Math::Vector3{pose.position.x, 0.02F, pose.position.z},
+            Math::Vector3{pose.position.x + 0.5F * sine, 0.02F, pose.position.z + 0.5F * cosine}, r, g, b);
+}
+
+} // namespace
+
+std::vector<AeViewBone> TakedownEditor::PreviewBones(const TakedownRow& row) {
+    std::vector<AeViewBone> bones;
+    const TakedownAlignment alignment = AlignTakedown(row, m_attacker, m_victim);
+    // Where the two stand now: a cross and an arrow for the facing, in the character's colour (dark).
+    AddCross(bones, m_attacker.position, 0.12F, 0.55F, 0.28F, 0.20F);
+    AddFacing(bones, m_attacker, 0.55F, 0.28F, 0.20F);
+    AddCross(bones, m_victim.position, 0.12F, 0.20F, 0.35F, 0.55F);
+    AddFacing(bones, m_victim, 0.20F, 0.35F, 0.55F);
+    if (!alignment.valid) {
+        return bones;
+    }
+    AddCross(bones, alignment.anchor.position, 0.2F, 0.9F, 0.9F, 0.9F);
+    const PlanarPose places[2] = {alignment.attackerPlace, alignment.victimPlace};
+    const bool ready[2] = {alignment.attackerReady, alignment.victimReady};
+    const float colours[2][3] = {{0.95F, 0.45F, 0.30F}, {0.35F, 0.65F, 0.95F}};
+    for (std::size_t who = 0U; who < 2U; ++who) {
+        // The ring is where the character has to stand, as wide as the row lets it be off; green once it is within.
+        AddRing(bones, places[who].position, row.toleranceGround, ready[who] ? 0.3F : 0.95F, ready[who] ? 0.85F : 0.75F, ready[who] ? 0.4F : 0.2F);
+        AddFacing(bones, places[who], colours[who][0], colours[who][1], colours[who][2]);
+        if (!m_previewClips[who]) {
+            continue;
+        }
+        const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClips[who], m_time, false);
+        if (pose.empty()) {
+            continue;
+        }
+        // The clip plays from where its root starts: the root's ground position at the start is the origin, and the
+        // character stands on the place (turned to its facing).
+        float originX = 0.0F;
+        float originZ = 0.0F;
+        const std::vector<Api::PosedJoint> first = Api::SamplePose(*m_previewClips[who], 0.0, false);
+        for (const Api::PosedJoint& joint : first) {
+            if (joint.parent < 0) {
+                originX = joint.x;
+                originZ = joint.z;
+                break;
+            }
+        }
+        const auto world = [&](const Api::PosedJoint& joint) {
+            return TransformPoint(places[who], Math::Vector3{joint.x - originX, joint.y, joint.z - originZ});
+        };
+        for (const Api::PosedJoint& joint : pose) {
+            if (joint.parent < 0 || static_cast<std::size_t>(joint.parent) >= pose.size()) {
+                continue;
+            }
+            AddLine(bones, world(pose[static_cast<std::size_t>(joint.parent)]), world(joint), colours[who][0], colours[who][1], colours[who][2]);
+        }
+    }
+    return bones;
+}
+
+void TakedownEditor::TickPreview() {
+    if (!m_view) {
+        return;
+    }
+    const int selected = SelectedRow();
+    const TakedownRow* row = RowAt(m_document.Set(), selected);
+    if (row == nullptr || row->pair.roles.size() < 2U) {
+        return;
+    }
+    // What the clips depend on: the row, its clip names and the library. A change loads them again.
+    const std::string key = std::to_string(selected) + "|" + row->pair.roles[0].clip + "|" + row->pair.roles[1].clip + "|" + m_checkAgainst;
+    if (key != m_previewKey) {
+        m_previewKey = key;
+        m_time = 0.0;
+        LoadPreviewClips();
+        m_previewTicks = 0;
+        std::string note;
+        if (m_checkAgainst.empty()) {
+            note = "Choose an animation library under Problems to play the clips; the rings and arrows show where the pair has to stand.";
+        } else if (!m_previewClips[0] || !m_previewClips[1]) {
+            note = std::string("Could not load the clip of the ") + (!m_previewClips[0] ? "attacker" : "victim") + " from " + m_checkAgainst + ".";
+        } else {
+            note = "Row " + row->id + ": attacker orange, victim blue. Ring: where each must stand (green when within the tolerance).";
+        }
+        m_previewNote.Text(note);
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = m_ticked ? std::min(0.25, std::chrono::duration<double>(now - m_lastTick).count()) : 0.0;
+    m_lastTick = now;
+    m_ticked = true;
+    double duration = 0.0;
+    for (const auto& clip : m_previewClips) {
+        duration = clip ? std::max(duration, clip->Duration()) : duration;
+    }
+    if (duration > 0.0) {
+        if (m_playing && !m_seeking) {
+            m_time += dt;
+        }
+        m_time = std::fmod(std::max(0.0, m_time), duration);
+    } else {
+        m_time = 0.0;
+    }
+    if (m_scrubber && !m_seeking) {
+        m_scrubber.Value(duration > 0.0 ? m_time / duration : 0.0);
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.2f / %.2f s", m_time, duration);
+    m_clock.Text(buffer);
+    m_playButton.Icon(m_playing ? "pause" : "play");
+    const TakedownAlignment alignment = AlignTakedown(*row, m_attacker, m_victim);
+    if (m_previewTicks == 3 || m_previewTicks == 30) {
+        const float cx = (m_attacker.position.x + m_victim.position.x) * 0.5F;
+        const float cz = (m_attacker.position.z + m_victim.position.z) * 0.5F;
+        const float span = std::max(2.0F, std::hypot(m_attacker.position.x - m_victim.position.x, m_attacker.position.z - m_victim.position.z));
+        m_view.Frame(cx, 0.5F, cz, std::max(1.2F, span * 0.75F));
+    }
+    ++m_previewTicks;
+    static_cast<void>(alignment);
+    m_view.SetBones(PreviewBones(*row));
 }
 
 // ------------------------------------------------------------------------------------------------ the project

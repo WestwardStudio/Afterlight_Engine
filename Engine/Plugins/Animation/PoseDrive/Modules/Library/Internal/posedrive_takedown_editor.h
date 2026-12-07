@@ -3,8 +3,10 @@
 #pragma once
 
 #include "ae_plugin.hpp"
+#include "posedrive_clip.h"
 #include "posedrive_takedown_document.h"
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -60,10 +62,18 @@ private:
     [[nodiscard]] ae::Widget BuildRowsPane();
     [[nodiscard]] ae::Widget BuildTestPane();
     [[nodiscard]] ae::Widget BuildProblemsPane();
+    [[nodiscard]] ae::Widget BuildPreviewPane();
 
     void Refresh();
     void RebuildNumbersStrip();
     void RunTest();
+    /// The victim's pose from the three numbers the sliders hold, relative to the attacker.
+    void PlaceVictim();
+    /// Once a frame: the clips of the selected row, the clock, and what the view draws.
+    void TickPreview();
+    void LoadPreviewClips();
+    [[nodiscard]] std::vector<AeViewBone> PreviewBones(const TakedownRow& row);
+    [[nodiscard]] int SelectedRow() const;
     void SetStatus(const std::string& text, bool problem = false);
     void Changed() {
         ++m_revision;
@@ -116,6 +126,29 @@ private:
     TakedownTestResult m_test;
     std::vector<TakedownProblem> m_problemList;
     std::vector<std::string> m_libraries;
+    // The preview: the selected row's two clips, played together where the row would start them.
+    ae::View m_view;
+    std::shared_ptr<const PoseClip> m_previewClips[2];
+    std::string m_previewKey;
+    // Frames since the clips were loaded: the view frames the pair a moment after it is made, once it has a size.
+    int m_previewTicks = 0;
+    bool m_playing = true;
+    bool m_seeking = false;
+    double m_time = 0.0;
+    bool m_ticked = false;
+    std::chrono::steady_clock::time_point m_lastTick;
+    // Where the victim stands relative to the attacker: how far, which way (radians from the attacker's facing), and
+    // which way the victim faces.
+    float m_distance = 1.0F;
+    float m_bearing = 0.0F;
+    float m_facing = 3.14159265F;
+    ae::Widget m_playButton;
+    ae::Widget m_scrubber;
+    ae::Widget m_clock;
+    ae::Widget m_previewNote;
+    ae::Widget m_distanceLabel;
+    ae::Widget m_bearingLabel;
+    ae::Widget m_facingLabel;
     std::string m_checkAgainst;
 
     ae::Widget m_saveButton;

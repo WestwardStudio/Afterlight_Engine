@@ -2354,6 +2354,8 @@ private:
         PoseTraversal,
         /// An Environment Profile (`.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
         PoseEnvironment,
+        /// Takedowns (`.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
+        PoseTakedown,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
