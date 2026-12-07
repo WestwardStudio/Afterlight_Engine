@@ -902,8 +902,13 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                 ++queue.invalidAssetReferences;
                 continue;
             }
-            Asset::AssetHandle<Asset::MeshAsset> meshHandle =
-                m_impl->assetManager.Load<Asset::MeshAsset>(meshGuid, m_impl->assetDatabase);
+            auto meshHandleIt = m_impl->vfxMeshHandles.find(meshGuid);
+            if (meshHandleIt == m_impl->vfxMeshHandles.end()) {
+                meshHandleIt = m_impl->vfxMeshHandles
+                    .emplace(meshGuid, m_impl->assetManager.Load<Asset::MeshAsset>(
+                                           meshGuid, m_impl->assetDatabase)).first;
+            }
+            const Asset::AssetHandle<Asset::MeshAsset>& meshHandle = meshHandleIt->second;
             if (!meshHandle.IsReady()) {
                 if (meshHandle.HasFailed()) {
                     ++queue.failedAssetLoads;
@@ -942,8 +947,13 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     ++queue.invalidAssetReferences;
                     continue;
                 }
-                Asset::AssetHandle<Asset::MaterialAsset> materialHandle =
-                    m_impl->assetManager.Load<Asset::MaterialAsset>(materialGuid, m_impl->assetDatabase);
+                auto materialHandleIt = m_impl->vfxMaterialHandles.find(materialGuid);
+                if (materialHandleIt == m_impl->vfxMaterialHandles.end()) {
+                    materialHandleIt = m_impl->vfxMaterialHandles
+                        .emplace(materialGuid, m_impl->assetManager.Load<Asset::MaterialAsset>(
+                                                   materialGuid, m_impl->assetDatabase)).first;
+                }
+                const Asset::AssetHandle<Asset::MaterialAsset>& materialHandle = materialHandleIt->second;
                 if (!materialHandle.IsReady()) {
                     if (materialHandle.HasFailed()) {
                         ++queue.failedAssetLoads;
@@ -958,7 +968,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     continue;
                 }
                 resolvedSurfaces.push_back(ResolvedVfxMeshSurface{
-                    mesh->GetSurface(surfaceIndex), std::move(materialHandle),
+                    mesh->GetSurface(surfaceIndex), materialHandle,
                     Asset::ShouldBucketMaterialTransparent(*material)});
             }
 
