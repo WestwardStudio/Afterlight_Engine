@@ -110,11 +110,19 @@ TEST(VfxWorldTest, ProfilingToggleRequiresLiveHandleAndForwardsToInstance) {
     ASSERT_NE(instance, nullptr);
     EXPECT_TRUE(instance->IsProfilingEnabled());
 
-    world.Tick(1.0F / 60.0F);
+    // VfxWorld splits 0.25s into three bounded instance ticks; profiling must aggregate
+    // all eight internal emitter substeps instead of retaining only the final Tick call.
+    world.Tick(0.25F);
     instance = world.TryGetInstance(handle);
     ASSERT_NE(instance, nullptr);
-    ASSERT_FALSE(instance->GetEmitterProfileSamples().empty());
+    ASSERT_EQ(instance->GetEmitterProfileSamples().size(), 8U);
     EXPECT_GE(instance->GetLastTickCpuMs(), 0.0F);
+    for (const VfxEmitterProfileSample& sample : instance->GetEmitterProfileSamples()) {
+        EXPECT_EQ(sample.emitterIndex, 0U);
+        EXPECT_GE(sample.startMs, 0.0F);
+        EXPECT_GE(sample.durationMs, 0.0F);
+        EXPECT_LE(sample.startMs + sample.durationMs, instance->GetLastTickCpuMs() + 0.1F);
+    }
 
     ASSERT_TRUE(world.Kill(handle));
     EXPECT_FALSE(world.SetProfilingEnabled(handle, false));
