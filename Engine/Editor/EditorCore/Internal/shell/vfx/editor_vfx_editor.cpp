@@ -1128,9 +1128,7 @@ void EditorVfxEditor::RebuildEmittersList() {
                 return;
             }
             m_editor.EditVfxSystem([i, text](Asset::ParticleSystemAsset& sys) {
-                if (i < sys.emitters.size()) {
-                    sys.emitters[i].name = text;
-                }
+                static_cast<void>(RenameVfxEmitter(sys, i, text));
             });
         };
         actionsRow->add(nameEdit, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
