@@ -65,6 +65,20 @@ from the current table view.
 This is a runtime inspection view, not an asset authoring surface; inspecting the table
 does not mutate the `.aefx` document.
 
+
+## VFX profiling
+
+The VFX Editor's Profiler tab reuses the PRISM frame-history and timeline widget. Profiling
+is opt-in and enabled only while that tab is active. The preview records the complete
+VfxWorld tick duration and measures each enabled emitter's actual StepEmitter CPU slices;
+per-emitter costs are not estimated from particle counts. The emitter table reports live
+particles, compiled capacity, measured CPU milliseconds, and each emitter's share of the
+measured emitter CPU total.
+
+The PRISM timeline contains CPU scopes for the VFX world tick and the measured emitter
+updates. GPU timing, draw-call counts, and triangle counts are marked unavailable rather
+than reported as zero because the current CPU VFX preview does not expose those metrics.
+Profiling samples are transient editor data and are not serialized into the `.aefx` asset.
 ## Handles
 
 `VfxWorld` hands out a generational `VfxHandle` for every effect it plays. A handle that
