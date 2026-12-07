@@ -190,7 +190,7 @@ void Profiler::paintTimeline(Canvas& c, Rect r, const ProfileFrame& f) {
     float x = xOf(m_targetMs);
     for (float y = r.y + 17; y < r.bottom(); y += 6) c.vline(x, y, std::min(r.bottom(), y + 3), t.warning);
   }
-  static const char* names[3] = {"CPU Main", "Render", "GPU"};
+  const char* names[3] = {"CPU Main", "Render", f.gpuMs < 0.0f ? "GPU (unavailable)" : "GPU"};
   int maxDepth[3] = {0, 0, 0};
   for (auto& s : f.scopes) maxDepth[std::clamp(s.track, 0, 2)] = std::max(maxDepth[std::clamp(s.track, 0, 2)], s.depth);
   float y = area.y;
