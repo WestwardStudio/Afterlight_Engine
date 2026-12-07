@@ -112,11 +112,15 @@ void Profiler::paint(Canvas& c) {
   struct Card { const char* k; std::string v; Color col; };
   Color okc = cpu <= m_targetMs ? t.success : (cpu <= m_targetMs * 1.5f ? t.warning : t.error);
   Card cards[5] = {
-    {"FPS (avg 30)", fmt("%.0f", 1000.0 / std::max(0.01f, avg)), t.textBright},
+    {f->hasFrameRate ? "FPS (avg 30)" : "Avg CPU (30)",
+     f->hasFrameRate ? fmt("%.0f", 1000.0 / std::max(0.01f, avg)) : fmt("%.2f ms", avg), t.textBright},
     {"CPU frame", fmt("%.2f ms", cpu), okc},
-    {"GPU frame", fmt("%.2f ms", f->gpuMs), f->gpuMs <= m_targetMs ? t.success : t.warning},
-    {"Draw calls", fmt("%.0f", f->drawCalls), t.textBright},
-    {"Triangles", f->triangles >= 1000000 ? fmt("%.2f M", f->triangles / 1e6) : fmt("%.1f K", f->triangles / 1e3), t.textBright}};
+    {"GPU frame", f->gpuMs < 0.0f ? "—" : fmt("%.2f ms", f->gpuMs),
+     f->gpuMs < 0.0f ? t.textDim : (f->gpuMs <= m_targetMs ? t.success : t.warning)},
+    {"Draw calls", f->drawCalls < 0 ? "—" : fmt("%.0f", f->drawCalls), f->drawCalls < 0 ? t.textDim : t.textBright},
+    {"Triangles", f->triangles < 0 ? "—" :
+     (f->triangles >= 1000000 ? fmt("%.2f M", f->triangles / 1e6) : fmt("%.1f K", f->triangles / 1e3)),
+     f->triangles < 0 ? t.textDim : t.textBright}};
   float cw = (l.cards.w - 16) / 5.0f;
   for (int i = 0; i < 5; i++) {
     Rect r{l.cards.x + 8 + cw * float(i), l.cards.y + 4, cw - 6, l.cards.h - 6};
@@ -143,14 +147,17 @@ void Profiler::paint(Canvas& c) {
     float y = yOf(fr.cpuMs);
     bool sel = int(i) == (m_selected >= 0 ? m_selected : int(m_frames.size()) - 1);
     c.fillRect({x0 + bw * float(i), y, std::max(1.0f, bw - 0.6f), plot.bottom() - y}, bc.alpha(sel ? 1.0f : 0.62f));
-    float gy = yOf(fr.gpuMs);
-    c.fillRect({x0 + bw * float(i), gy, std::max(1.0f, bw - 0.6f), 1.5f}, t.info);
+    if (fr.gpuMs >= 0.0f) {
+      float gy = yOf(fr.gpuMs);
+      c.fillRect({x0 + bw * float(i), gy, std::max(1.0f, bw - 0.6f), 1.5f}, t.info);
+    }
     if (sel) c.strokeRect({x0 + bw * float(i) - 1, plot.y, std::max(3.0f, bw + 1.4f), plot.h}, t.textBright);
   }
   float ty = yOf(m_targetMs);
   for (float x = plot.x; x < plot.right(); x += 8) c.hline(x, std::min(plot.right(), x + 4), ty, t.warning);
   c.textIn(*t.ui, Rect{plot.x + 4, ty - 14, 120, 12}, fmt("budget %.1f ms", m_targetMs), t.warning);
-  c.textIn(*t.ui, Rect{plot.right() - 150, plot.y, 146, 12}, "CPU bars    GPU ticks", t.textDim, HAlign::Right);
+  c.textIn(*t.ui, Rect{plot.right() - 150, plot.y, 146, 12},
+           f->gpuMs < 0.0f ? "CPU bars    GPU unavailable" : "CPU bars    GPU ticks", t.textDim, HAlign::Right);
   c.hline(g.x, g.right(), g.bottom(), t.border);
 
   paintTimeline(c, l.timeline, *f);
@@ -161,7 +168,7 @@ void Profiler::paintTimeline(Canvas& c, Rect r, const ProfileFrame& f) {
   const Theme& t = theme();
   c.fillRect(r, t.window);
   c.pushClip(r);
-  float total = std::max(f.cpuMs, f.gpuMs);
+  float total = std::max(f.cpuMs, std::max(0.0f, f.gpuMs));
   for (auto& s : f.scopes) total = std::max(total, s.startMs + s.durMs);
   total = std::max(total, 1.0f);
   Rect area{r.x + kTrackLabelW, r.y + 18, r.w - kTrackLabelW - 6, r.h - 20};
@@ -230,7 +237,7 @@ void Profiler::paintTable(Canvas& c, Rect r, const ProfileFrame& f) {
   }
   std::vector<Row> rows; for (auto& kv : m) rows.push_back(kv.second);
   std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.self > b.self; });
-  float total = std::max(0.01f, f.cpuMs + f.gpuMs);
+  float total = std::max(0.01f, f.cpuMs + std::max(0.0f, f.gpuMs));
   c.fillRect({r.x, r.y, r.w, 20}, t.header);
   float cx[5] = {r.x + 10, r.x + r.w * 0.46f, r.x + r.w * 0.58f, r.x + r.w * 0.70f, r.x + r.w * 0.80f};
   const char* hd[5] = {"Scope (hot first)", "Self ms", "Total ms", "Calls", "Share"};
@@ -307,7 +314,9 @@ const std::string& Profiler::tooltipAt(Vec2 p) const {
   int fi = frameAt(p);
   if (fi >= 0) {
     const ProfileFrame& f = m_frames[fi];
-    m_tip = "Frame " + std::to_string(fi) + "  CPU " + fmt("%.2f ms", f.cpuMs) + "  GPU " + fmt("%.2f ms", f.gpuMs) + "  (click to inspect, double-click to follow live)";
+    m_tip = "Frame " + std::to_string(fi) + "  CPU " + fmt("%.2f ms", f.cpuMs) +
+            "  GPU " + (f.gpuMs < 0.0f ? std::string("unavailable") : fmt("%.2f ms", f.gpuMs)) +
+            "  (click to inspect, double-click to follow live)";
   }
   return m_tip;
 }
