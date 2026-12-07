@@ -140,6 +140,21 @@ struct VfxSpriteBatch final {
     std::vector<float> sortDepths;
 };
 
+/// One world-space transform produced for a live VFX mesh particle.
+struct VfxMeshInstance final {
+    Math::Matrix4x4 worldMatrix{};
+    float sortDepth = 0.0F;
+    float opacity = 1.0F;
+};
+
+/// Single mesh-renderer batch extracted from `VfxWorld`. Asset handles are resolved by Renderer3D.
+struct VfxMeshBatch final {
+    std::string meshPath;
+    std::string materialPath;
+    std::uint64_t attachEntityKey = 0ULL;
+    std::vector<VfxMeshInstance> instances;
+};
+
 /// Single ribbon trail batch extracted from `VfxWorld` for `Renderer3D`.
 struct VfxRibbonBatch final {
     std::int32_t blend = 1;       ///< 0 Additive, 1 AlphaBlend, 2 OpaqueCutout.
@@ -163,17 +178,22 @@ struct VfxDrawStats final {
     std::size_t instancesTruncated = 0U;
     std::size_t ribbonBatchesExtracted = 0U;
     std::size_t ribbonVerticesExtracted = 0U;
+    std::size_t meshBatchesExtracted = 0U;
+    std::size_t meshInstancesExtracted = 0U;
+    std::size_t meshInstancesTruncated = 0U;
 };
 
 /// Per-frame collection of sprite and ribbon batches extracted from `VfxWorld`.
 struct VfxDrawList final {
     std::vector<VfxSpriteBatch> batches;
     std::vector<VfxRibbonBatch> ribbonBatches;
+    std::vector<VfxMeshBatch> meshBatches;
     VfxDrawStats stats{};
 
     void Clear() noexcept {
         batches.clear();
         ribbonBatches.clear();
+        meshBatches.clear();
         stats = VfxDrawStats{};
     }
 
