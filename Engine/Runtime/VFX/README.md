@@ -31,7 +31,9 @@ Renderer3D frame diagnostics. Static meshes are supported; skinned mesh assets a
 rejected by the VFX mesh submission path. A material must be assigned on the Mesh Renderer
 or supplied by the mesh's imported surface material slots. The standard mesh pipeline keeps
 its normal per-material instancing rules; materials without an instancing contract use the
-existing per-item fallback.
+existing per-item fallback. Particle alpha is applied as surface opacity; particle RGB tint
+is not yet forwarded into the mesh material. VFX mesh particles are not currently included
+in shadow-cascade extraction.
 
 A renderer should only be described as fully supported when its asset validation,
 compilation, runtime extraction, RHI submission, resource lifetime, and visible output
