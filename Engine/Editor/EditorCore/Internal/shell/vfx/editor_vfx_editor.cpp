@@ -261,7 +261,7 @@ void EditorVfxEditor::Sync() {
                           ? (1.0 / 60.0)
                           : std::chrono::duration<double>(now - m_lastTick).count();
     m_lastTick = now;
-    session->profilingEnabled = m_showProfiler;
+    session->profilingEnabled = m_showProfiler && m_vfxProfiler && !m_vfxProfiler->paused();
     m_editor.TickVfxEditor(std::min(dt, 0.1));
     m_host.App().runInWindow(m_window, [this] { Refresh(); });
 }
@@ -1955,6 +1955,7 @@ void EditorVfxEditor::Refresh() {
             std::snprintf(summary, sizeof(summary), "%zu particles  |  %zu emitters  |  CPU %.3f ms  |  GPU unavailable",
                           liveParticles, session->system.emitters.size(), session->lastVfxTickCpuMs);
             m_compileSummaryLabel->setText(summary);
+            m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
         }
     }
     if (m_attributeTable) {
