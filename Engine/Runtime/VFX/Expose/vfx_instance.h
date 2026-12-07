@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <span>
 #include <string>
 #include <string_view>
@@ -103,6 +104,13 @@ struct VfxEmitterState final {
     bool hasLiveBounds = false;
 };
 
+/// One measured CPU slice spent updating a single emitter during the most recent Tick.
+struct VfxEmitterProfileSample final {
+    std::size_t emitterIndex = 0U;
+    float startMs = 0.0F;
+    float durationMs = 0.0F;
+};
+
 struct VfxSubEmitEvent final {
     std::uint32_t targetEmitterIndex = 0U;
     std::uint32_t count = 0U;
@@ -143,6 +151,14 @@ public:
     bool SetParameterBool(std::string_view name, bool value) noexcept;
     bool SetParameterInt(std::string_view name, std::int32_t value) noexcept;
     void ClearParameterOverrides() noexcept;
+
+    /// Enables opt-in per-emitter CPU timing for subsequent Tick calls.
+    void SetProfilingEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool IsProfilingEnabled() const noexcept { return m_profilingEnabled; }
+    [[nodiscard]] float GetLastTickCpuMs() const noexcept { return m_lastTickCpuMs; }
+    [[nodiscard]] const std::vector<VfxEmitterProfileSample>& GetEmitterProfileSamples() const noexcept {
+        return m_profileSamples;
+    }
 
     [[nodiscard]] bool IsInitialized() const noexcept { return m_initialized; }
     [[nodiscard]] bool IsStopped() const noexcept { return m_stopped; }
@@ -196,6 +212,10 @@ private:
     std::vector<VfxParameterValue> m_parameters;
     std::unordered_map<std::string, std::uint32_t> m_parameterIndices;
     std::vector<EmitterRuntime> m_emitters;
+    bool m_profilingEnabled = false;
+    float m_lastTickCpuMs = 0.0F;
+    std::chrono::steady_clock::time_point m_profileTickStart{};
+    std::vector<VfxEmitterProfileSample> m_profileSamples;
 };
 
 } // namespace AE::VFX
