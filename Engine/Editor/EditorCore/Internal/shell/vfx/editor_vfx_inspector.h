@@ -23,6 +23,11 @@ class Editor;
                                           std::size_t parameterIndex,
                                           const std::string& newName);
 
+/// Renames an emitter while preserving the asset's unique-name and serialized-name constraints.
+[[nodiscard]] bool RenameVfxEmitter(Asset::ParticleSystemAsset& system,
+                                    std::size_t emitterIndex,
+                                    const std::string& newName);
+
 /// Removes a user parameter and converts all of its bindings to the parameter's current default value.
 [[nodiscard]] bool DeleteVfxUserParameter(Asset::ParticleSystemAsset& system,
                                           std::size_t parameterIndex);
