@@ -809,8 +809,10 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     m_compileSummaryLabel = prism::make<prism::Label>("Ready", prism::FontRole::Small);
     m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
     compileHeader->add(m_compileSummaryLabel, CentreSlot());
-    m_diagnosticsViewButton = prism::make<prism::Button>("Diagnostics", prism::ButtonStyle::Flat);
-    m_attributesViewButton = prism::make<prism::Button>("Attributes", prism::ButtonStyle::Flat);
+    m_diagnosticsViewButton = prism::make<prism::Button>("Diagnostics", prism::Icon::None, prism::ButtonStyle::Flat);
+    m_attributesViewButton = prism::make<prism::Button>("Attributes", prism::Icon::None, prism::ButtonStyle::Flat);
+    m_diagnosticsViewButton->setCheckable(true);
+    m_attributesViewButton->setCheckable(true);
     m_diagnosticsViewButton->setTooltip("Show compiler diagnostics");
     m_attributesViewButton->setTooltip("Inspect live particle attributes from the preview simulation");
     m_diagnosticsViewButton->onClick = [this] {
@@ -932,11 +934,13 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         if (particle >= state.liveCount) {
             return {};
         }
-        const auto floatCell = [particle](const std::vector<float>& values) {
-            if (particle >= values.size()) return std::string("—");
+        const auto scalarCell = [](const float value) {
             char buffer[32];
-            std::snprintf(buffer, sizeof(buffer), "%.4g", static_cast<double>(values[particle]));
+            std::snprintf(buffer, sizeof(buffer), "%.4g", static_cast<double>(value));
             return std::string(buffer);
+        };
+        const auto floatCell = [particle, &scalarCell](const std::vector<float>& values) {
+            return particle < values.size() ? scalarCell(values[particle]) : std::string("—");
         };
         switch (column) {
             case 0: return std::to_string(particle);
@@ -952,8 +956,8 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
             case 10:
                 if (particle >= state.age.size() || particle >= state.lifetime.size() ||
                     state.lifetime[particle] <= 0.0F) return "—";
-                return floatCell(std::vector<float>{std::clamp(
-                    state.age[particle] / state.lifetime[particle], 0.0F, 1.0F)});
+                return scalarCell(std::clamp(
+                    state.age[particle] / state.lifetime[particle], 0.0F, 1.0F));
             case 11: return floatCell(state.sizeX);
             case 12: return floatCell(state.sizeY);
             case 13: return floatCell(state.rotation);
