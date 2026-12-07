@@ -132,7 +132,7 @@ bool RenameVfxEmitter(Asset::ParticleSystemAsset& system,
                     const std::size_t emitterIndex,
                     const std::string& newName) {
     if (emitterIndex >= system.emitters.size() || newName.empty() ||
-        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\\0') != std::string::npos) {
+        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\0') != std::string::npos) {
         return false;
     }
     for (std::size_t i = 0U; i < system.emitters.size(); ++i) {
