@@ -84,19 +84,29 @@ std::string FormatVfxPreviewStatsText(const Editor& editor) {
         const float cpuMs =
             i < session->lastEmitterCpuMs.size() ? session->lastEmitterCpuMs[i] : 0.0F;
         char row[160];
-        std::snprintf(row, sizeof(row), "%s: %zu alive  (%.2f ms)",
-                      emitter.name.empty() ? "Emitter" : emitter.name.c_str(),
-                      alive,
-                      static_cast<double>(cpuMs));
+        if (session->profilingEnabled) {
+            std::snprintf(row, sizeof(row), "%s: %zu alive  (%.3f ms CPU)",
+                          emitter.name.empty() ? "Emitter" : emitter.name.c_str(),
+                          alive,
+                          static_cast<double>(cpuMs));
+        } else {
+            std::snprintf(row, sizeof(row), "%s: %zu alive",
+                          emitter.name.empty() ? "Emitter" : emitter.name.c_str(), alive);
+        }
         if (!lines.empty()) {
             lines += "\n";
         }
         lines += row;
     }
 
-    char summary[160];
-    std::snprintf(summary, sizeof(summary), "Total: %zu particles  |  %zu drawn",
-                  totalAlive, session->lastInstancesDrawn);
+    char summary[192];
+    if (session->profilingEnabled) {
+        std::snprintf(summary, sizeof(summary), "Total: %zu particles  |  %zu drawn  |  VFX CPU: %.3f ms",
+                      totalAlive, session->lastInstancesDrawn, session->lastVfxTickCpuMs);
+    } else {
+        std::snprintf(summary, sizeof(summary), "Total: %zu particles  |  %zu drawn",
+                      totalAlive, session->lastInstancesDrawn);
+    }
     if (!lines.empty()) {
         lines += "\n";
     }
