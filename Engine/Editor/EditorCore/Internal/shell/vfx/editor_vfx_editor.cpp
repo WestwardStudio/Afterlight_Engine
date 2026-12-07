@@ -818,11 +818,11 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
     compileHeader->add(m_compileSummaryLabel, CentreSlot());
     m_diagnosticsViewButton = prism::make<prism::Button>("Diagnostics", prism::Icon::None, prism::ButtonStyle::Flat);
-    m_attributesViewButton = prism::make<prism::Button>("Attributes", prism::Icon::None, prism::ButtonStyle::Flat);
+    m_attributesViewButton = prism::make<prism::Button>("Debugger", prism::Icon::None, prism::ButtonStyle::Flat);
     m_diagnosticsViewButton->setCheckable(true);
     m_attributesViewButton->setCheckable(true);
     m_diagnosticsViewButton->setTooltip("Show compiler diagnostics");
-    m_attributesViewButton->setTooltip("Inspect live particle attributes from the preview simulation");
+    m_attributesViewButton->setTooltip("Inspect and select live particles from the preview simulation");
     m_diagnosticsViewButton->onClick = [this] {
         m_showAttributeSpreadsheet = false;
         if (m_compileTable) m_compileTable->setVisible(true);
