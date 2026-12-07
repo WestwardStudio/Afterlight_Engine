@@ -2119,6 +2119,7 @@ struct Renderer3D::Impl {
     VfxSpriteRenderer vfxSpriteRenderer;
     VfxSpriteFrameContext vfxFrameContext{};
     std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MaterialAsset>> vfxMaterialHandles;
+    std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MeshAsset>> vfxMeshHandles;
     std::unordered_set<Asset::AssetGuid> vfxReferencedTextureGuids;
 
     Impl(IRenderDevice& renderDeviceIn, IRenderSystem& renderSystemIn, IMeshRenderer& meshRendererIn,
@@ -2790,7 +2791,8 @@ struct Renderer3D::Impl {
     [[nodiscard]] bool CachedStateDependsOn(const Asset::AssetGuid guid) const {
         if (guid == skyTextureGuid || meshCache.contains(guid) || textureCache.contains(guid) ||
             failedTextureGuids.contains(guid) || materialCache.contains(guid) ||
-            vfxMaterialHandles.contains(guid) || vfxReferencedTextureGuids.contains(guid)) {
+            vfxMaterialHandles.contains(guid) || vfxMeshHandles.contains(guid) ||
+            vfxReferencedTextureGuids.contains(guid)) {
             return true;
         }
         // A shader asset has no cache entry of its own, but every material built from it does.
@@ -2813,6 +2815,7 @@ struct Renderer3D::Impl {
             skyTextureEnabled = false;
         }
         vfxMaterialHandles.erase(guid);
+        vfxMeshHandles.erase(guid);
         const auto meshIt = meshCache.find(guid);
         if (meshIt != meshCache.end()) {
             DestroyBufferIfValid(renderDevice, meshIt->second.vertexBuffer);
