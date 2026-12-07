@@ -40,10 +40,11 @@ system. Collision event generation depends on the supported collision update pat
 
 ## Simulation target
 
-The asset model exposes `Cpu`, `Gpu`, and `Auto` simulation-target values. The
-presence of these values does not establish a GPU implementation for `.aefx`.
-The current `.aefx` runtime simulation path is CPU-based; a production GPU VFX backend
-requires its own execution, memory, synchronization, renderer-integration, and test path.
+The asset model exposes `Cpu`, `Gpu`, and `Auto` simulation-target values, but only
+the CPU backend is currently implemented. Explicit `Gpu` requests fail compilation with
+a diagnostic instead of silently running on the CPU. `Auto` currently resolves to CPU and
+emits a warning. A production GPU VFX backend requires its own execution, memory,
+synchronization, renderer-integration, and test path.
 
 ## Handles
 
@@ -81,9 +82,10 @@ Rules that hold for all of them:
 
 ## Current limitations
 
-- VFX simulation for `.aefx` is CPU-based; a complete GPU simulation backend is not
-  established by the `Gpu / Auto` target enum.
-- Mesh and Light renderer execution is not established end-to-end.
+- VFX simulation for `.aefx` is CPU-based. Explicit `Gpu` targets fail compilation;
+  `Auto` selects CPU with a warning.
+- Enabled Mesh and Light renderer modules fail compilation with actionable diagnostics
+  until their draw and lighting paths are connected end-to-end.
 - Events currently provide same-system emitter sub-emission with count and world position;
   they are not a general-purpose event payload system.
 - A general reusable custom-module/Scratch Pad authoring and data-interface system is
