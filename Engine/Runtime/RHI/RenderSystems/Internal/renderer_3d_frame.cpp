@@ -1,7 +1,59 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "renderer_3d_impl.h"
+#include "light_3d.h"
 
 namespace AE::Render {
+namespace {
+
+/// Merge particle-emitted point lights with authored scene lights under the same fixed shader
+/// slot budget. Ranking uses the same radiometric estimate as LightSystem, so a particle light
+/// can only displace a scene light when it contributes more at this view.
+[[nodiscard]] LightList MergeVfxLightCandidates(const LightList& sceneLights,
+                                                const VfxDrawList& drawList,
+                                                const Math::Vector3& viewPosition) {
+    if (drawList.lightCandidates.empty()) {
+        return sceneLights;
+    }
+
+    std::vector<LightData> candidates;
+    candidates.reserve(sceneLights.Size() + drawList.lightCandidates.size());
+    for (const LightData& light : sceneLights) {
+        candidates.push_back(light);
+    }
+    for (const VfxLightInstance& particleLight : drawList.lightCandidates) {
+        if (!Math::IsFinite(particleLight.position) || !Math::IsFinite(particleLight.color) ||
+            !std::isfinite(particleLight.intensity) || particleLight.intensity <= 0.0F ||
+            !std::isfinite(particleLight.range) || particleLight.range <= 0.0F) {
+            continue;
+        }
+        LightData light{};
+        light.type = Scene::LightType::Point;
+        light.position = particleLight.position;
+        light.color = Math::Color{particleLight.color.x, particleLight.color.y, particleLight.color.z};
+        light.intensity = particleLight.intensity;
+        light.range = particleLight.range;
+        light.castsShadows = false;
+        candidates.push_back(std::move(light));
+    }
+
+    const auto contribution = [&](const LightData& light) noexcept {
+        const float score = Scene::Light3D::EstimateViewContribution(
+            light.type, light.color, light.intensity, light.range, light.position, viewPosition);
+        return std::isnan(score) ? -std::numeric_limits<float>::infinity() : score;
+    };
+    std::stable_sort(candidates.begin(), candidates.end(), [&](const LightData& lhs, const LightData& rhs) {
+        return contribution(lhs) > contribution(rhs);
+    });
+
+    LightList selected;
+    const std::size_t selectedCount = std::min(candidates.size(), kMaxLights);
+    for (std::size_t index = 0U; index < selectedCount; ++index) {
+        selected.PushBack(std::move(candidates[index]));
+    }
+    return selected;
+}
+
+} // namespace
 
 void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity cameraEntity) {
     Core::ScopedDiagnosticSpan renderFrameSpan(
@@ -222,8 +274,10 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     // Selected by contribution at the camera, not by whichever four the ECS happened to visit
     // first. The old order was not merely arbitrary - it could change when an unrelated entity was
     // created or destroyed, so a light could vanish from the player's face for no visible reason.
-    const LightList lights =
-        m_impl->lightSystem.ExtractActiveLightsForView(entityManager, viewPosition);
+    LightList lights = m_impl->lightSystem.ExtractActiveLightsForView(entityManager, viewPosition);
+    if (!capturingProbe && m_impl->vfxDrawListForFrame != nullptr) {
+        lights = MergeVfxLightCandidates(lights, *m_impl->vfxDrawListForFrame, viewPosition);
+    }
     m_impl->environmentCameraPosition = viewPosition;
     m_impl->sunEnergy = 0.0F;
     m_impl->sunVolumetricFogEnergy = 0.0F;
