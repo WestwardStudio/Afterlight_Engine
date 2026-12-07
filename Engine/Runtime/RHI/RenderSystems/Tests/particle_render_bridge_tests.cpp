@@ -13,7 +13,7 @@
 namespace AE::Render::Tests {
 
 TEST(ParticleRenderBridgeTest, ExtractVfx_EmitsParticleColoredPointLightsInWorldSpace) {
-    VFX::ParticleSystemAsset asset = VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Empty);
+    Asset::ParticleSystemAsset asset = VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Empty);
     asset.looping = true;
     asset.duration = 1.0F;
     asset.emitters[0].maxParticles = 64U;
