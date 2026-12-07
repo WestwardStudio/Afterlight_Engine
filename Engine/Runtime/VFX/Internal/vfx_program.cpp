@@ -962,12 +962,6 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         if (!mod.enabled || !IsRendererModule(mod.type)) {
             continue;
         }
-        if (mod.type == ParticleModuleType::LightRenderer) {
-            PushError(messages, mod.id,
-                      "Light Renderer is not connected to the scene lighting pipeline yet; use Sprite, Ribbon, or Mesh.");
-            hasError = true;
-            continue;
-        }
         ++enabledRendererCount;
         needsPosition = true;
 
@@ -1016,6 +1010,10 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
                 }
                 break;
             case ParticleModuleType::LightRenderer:
+                // Light color is sourced from the particle's live Color attribute. Request it
+                // even when no color-over-life module is present so the runtime state has a
+                // well-defined white default for every emitted light.
+                mask |= ToMask(VfxAttributeBit::Color);
                 rd.radius = tables.CompileFloat(mod.id, ResolveFloatInput(mod, *desc, "Radius"));
                 rd.intensity = tables.CompileFloat(mod.id, ResolveFloatInput(mod, *desc, "Intensity"));
                 break;
