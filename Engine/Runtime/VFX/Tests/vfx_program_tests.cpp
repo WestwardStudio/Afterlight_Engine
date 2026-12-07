@@ -221,6 +221,35 @@ TEST(VfxProgramTest, RejectsUnavailableGpuAndRendererBackends) {
     }
 }
 
+TEST(VfxProgramTest, CompilesMeshRendererAndRetainsAssetAndOrientationSettings) {
+    const auto dir = ::AE::Tests::MakeTestCaseDirectory("prog-mesh-renderer");
+    {
+        std::ofstream meshFile(dir / "particle.aemodel", std::ios::binary);
+        meshFile << "test asset placeholder";
+    }
+
+    auto sys = MakeCompilableBaseSystem();
+    auto mesh = MakeDefaultParticleModule(33U, ParticleModuleType::MeshRenderer);
+    mesh.strings["Mesh"] = "particle.aemodel";
+    mesh.strings["Material"] = "";
+    mesh.ints["Orient"] = 1;
+    mesh.vectors["Axis"].constant = Math::Vector3{0.0F, 1.0F, 0.0F};
+    sys.emitters[0].render[0] = std::move(mesh);
+
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+    ASSERT_TRUE(CompileParticleEmitter(sys, 0U, VfxCompileContext{dir}, program, messages));
+    ASSERT_EQ(program.renderers.size(), 1U);
+    EXPECT_EQ(program.renderers[0].type, ParticleModuleType::MeshRenderer);
+    EXPECT_EQ(program.renderers[0].meshPath, "particle.aemodel");
+    EXPECT_EQ(program.renderers[0].orient, 1);
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Position));
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Velocity));
+    EXPECT_TRUE(messages.empty());
+
+    std::filesystem::remove_all(dir);
+}
+
 TEST(VfxProgramTest, AllocatesMinimalAttributeMaskAndValidatesExistingTexture) {
     const auto dir = ::AE::Tests::MakeTestCaseDirectory("prog-tex");
     {
