@@ -876,7 +876,11 @@ class EngineBuilder:
         command += [str(o) for o in objects]
         if rust is not None:
             command.append(str(rust))
-        command += ["-pthread", "-ldl", "-lm"]
+        if platform == "Windows":
+            # What the Rust standard library of the windows-gnu target needs; there is no libdl on this platform.
+            command += ["-pthread", "-lm", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]
+        else:
+            command += ["-pthread", "-ldl", "-lm"]
         command += [f"-l{lib}" for lib in module.public_sys_libs + module.private_sys_libs]
         command += ["-o", str(output)]
         print(f"[AEBT] Linking plugin library: {output}", flush=True)

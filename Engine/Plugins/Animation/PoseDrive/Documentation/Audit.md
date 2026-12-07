@@ -830,3 +830,7 @@ A "Trajectory" checkbox next to the preview clock draws, around the previewed po
 ### 21.22 Clip requirements in the Pose Database editor (2026-12-07, on the user's "go")
 
 The clips table has a Needs column (the clip's requirements, e.g. `env.wallDistance=0.2..1.0`), and a "Needs..." button and menu entry edit them for every picked clip: comma-separated, each checked with `ParseRequirement` (the reason is shown in the status line, nothing is applied on a bad one), at most `kMaximumRuleRequirements`, empty means "anywhere", one undo step through `SetClipRequirements` (already tested in the document). The Movement tab's test strip already reads these numbers and counts the clips they refuse. Honest limits: one text field, not a per-requirement list with range sliders; no unit test for the dialog (editor code, built into AEditor); not screenshotted in a running editor.
+
+### 21.23 Windows link of the plugin library (2026-12-07)
+
+The Windows release job failed at "Linking plugin PoseDriveLibrary": the plugin link added `-ldl`, which does not exist on that platform. `link_plugin_library` now links the libraries the Rust standard library of the windows-gnu target reports (`rustc --print native-static-libs`: kernel32, ntdll, userenv, ws2_32, dbghelp) instead of `-ldl`. Honest limit: checked by reading the reported list for the pinned toolchain 1.97.0 here (Linux host, windows-gnu std installed), not by a Windows link; the Windows CI job is the proof.
