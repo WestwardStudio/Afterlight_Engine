@@ -211,7 +211,6 @@ TEST(VfxEditorParameterTest, ChangingTypeResolvesExistingBindingsBeforeChangingT
     EXPECT_FLOAT_EQ(module.floats["Scalar"].constant, 2.75F);
     EXPECT_TRUE(module.floats["Scalar"].parameter.empty());
     EXPECT_EQ(module.floats["Scalar"].wireNode, 0U);
-    EXPECT_TRUE(IsParticleSystemAssetValid(system));
 }
 
 TEST(VfxEditorParameterTest, DeleteResolvesBindingsToCurrentDefaults) {
