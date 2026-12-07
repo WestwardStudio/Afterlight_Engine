@@ -180,6 +180,8 @@ public:
     bool Remove(const std::string& id);
     [[nodiscard]] std::shared_ptr<const Router> Find(const std::string& id) const;
     [[nodiscard]] std::size_t Count() const;
+    /// The ids held, in alphabetical order.
+    [[nodiscard]] std::vector<std::string> Ids() const;
     [[nodiscard]] RouterLookupFn Lookup() const;
 
 private:

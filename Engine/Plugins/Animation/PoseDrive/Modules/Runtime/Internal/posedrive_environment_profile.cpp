@@ -316,6 +316,19 @@ std::size_t EnvironmentLibrary::Count() const {
     return m_profiles.size();
 }
 
+std::vector<std::string> EnvironmentLibrary::Ids() const {
+    std::vector<std::string> ids;
+    {
+        const std::scoped_lock lock(m_mutex);
+        ids.reserve(m_profiles.size());
+        for (const auto& entry : m_profiles) {
+            ids.push_back(entry.first);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
+}
+
 std::string WriteEnvironmentProfileJson(const EnvironmentProfile& profile) {
     Json::Value root = Json::Value::object();
     root["schemaVersion"] = kEnvironmentSchemaVersion;

@@ -5,6 +5,7 @@
 
 #include "ae_plugin.hpp"
 #include "posedrive_clip_names.h"
+#include "posedrive_pose_search_fields.h"
 #include "posedrive_pose_search_node.h"
 #include "posedrive_role_player.h"
 #include "posedrive_runtime_databases.h"
@@ -168,11 +169,88 @@ void EnsureDatabase(const ae::GraphNode& node) {
     }
 }
 
+ae::GraphField ChoiceField(std::string name, std::string label, std::string tooltip, std::vector<std::string> choices) {
+    ae::GraphField field;
+    field.kind = ae::GraphField::Kind::Choice;
+    field.name = std::move(name);
+    field.label = std::move(label);
+    field.tooltip = std::move(tooltip);
+    field.choices = std::move(choices);
+    return field;
+}
+
+ae::GraphField NumberField(std::string name, std::string label, std::string tooltip, const double minimum, const double maximum, const double value) {
+    ae::GraphField field;
+    field.kind = ae::GraphField::Kind::Number;
+    field.name = std::move(name);
+    field.label = std::move(label);
+    field.tooltip = std::move(tooltip);
+    field.minimum = minimum;
+    field.maximum = maximum;
+    field.defaultNumber = value;
+    return field;
+}
+
+ae::GraphField TextField(std::string name, std::string label, std::string tooltip, std::string value) {
+    ae::GraphField field;
+    field.kind = ae::GraphField::Kind::Text;
+    field.name = std::move(name);
+    field.label = std::move(label);
+    field.tooltip = std::move(tooltip);
+    field.defaultText = std::move(value);
+    return field;
+}
+
 class NodeType final : public ae::GraphNodeType {
 public:
     explicit NodeType(const bool traversalOnly) : m_traversalOnly(traversalOnly) {}
     [[nodiscard]] std::string Name() const override {
         return std::string(m_traversalOnly ? kTraversalNodeType : kPoseSearchNodeType);
+    }
+    /// Every setting an author usually sets (see `PoseSearchFields`); a setting the file holds that is not here, such as
+    /// `bind.<channel>` or `category.<id>`, is shown by the editor as it is.
+    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode&) const override {
+        if (LoadedDatabases()->Count() == 0U) {
+            static_cast<void>(LoadProjectDatabases());
+        }
+        std::vector<ae::GraphField> fields;
+        for (const SearchField& source : PoseSearchFields()) {
+            const std::string name(source.name);
+            const std::string label(source.label);
+            const std::string tooltip(source.tooltip);
+            switch (source.kind) {
+            case SearchFieldKind::Number:
+                fields.push_back(NumberField(name, label, tooltip, source.minimum, source.maximum, source.defaultNumber));
+                fields.back().step = source.step;
+                break;
+            case SearchFieldKind::Switch: {
+                ae::GraphField field;
+                field.kind = ae::GraphField::Kind::Bool;
+                field.name = name;
+                field.label = label;
+                field.tooltip = tooltip;
+                field.defaultNumber = source.defaultNumber;
+                fields.push_back(std::move(field));
+                break;
+            }
+            case SearchFieldKind::Text:
+                fields.push_back(TextField(name, label, tooltip, {}));
+                break;
+            case SearchFieldKind::Database:
+                fields.push_back(ChoiceField(name, label, tooltip, LoadedDatabases()->Ids()));
+                break;
+            case SearchFieldKind::Router:
+                fields.push_back(ChoiceField(name, label, tooltip, LoadedRouters()->Ids()));
+                break;
+            case SearchFieldKind::TraversalRules:
+                fields.push_back(ChoiceField(name, label, tooltip, LoadedTraversals()->Ids()));
+                break;
+            case SearchFieldKind::EnvironmentProfile:
+                fields.push_back(ChoiceField(name, label, tooltip, LoadedEnvironments()->Ids()));
+                break;
+            }
+        }
+        return fields;
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
@@ -238,38 +316,6 @@ public:
 private:
     RolePlayer m_player;
 };
-
-ae::GraphField ChoiceField(std::string name, std::string label, std::string tooltip, std::vector<std::string> choices) {
-    ae::GraphField field;
-    field.kind = ae::GraphField::Kind::Choice;
-    field.name = std::move(name);
-    field.label = std::move(label);
-    field.tooltip = std::move(tooltip);
-    field.choices = std::move(choices);
-    return field;
-}
-
-ae::GraphField NumberField(std::string name, std::string label, std::string tooltip, const double minimum, const double maximum, const double value) {
-    ae::GraphField field;
-    field.kind = ae::GraphField::Kind::Number;
-    field.name = std::move(name);
-    field.label = std::move(label);
-    field.tooltip = std::move(tooltip);
-    field.minimum = minimum;
-    field.maximum = maximum;
-    field.defaultNumber = value;
-    return field;
-}
-
-ae::GraphField TextField(std::string name, std::string label, std::string tooltip, std::string value) {
-    ae::GraphField field;
-    field.kind = ae::GraphField::Kind::Text;
-    field.name = std::move(name);
-    field.label = std::move(label);
-    field.tooltip = std::move(tooltip);
-    field.defaultText = std::move(value);
-    return field;
-}
 
 /// The node that plays one role of an interaction while the game says the pair is on.
 class RoleNodeType final : public ae::GraphNodeType {

@@ -20,6 +20,7 @@
 #include "pose_interaction_asset.h"
 #include "pose_takedown_asset.h"
 #include "pose_traversal_asset.h"
+#include "posedrive_pose_search_fields.h"
 #include "posedrive_pose_search_node.h"
 #include "posedrive_role_player.h"
 #include "posedrive_router.h"
@@ -412,6 +413,35 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     const std::vector<Scene::AnimationExternalField> roleFields = roleType->Fields(roleNode);
     EXPECT_EQ(choicesOf(roleFields, "interaction.set"), (std::vector<std::string>{"greeting"}));
     EXPECT_EQ(roleFields.size(), 1U) << "the interaction is the only thing to choose";
+    // The search nodes offer their usual settings, with the project's databases, routers, traversal rules and environment
+    // profiles to choose from; a new node holds each at its default and says what is missing.
+    for (const std::string_view searchName : {kPoseSearchNodeType, kTraversalNodeType}) {
+        const auto searchType = Scene::AnimationExternalNodes().Find(std::string(searchName));
+        ASSERT_NE(searchType, nullptr);
+        Scene::AnimationGraphNode searchNode = node;
+        searchNode.externalType = std::string(searchName);
+        const std::vector<Scene::AnimationExternalField> searchFields = searchType->Fields(searchNode);
+        EXPECT_EQ(searchFields.size(), PoseSearchFields().size());
+        EXPECT_EQ(choicesOf(searchFields, "database"), (std::vector<std::string>{"Moves"}));
+        EXPECT_EQ(choicesOf(searchFields, "traversal.rules"), (std::vector<std::string>{"course"}));
+        EXPECT_EQ(choicesOf(searchFields, "environment.profile"), (std::vector<std::string>{"yard"}));
+        Scene::AnimationGraphNode fresh;
+        ASSERT_TRUE(Scene::InitializeAnimationExternalNode(fresh, std::string(searchName)));
+        EXPECT_EQ(fresh.externalParameters.size(), PoseSearchFields().size());
+        EXPECT_NE(searchType->Validate(fresh).find("database"), std::string::npos) << "a new node needs its database chosen";
+        Scene::AnimationExternalParameter* chosen = nullptr;
+        for (Scene::AnimationExternalParameter& parameter : fresh.externalParameters) {
+            if (parameter.name == "database") {
+                chosen = &parameter;
+            }
+        }
+        ASSERT_NE(chosen, nullptr);
+        chosen->text = "Moves";
+        if (searchName == kPoseSearchNodeType) {
+            EXPECT_EQ(searchType->Validate(fresh), "") << "every other setting at its default is fine";
+            EXPECT_NE(searchType->Create(fresh), nullptr);
+        }
+    }
     Scene::AnimationGraphNode made;
     ASSERT_TRUE(Scene::InitializeAnimationExternalNode(made, std::string(kTakedownRoleNodeType)));
     EXPECT_EQ(made.externalParameters.size(), 1U) << "every described setting is there";

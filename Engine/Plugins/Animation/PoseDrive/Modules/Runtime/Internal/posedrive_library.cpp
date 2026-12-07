@@ -218,4 +218,17 @@ std::size_t PoseDatabaseLibrary::Count() const {
     return m_entries.size();
 }
 
+std::vector<std::string> PoseDatabaseLibrary::Ids() const {
+    std::vector<std::string> ids;
+    {
+        const std::scoped_lock lock(m_mutex);
+        ids.reserve(m_entries.size());
+        for (const auto& entry : m_entries) {
+            ids.push_back(entry.first);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
+}
+
 } // namespace AE::PoseDrive

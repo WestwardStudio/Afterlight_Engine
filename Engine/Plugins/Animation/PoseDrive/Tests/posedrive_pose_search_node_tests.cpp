@@ -5,9 +5,13 @@
 #include "posedrive_database_builder.h"
 #include "posedrive_fake_world.h"
 #include "posedrive_mirror_table.h"
+#include "posedrive_pose_search_fields.h"
 #include "posedrive_test_clip.h"
 
+#include <algorithm>
 #include <map>
+#include <set>
+#include <string_view>
 #include <memory>
 #include <string>
 #include <vector>
@@ -111,6 +115,7 @@ TEST(PoseDriveLibraryTest, AddsFindsAndRemoves) {
     PoseDatabaseLibrary library;
     ASSERT_TRUE(library.Add("moves", fixture.database, fixture.bindings).IsOk());
     EXPECT_EQ(library.Count(), 1U);
+    EXPECT_EQ(library.Ids(), (std::vector<std::string>{"moves"}));
     EXPECT_EQ(library.Add("moves", fixture.database, fixture.bindings).code, LibraryCode::DuplicateId);
     EXPECT_EQ(library.Add("", fixture.database, fixture.bindings).code, LibraryCode::EmptyId);
     const auto entry = library.Find("moves");
@@ -259,6 +264,84 @@ protected:
     double playingTime = 0.0;
     float speed = 1.0F;
 };
+
+// The settings the editor offers --------------------------------------------------------------------------------
+
+/// A setting at a value, as the editor writes it.
+NodeSetting FieldSetting(const SearchField& field, const double number) {
+    NodeSetting setting;
+    setting.name = std::string(field.name);
+    if (field.kind == SearchFieldKind::Switch) {
+        setting.kind = SettingKind::Bool;
+    }
+    setting.value = static_cast<float>(number);
+    return setting;
+}
+
+TEST_F(PoseSearchNodeTest, EveryFieldTheEditorOffersIsASettingTheNodeAcceptsAtItsWholeRange) {
+    Load();
+    const std::vector<SearchField>& fields = PoseSearchFields();
+    EXPECT_LE(fields.size(), 40U) << "leaves room under the node's 64 settings for bind.* and category.*";
+    std::set<std::string_view> names;
+    const auto problem = [&](NodeSetting extra) {
+        std::vector<NodeSetting> settings = Standard();
+        std::erase_if(settings, [&](const NodeSetting& s) { return s.name == extra.name; });
+        settings.push_back(std::move(extra));
+        return ValidatePoseSearchSettings(settings, *library, SearchSettings{});
+    };
+    for (const SearchField& field : fields) {
+        EXPECT_TRUE(names.insert(field.name).second) << field.name << " is offered twice";
+        EXPECT_FALSE(field.label.empty()) << field.name;
+        EXPECT_FALSE(field.tooltip.empty()) << field.name;
+        switch (field.kind) {
+        case SearchFieldKind::Number:
+            EXPECT_EQ(problem(FieldSetting(field, field.defaultNumber)), "") << field.name << " at its default";
+            EXPECT_EQ(problem(FieldSetting(field, field.minimum)), "") << field.name << " at its minimum";
+            EXPECT_EQ(problem(FieldSetting(field, field.maximum)), "") << field.name << " at its maximum";
+            EXPECT_NE(problem(FieldSetting(field, field.minimum - 1.0)), "") << field.name << " below its minimum";
+            EXPECT_NE(problem(FieldSetting(field, field.maximum + 1.0)), "") << field.name << " above its maximum";
+            EXPECT_GE(field.defaultNumber, field.minimum) << field.name;
+            EXPECT_LE(field.defaultNumber, field.maximum) << field.name;
+            break;
+        case SearchFieldKind::Switch:
+            EXPECT_EQ(problem(FieldSetting(field, 0.0)), "") << field.name;
+            EXPECT_EQ(problem(FieldSetting(field, 1.0)), "") << field.name;
+            break;
+        case SearchFieldKind::Text:
+            EXPECT_EQ(problem(Text(std::string(field.name), "")), "") << field.name << " empty: not used";
+            break;
+        default:
+            break;   // the project's assets: the graph node resolves them (see the runtime loading test)
+        }
+    }
+}
+
+TEST_F(PoseSearchNodeTest, ANodeHoldingEveryOfferedSettingAtItsDefaultActsLikeOneHoldingNone) {
+    Load();
+    std::vector<NodeSetting> everything = Standard();
+    for (const SearchField& field : PoseSearchFields()) {
+        if ((field.kind != SearchFieldKind::Number && field.kind != SearchFieldKind::Switch && field.kind != SearchFieldKind::Text) ||
+            std::ranges::any_of(everything, [&](const NodeSetting& s) { return s.name == field.name; })) {
+            continue;
+        }
+        everything.push_back(field.kind == SearchFieldKind::Text ? Text(std::string(field.name), "") : FieldSetting(field, field.defaultNumber));
+    }
+    ASSERT_EQ(ValidatePoseSearchSettings(everything, *library, SearchSettings{}), "");
+    const auto run = [&](const std::vector<NodeSetting>& settings) {
+        MakeNode(settings);
+        std::vector<std::pair<ClipGuid, double>> played;
+        for (int i = 0; i < 40; ++i) {
+            SetMove(i < 20 ? 0.5F : 2.0F);
+            static_cast<void>(Step());
+            played.emplace_back(playingClip, playingTime);
+        }
+        return played;
+    };
+    const auto plain = run(Standard());
+    const auto full = run(everything);
+    EXPECT_EQ(plain, full);
+    EXPECT_NE(plain.front().first, 0U);
+}
 
 TEST_F(PoseSearchNodeTest, ValidationNamesWhatIsWrong) {
     Load();
@@ -499,7 +582,7 @@ TEST_F(HistoryNodeTest, ASettingForTheHistoryIsValidated) {
     EXPECT_NE(problem({Text("database", "moves"), Text("history.heading", "yaw")}).find("history.position"), std::string::npos);
     EXPECT_FALSE(problem(Recording({Number("history.seconds", 0.0F)})).empty());
     EXPECT_FALSE(problem(Recording({Number("history.seconds", 11.0F)})).empty());
-    EXPECT_FALSE(problem({Text("database", "moves"), Text("history.position", "")}).empty());
+    EXPECT_TRUE(problem({Text("database", "moves"), Text("history.position", "")}).empty()) << "empty means not used";
 }
 
 // Traversal -----------------------------------------------------------------------------------------------------
@@ -648,7 +731,7 @@ TEST_F(TraversalNodeTest, TheSettingsAreValidated) {
     EXPECT_TRUE(problem(with(Number("shape.faceRange", 3.0F))).empty());
     EXPECT_FALSE(problem(with(Number("shape.faceRange", 0.0F))).empty());
     EXPECT_FALSE(problem(with(Number("shape.maxHeight", 99.0F))).empty());
-    EXPECT_FALSE(problem(with(Text("traversal.request", ""))).empty());
+    EXPECT_TRUE(problem(with(Text("traversal.request", ""))).empty()) << "empty means not used";
     EXPECT_EQ(CreatePoseSearchNode(base, library, SearchSettings{}, nullptr, nullptr), nullptr);
 
     // The rest of the shape distances, and the face heights as a list.

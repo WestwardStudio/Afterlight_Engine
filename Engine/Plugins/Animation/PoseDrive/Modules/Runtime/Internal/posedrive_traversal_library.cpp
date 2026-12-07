@@ -158,4 +158,17 @@ std::size_t TraversalLibrary::Count() const {
     return m_sets.size();
 }
 
+std::vector<std::string> TraversalLibrary::Ids() const {
+    std::vector<std::string> ids;
+    {
+        const std::scoped_lock lock(m_mutex);
+        ids.reserve(m_sets.size());
+        for (const auto& entry : m_sets) {
+            ids.push_back(entry.first);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
+}
+
 } // namespace AE::PoseDrive

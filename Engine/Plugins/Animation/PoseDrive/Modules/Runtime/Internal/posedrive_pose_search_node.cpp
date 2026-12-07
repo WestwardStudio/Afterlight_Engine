@@ -123,6 +123,16 @@ struct Settings final {
     return {};
 }
 
+/// Settings whose text names a graph parameter or an asset: left empty, the setting is not used (the editor shows every
+/// one of them, empty until the author fills it in).
+[[nodiscard]] bool EmptyMeansUnused(const std::string& name) {
+    static const std::unordered_set<std::string> names{
+        "predict.velocity", "predict.current", "predict.facing", "path.position",   "path.target",       "path.heading",
+        "probe.position",   "probe.heading",   "history.position", "history.heading", "movement.velocity", "traversal.rules",
+        "traversal.request"};
+    return names.contains(name);
+}
+
 /// Reads `node`'s parameters. Returns a problem, or empty on success.
 [[nodiscard]] std::string ReadSettings(const std::vector<NodeSetting>& nodeSettings, const SearchSettings& defaults, Settings& out) {
     Settings settings;
@@ -132,6 +142,9 @@ struct Settings final {
         const std::string& name = parameter.name;
         const bool isText = parameter.kind == SettingKind::Text;
         const bool isBool = parameter.kind == SettingKind::Bool;
+        if (isText && parameter.text.empty() && EmptyMeansUnused(name)) {
+            continue;
+        }
         const auto needText = [&]() { return isText ? std::string{} : "\"" + name + "\" is text"; };
         const auto needFloat = [&](const float low, const float high) -> std::string {
             if (parameter.kind != SettingKind::Float) {
@@ -190,9 +203,6 @@ struct Settings final {
             settings.cacheMaxAgeFrames = static_cast<std::uint32_t>(std::lround(parameter.value));
         } else if (name == "predict.velocity" || name == "predict.current" || name == "predict.facing") {
             problem = needText();
-            if (problem.empty() && parameter.text.empty()) {
-                problem = "\"" + name + "\" names no parameter";
-            }
             (name == "predict.velocity" ? settings.predictVelocity : name == "predict.current" ? settings.predictCurrent : settings.predictFacing) =
                 parameter.text;
         } else if (name == "predict.halflife") {
@@ -200,31 +210,19 @@ struct Settings final {
             settings.predictHalflife = parameter.value;
         } else if (name == "path.position" || name == "path.target" || name == "path.heading") {
             problem = needText();
-            if (problem.empty() && parameter.text.empty()) {
-                problem = "\"" + name + "\" names no parameter";
-            }
             (name == "path.position" ? settings.pathPosition : name == "path.target" ? settings.pathTarget : settings.pathHeading) =
                 parameter.text;
         } else if (name == "probe.position" || name == "probe.heading") {
             problem = needText();
-            if (problem.empty() && parameter.text.empty()) {
-                problem = "\"" + name + "\" names no parameter";
-            }
             (name == "probe.position" ? settings.probePosition : settings.probeHeading) = parameter.text;
         } else if (name == "history.position" || name == "history.heading") {
             problem = needText();
-            if (problem.empty() && parameter.text.empty()) {
-                problem = "\"" + name + "\" names no parameter";
-            }
             (name == "history.position" ? settings.historyPosition : settings.historyHeading) = parameter.text;
         } else if (name == "history.seconds") {
             problem = needFloat(0.1F, kMaximumHistorySeconds);
             settings.historySeconds = parameter.value;
         } else if (name == "traversal.rules" || name == "traversal.request") {
             problem = needText();
-            if (problem.empty() && parameter.text.empty()) {
-                problem = "\"" + name + "\" names nothing";
-            }
             (name == "traversal.rules" ? settings.traversalRules : settings.traversalRequest) = parameter.text;
         } else if (name == "traversal.only") {
             problem = isBool ? std::string{} : "\"" + name + "\" is a switch";
@@ -330,9 +328,6 @@ struct Settings final {
             settings.pathStop = parameter.value;
         } else if (name == "movement.velocity") {
             problem = needText();
-            if (problem.empty() && parameter.text.empty()) {
-                problem = "\"" + name + "\" names no parameter";
-            }
             settings.movementVelocity = parameter.text;
         } else if (name == "movement.speedMargin") {
             problem = needFloat(0.0F, 5.0F);

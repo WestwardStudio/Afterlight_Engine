@@ -808,3 +808,14 @@ Audit: `interaction_role` still showed Role and Animation library, unlike `taked
 
 Honest limits: a graph file saved before this with `interaction.role` / `animation.library` shows them as plain unknown settings and they are ignored; the game must write `interaction.role` too. `pose_search` and `traversal_search` are still not described, so they have no slots in the palette. Not re-screenshotted.
 
+### 21.19 Slots for the Pose Search and Traversal Search nodes (2026-12-07, on the user's "go")
+
+Audit: both nodes took about fifty settings that could only be typed by hand in a graph file, so they were not offered in the palette (§21.16). Done:
+
+- `posedrive_pose_search_fields` (one `.h`, one `.cpp`): the 38 settings an author usually sets, with label, tooltip, kind, range, step and default: where the poses come from (database, router, hold), how it searches, tags, cache, predict, path, movement, probe position and heading, history, traversal rules and request, environment profile. The databases, routers, traversal rules and environment profiles are choices from the project (`Ids()` added to the four libraries).
+- Empty text now means "not used" for the settings that name a graph parameter or an asset (before, an empty one was an error), so a new node can hold every setting without being wrong; the node is then only missing its database, which it says.
+- The probe and obstacle-shape distances are not listed: an environment profile gives them, and one written by hand still shows as a plain setting. `bind.<channel>` and `category.<id>` are made by the author as needed; 38 fields leave 26 of the node's 64 settings for them.
+- Tests: a guard that every offered setting is accepted by the node at its default, minimum and maximum and refused just outside (so the list cannot drift from the node's rules); a node holding every offered setting at its default plays exactly like one holding none (40 steps); the choices from the project and a new node (needs its database; with it, valid) for both node types; `Ids()` of the libraries.
+
+Honest limits: the names of graph parameters are typed text (the plugin cannot list a graph's parameters); `probe.layerMask`, the probe and shape numbers and the clip-level settings stay hand-written or come from an environment profile; the traversal node is valid only once its rules and probe position are set, as before. The look of the longer list in the editor was checked in §21.19's screenshot only if stated in the report.
+

@@ -56,6 +56,8 @@ public:
     bool Remove(const std::string& id);
     [[nodiscard]] std::shared_ptr<const TraversalRules> Find(const std::string& id) const;
     [[nodiscard]] std::size_t Count() const;
+    /// The ids held, in alphabetical order.
+    [[nodiscard]] std::vector<std::string> Ids() const;
 
 private:
     mutable std::mutex m_mutex;

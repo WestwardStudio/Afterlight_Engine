@@ -684,6 +684,19 @@ std::size_t RouterLibrary::Count() const {
     return m_routers.size();
 }
 
+std::vector<std::string> RouterLibrary::Ids() const {
+    std::vector<std::string> ids;
+    {
+        const std::scoped_lock lock(m_mutex);
+        ids.reserve(m_routers.size());
+        for (const auto& entry : m_routers) {
+            ids.push_back(entry.first);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
+}
+
 RouterLookupFn RouterLibrary::Lookup() const {
     return [this](const std::string& id) { return Find(id); };
 }
