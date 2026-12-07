@@ -6401,7 +6401,16 @@ TEST_F(Renderer3DTest, VfxMeshTransparentMaterialUsesTransparentQueueAfterOpaque
     cullingSettings.frustumCullingEnabled = false;
     renderer3D->SetCullingSettings(cullingSettings);
 
-    WaitUntilAssetsReady(meshGuid, opaqueGuid);
+    const Asset::AssetHandle<Asset::MaterialAsset> transparentHandle =
+        assetManager.Load<Asset::MaterialAsset>(transparentGuid, assetDatabase);
+    WaitUntilAssetsReady(meshGuid, opaqueGuid, false);
+    for (int iteration = 0; iteration < kMaxPollIterations; ++iteration) {
+        if (transparentHandle.IsReady()) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(transparentHandle.IsReady());
     PrimeMaterialProgram(*renderer3D, cameraEntity);
     renderer3D->RenderFrame(entityManager, cameraEntity);
 
