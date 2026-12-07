@@ -130,6 +130,7 @@ private:
     std::shared_ptr<prism::Button> m_attributesViewButton;
     bool m_showAttributeSpreadsheet = false;
     std::optional<std::uint32_t> m_selectedParticleId;
+    bool m_syncingParticleSelection = false;
     std::size_t m_particleSelectionEmitter = static_cast<std::size_t>(-1);
     std::shared_ptr<prism::ScrollBox> m_inspectorScroll;
 
