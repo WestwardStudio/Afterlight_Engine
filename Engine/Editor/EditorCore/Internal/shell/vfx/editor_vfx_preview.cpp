@@ -73,25 +73,27 @@ std::string FormatVfxPreviewStatsText(const Editor& editor) {
         session->previewWorld.TryGetInstance(session->previewHandle);
     std::size_t totalAlive = 0U;
     std::string lines;
-    const std::size_t emitterCount = session->system.emitters.size();
+    const std::size_t emitterCount =
+        instance != nullptr ? instance->GetEmitterCount() : session->system.emitters.size();
     for (std::size_t i = 0U; i < emitterCount; ++i) {
-        const Asset::ParticleEmitterAsset& emitter = session->system.emitters[i];
-        std::size_t alive = 0U;
-        if (instance != nullptr && i < instance->GetEmitterCount()) {
-            alive = instance->GetEmitterState(i).liveCount;
-        }
+        const std::string& emitterName =
+            instance != nullptr ? instance->GetProgram(i).emitterName : session->system.emitters[i].name;
+        const std::size_t alive = instance != nullptr ? instance->GetEmitterState(i).liveCount : 0U;
         totalAlive += alive;
-        const float cpuMs =
-            i < session->lastEmitterCpuMs.size() ? session->lastEmitterCpuMs[i] : 0.0F;
+        const bool hasCpuSample = i < session->lastEmitterCpuMs.size();
+        const float cpuMs = hasCpuSample ? session->lastEmitterCpuMs[i] : 0.0F;
         char row[160];
-        if (session->profilingEnabled) {
+        if (session->profilingEnabled && hasCpuSample) {
             std::snprintf(row, sizeof(row), "%s: %zu alive  (%.3f ms CPU)",
-                          emitter.name.empty() ? "Emitter" : emitter.name.c_str(),
+                          emitterName.empty() ? "Emitter" : emitterName.c_str(),
                           alive,
                           static_cast<double>(cpuMs));
+        } else if (session->profilingEnabled) {
+            std::snprintf(row, sizeof(row), "%s: %zu alive  (— CPU)",
+                          emitterName.empty() ? "Emitter" : emitterName.c_str(), alive);
         } else {
             std::snprintf(row, sizeof(row), "%s: %zu alive",
-                          emitter.name.empty() ? "Emitter" : emitter.name.c_str(), alive);
+                          emitterName.empty() ? "Emitter" : emitterName.c_str(), alive);
         }
         if (!lines.empty()) {
             lines += "\n";
