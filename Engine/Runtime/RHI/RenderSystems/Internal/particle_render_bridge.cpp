@@ -2,6 +2,9 @@
 
 #include "particle_render_bridge.h"
 
+#include "matrix4x4.h"
+#include "quaternion.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -227,6 +230,98 @@ void ParticleRenderBridge::ExtractVfx(
                         outDrawList.stats.ribbonVerticesExtracted += ribbon.vertices.size();
                         ++outDrawList.stats.ribbonBatchesExtracted;
                         outDrawList.ribbonBatches.push_back(std::move(ribbon));
+                    }
+                    continue;
+                }
+                if (rendererDesc.type == Asset::ParticleModuleType::MeshRenderer) {
+                    if (!hasPos || rendererDesc.meshPath.empty()) {
+                        continue;
+                    }
+                    const std::size_t remainingBudget =
+                        outDrawList.stats.meshInstancesExtracted < kMaximumVfxMeshInstancesPerFrame
+                            ? (kMaximumVfxMeshInstancesPerFrame - outDrawList.stats.meshInstancesExtracted)
+                            : 0U;
+                    const std::size_t countToExtract = std::min(state.liveCount, remainingBudget);
+                    if (state.liveCount > countToExtract) {
+                        outDrawList.stats.meshInstancesTruncated += state.liveCount - countToExtract;
+                    }
+                    if (countToExtract == 0U) {
+                        continue;
+                    }
+
+                    VfxMeshBatch batch;
+                    batch.meshPath = rendererDesc.meshPath;
+                    batch.materialPath = rendererDesc.materialPath;
+                    batch.attachEntityKey = activeRef.attachEntityKey;
+                    batch.instances.reserve(countToExtract);
+                    Math::Vector3 localAxis =
+                        VFX::EvaluateCompiledVectorInput(rendererDesc.axis, nullptr, parameters);
+                    if (!Math::IsFinite(localAxis) || Math::LengthSquared(localAxis) <= 1.0e-8F) {
+                        localAxis = Math::Vector3{0.0F, 1.0F, 0.0F};
+                    } else {
+                        localAxis = Math::Normalize(localAxis);
+                    }
+                    const Math::Vector3 worldAxis =
+                        isLocalSpace ? Math::Normalize(Math::RotateVector(ownerRotation, localAxis)) : localAxis;
+
+                    for (std::size_t particleIndex = 0U; particleIndex < countToExtract; ++particleIndex) {
+                        Math::Vector3 position{state.posX[particleIndex], state.posY[particleIndex],
+                                               state.posZ[particleIndex]};
+                        Math::Vector3 velocity = hasVel
+                            ? Math::Vector3{state.velX[particleIndex], state.velY[particleIndex],
+                                            state.velZ[particleIndex]}
+                            : Math::Vector3{};
+                        if (isLocalSpace) {
+                            position = ownerPosition + Math::RotateVector(ownerRotation, position);
+                            velocity = Math::RotateVector(ownerRotation, velocity);
+                        }
+                        if (!Math::IsFinite(position)) {
+                            continue;
+                        }
+                        if (!Math::IsFinite(velocity)) {
+                            velocity = Math::Vector3{};
+                        }
+
+                        const float rotationDegrees =
+                            hasRot && std::isfinite(state.rotation[particleIndex])
+                                ? state.rotation[particleIndex] : 0.0F;
+                        Math::Quaternion particleRotation{};
+                        if (rendererDesc.orient == 1 && Math::LengthSquared(velocity) > 1.0e-8F) {
+                            if (!Math::TryMakeLookAt(velocity, worldAxis, particleRotation)) {
+                                particleRotation = Math::Quaternion{};
+                            }
+                        }
+                        Math::Quaternion spinRotation{};
+                        if (!Math::TryMakeAxisAngle(worldAxis, rotationDegrees * kDegToRad, spinRotation)) {
+                            spinRotation = Math::Quaternion{};
+                        }
+                        particleRotation = Math::Multiply(particleRotation, spinRotation);
+                        Math::Quaternion normalizedRotation{};
+                        if (!Math::TryNormalize(particleRotation, normalizedRotation)) {
+                            normalizedRotation = Math::Quaternion{};
+                        }
+
+                        const float sizeX = hasSize && std::isfinite(state.sizeX[particleIndex])
+                            ? std::max(0.0F, state.sizeX[particleIndex]) : 1.0F;
+                        const float sizeY = hasSize && std::isfinite(state.sizeY[particleIndex])
+                            ? std::max(0.0F, state.sizeY[particleIndex]) : 1.0F;
+                        const Math::Vector3 scale{sizeX, sizeY, sizeX};
+                        const Math::Matrix4x4 worldMatrix =
+                            Math::Matrix4x4::ComposeTrs(position, normalizedRotation, scale);
+                        const Math::Vector3 relativePosition = position - safeCameraPos;
+                        const float sortDepth = hasValidForward
+                            ? Math::Dot(relativePosition, safeForward)
+                            : Math::Length(relativePosition);
+                        const float opacity = hasCol && std::isfinite(state.colA[particleIndex])
+                            ? std::clamp(state.colA[particleIndex], 0.0F, 1.0F) : 1.0F;
+                        batch.instances.push_back(VfxMeshInstance{
+                            worldMatrix, std::isfinite(sortDepth) ? sortDepth : 0.0F, opacity});
+                    }
+
+                    if (!batch.instances.empty()) {
+                        outDrawList.stats.meshInstancesExtracted += batch.instances.size();
+                        ++outDrawList.stats.meshBatchesExtracted;
+                        outDrawList.meshBatches.push_back(std::move(batch));
                     }
                     continue;
                 }
