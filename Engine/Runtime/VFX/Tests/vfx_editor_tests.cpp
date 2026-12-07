@@ -187,6 +187,9 @@ TEST(VfxEditorEmitterTest, RenameRejectsInvalidOrDuplicateNamesWithoutMutatingAs
     ASSERT_GE(system.emitters.size(), 2U);
     system.emitters[0].name = "Sparks";
     system.emitters[1].name = "Smoke";
+    auto& eventModule = system.emitters[1].particleUpdate.emplace_back(
+        Asset::MakeDefaultParticleModule(900101U, ParticleModuleType::EventOnDeath));
+    eventModule.strings["TargetEmitter"] = "Sparks";
 
     EXPECT_FALSE(RenameVfxEmitter(system, 0U, "Smoke"));
     EXPECT_FALSE(RenameVfxEmitter(system, 0U, ""));
@@ -197,6 +200,7 @@ TEST(VfxEditorEmitterTest, RenameRejectsInvalidOrDuplicateNamesWithoutMutatingAs
 
     EXPECT_TRUE(RenameVfxEmitter(system, 0U, "Sparks_Main"));
     EXPECT_EQ(system.emitters[0].name, "Sparks_Main");
+    EXPECT_EQ(eventModule.strings["TargetEmitter"], "Sparks_Main");
     EXPECT_TRUE(Asset::IsParticleSystemAssetValid(system));
 }
 
