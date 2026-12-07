@@ -140,10 +140,23 @@ bool RenameVfxEmitter(Asset::ParticleSystemAsset& system,
             return false;
         }
     }
-    if (system.emitters[emitterIndex].name == newName) {
+    Asset::ParticleEmitterAsset& renamedEmitter = system.emitters[emitterIndex];
+    if (renamedEmitter.name == newName) {
         return true;
     }
-    system.emitters[emitterIndex].name = newName;
+    const std::string oldName = renamedEmitter.name;
+    renamedEmitter.name = newName;
+    for (Asset::ParticleEmitterAsset& emitter : system.emitters) {
+        for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate,
+                            &emitter.render, &emitter.detached}) {
+            for (Asset::ParticleModule& module : *stage) {
+                const auto target = module.strings.find("TargetEmitter");
+                if (target != module.strings.end() && target->second == oldName) {
+                    target->second = newName;
+                }
+            }
+        }
+    }
     return true;
 }
 
