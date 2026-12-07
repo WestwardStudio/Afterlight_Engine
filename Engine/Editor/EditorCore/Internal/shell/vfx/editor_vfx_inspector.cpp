@@ -131,7 +131,10 @@ constexpr float kCurveTimeEpsilon = 1e-4F;
 bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
                               const std::size_t parameterIndex,
                               const std::string& newName) {
-    if (parameterIndex >= system.parameters.size() || newName.empty()) return false;
+    if (parameterIndex >= system.parameters.size() || newName.empty() ||
+        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\\0') != std::string::npos) {
+        return false;
+    }
     for (std::size_t i = 0U; i < system.parameters.size(); ++i) {
         if (i != parameterIndex && system.parameters[i].name == newName) return false;
     }
@@ -151,6 +154,57 @@ bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
             }
         }
     }
+    return true;
+}
+
+bool ChangeVfxUserParameterType(Asset::ParticleSystemAsset& system,
+                                  const std::size_t parameterIndex,
+                                  const Asset::ParticleUserParameterType newType) {
+    if (parameterIndex >= system.parameters.size() ||
+        static_cast<std::uint8_t>(newType) > static_cast<std::uint8_t>(Asset::ParticleUserParameterType::Int)) {
+        return false;
+    }
+
+    Asset::ParticleUserParameter& parameter = system.parameters[parameterIndex];
+    if (parameter.type == newType) {
+        return true;
+    }
+
+    const std::string& parameterName = parameter.name;
+    const Math::Color fallbackColor{parameter.value.x, parameter.value.y, parameter.value.z};
+    for (Asset::ParticleEmitterAsset& emitter : system.emitters) {
+        for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate,
+                            &emitter.render, &emitter.detached}) {
+            for (Asset::ParticleModule& module : *stage) {
+                for (auto& [pin, input] : module.floats) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameterName) {
+                        input.kind = Asset::ParticleValueKind::Constant;
+                        input.constant = parameter.value.x;
+                        input.parameter.clear();
+                        input.wireNode = 0U;
+                    }
+                }
+                for (auto& [pin, input] : module.vectors) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameterName) {
+                        input.kind = Asset::ParticleValueKind::Constant;
+                        input.constant = parameter.value;
+                        input.parameter.clear();
+                        input.wireNode = 0U;
+                    }
+                }
+                for (auto& [pin, input] : module.colors) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameterName) {
+                        input.kind = Asset::ParticleValueKind::Constant;
+                        input.constant = fallbackColor;
+                        input.alpha = parameter.alpha;
+                        input.parameter.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    parameter.type = newType;
     return true;
 }
 
