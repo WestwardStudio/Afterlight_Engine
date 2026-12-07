@@ -121,6 +121,8 @@ public:
     void ClearAllInstances() noexcept;
 
     [[nodiscard]] bool IsAlive(VfxHandle handle) const noexcept;
+    /// Enables opt-in per-emitter CPU timing on one active instance.
+    bool SetProfilingEnabled(VfxHandle handle, bool enabled) noexcept;
     bool SetOwner(VfxHandle handle, const VfxOwner& owner) noexcept;
 
     bool SetParameterFloat(VfxHandle handle, std::string_view name, float value);
