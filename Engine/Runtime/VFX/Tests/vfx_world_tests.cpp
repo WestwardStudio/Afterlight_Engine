@@ -98,6 +98,28 @@ TEST(VfxWorldTest, HandleGenerationPreventsStaleAliasAfterKillAndSlotReuse) {
     EXPECT_EQ(VfxHandle::FromPackedInt64(second.ToPackedInt64()), second);
 }
 
+TEST(VfxWorldTest, ProfilingToggleRequiresLiveHandleAndForwardsToInstance) {
+    VfxWorld world;
+    const ParticleSystemAsset asset = BuildConfigurableRateSystem(40.0F);
+    const VfxHandle handle = world.SpawnFromAsset("profile_test", asset);
+    ASSERT_TRUE(handle.IsValid());
+
+    EXPECT_FALSE(world.SetProfilingEnabled(kInvalidVfxHandle, true));
+    EXPECT_TRUE(world.SetProfilingEnabled(handle, true));
+    const VfxInstance* instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    EXPECT_TRUE(instance->IsProfilingEnabled());
+
+    world.Tick(1.0F / 60.0F);
+    instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    ASSERT_FALSE(instance->GetEmitterProfileSamples().empty());
+    EXPECT_GE(instance->GetLastTickCpuMs(), 0.0F);
+
+    ASSERT_TRUE(world.Kill(handle));
+    EXPECT_FALSE(world.SetProfilingEnabled(handle, false));
+}
+
 TEST(VfxWorldTest, StopAllowsExistingParticlesToExpireThenRetiresSlot) {
     VfxWorld world;
     ParticleSystemAsset asset = BuildConfigurableRateSystem(50.0F);
