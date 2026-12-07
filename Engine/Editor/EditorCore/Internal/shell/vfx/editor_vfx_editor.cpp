@@ -191,6 +191,9 @@ void EditorVfxEditor::Sync() {
         m_diagnosticsViewButton.reset();
         m_attributesViewButton.reset();
         m_lowerPanelTitle.reset();
+        m_particleDetailsLabel.reset();
+        m_selectedParticleId.reset();
+        m_particleSelectionEmitter = static_cast<std::size_t>(-1);
         m_compileSummaryLabel.reset();
         m_showAttributeSpreadsheet = false;
         m_emittersScroll.reset();
@@ -824,6 +827,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         m_showAttributeSpreadsheet = false;
         if (m_compileTable) m_compileTable->setVisible(true);
         if (m_attributeTable) m_attributeTable->setVisible(false);
+        if (m_particleDetailsLabel) m_particleDetailsLabel->setVisible(false);
         if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Compile Results");
         if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(true);
         if (m_attributesViewButton) m_attributesViewButton->setChecked(false);
@@ -833,7 +837,8 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         m_showAttributeSpreadsheet = true;
         if (m_compileTable) m_compileTable->setVisible(false);
         if (m_attributeTable) m_attributeTable->setVisible(true);
-        if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Attribute Spreadsheet");
+        if (m_particleDetailsLabel) m_particleDetailsLabel->setVisible(true);
+        if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Particle Debugger");
         if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(false);
         if (m_attributesViewButton) m_attributesViewButton->setChecked(true);
     };
@@ -977,11 +982,48 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
             default: return {};
         }
     };
+    m_attributeTable->onSelect = [this](const std::vector<int>& rows) {
+        const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+        if (session == nullptr || rows.empty()) {
+            m_selectedParticleId.reset();
+            if (m_particleDetailsLabel) {
+                m_particleDetailsLabel->setText("Select a particle to inspect its live attributes.");
+            }
+            return;
+        }
+        const VFX::VfxInstance* const instance =
+            session->previewWorld.TryGetInstance(session->previewHandle);
+        const int row = rows.front();
+        if (instance == nullptr || row < 0 ||
+            session->selectedEmitter >= instance->GetEmitterCount()) {
+            m_selectedParticleId.reset();
+            return;
+        }
+        const VFX::VfxEmitterState& state = instance->GetEmitterState(session->selectedEmitter);
+        const std::size_t particle = static_cast<std::size_t>(row);
+        if (particle >= state.liveCount || particle >= state.id.size()) {
+            m_selectedParticleId.reset();
+            return;
+        }
+        m_selectedParticleId = state.id[particle];
+        m_particleSelectionEmitter = session->selectedEmitter;
+        if (m_particleDetailsLabel) {
+            m_particleDetailsLabel->setText(
+                "Selected particle ID " + std::to_string(*m_selectedParticleId) +
+                "  |  Slot " + std::to_string(particle));
+        }
+    };
     m_attributeTable->setRowCount(0);
     m_attributeTable->setVisible(false);
 
+    m_particleDetailsLabel = prism::make<prism::Label>(
+        "Select a particle to inspect its live attributes.", prism::FontRole::Small);
+    m_particleDetailsLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
+    m_particleDetailsLabel->setVisible(false);
+
     auto compileBox = prism::vbox(0.0F);
     compileBox->add(MakeSectionHeader(std::move(compileHeader)));
+    compileBox->add(m_particleDetailsLabel);
     compileBox->add(m_compileTable, prism::Slot{1.0F});
     compileBox->add(m_attributeTable, prism::Slot{1.0F});
 
