@@ -176,6 +176,30 @@ TEST(VfxEditorGraphTest, BuildThenExtract_PreservesEmitterStackModuleOrder) {
     }
 }
 
+TEST(VfxEditorEmitterTest, RenameRejectsInvalidOrDuplicateNamesWithoutMutatingAsset) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+    if (system.emitters.size() == 1U) {
+        Asset::ParticleEmitterAsset second = system.emitters.front();
+        second.name = "SecondEmitter";
+        system.emitters.push_back(std::move(second));
+    }
+    ASSERT_GE(system.emitters.size(), 2U);
+    system.emitters[0].name = "Sparks";
+    system.emitters[1].name = "Smoke";
+
+    EXPECT_FALSE(RenameVfxEmitter(system, 0U, "Smoke"));
+    EXPECT_FALSE(RenameVfxEmitter(system, 0U, ""));
+    EXPECT_FALSE(RenameVfxEmitter(
+        system, 0U, std::string(Asset::kMaximumParticleNameBytes + 1U, 'x')));
+    EXPECT_FALSE(RenameVfxEmitter(system, 0U, std::string("bad\\0name", 8U)));
+    EXPECT_EQ(system.emitters[0].name, "Sparks");
+
+    EXPECT_TRUE(RenameVfxEmitter(system, 0U, "Sparks_Main"));
+    EXPECT_EQ(system.emitters[0].name, "Sparks_Main");
+    EXPECT_TRUE(Asset::IsParticleSystemAssetValid(system));
+}
+
 TEST(VfxEditorParameterTest, RenamePropagatesBindingsAndRejectsDuplicateNames) {
     ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
     system.parameters.push_back(Asset::ParticleUserParameter{.name = "Intensity", .type = Asset::ParticleUserParameterType::Float, .value = Math::Vector3{3.5F, 0.0F, 0.0F}});
