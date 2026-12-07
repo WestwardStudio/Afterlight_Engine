@@ -983,6 +983,9 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         }
     };
     m_attributeTable->onSelect = [this](const std::vector<int>& rows) {
+        if (m_syncingParticleSelection) {
+            return;
+        }
         const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
         if (session == nullptr || rows.empty()) {
             m_selectedParticleId.reset();
@@ -1840,7 +1843,9 @@ void EditorVfxEditor::Refresh() {
         if (m_particleSelectionEmitter != session->selectedEmitter) {
             m_particleSelectionEmitter = session->selectedEmitter;
             m_selectedParticleId.reset();
+            m_syncingParticleSelection = true;
             m_attributeTable->select({});
+            m_syncingParticleSelection = false;
         }
         if (m_selectedParticleId.has_value() && state != nullptr) {
             const auto selectedIndex = FindVfxParticleIndexById(state->id, liveCount, *m_selectedParticleId);
@@ -1852,7 +1857,9 @@ void EditorVfxEditor::Refresh() {
                 const int selectedRow = static_cast<int>(*selectedIndex);
                 const auto& selectedRows = m_attributeTable->selection();
                 if (selectedRows.size() != 1U || *selectedRows.begin() != selectedRow) {
+                    m_syncingParticleSelection = true;
                     m_attributeTable->select({selectedRow});
+                    m_syncingParticleSelection = false;
                 }
                 if (m_particleDetailsLabel) {
                     const std::size_t p = *selectedIndex;
