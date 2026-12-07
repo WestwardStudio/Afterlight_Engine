@@ -9,6 +9,7 @@
 #include <memory>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 
 #include "Support/test_scratch.h"
 
@@ -93,6 +94,149 @@ TEST(VfxEditorGraphTest, BuildThenExtract_RoundTripsEveryTemplateEmitter) {
             EXPECT_TRUE(extracted == ref) << "template " << static_cast<int>(kind) << " emitter " << i;
         }
     }
+}
+
+TEST(VfxEditorGraphTest, BuildThenExtract_PreservesDisabledModuleState) {
+    EnsurePrismHosted();
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+
+    Asset::ParticleModule* disabledModule = nullptr;
+    Asset::ParticleEmitterAsset& emitter = system.emitters.front();
+    for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn,
+                        &emitter.particleUpdate, &emitter.render}) {
+        if (!stage->empty()) {
+            disabledModule = &stage->front();
+            break;
+        }
+    }
+    ASSERT_NE(disabledModule, nullptr) << "the Sparks template must contain an executable module";
+    const std::uint32_t disabledId = disabledModule->id;
+    disabledModule->enabled = false;
+
+    prism::BlueprintGraph graph;
+    BuildEmitterGraph(system, 0U, graph);
+    Asset::ParticleEmitterAsset extracted;
+    ASSERT_TRUE(ExtractEmitterFromGraph(graph, system, 0U, extracted));
+
+    const auto findModule = [disabledId](const Asset::ParticleEmitterAsset& source)
+        -> const Asset::ParticleModule* {
+        for (const auto* stage : {&source.emitterUpdate, &source.particleSpawn,
+                                  &source.particleUpdate, &source.render, &source.detached}) {
+            const auto it = std::find_if(stage->begin(), stage->end(),
+                                         [disabledId](const Asset::ParticleModule& module) {
+                                             return module.id == disabledId;
+                                         });
+            if (it != stage->end()) {
+                return &*it;
+            }
+        }
+        return nullptr;
+    };
+    const Asset::ParticleModule* const roundTripped = findModule(extracted);
+    ASSERT_NE(roundTripped, nullptr);
+    EXPECT_FALSE(roundTripped->enabled);
+}
+
+TEST(VfxEditorGraphTest, BuildThenExtract_PreservesEmitterStackModuleOrder) {
+    EnsurePrismHosted();
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+    Asset::ParticleEmitterAsset& emitter = system.emitters.front();
+
+    std::vector<Asset::ParticleModule>* orderedStage = nullptr;
+    std::size_t stageIndex = 0U;
+    std::array<std::vector<Asset::ParticleModule>*, 4U> stages{
+        &emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate, &emitter.render};
+    for (std::size_t i = 0U; i < stages.size(); ++i) {
+        if (stages[i]->size() >= 2U) {
+            orderedStage = stages[i];
+            stageIndex = i;
+            break;
+        }
+    }
+    ASSERT_NE(orderedStage, nullptr) << "the Sparks template must contain a stage with multiple modules";
+
+    std::iter_swap(orderedStage->begin(), std::next(orderedStage->begin()));
+    std::vector<std::uint32_t> expectedIds;
+    for (const Asset::ParticleModule& module : *orderedStage) {
+        expectedIds.push_back(module.id);
+    }
+
+    prism::BlueprintGraph graph;
+    BuildEmitterGraph(system, 0U, graph);
+    Asset::ParticleEmitterAsset extracted;
+    ASSERT_TRUE(ExtractEmitterFromGraph(graph, system, 0U, extracted));
+
+    const std::array<const std::vector<Asset::ParticleModule>*, 4U> extractedStages{
+        &extracted.emitterUpdate, &extracted.particleSpawn, &extracted.particleUpdate, &extracted.render};
+    ASSERT_EQ(extractedStages[stageIndex]->size(), expectedIds.size());
+    for (std::size_t i = 0U; i < expectedIds.size(); ++i) {
+        EXPECT_EQ((*extractedStages[stageIndex])[i].id, expectedIds[i]) << "module order at index " << i;
+    }
+}
+
+TEST(VfxEditorParameterTest, RenamePropagatesBindingsAndRejectsDuplicateNames) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Intensity", .type = Asset::ParticleUserParameterType::Float, .value = Math::Vector3{3.5F, 0.0F, 0.0F}});
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Tint", .type = Asset::ParticleUserParameterType::Color, .value = Math::Vector3{1.0F, 0.5F, 0.25F}});
+    ASSERT_FALSE(system.emitters.empty());
+    auto& module = system.emitters.front().particleUpdate.emplace_back();
+    module.id = 900001U;
+    module.floats["Strength"].kind = Asset::ParticleValueKind::UserParameter;
+    module.floats["Strength"].parameter = "Intensity";
+    module.colors["Color"].kind = Asset::ParticleValueKind::UserParameter;
+    module.colors["Color"].parameter = "Tint";
+    EXPECT_FALSE(RenameVfxUserParameter(system, 0U, "Tint"));
+    EXPECT_EQ(system.parameters[0].name, "Intensity");
+    ASSERT_TRUE(RenameVfxUserParameter(system, 0U, "BurstStrength"));
+    EXPECT_EQ(module.floats["Strength"].parameter, "BurstStrength");
+}
+
+TEST(VfxEditorParameterTest, ChangingTypeResolvesExistingBindingsBeforeChangingType) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    system.parameters.push_back(Asset::ParticleUserParameter{
+        .name = "SharedValue",
+        .type = Asset::ParticleUserParameterType::Float,
+        .value = Math::Vector3{2.75F, 0.0F, 0.0F}});
+    ASSERT_FALSE(system.emitters.empty());
+    auto& module = system.emitters.front().particleUpdate.emplace_back();
+    module.id = 900003U;
+    module.floats["Scalar"].kind = Asset::ParticleValueKind::UserParameter;
+    module.floats["Scalar"].parameter = "SharedValue";
+
+    ASSERT_TRUE(ChangeVfxUserParameterType(system, 0U, Asset::ParticleUserParameterType::Vector));
+    EXPECT_EQ(system.parameters[0].type, Asset::ParticleUserParameterType::Vector);
+    EXPECT_EQ(module.floats["Scalar"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.floats["Scalar"].constant, 2.75F);
+    EXPECT_TRUE(module.floats["Scalar"].parameter.empty());
+    EXPECT_EQ(module.floats["Scalar"].wireNode, 0U);
+}
+
+TEST(VfxEditorParameterTest, DeleteResolvesBindingsToCurrentDefaults) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Scalar", .type = Asset::ParticleUserParameterType::Float, .value = Math::Vector3{4.25F, 0.0F, 0.0F}});
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Direction", .type = Asset::ParticleUserParameterType::Vector, .value = Math::Vector3{1.0F, 2.0F, 3.0F}});
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Tint", .type = Asset::ParticleUserParameterType::Color, .value = Math::Vector3{0.2F, 0.4F, 0.6F}, .alpha = 0.35F});
+    ASSERT_FALSE(system.emitters.empty());
+    auto& module = system.emitters.front().particleUpdate.emplace_back();
+    module.id = 900002U;
+    module.floats["Scalar"].kind = Asset::ParticleValueKind::UserParameter; module.floats["Scalar"].parameter = "Scalar";
+    module.vectors["Direction"].kind = Asset::ParticleValueKind::UserParameter; module.vectors["Direction"].parameter = "Direction";
+    module.colors["Tint"].kind = Asset::ParticleValueKind::UserParameter; module.colors["Tint"].parameter = "Tint";
+    ASSERT_TRUE(DeleteVfxUserParameter(system, 0U));
+    ASSERT_TRUE(DeleteVfxUserParameter(system, 0U));
+    ASSERT_TRUE(DeleteVfxUserParameter(system, 0U));
+    EXPECT_TRUE(system.parameters.empty());
+    EXPECT_EQ(module.floats["Scalar"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.floats["Scalar"].constant, 4.25F);
+    EXPECT_EQ(module.vectors["Direction"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.vectors["Direction"].constant.x, 1.0F);
+    EXPECT_FLOAT_EQ(module.vectors["Direction"].constant.y, 2.0F);
+    EXPECT_FLOAT_EQ(module.vectors["Direction"].constant.z, 3.0F);
+    EXPECT_EQ(module.colors["Tint"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.colors["Tint"].constant.g, 0.4F);
+    EXPECT_FLOAT_EQ(module.colors["Tint"].alpha, 0.35F);
 }
 
 TEST(VfxEditorCurveTest, AddMoveDeleteAndTangentsKeepKeysSortedAndBounded) {

@@ -37,6 +37,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -161,6 +163,8 @@ void EditorVfxEditor::SelectModuleId(const std::uint32_t moduleId) {
     if (m_graph && moduleId != 0U) {
         m_graph->select(static_cast<int>(moduleId));
     }
+    RebuildSystemOverview();
+    RebuildStackList();
     if (m_window != 0 && m_host.IsReady()) {
         m_host.App().runInWindow(m_window, [this] { RebuildInspector(); });
     }
@@ -183,6 +187,9 @@ void EditorVfxEditor::Sync() {
         m_compileTable.reset();
         m_compileSummaryLabel.reset();
         m_emittersScroll.reset();
+        m_hierarchyTree.reset();
+        m_stackScroll.reset();
+        m_stackPanel.reset();
         m_addEmitterButton.reset();
         m_parametersScroll.reset();
         m_inspectorScroll.reset();
@@ -427,7 +434,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildTitleBar() {
 
 void EditorVfxEditor::SetGraphFocus(const bool on) {
     m_graphFocus = on;
-    for (const std::shared_ptr<prism::Widget>& panel : {m_leftColumn, m_rightColumn, m_compilePanel}) {
+    for (const std::shared_ptr<prism::Widget>& panel : {m_leftColumn, m_rightColumn, m_compilePanel, m_stackPanel}) {
         if (panel) {
             panel->setVisible(!on);
         }
@@ -645,9 +652,73 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildLeftColumn() {
     emittersBox->add(MakeSectionHeader(std::move(emittersHeader)));
     emittersBox->add(m_emittersScroll, prism::Slot{1.0F});
 
+    auto overviewHeader = prism::hbox(4.0F);
+    overviewHeader->setPadding(prism::Margin(8.0F, 4.0F, 6.0F, 4.0F));
+    overviewHeader->add(prism::make<prism::Label>("System Overview", prism::FontRole::Medium), CentreSlot());
+    overviewHeader->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+    overviewHeader->add(prism::make<prism::Label>("Effect hierarchy", prism::FontRole::Small), CentreSlot());
+    m_hierarchyTree = prism::make<prism::TreeView>();
+    m_hierarchyTree->setShowGuides(true);
+    m_hierarchyTree->onSelect = [this](const std::vector<prism::TreeNode*>& nodes) {
+        if (nodes.empty()) {
+            return;
+        }
+        Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+        if (session == nullptr) {
+            return;
+        }
+        const int id = nodes.front()->id;
+        if (id == -500) {
+            return;
+        }
+        std::size_t emitterIndex = 0U;
+        std::uint32_t moduleId = 0U;
+        if (id < -1000) {
+            const int encoded = -2000 - id;
+            emitterIndex = static_cast<std::size_t>(encoded / 5);
+        } else if (id < 0) {
+            emitterIndex = static_cast<std::size_t>(-id - 1);
+        } else {
+            const auto selection = m_hierarchyModuleSelection.find(id);
+            if (selection == m_hierarchyModuleSelection.end()) {
+                return;
+            }
+            emitterIndex = selection->second.first;
+            moduleId = selection->second.second;
+        }
+        if (emitterIndex >= session->system.emitters.size()) {
+            return;
+        }
+        if (session->selectedEmitter != emitterIndex) {
+            session->selectedEmitter = emitterIndex;
+        }
+        if (m_selectedModuleId != moduleId) {
+            m_selectedModuleId = moduleId;
+        }
+        if (moduleId != 0U && m_graph) {
+            m_graph->select(static_cast<int>(moduleId));
+            m_graph->frameSelection();
+        }
+        if (moduleId == 0U && m_graph && session->selectedEmitter == m_shownEmitterIndex) {
+            m_graph->frameAll();
+        }
+        RebuildEmittersList();
+        RebuildSystemOverview();
+        RebuildStackList();
+        RebuildInspector();
+    };
+    auto overviewBox = prism::vbox(0.0F);
+    overviewBox->add(MakeSectionHeader(std::move(overviewHeader)));
+    overviewBox->add(m_hierarchyTree, prism::Slot{1.0F});
+
+    auto emitterWorkspace = prism::make<prism::Splitter>(prism::Orientation::Vertical);
+    emitterWorkspace->add(Panel(overviewBox), prism::Splitter::Pane{155.0F, 105.0F, 1e9F, true});
+    emitterWorkspace->add(Panel(emittersBox), prism::Splitter::Pane{155.0F, 115.0F, 1e9F, true});
+    EditorLayoutStore::Instance().BindSplitter("vfx.emitterWorkspace", *emitterWorkspace);
+
     auto leftSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
     leftSplit->add(Panel(previewPane), prism::Splitter::Pane{470.0F, 280.0F, 1e9F, true});
-    leftSplit->add(Panel(emittersBox), prism::Splitter::Pane{310.0F, 160.0F, 1e9F, false});
+    leftSplit->add(emitterWorkspace, prism::Splitter::Pane{310.0F, 220.0F, 1e9F, false});
     EditorLayoutStore::Instance().BindSplitter("vfx.left", *leftSplit);
     return leftSplit;
 }
@@ -712,6 +783,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         if (picked != m_selectedModuleId) {
             m_selectedModuleId = picked;
             m_shownModuleId = picked;
+            RebuildStackList();
             RebuildInspector();
         }
     };
@@ -795,10 +867,27 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     compileBox->add(MakeSectionHeader(std::move(compileHeader)));
     compileBox->add(m_compileTable, prism::Slot{1.0F});
 
-    auto centreSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
-    centreSplit->add(Panel(graphBox), prism::Splitter::Pane{590.0F, 260.0F, 1e9F, true});
+    // The lower workspace pairs the module stack with diagnostics. Both are views over the
+    // same session/asset; the graph remains authoritative for execution order and connections.
+    auto stackHeader = prism::hbox(6.0F);
+    stackHeader->setPadding(prism::Margin(8.0F, 4.0F, 8.0F, 4.0F));
+    stackHeader->add(prism::make<prism::Label>("Emitter Stack", prism::FontRole::Medium), CentreSlot());
+    stackHeader->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+    stackHeader->add(prism::make<prism::Label>("Execution order", prism::FontRole::Small), CentreSlot());
+    m_stackScroll = prism::make<prism::ScrollBox>();
+    auto stackBox = prism::vbox(0.0F);
+    stackBox->add(MakeSectionHeader(std::move(stackHeader)));
+    stackBox->add(m_stackScroll, prism::Slot{1.0F});
+    m_stackPanel = Panel(stackBox);
+
+    auto lowerSplit = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
+    lowerSplit->add(m_stackPanel, prism::Splitter::Pane{360.0F, 220.0F, 1e9F, false});
     m_compilePanel = Panel(compileBox);
-    centreSplit->add(m_compilePanel, prism::Splitter::Pane{165.0F, 110.0F, 360.0F, false});
+    lowerSplit->add(m_compilePanel, prism::Splitter::Pane{500.0F, 220.0F, 1e9F, true});
+
+    auto centreSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
+    centreSplit->add(Panel(graphBox), prism::Splitter::Pane{590.0F, 300.0F, 1e9F, true});
+    centreSplit->add(lowerSplit, prism::Splitter::Pane{245.0F, 170.0F, 420.0F, false});
     EditorLayoutStore::Instance().BindSplitter("vfx.centre", *centreSplit);
     return centreSplit;
 }
@@ -884,6 +973,84 @@ void EditorVfxEditor::ShowAddEmitterMenu(const prism::Rect anchor) {
         }, "", prism::Icon::Light));
     }
     prism::showMenu(std::move(items), anchor, prism::PopupPlacement::Below);
+}
+
+void EditorVfxEditor::RebuildSystemOverview() {
+    if (!m_hierarchyTree) {
+        return;
+    }
+    m_hierarchyModuleSelection.clear();
+    const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+    if (session == nullptr) {
+        m_hierarchyTree->clear();
+        return;
+    }
+
+    m_hierarchyTree->clear();
+    int nextModuleNodeId = std::numeric_limits<int>::max();
+    const std::string systemName = session->path.stem().empty()
+                                       ? "Particle System"
+                                       : session->path.stem().string();
+    prism::TreeNode* const root = m_hierarchyTree->addNode(nullptr, systemName, prism::Icon::VfxGraph, -500);
+    root->toggles = false;
+    root->expanded = true;
+
+    const auto addStage = [this, &nextModuleNodeId](prism::TreeNode* emitterNode, const std::size_t emitterIndex,
+                                 const std::size_t stageIndex, const char* label,
+                                 const std::vector<Asset::ParticleModule>& modules) {
+        const int stageId = -2000 - static_cast<int>(emitterIndex * 5U + stageIndex);
+        prism::TreeNode* const stageNode = m_hierarchyTree->addNode(
+            emitterNode, label, prism::Icon::Folder, stageId);
+        stageNode->toggles = false;
+        stageNode->badge = std::to_string(modules.size());
+        stageNode->expanded = false;
+        for (const Asset::ParticleModule& module : modules) {
+            const Asset::ParticleModuleDescriptor* const descriptor =
+                Asset::FindParticleModuleDescriptor(module.type);
+            const std::string moduleName = descriptor != nullptr
+                                               ? std::string(descriptor->displayName)
+                                               : "Unknown Module";
+            if (module.id == 0U || module.id > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+                continue;
+            }
+            const int moduleNodeId = nextModuleNodeId--;
+            m_hierarchyModuleSelection.emplace(moduleNodeId, std::pair{emitterIndex, module.id});
+            prism::TreeNode* const moduleNode = m_hierarchyTree->addNode(
+                stageNode, moduleName, prism::Icon::VfxGraph, moduleNodeId);
+            moduleNode->toggles = false;
+            moduleNode->badge = module.enabled ? ("#" + std::to_string(module.id))
+                                               : ("OFF  #" + std::to_string(module.id));
+        }
+    };
+
+    for (std::size_t i = 0U; i < session->system.emitters.size(); ++i) {
+        const Asset::ParticleEmitterAsset& emitter = session->system.emitters[i];
+        const std::string emitterName = emitter.name.empty()
+                                            ? ("Emitter " + std::to_string(i + 1U))
+                                            : emitter.name;
+        prism::TreeNode* const emitterNode = m_hierarchyTree->addNode(
+            root, emitterName, prism::Icon::Light, -1 - static_cast<int>(i));
+        emitterNode->toggles = false;
+        emitterNode->badge = emitter.enabled ? "ON" : "OFF";
+        emitterNode->expanded = i == session->selectedEmitter;
+        addStage(emitterNode, i, 0U, "Emitter Update", emitter.emitterUpdate);
+        addStage(emitterNode, i, 1U, "Particle Spawn", emitter.particleSpawn);
+        addStage(emitterNode, i, 2U, "Particle Update", emitter.particleUpdate);
+        addStage(emitterNode, i, 3U, "Render", emitter.render);
+        addStage(emitterNode, i, 4U, "Detached", emitter.detached);
+    }
+
+    int selectedId = -1 - static_cast<int>(session->selectedEmitter);
+    if (m_selectedModuleId != 0U) {
+        for (const auto& [nodeId, selection] : m_hierarchyModuleSelection) {
+            if (selection.first == session->selectedEmitter && selection.second == m_selectedModuleId) {
+                selectedId = nodeId;
+                break;
+            }
+        }
+    }
+    m_hierarchyTree->setSelection({selectedId});
+    m_hierarchyTree->refresh();
 }
 
 void EditorVfxEditor::RebuildEmittersList() {
@@ -1084,6 +1251,154 @@ void EditorVfxEditor::RebuildEmittersList() {
     m_emittersScroll->setContent(prism::make<FitWidth>(list));
 }
 
+void EditorVfxEditor::RebuildStackList() {
+    if (!m_stackScroll) {
+        return;
+    }
+    Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+    if (session == nullptr || session->selectedEmitter >= session->system.emitters.size()) {
+        m_stackScroll->setContent(prism::make<prism::Label>("No emitter selected.", prism::FontRole::Small));
+        return;
+    }
+
+    const std::size_t emitterIndex = session->selectedEmitter;
+    const Asset::ParticleEmitterAsset& emitter = session->system.emitters[emitterIndex];
+    auto list = prism::vbox(3.0F);
+    list->setPadding(prism::Margin(6.0F));
+
+    const auto addStage = [this, &list, emitterIndex](
+                              const char* stageName,
+                              const std::vector<Asset::ParticleModule>& modules,
+                              const bool allowReorder) {
+        if (modules.empty()) {
+            return;
+        }
+        auto header = prism::hbox();
+        auto label = prism::make<prism::Label>(stageName, prism::FontRole::Small);
+        label->setColor(prism::ThemeColor(&prism::Theme::textDim));
+        header->add(label, CentreSlot());
+        header->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+        header->add(prism::make<prism::Label>(std::to_string(modules.size()), prism::FontRole::Mono), CentreSlot());
+        list->add(MakeSectionHeader(std::move(header)));
+
+        for (std::size_t moduleIndex = 0U; moduleIndex < modules.size(); ++moduleIndex) {
+            const Asset::ParticleModule& module = modules[moduleIndex];
+            const Asset::ParticleModuleDescriptor* const descriptor =
+                Asset::FindParticleModuleDescriptor(module.type);
+            const std::string moduleName = descriptor != nullptr
+                                               ? std::string(descriptor->displayName)
+                                               : "Unknown Module";
+            auto row = prism::hbox(4.0F);
+            row->setPadding(prism::Margin(2.0F, 1.0F, 2.0F, 1.0F));
+
+            auto enabled = prism::make<prism::CheckBox>("", module.enabled);
+            enabled->setTooltip("Enable or disable this module");
+            enabled->onChange = [this, emitterIndex, moduleId = module.id](const bool value) {
+                m_editor.EditVfxSystem([emitterIndex, moduleId, value](Asset::ParticleSystemAsset& system) {
+                    if (emitterIndex >= system.emitters.size()) {
+                        return;
+                    }
+                    Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                    const auto setEnabled = [moduleId, value](std::vector<Asset::ParticleModule>& stage) {
+                        for (Asset::ParticleModule& candidate : stage) {
+                            if (candidate.id == moduleId) {
+                                candidate.enabled = value;
+                                return;
+                            }
+                        }
+                    };
+                    setEnabled(target.emitterUpdate);
+                    setEnabled(target.particleSpawn);
+                    setEnabled(target.particleUpdate);
+                    setEnabled(target.render);
+                    setEnabled(target.detached);
+                });
+            };
+            row->add(enabled, CentreSlot());
+
+            const bool selected = module.id == m_selectedModuleId;
+            auto select = prism::make<prism::Button>(
+                moduleName, prism::Icon::VfxGraph,
+                selected ? prism::ButtonStyle::Primary : prism::ButtonStyle::Flat);
+            select->setTooltip(descriptor != nullptr ? std::string(descriptor->description)
+                                                     : "Unknown VFX module");
+            select->onClick = [this, moduleId = module.id] {
+                SelectModuleId(moduleId);
+                if (m_graph) {
+                    m_graph->frameSelection();
+                }
+            };
+            row->add(select, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
+
+            if (allowReorder) {
+                auto moveUp = prism::make<prism::Button>("", prism::Icon::ChevronUp, prism::ButtonStyle::Flat);
+                moveUp->setTooltip("Move module earlier in this stage");
+                moveUp->setEnabled(moduleIndex > 0U);
+                moveUp->onClick = [this, emitterIndex, moduleId = module.id]() {
+                    m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
+                        if (emitterIndex >= system.emitters.size()) {
+                            return;
+                        }
+                        Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                        for (auto* stage : {&target.emitterUpdate, &target.particleSpawn,
+                                            &target.particleUpdate, &target.render}) {
+                            const auto it = std::find_if(stage->begin(), stage->end(),
+                                [moduleId](const Asset::ParticleModule& candidate) { return candidate.id == moduleId; });
+                            if (it != stage->end() && it != stage->begin()) {
+                                std::iter_swap(it, std::prev(it));
+                                return;
+                            }
+                        }
+                    });
+                };
+                auto moveDown = prism::make<prism::Button>("", prism::Icon::ChevronDown, prism::ButtonStyle::Flat);
+                moveDown->setTooltip("Move module later in this stage");
+                moveDown->setEnabled(moduleIndex + 1U < modules.size());
+                moveDown->onClick = [this, emitterIndex, moduleId = module.id]() {
+                    m_editor.EditVfxSystem([emitterIndex, moduleId](Asset::ParticleSystemAsset& system) {
+                        if (emitterIndex >= system.emitters.size()) {
+                            return;
+                        }
+                        Asset::ParticleEmitterAsset& target = system.emitters[emitterIndex];
+                        for (auto* stage : {&target.emitterUpdate, &target.particleSpawn,
+                                            &target.particleUpdate, &target.render}) {
+                            const auto it = std::find_if(stage->begin(), stage->end(),
+                                [moduleId](const Asset::ParticleModule& candidate) { return candidate.id == moduleId; });
+                            if (it != stage->end() && std::next(it) != stage->end()) {
+                                std::iter_swap(it, std::next(it));
+                                return;
+                            }
+                        }
+                    });
+                };
+                row->add(moveUp, CentreSlot());
+                row->add(moveDown, CentreSlot());
+            }
+
+            auto idLabel = prism::make<prism::Label>("#" + std::to_string(module.id), prism::FontRole::Mono);
+            idLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
+            row->add(idLabel, CentreSlot());
+            list->add(row);
+        }
+    };
+
+    addStage("EMITTER UPDATE", emitter.emitterUpdate, true);
+    addStage("PARTICLE SPAWN", emitter.particleSpawn, true);
+    addStage("PARTICLE UPDATE", emitter.particleUpdate, true);
+    addStage("RENDER", emitter.render, true);
+    addStage("DETACHED", emitter.detached, false);
+
+    if (emitter.emitterUpdate.empty() && emitter.particleSpawn.empty() &&
+        emitter.particleUpdate.empty() && emitter.render.empty() && emitter.detached.empty()) {
+        auto empty = prism::make<prism::Label>("This emitter has no modules yet. Add modules from the PRISM graph.",
+                                               prism::FontRole::Small);
+        empty->setColor(prism::ThemeColor(&prism::Theme::textDim));
+        list->add(empty);
+    }
+
+    m_stackScroll->setContent(prism::make<FitWidth>(list));
+}
+
 void EditorVfxEditor::RebuildParametersList() {
     if (!m_parametersScroll) {
         return;
@@ -1115,36 +1430,9 @@ void EditorVfxEditor::RebuildParametersList() {
 
         auto nameField = prism::make<prism::TextInput>(param.name, "Name");
         nameField->onCommit = [this, i](const std::string& newName) {
-            if (newName.empty()) {
-                return;
-            }
+            if (newName.empty()) return;
             m_editor.EditVfxSystem([i, newName](Asset::ParticleSystemAsset& sys) {
-                if (i >= sys.parameters.size()) {
-                    return;
-                }
-                const std::string oldName = sys.parameters[i].name;
-                sys.parameters[i].name = newName;
-                for (Asset::ParticleEmitterAsset& em : sys.emitters) {
-                    for (auto* stageVec : {&em.emitterUpdate, &em.particleSpawn, &em.particleUpdate, &em.render, &em.detached}) {
-                        for (Asset::ParticleModule& mod : *stageVec) {
-                            for (auto& [pin, in] : mod.floats) {
-                                if (in.kind == Asset::ParticleValueKind::UserParameter && in.parameter == oldName) {
-                                    in.parameter = newName;
-                                }
-                            }
-                            for (auto& [pin, in] : mod.vectors) {
-                                if (in.kind == Asset::ParticleValueKind::UserParameter && in.parameter == oldName) {
-                                    in.parameter = newName;
-                                }
-                            }
-                            for (auto& [pin, in] : mod.colors) {
-                                if (in.kind == Asset::ParticleValueKind::UserParameter && in.parameter == oldName) {
-                                    in.parameter = newName;
-                                }
-                            }
-                        }
-                    }
-                }
+                static_cast<void>(RenameVfxUserParameter(sys, i, newName));
             });
         };
         topRow->add(nameField, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
@@ -1155,7 +1443,8 @@ void EditorVfxEditor::RebuildParametersList() {
         typeCombo->onChange = [this, i](const int typeIdx) {
             m_editor.EditVfxSystem([i, typeIdx](Asset::ParticleSystemAsset& sys) {
                 if (i < sys.parameters.size() && typeIdx >= 0 && typeIdx <= 4) {
-                    sys.parameters[i].type = static_cast<Asset::ParticleUserParameterType>(typeIdx);
+                    static_cast<void>(ChangeVfxUserParameterType(
+                        sys, i, static_cast<Asset::ParticleUserParameterType>(typeIdx)));
                 }
             });
         };
@@ -1167,9 +1456,7 @@ void EditorVfxEditor::RebuildParametersList() {
         auto delBtn = prism::make<prism::Button>("", prism::Icon::Trash, prism::ButtonStyle::Flat);
         delBtn->onClick = [this, i] {
             m_editor.EditVfxSystem([i](Asset::ParticleSystemAsset& sys) {
-                if (i < sys.parameters.size()) {
-                    sys.parameters.erase(sys.parameters.begin() + static_cast<std::ptrdiff_t>(i));
-                }
+                static_cast<void>(DeleteVfxUserParameter(sys, i));
             });
         };
         topRow->add(delBtn, CentreSlot());
@@ -1310,6 +1597,9 @@ void EditorVfxEditor::SyncGraphToAsset() {
         m_shownCompileCount = updated->compileMessages.size();
         ApplyVfxCompileMessagesToGraph(*m_graph, updated->compileMessages);
     }
+    RebuildEmittersList();
+    RebuildSystemOverview();
+    RebuildStackList();
     RebuildCompileTable();
     RebuildInspector();
     m_syncingGraph = false;
@@ -1481,6 +1771,8 @@ void EditorVfxEditor::Refresh() {
         m_shownCompileCount = session->compileMessages.size();
         m_shownValid = true;
         RebuildEmittersList();
+        RebuildSystemOverview();
+        RebuildStackList();
         RebuildParametersList();
         RebuildGraphFromAsset();
         if (emitterChanged && m_graph) {
@@ -1492,6 +1784,8 @@ void EditorVfxEditor::Refresh() {
         if (selectionChanged) {
             // Selection changes update only the Inspector; never rebuild the graph mid-drag.
             m_shownModuleId = m_selectedModuleId;
+            RebuildSystemOverview();
+            RebuildStackList();
             RebuildInspector();
         }
         if (m_shownCompileCount != session->compileMessages.size()) {

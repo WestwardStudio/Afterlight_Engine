@@ -18,6 +18,20 @@ namespace AE::Editor {
 
 class Editor;
 
+/// Renames a user parameter without creating duplicate names; updates every module binding atomically.
+[[nodiscard]] bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
+                                          std::size_t parameterIndex,
+                                          const std::string& newName);
+
+/// Removes a user parameter and converts all of its bindings to the parameter's current default value.
+[[nodiscard]] bool DeleteVfxUserParameter(Asset::ParticleSystemAsset& system,
+                                          std::size_t parameterIndex);
+
+/// Changes a parameter type while converting existing bindings to their current defaults.
+[[nodiscard]] bool ChangeVfxUserParameterType(Asset::ParticleSystemAsset& system,
+                                              std::size_t parameterIndex,
+                                              Asset::ParticleUserParameterType newType);
+
 /// Built-in curve presets for VFX float curve inputs.
 enum class VfxCurvePreset : std::uint8_t {
     Linear = 0,
