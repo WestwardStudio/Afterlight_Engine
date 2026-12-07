@@ -1080,8 +1080,8 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
             liveCount = instance->GetEmitterState(emitterIndex).liveCount;
             capacity = instance->GetProgram(emitterIndex).maxParticles;
         }
-        const float cpuMs = emitterIndex < session->lastEmitterCpuMs.size()
-                                ? session->lastEmitterCpuMs[emitterIndex] : 0.0F;
+        const bool hasCpuSample = emitterIndex < session->lastEmitterCpuMs.size();
+        const float cpuMs = hasCpuSample ? session->lastEmitterCpuMs[emitterIndex] : 0.0F;
         float totalCpuMs = 0.0F;
         for (const float value : session->lastEmitterCpuMs) totalCpuMs += value;
         const auto format = [](const char* pattern, const double value) {
@@ -1093,8 +1093,8 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
             case 0: return session->system.emitters[emitterIndex].name;
             case 1: return std::to_string(liveCount);
             case 2: return std::to_string(capacity);
-            case 3: return format("%.3f", static_cast<double>(cpuMs));
-            case 4: return totalCpuMs > 0.0F
+            case 3: return hasCpuSample ? format("%.3f", static_cast<double>(cpuMs)) : std::string("—");
+            case 4: return hasCpuSample && totalCpuMs > 0.0F
                                 ? format("%.1f", static_cast<double>(cpuMs / totalCpuMs * 100.0F))
                                 : std::string("—");
             default: return {};
