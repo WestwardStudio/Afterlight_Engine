@@ -672,6 +672,22 @@ TEST_F(Renderer3DVulkanTest, Renderer3D_RenderFrameToTargetOnVulkan_DrawsLitScen
         std::ofstream materialFile(vfxMaterialPath, std::ios::binary);
         materialFile << "test material asset";
     }
+    const Asset::AssetGuid vfxMeshGuid = assetDatabase.Register(vfxMeshPath);
+    const Asset::AssetGuid vfxMaterialGuid = assetDatabase.Register(vfxMaterialPath);
+    ASSERT_NE(vfxMeshGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(vfxMaterialGuid, Asset::kInvalidAssetGuid);
+    Asset::AssetHandle<Asset::MeshAsset> vfxMeshHandle =
+        assetManager.Load<Asset::MeshAsset>(vfxMeshGuid, assetDatabase);
+    Asset::AssetHandle<Asset::MaterialAsset> vfxMaterialHandle =
+        assetManager.Load<Asset::MaterialAsset>(vfxMaterialGuid, assetDatabase);
+    for (int iteration = 0; iteration < kMaxPollIterations &&
+                            (!vfxMeshHandle.IsReady() || !vfxMaterialHandle.IsReady()) &&
+                            !vfxMeshHandle.HasFailed() && !vfxMaterialHandle.HasFailed(); ++iteration) {
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(vfxMeshHandle.IsReady());
+    ASSERT_TRUE(vfxMaterialHandle.IsReady());
+
     VfxDrawList vfxDrawList;
     VfxMeshBatch meshBatch;
     meshBatch.meshPath = vfxMeshPath.generic_string();
