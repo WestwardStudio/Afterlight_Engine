@@ -616,7 +616,6 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 
     m_emitters = std::move(compiledEmitters);
     m_profileSamples.clear();
-    m_profileSamples.reserve(m_emitters.size() * 3U);
     m_lastTickCpuMs = 0.0F;
     m_profileFrameActive = false;
     m_instanceSeed = instanceSeed != 0U ? instanceSeed : 1U;
