@@ -47,7 +47,7 @@ public:
         const Scene::ParticleRuntime& runtime,
         std::size_t maximumItems = kMaximumParticleRenderItems);
 
-    /// Extracts all active VFX sprite batches from `world` into `outDrawList`, transforming local-space
+    /// Extracts active VFX sprite, ribbon, and mesh batches from `world` into `outDrawList`, transforming local-space
     /// emitters by their owner transform, computing signed view-space depth along `cameraForward`
     /// (or distance to `cameraPosition` when `cameraForward` is zero), and capping total extracted
     /// sprite instances at `maxInstances`.
