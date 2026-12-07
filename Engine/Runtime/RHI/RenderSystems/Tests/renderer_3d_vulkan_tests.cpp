@@ -590,9 +590,22 @@ TEST_F(Renderer3DVulkanTest, Renderer3D_RenderFrameToTargetOnVulkan_DrawsLitScen
     assetManager.RegisterLoader<Asset::TextureAsset>(
         [](const std::filesystem::path&, Asset::TextureAsset&) { return true; });
     assetManager.RegisterLoader<Asset::MaterialAsset>(
-        [](const std::filesystem::path&, Asset::MaterialAsset&) { return true; });
+        [](const std::filesystem::path&, Asset::MaterialAsset& material) {
+            material = Asset::MaterialAsset{};
+            return Asset::IsMaterialAssetValid(material);
+        });
     assetManager.RegisterLoader<Asset::MeshAsset>(
-        [](const std::filesystem::path&, Asset::MeshAsset&) { return true; });
+        [](const std::filesystem::path&, Asset::MeshAsset& mesh) {
+            mesh.vertices = {
+                {{-0.5F, -0.5F, 0.0F}, {0.0F, 0.0F, 1.0F}, 0.0F, 1.0F},
+                {{0.5F, -0.5F, 0.0F}, {0.0F, 0.0F, 1.0F}, 1.0F, 1.0F},
+                {{0.0F, 0.5F, 0.0F}, {0.0F, 0.0F, 1.0F}, 0.5F, 0.0F},
+            };
+            mesh.indices = {0U, 1U, 2U};
+            mesh.localBounds = Math::Aabb::FromCenterExtents(
+                Math::Vector3{}, Math::Vector3{0.5F, 0.5F, 0.01F});
+            return true;
+        });
 
     Shader::ShaderManagerConfig shaderConfig;
     shaderConfig.compileSynchronously = true;
@@ -648,6 +661,28 @@ TEST_F(Renderer3DVulkanTest, Renderer3D_RenderFrameToTargetOnVulkan_DrawsLitScen
 
     sceneGraph.Update(entityManager);
 
+    const std::filesystem::path vfxMeshPath = cacheDir / "vfx_particle.aemodel";
+    const std::filesystem::path vfxMaterialPath = cacheDir / "vfx_particle.aemat";
+    {
+        std::ofstream meshFile(vfxMeshPath, std::ios::binary);
+        meshFile << "test mesh asset";
+        std::ofstream materialFile(vfxMaterialPath, std::ios::binary);
+        materialFile << "test material asset";
+    }
+    VfxDrawList vfxDrawList;
+    VfxMeshBatch meshBatch;
+    meshBatch.meshPath = vfxMeshPath.generic_string();
+    meshBatch.materialPath = vfxMaterialPath.generic_string();
+    meshBatch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(
+            Math::Vector3{1.2F, 0.0F, 0.0F}, Math::Quaternion{},
+            Math::Vector3{0.6F, 0.6F, 0.6F}),
+        3.0F, 1.0F});
+    vfxDrawList.meshBatches.push_back(std::move(meshBatch));
+    vfxDrawList.stats.meshBatchesExtracted = 1U;
+    vfxDrawList.stats.meshInstancesExtracted = 1U;
+    renderer.SetVfxDrawList(&vfxDrawList);
+
     TextureDesc colorDesc{};
     colorDesc.width = kWidth;
     colorDesc.height = kHeight;
@@ -674,6 +709,9 @@ TEST_F(Renderer3DVulkanTest, Renderer3D_RenderFrameToTargetOnVulkan_DrawsLitScen
     EXPECT_TRUE(diagnostics.mainPassRecorded);
     EXPECT_TRUE(diagnostics.primitiveProgramReady);
     EXPECT_GT(diagnostics.primitiveDrawCallsRecorded, 0U);
+    EXPECT_GT(diagnostics.meshItemsExtracted, 0U);
+    EXPECT_GT(diagnostics.meshDrawCallsRecorded, 0U);
+    EXPECT_GT(diagnostics.meshTrianglesRecorded, 0U);
 
     std::vector<std::byte> pixels(static_cast<std::size_t>(kWidth) * kHeight * 4U);
     ASSERT_TRUE(device->ReadbackTextureRGBA8(colorTarget, 0U, 0U, pixels));
