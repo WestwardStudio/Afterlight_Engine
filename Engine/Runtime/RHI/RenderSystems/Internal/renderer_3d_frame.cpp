@@ -5,6 +5,27 @@
 namespace AE::Render {
 namespace {
 
+[[nodiscard]] std::vector<LightData> BuildVfxLightData(const VfxDrawList& drawList) {
+    std::vector<LightData> result;
+    result.reserve(drawList.lightCandidates.size());
+    for (const VfxLightInstance& particleLight : drawList.lightCandidates) {
+        if (!Math::IsFinite(particleLight.position) || !Math::IsFinite(particleLight.color) ||
+            !std::isfinite(particleLight.intensity) || particleLight.intensity <= 0.0F ||
+            !std::isfinite(particleLight.range) || particleLight.range <= 0.0F) {
+            continue;
+        }
+        LightData light{};
+        light.type = Scene::LightType::Point;
+        light.position = particleLight.position;
+        light.color = Math::Color{particleLight.color.x, particleLight.color.y, particleLight.color.z};
+        light.intensity = particleLight.intensity;
+        light.range = particleLight.range;
+        light.castsShadows = false;
+        result.push_back(std::move(light));
+    }
+    return result;
+}
+
 /// Merge particle-emitted point lights with authored scene lights under the same fixed shader
 /// slot budget. Ranking uses the same radiometric estimate as LightSystem, so a particle light
 /// can only displace a scene light when it contributes more at this view.
@@ -20,21 +41,8 @@ namespace {
     for (const LightData& light : sceneLights) {
         candidates.push_back(light);
     }
-    for (const VfxLightInstance& particleLight : drawList.lightCandidates) {
-        if (!Math::IsFinite(particleLight.position) || !Math::IsFinite(particleLight.color) ||
-            !std::isfinite(particleLight.intensity) || particleLight.intensity <= 0.0F ||
-            !std::isfinite(particleLight.range) || particleLight.range <= 0.0F) {
-            continue;
-        }
-        LightData light{};
-        light.type = Scene::LightType::Point;
-        light.position = particleLight.position;
-        light.color = Math::Color{particleLight.color.x, particleLight.color.y, particleLight.color.z};
-        light.intensity = particleLight.intensity;
-        light.range = particleLight.range;
-        light.castsShadows = false;
-        candidates.push_back(std::move(light));
-    }
+    const std::vector<LightData> particleLights = BuildVfxLightData(drawList);
+    candidates.insert(candidates.end(), particleLights.begin(), particleLights.end());
 
     const auto contribution = [&](const LightData& light) noexcept {
         const float score = Scene::Light3D::EstimateViewContribution(
@@ -275,7 +283,9 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     // first. The old order was not merely arbitrary - it could change when an unrelated entity was
     // created or destroyed, so a light could vanish from the player's face for no visible reason.
     LightList lights = m_impl->lightSystem.ExtractActiveLightsForView(entityManager, viewPosition);
+    std::vector<LightData> vfxLightData;
     if (!capturingProbe && m_impl->vfxDrawListForFrame != nullptr) {
+        vfxLightData = BuildVfxLightData(*m_impl->vfxDrawListForFrame);
         lights = MergeVfxLightCandidates(lights, *m_impl->vfxDrawListForFrame, viewPosition);
     }
     m_impl->environmentCameraPosition = viewPosition;
@@ -789,7 +799,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     if (!capturingProbe && m_impl->postProcessSettings.clusteredLightingEnabled &&
         m_impl->EnsureClusteredLightBuffers()) {
         const std::vector<LightData> clusteredLights = ExtractClusteredLightsForView(
-            entityManager, viewPosition, m_impl->activeMaxClusteredLights);
+            entityManager, viewPosition, m_impl->activeMaxClusteredLights, vfxLightData);
         if (!clusteredLights.empty()) {
             BuildLightClusterGrid(clusteredLights, &shadowPlan, renderViewMatrix, projection,
                                      m_impl->environmentCameraNear, m_impl->environmentCameraFar,
