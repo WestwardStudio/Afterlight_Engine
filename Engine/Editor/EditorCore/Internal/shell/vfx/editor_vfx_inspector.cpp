@@ -132,7 +132,7 @@ bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
                               const std::size_t parameterIndex,
                               const std::string& newName) {
     if (parameterIndex >= system.parameters.size() || newName.empty() ||
-        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\\0') != std::string::npos) {
+        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\0') != std::string::npos) {
         return false;
     }
     for (std::size_t i = 0U; i < system.parameters.size(); ++i) {
