@@ -674,7 +674,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildLeftColumn() {
         std::size_t emitterIndex = 0U;
         std::uint32_t moduleId = 0U;
         if (id < -1000) {
-            const int encoded = -1000 - id;
+            const int encoded = -2000 - id;
             emitterIndex = static_cast<std::size_t>(encoded / 5);
         } else if (id < 0) {
             emitterIndex = static_cast<std::size_t>(-id - 1);
@@ -1006,7 +1006,7 @@ void EditorVfxEditor::RebuildSystemOverview() {
     const auto addStage = [this](prism::TreeNode* emitterNode, const std::size_t emitterIndex,
                                  const std::size_t stageIndex, const char* label,
                                  const std::vector<Asset::ParticleModule>& modules) {
-        const int stageId = -1000 - static_cast<int>(emitterIndex * 5U + stageIndex);
+        const int stageId = -2000 - static_cast<int>(emitterIndex * 5U + stageIndex);
         prism::TreeNode* const stageNode = m_hierarchyTree->addNode(
             emitterNode, label, prism::Icon::Folder, stageId);
         stageNode->toggles = false;
