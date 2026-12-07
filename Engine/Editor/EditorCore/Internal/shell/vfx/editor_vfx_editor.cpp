@@ -38,6 +38,7 @@
 #include <filesystem>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -162,6 +163,7 @@ void EditorVfxEditor::SelectModuleId(const std::uint32_t moduleId) {
     if (m_graph && moduleId != 0U) {
         m_graph->select(static_cast<int>(moduleId));
     }
+    RebuildSystemOverview();
     RebuildStackList();
     if (m_window != 0 && m_host.IsReady()) {
         m_host.App().runInWindow(m_window, [this] { RebuildInspector(); });
@@ -185,6 +187,7 @@ void EditorVfxEditor::Sync() {
         m_compileTable.reset();
         m_compileSummaryLabel.reset();
         m_emittersScroll.reset();
+        m_hierarchyTree.reset();
         m_stackScroll.reset();
         m_stackPanel.reset();
         m_addEmitterButton.reset();
@@ -649,9 +652,83 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildLeftColumn() {
     emittersBox->add(MakeSectionHeader(std::move(emittersHeader)));
     emittersBox->add(m_emittersScroll, prism::Slot{1.0F});
 
+    auto overviewHeader = prism::hbox(4.0F);
+    overviewHeader->setPadding(prism::Margin(8.0F, 4.0F, 6.0F, 4.0F));
+    overviewHeader->add(prism::make<prism::Label>("System Overview", prism::FontRole::Medium), CentreSlot());
+    overviewHeader->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+    overviewHeader->add(prism::make<prism::Label>("Effect hierarchy", prism::FontRole::Small), CentreSlot());
+    m_hierarchyTree = prism::make<prism::TreeView>();
+    m_hierarchyTree->setShowGuides(true);
+    m_hierarchyTree->onSelect = [this](const std::vector<prism::TreeNode*>& nodes) {
+        if (nodes.empty()) {
+            return;
+        }
+        Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+        if (session == nullptr) {
+            return;
+        }
+        const int id = nodes.front()->id;
+        if (id == 0) {
+            return;
+        }
+        std::size_t emitterIndex = 0U;
+        std::uint32_t moduleId = 0U;
+        if (id < -1000) {
+            const int encoded = -1000 - id;
+            emitterIndex = static_cast<std::size_t>(encoded / 5);
+        } else if (id < 0) {
+            emitterIndex = static_cast<std::size_t>(-id - 1);
+        } else {
+            moduleId = static_cast<std::uint32_t>(id);
+            const auto findModule = [moduleId](const std::vector<Asset::ParticleModule>& modules) {
+                return std::any_of(modules.begin(), modules.end(), [moduleId](const Asset::ParticleModule& module) {
+                    return module.id == moduleId;
+                });
+            };
+            const auto it = std::find_if(session->system.emitters.begin(), session->system.emitters.end(),
+                [&findModule](const Asset::ParticleEmitterAsset& emitter) {
+                    return findModule(emitter.emitterUpdate) || findModule(emitter.particleSpawn) ||
+                           findModule(emitter.particleUpdate) || findModule(emitter.render) ||
+                           findModule(emitter.detached);
+                });
+            if (it == session->system.emitters.end()) {
+                return;
+            }
+            emitterIndex = static_cast<std::size_t>(std::distance(session->system.emitters.begin(), it));
+        }
+        if (emitterIndex >= session->system.emitters.size()) {
+            return;
+        }
+        if (session->selectedEmitter != emitterIndex) {
+            session->selectedEmitter = emitterIndex;
+        }
+        if (m_selectedModuleId != moduleId) {
+            m_selectedModuleId = moduleId;
+        }
+        if (moduleId != 0U && m_graph) {
+            m_graph->select(static_cast<int>(moduleId));
+            m_graph->frameSelection();
+        }
+        if (moduleId == 0U && m_graph && session->selectedEmitter == m_shownEmitterIndex) {
+            m_graph->frameAll();
+        }
+        RebuildEmittersList();
+        RebuildSystemOverview();
+        RebuildStackList();
+        RebuildInspector();
+    };
+    auto overviewBox = prism::vbox(0.0F);
+    overviewBox->add(MakeSectionHeader(std::move(overviewHeader)));
+    overviewBox->add(m_hierarchyTree, prism::Slot{1.0F});
+
+    auto emitterWorkspace = prism::make<prism::Splitter>(prism::Orientation::Vertical);
+    emitterWorkspace->add(Panel(overviewBox), prism::Splitter::Pane{155.0F, 105.0F, 1e9F, true});
+    emitterWorkspace->add(Panel(emittersBox), prism::Splitter::Pane{155.0F, 115.0F, 1e9F, true});
+    EditorLayoutStore::Instance().BindSplitter("vfx.emitterWorkspace", *emitterWorkspace);
+
     auto leftSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
     leftSplit->add(Panel(previewPane), prism::Splitter::Pane{470.0F, 280.0F, 1e9F, true});
-    leftSplit->add(Panel(emittersBox), prism::Splitter::Pane{310.0F, 160.0F, 1e9F, false});
+    leftSplit->add(emitterWorkspace, prism::Splitter::Pane{310.0F, 220.0F, 1e9F, false});
     EditorLayoutStore::Instance().BindSplitter("vfx.left", *leftSplit);
     return leftSplit;
 }
@@ -906,6 +983,74 @@ void EditorVfxEditor::ShowAddEmitterMenu(const prism::Rect anchor) {
         }, "", prism::Icon::Light));
     }
     prism::showMenu(std::move(items), anchor, prism::PopupPlacement::Below);
+}
+
+void EditorVfxEditor::RebuildSystemOverview() {
+    if (!m_hierarchyTree) {
+        return;
+    }
+    const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+    if (session == nullptr) {
+        m_hierarchyTree->clear();
+        return;
+    }
+
+    m_hierarchyTree->clear();
+    const std::string systemName = session->path.stem().empty()
+                                       ? "Particle System"
+                                       : session->path.stem().string();
+    prism::TreeNode* const root = m_hierarchyTree->addNode(nullptr, systemName, prism::Icon::VfxGraph, 0);
+    root->toggles = false;
+    root->expanded = true;
+
+    const auto addStage = [this](prism::TreeNode* emitterNode, const std::size_t emitterIndex,
+                                 const std::size_t stageIndex, const char* label,
+                                 const std::vector<Asset::ParticleModule>& modules) {
+        const int stageId = -1000 - static_cast<int>(emitterIndex * 5U + stageIndex);
+        prism::TreeNode* const stageNode = m_hierarchyTree->addNode(
+            emitterNode, label, prism::Icon::Folder, stageId);
+        stageNode->toggles = false;
+        stageNode->badge = std::to_string(modules.size());
+        stageNode->expanded = false;
+        for (const Asset::ParticleModule& module : modules) {
+            const Asset::ParticleModuleDescriptor* const descriptor =
+                Asset::FindParticleModuleDescriptor(module.type);
+            const std::string moduleName = descriptor != nullptr
+                                               ? std::string(descriptor->displayName)
+                                               : "Unknown Module";
+            if (module.id == 0U || module.id > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+                continue;
+            }
+            prism::TreeNode* const moduleNode = m_hierarchyTree->addNode(
+                stageNode, moduleName, prism::Icon::VfxGraph, static_cast<int>(module.id));
+            moduleNode->toggles = false;
+            moduleNode->badge = module.enabled ? ("#" + std::to_string(module.id))
+                                               : ("OFF  #" + std::to_string(module.id));
+        }
+    };
+
+    for (std::size_t i = 0U; i < session->system.emitters.size(); ++i) {
+        const Asset::ParticleEmitterAsset& emitter = session->system.emitters[i];
+        const std::string emitterName = emitter.name.empty()
+                                            ? ("Emitter " + std::to_string(i + 1U))
+                                            : emitter.name;
+        prism::TreeNode* const emitterNode = m_hierarchyTree->addNode(
+            root, emitterName, prism::Icon::Light, -1 - static_cast<int>(i));
+        emitterNode->toggles = false;
+        emitterNode->badge = emitter.enabled ? "ON" : "OFF";
+        emitterNode->expanded = i == session->selectedEmitter;
+        addStage(emitterNode, i, 0U, "Emitter Update", emitter.emitterUpdate);
+        addStage(emitterNode, i, 1U, "Particle Spawn", emitter.particleSpawn);
+        addStage(emitterNode, i, 2U, "Particle Update", emitter.particleUpdate);
+        addStage(emitterNode, i, 3U, "Render", emitter.render);
+        addStage(emitterNode, i, 4U, "Detached", emitter.detached);
+    }
+
+    const int selectedId = m_selectedModuleId != 0U
+                               ? static_cast<int>(m_selectedModuleId)
+                               : -1 - static_cast<int>(session->selectedEmitter);
+    m_hierarchyTree->setSelection({selectedId});
+    m_hierarchyTree->refresh();
 }
 
 void EditorVfxEditor::RebuildEmittersList() {
@@ -1651,6 +1796,7 @@ void EditorVfxEditor::Refresh() {
         m_shownCompileCount = session->compileMessages.size();
         m_shownValid = true;
         RebuildEmittersList();
+        RebuildSystemOverview();
         RebuildStackList();
         RebuildParametersList();
         RebuildGraphFromAsset();
@@ -1663,6 +1809,7 @@ void EditorVfxEditor::Refresh() {
         if (selectionChanged) {
             // Selection changes update only the Inspector; never rebuild the graph mid-drag.
             m_shownModuleId = m_selectedModuleId;
+            RebuildSystemOverview();
             RebuildStackList();
             RebuildInspector();
         }
