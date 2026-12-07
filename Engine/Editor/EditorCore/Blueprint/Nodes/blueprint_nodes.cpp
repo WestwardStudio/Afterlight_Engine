@@ -22,6 +22,7 @@
 #include "blueprint_networking_nodes.h"
 #include "blueprint_node_builder.h"
 #include "blueprint_physics_nodes.h"
+#include "blueprint_plugin_nodes.h"
 #include "blueprint_ragdoll_nodes.h"
 #include "blueprint_rendering_nodes.h"
 #include "blueprint_transform_nodes.h"
@@ -126,6 +127,7 @@ void RegisterNetworkingCatalogueNodes(std::vector<BlueprintNodeType>& out) {
     Blueprint::Nodes::RegisterUtilitiesBlueprintNodes(all);
     Blueprint::Nodes::RegisterTransformBlueprintNodes(all);
     Blueprint::Nodes::RegisterPhysicsBlueprintNodes(all);
+    Blueprint::Nodes::RegisterPluginBlueprintNodes(all);
     Blueprint::Nodes::RegisterRagdollBlueprintNodes(all);
     Blueprint::Nodes::RegisterInputBlueprintNodes(all);
     Blueprint::Nodes::RegisterCharacterBlueprintNodes(all);

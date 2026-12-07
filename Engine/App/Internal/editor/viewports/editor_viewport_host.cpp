@@ -28,6 +28,7 @@ struct EditorViewportHost::Impl final {
     std::unique_ptr<WidgetPreviewViewport> widgetPreview;
     std::unique_ptr<RetargetViewport> retarget;
     std::unique_ptr<MontageViewport> montage;
+    std::unique_ptr<MontageViewport> studio;
     std::unique_ptr<VfxViewport> vfx;
 };
 
@@ -114,6 +115,16 @@ void EditorViewportHost::BindToEditor(Editor::Editor& editor) {
         return impl->vfx->Render(availableSize, outUsedSize, overlayState);
     };
 
+    viewports.studio = [impl](const Math::Vector2& availableSize, Math::Vector2& outUsedSize,
+                              const Editor::Editor::ViewportOverlayState& overlayState) -> std::uint64_t {
+        Core::EngineServices& services = impl->editor.GetActiveServices();
+        if (impl->studio == nullptr || impl->studio->Services() != &services) {
+            impl->studio.reset();
+            impl->studio = std::make_unique<MontageViewport>(impl->editor, services);
+        }
+        return impl->studio->Render(availableSize, outUsedSize, overlayState);
+    };
+
     editor.SetEditorViewports(std::move(viewports));
 }
 
@@ -134,6 +145,7 @@ void EditorViewportHost::ForgetServices(const Core::EngineServices& services) {
     forget(m_impl->retarget);
     forget(m_impl->montage);
     forget(m_impl->vfx);
+    forget(m_impl->studio);
 }
 
 } // namespace AE::App::Viewports

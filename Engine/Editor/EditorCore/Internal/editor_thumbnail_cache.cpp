@@ -177,6 +177,24 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     if (extension == ".aeanimlib") {
         return AssetTableItemType::AnimationLibrary;
     }
+    if (extension == ".aeposedb") {
+        return AssetTableItemType::PoseDatabase;
+    }
+    if (extension == ".aeposerouter") {
+        return AssetTableItemType::PoseRouter;
+    }
+    if (extension == ".aetraversal") {
+        return AssetTableItemType::PoseTraversal;
+    }
+    if (extension == ".aeenvironment") {
+        return AssetTableItemType::PoseEnvironment;
+    }
+    if (extension == ".aetakedown") {
+        return AssetTableItemType::PoseTakedown;
+    }
+    if (extension == ".aeinteraction") {
+        return AssetTableItemType::PoseInteraction;
+    }
     if (extension == ".aefx") {
         return AssetTableItemType::ParticleSystem;
     }
@@ -251,6 +269,18 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Animation";
         case AssetTableItemType::AnimationLibrary:
             return "Animation Library";
+        case AssetTableItemType::PoseDatabase:
+            return "Pose Database";
+        case AssetTableItemType::PoseRouter:
+            return "Pose Router";
+        case AssetTableItemType::PoseTraversal:
+            return "Traversal Rules";
+        case AssetTableItemType::PoseEnvironment:
+            return "Environment Profile";
+        case AssetTableItemType::PoseTakedown:
+            return "Takedown";
+        case AssetTableItemType::PoseInteraction:
+            return "Interaction";
         case AssetTableItemType::ParticleSystem:
             return "Particle System";
         case AssetTableItemType::MotionMontage:

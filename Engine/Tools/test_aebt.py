@@ -37,6 +37,87 @@ class SelectForPlatformTest(unittest.TestCase):
         self.assertNotIn("window_manager.cpp", android)
 
 
+class ShipPluginsTest(unittest.TestCase):
+    def test_a_plugin_under_a_category_ships_flat_with_its_manifest_and_config(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            plugin = root / "Engine" / "Plugins" / "Animation" / "Thing"
+            (plugin / "Config").mkdir(parents=True)
+            (plugin / "Source").mkdir()
+            (plugin / "plugin.json").write_text("{}")
+            (plugin / "Config" / "thing.json").write_text("{}")
+            (plugin / "Source" / "code.cpp").write_text("")
+            fixture = root / "Engine" / "Plugins" / "Tests" / "Fixtures" / "Bad"
+            fixture.mkdir(parents=True)
+            (fixture / "plugin.json").write_text("{}")
+            builder = aebt.EngineBuilder.__new__(aebt.EngineBuilder)
+            builder.repo_root = root
+            binary = root / "bin"
+            builder.ship_plugins(binary)
+            self.assertTrue((binary / "Plugins" / "Thing" / "plugin.json").is_file())
+            self.assertTrue((binary / "Plugins" / "Thing" / "Config" / "thing.json").is_file())
+            self.assertFalse((binary / "Plugins" / "Thing" / "Source").exists(), "sources are not shipped")
+            self.assertFalse((binary / "Plugins" / "Bad").exists(), "test fixtures are not shipped")
+
+
+class NestedPluginModuleTest(unittest.TestCase):
+    """A folder with a plugin.json is a plugin root: the module that contains it must not swallow it."""
+
+    BUILD_CS = (
+        "using AEBuildTool;\n"
+        "public class {name}Module : ModuleRules\n"
+        "{{\n"
+        "    public {name}Module(ReadOnlyTargetRules Target) : base(Target)\n"
+        "    {{\n"
+        "        Type = ModuleType.StaticLibrary;\n"
+        "    }}\n"
+        "}}\n"
+    )
+
+    @staticmethod
+    def _write(path: Path, text: str = "") -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def _make_tree(self, root: Path, with_marker: bool) -> tuple[Path, Path]:
+        parent = root / "Parent"
+        self._write(parent / "Parent.Build.cs", self.BUILD_CS.format(name="Parent"))
+        self._write(parent / "Internal" / "parent.cpp")
+        self._write(parent / "Expose" / "parent.h")
+        plugin = parent / "Category" / "Plug"
+        if with_marker:
+            self._write(plugin / "plugin.json", "{}")
+        child = plugin / "Modules" / "Runtime"
+        self._write(child / "Child.Build.cs", self.BUILD_CS.format(name="Child"))
+        self._write(child / "Internal" / "child.cpp")
+        self._write(child / "Expose" / "child.h")
+        return parent, child
+
+    def test_parent_module_does_not_take_a_nested_plugins_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent, child = self._make_tree(Path(tmp), with_marker=True)
+            parent_mod = aebt.CSharpParser.parse_build_cs(parent / "Parent.Build.cs")
+            child_mod = aebt.CSharpParser.parse_build_cs(child / "Child.Build.cs")
+            self.assertEqual({p.name for p in parent_mod.source_files}, {"parent.cpp"})
+            self.assertEqual([p.parent.name for p in parent_mod.public_includes], ["Parent"])
+            self.assertTrue(all(child not in p.parents for p in parent_mod.public_includes + parent_mod.private_includes))
+            self.assertEqual({p.name for p in child_mod.source_files}, {"child.cpp"})
+            self.assertEqual({p.parent for p in child_mod.public_includes}, {child})
+
+    def test_without_a_plugin_json_a_parent_still_owns_everything_below_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent, _ = self._make_tree(Path(tmp), with_marker=False)
+            parent_mod = aebt.CSharpParser.parse_build_cs(parent / "Parent.Build.cs")
+            self.assertEqual({p.name for p in parent_mod.source_files}, {"parent.cpp", "child.cpp"})
+
+    def test_a_module_inside_a_plugin_is_not_pruned_from_its_own_walk(self) -> None:
+        self.assertFalse(aebt.is_nested_plugin_path(Path("/a/b"), Path("/a/b")))
+        with tempfile.TemporaryDirectory() as tmp:
+            _, child = self._make_tree(Path(tmp), with_marker=True)
+            self.assertFalse(aebt.is_nested_plugin_path(child / "Internal", child))
+            self.assertTrue(aebt.is_nested_plugin_path(child / "Internal", child.parents[2]))
+
+
 class FindNdkTest(unittest.TestCase):
     def make_ndk(self, root: Path, revision: str) -> Path:
         ndk = root / revision

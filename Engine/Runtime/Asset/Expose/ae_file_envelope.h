@@ -62,6 +62,18 @@ enum class AssetKind : std::uint32_t {
     Blueprint = 18,
     /// `.aefx`: a Particle System asset defining emitters, module graphs, curves and renderers.
     ParticleSystem = 19,
+    /// `.aeposedb`: a Pose Database definition (the animation library it is built from, its schema and per-clip rules).
+    PoseDatabase = 20,
+    /// `.aeposerouter`: a Pose Router, the table that says which pose database a character searches from its state.
+    PoseRouter = 21,
+    /// `.aetraversal`: a Traversal Rule set, the table that says which obstacle shapes a vault, a mantle or a climb fits.
+    PoseTraversal = 22,
+    /// `.aeenvironment`: an Environment Profile, the distances a character's probes look with and a test scene to try them on.
+    PoseEnvironment = 23,
+    /// `.aeinteraction`: an Interaction Set, what two characters do together: the roles, the clip and anchor of each, the contacts and when it can start.
+    PoseInteraction = 24,
+    /// `.aetakedown`: a Takedown Set, what one character does to another that cannot answer: rows chosen by where the two stand, each a pair of clips, an anchor and what happens at an end.
+    PoseTakedown = 25,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

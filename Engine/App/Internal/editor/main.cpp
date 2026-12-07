@@ -47,6 +47,7 @@
 #include "application_runtime.h"
 #include "editor_main.h"
 #include "editor_host.h"
+#include "plugin_services_editor.h"
 #include "process_launcher.h"
 
 namespace {
@@ -461,6 +462,8 @@ int AE::App::RunEditor(const int argc, char** argv, const EditorPlatform& platfo
 
     AE::Core::EngineCore engine(config);
     AE::Platform::CrashReporter crashReporter;
+    // What plugins find through the plugin host is registered before they load (Init loads them).
+    static_cast<void>(AE::PluginServices::RegisterEditorPluginServices(AE::Plugins::GlobalPluginServices()));
     try {
         engine.Init();
         if (!options.headless && !options.bridgeStdio) {
@@ -509,6 +512,10 @@ int AE::App::RunEditor(const int argc, char** argv, const EditorPlatform& platfo
         }
 
         AE::Editor::Editor editor(engine.GetServices(), options.scenePath, 100U, &engine);
+        AE::PluginServices::BindEditor(&editor);
+        struct UnbindEditor final {
+            ~UnbindEditor() { AE::PluginServices::BindEditor(nullptr); }
+        } unbindEditor;
         if (project.has_value()) {
             editor.SetProjectFilePath(project->projectFile);
         }

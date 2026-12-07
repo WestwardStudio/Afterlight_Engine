@@ -1,0 +1,68 @@
+# PoseDrive
+
+Animation search and movement intelligence for Afterlight Engine. Plan, audit and roadmap: `Documentation/Audit.md`.
+
+```
+PoseDrive/
+  plugin.json          identity of the plugin; its presence makes this folder a plugin root (AEBT never gives its
+                       files to the "Plugins" module that contains it)
+  Config/              data files: posedrive.config.json (search cache, database limits, per-platform tiers)
+  Rust/                the Rust search core (and StaticLib/, the plugin's own staticlib)
+  Modules/
+    Runtime/           PoseDriveRuntime (PluginCore): schema, database, builder, search, the Pose Search node's
+                       decisions and the Pose Database document; built against the plugin SDK only
+    Library/           PoseDriveLibrary (Plugin): the shared library. Its graph node (ae.graph), its editor (asset type,
+                       windows, entity tab; ae.assets / ae.ui / ae.windows / ae.viewport) and the entry point
+  Tests/               GoogleTest files, compiled into AETests through CoreTests.Build.cs
+  Benchmarks/          the search benchmark gate: check_benchmark_gate.py, its baseline and its tests
+  Documentation/
+```
+
+PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
+
+## What it does
+
+- **Pose search**: a Pose Database (cooked from clips by a schema) is searched by a Rust core (scalar, AVX2 and NEON
+  kernels; linear scan, KD-tree and VP-tree, chosen by measurement). The Pose Search graph node, the Pose Router and the
+  traversal node use it. Numbers: `Documentation/Benchmarks.md`.
+- **Movement, traversal, interaction, takedown**: data assets (`.aerouter`, `.aetraversal`, `.aeenvironment`,
+  `.aeinteraction`, `.aetakedown`) with editors, and runtime code that picks and runs them.
+
+## Starting a takedown from the game
+
+A takedown needs no animation and no node on the characters: PoseDrive plays the row's clips on both of them over
+`ae.character.v1`, places them, and hands them over (release or ragdoll, `ae.ragdoll.v1`) as the row says. The game
+calls plugin commands (`ae.commands.v1`); a Blueprint or script calls them with the **Call Plugin Command** node
+(`plugin.call` in script) and reads the answer with the Plugins nodes. The characters are named by their entity id
+(**Get Entity Id** on an object).
+
+| command (`ae.posedrive.takedown.` + ) | arguments | answer |
+|---|---|---|
+| `start` | `{"set","row"?,"attacker","victim","library"}` | `{"ok":true,"id","row"}` |
+| `interrupt` | `{"id","reason"?}` | `{"ok":true}` |
+| `state` | `{"id"}` or `{}` | state, finished, reason, ... or the number running |
+| `recording` | `{"id"}` | the takedown's recording (JSON) |
+| `explain` | `{"id"}` | the recording as lines to read |
+
+Without `row`, the best row that fits where the two characters stand is played. Every answer is one JSON object with
+`ok`; a refusal carries `error`.
+
+## When a takedown goes wrong
+
+Each takedown keeps a recording of every call it made to the world with the answer it got (the last 32 are kept).
+`explain` tells it frame by frame (what was ordered, what the world refused). The recording is a bug report: load it
+with `ParseTakedownRecording` and `ReplayTakedown` it against the set; the replay names the first call where today's code
+differs from the recorded run, so a fix can be proved against the run that failed.
+
+## Testing and gates
+
+- `AETests` holds the plugin's tests (the Rust crate's own: `cargo test` in `Rust/`); `posedrive_fuzz_tests.cpp`
+  mutates the cooked database, recordings and command arguments and expects a refusal, never a crash.
+- `Benchmarks/check_benchmark_gate.py` compares a benchmark report with the recorded baseline (see `Documentation/Benchmarks.md`).
+
+## Platforms
+
+Linux x86-64 is built and tested on every change. The Windows library is declared in `plugin.json` and the code uses
+no platform-specific calls, but it has not been built from here. The AArch64 (NEON) path compiles, tests included
+(`cargo check --tests --target aarch64-unknown-linux-gnu`) but has never run on hardware. There is no Android entry in
+`plugin.json` yet: on Android the plugin is reported as having no library for the platform. See `Documentation/Audit.md` 21.13.

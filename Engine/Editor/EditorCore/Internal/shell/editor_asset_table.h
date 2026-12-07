@@ -105,6 +105,8 @@ private:
     void CreateMaterial(const std::string& stem, Asset::MaterialKind kind);
     void CreateBlueprint();
     void CreateParticleSystem();
+    /// Makes a new asset of a plugin-registered type in the current folder (editor_asset_type_extension.h).
+    void CreateExtensionAsset(const std::string& extension);
     void CreateWidgetBlueprint();
     void OpenBlueprint(const std::filesystem::path& full);
     void OpenEntry(std::size_t entryIndex);

@@ -122,6 +122,17 @@ int TableView::viewRowAt(float y) const {
 float TableView::totalWidth() const { float w = 0; for (int c : m_order) w += m_cols[size_t(c)].width; return w; }
 float TableView::colX(int d) const { float x = 0; for (int i = 0; i < d; i++) x += m_cols[size_t(m_order[size_t(i)])].width; return x; }
 
+int TableView::columnAtX(float windowX) const {
+  float x = windowX - m_rect.x + m_scrollX;
+  if (x < 0) return -1;
+  for (int c : m_order) {
+    float w = m_cols[size_t(c)].width;
+    if (x < w) return c;
+    x -= w;
+  }
+  return -1;
+}
+
 Rect TableView::headerCell(int col) const {
   auto it = std::find(m_order.begin(), m_order.end(), col);
   if (it == m_order.end()) return {};
@@ -270,6 +281,7 @@ bool TableView::onMouseDown(const MouseEvent& e) {
     return true;
   }
   int dr = m_view[size_t(v)];
+  m_pressedCol = columnAtX(e.pos.x);
   if (e.button == MouseButton::Right) {
     if (!m_sel.count(dr)) { m_sel = {dr}; m_anchor = v; fire(); }
     invalidate();
@@ -286,6 +298,7 @@ bool TableView::onMouseDown(const MouseEvent& e) {
   } else { m_sel = {dr}; m_anchor = v; }
   fire(); invalidate();
   if (e.clicks >= 2 && onActivate) onActivate(dr);
+  else if (e.clicks < 2 && !(e.mods & (ModShift | ModCtrl)) && onCellClick) onCellClick(dr, m_pressedCol, e.pos);
   return true;
 }
 

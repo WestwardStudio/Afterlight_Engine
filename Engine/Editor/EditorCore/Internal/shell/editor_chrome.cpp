@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 #include <cstdint>
 #include <functional>
@@ -109,6 +110,12 @@ void DocumentTab::setFallbackIcon(const prism::Icon icon) {
     }
 }
 
+void DocumentTab::setActive(const bool active) {
+    if (m_active != active) {
+        m_active = active;
+        invalidate();
+    }
+}
 void DocumentTab::setDirty(const bool dirty) {
     if (dirty != m_dirty) {
         m_dirty = dirty;
@@ -143,9 +150,12 @@ void DocumentTab::paint(prism::Canvas& c) {
     const prism::Rect r = rect();
     const float leftPad = m_compact ? 3.0F : 6.0F;
     const prism::Rect tab{r.x + leftPad, r.y + 2.0F, std::max(24.0F, r.w - leftPad), r.h - 2.0F};
-    c.fillRoundRect(tab, 4.0F, t.panel);
-    c.fillRect(prism::Rect{tab.x, tab.bottom() - 4.0F, tab.w, 4.0F}, t.panel);
-    c.fillRect(prism::Rect{tab.x, tab.y, tab.w, 2.0F}, t.highlight);
+    const prism::Color fill = m_active ? t.panel : t.control;
+    c.fillRoundRect(tab, 4.0F, fill);
+    c.fillRect(prism::Rect{tab.x, tab.bottom() - 4.0F, tab.w, 4.0F}, fill);
+    if (m_active) {
+        c.fillRect(prism::Rect{tab.x, tab.y, tab.w, 2.0F}, t.highlight);
+    }
     const float iconSz = m_compact ? 13.0F : 14.0F;
     const prism::Rect iconBox{tab.x + (m_compact ? 7.0F : 9.0F), std::floor(tab.y + (tab.h - iconSz) * 0.5F), iconSz,
                               iconSz};
@@ -160,6 +170,238 @@ void DocumentTab::paint(prism::Canvas& c) {
              t.textBright, prism::HAlign::Left, true);
     if (m_dirty) {
         c.fillCircle(prism::Vec2{tab.right() - 10.0F, tab.y + tab.h * 0.5F}, 3.0F, t.textBright);
+    }
+}
+
+// ------------------------------------------------------------------------------------ tab strip
+
+namespace {
+constexpr float kStripArrowW = 20.0F;
+constexpr float kStripTabMin = 96.0F;
+constexpr float kStripTabMax = 220.0F;
+constexpr float kStripCloseW = 18.0F;
+}
+
+float DocumentTabStrip::tabWidth(const int index) const {
+    const float text = std::ceil(prism::theme().ui->width(m_tabs[static_cast<std::size_t>(index)].name));
+    return std::clamp(text + 28.0F + kStripCloseW + 8.0F, kStripTabMin, kStripTabMax);
+}
+
+float DocumentTabStrip::contentWidth() const {
+    float w = 0.0F;
+    for (int i = 0; i < static_cast<int>(m_tabs.size()); ++i) {
+        w += tabWidth(i) + 2.0F;
+    }
+    return w;
+}
+
+void DocumentTabStrip::setTabs(std::vector<Tab> tabs) {
+    m_tabs = std::move(tabs);
+    m_selected = std::min(m_selected, static_cast<int>(m_tabs.size()) - 1);
+    m_first = std::clamp(m_first, 0, std::max(0, static_cast<int>(m_tabs.size()) - 1));
+    relayout();
+}
+
+void DocumentTabStrip::setSelected(const int index) {
+    const int clamped = index < 0 || index >= static_cast<int>(m_tabs.size()) ? -1 : index;
+    if (clamped == m_selected) {
+        return;
+    }
+    m_selected = clamped;
+    ensureSelectedVisible();
+    invalidate();
+}
+
+prism::Vec2 DocumentTabStrip::measure(const prism::Vec2 available) {
+    const float room = std::max(kStripTabMin, available.x - m_reserve);
+    const float w = std::min(contentWidth() + 4.0F, room);
+    return m_desired = constrain(prism::Vec2(m_tabs.empty() ? 0.0F : w, TabRowHeight()));
+}
+
+void DocumentTabStrip::layout() {
+    const float width = rect().w;
+    m_overflow = contentWidth() + 4.0F > width + 0.5F;
+    const float arrows = m_overflow ? kStripArrowW * 2.0F : 0.0F;
+    const float limit = std::max(0.0F, width - arrows);
+    m_x.assign(m_tabs.size(), 0.0F);
+    float x = m_overflow ? kStripArrowW : 2.0F;
+    m_lastVisible = -1;
+    for (int i = m_first; i < static_cast<int>(m_tabs.size()); ++i) {
+        const float w = tabWidth(i);
+        m_x[static_cast<std::size_t>(i)] = x;
+        if (x + w > limit + (m_overflow ? kStripArrowW : 0.0F) && m_lastVisible >= m_first) {
+            break;
+        }
+        m_lastVisible = i;
+        x += w + 2.0F;
+    }
+}
+
+void DocumentTabStrip::arrange(const prism::Rect r) {
+    prism::Widget::arrange(r);
+    layout();
+}
+
+void DocumentTabStrip::ensureSelectedVisible() {
+    if (m_selected < 0) {
+        return;
+    }
+    if (m_selected < m_first) {
+        m_first = m_selected;
+    }
+    // Scroll forward until the selected tab is inside the shown range.
+    layout();
+    while (m_selected > m_lastVisible && m_first < m_selected) {
+        ++m_first;
+        layout();
+    }
+    relayout();
+}
+
+prism::Rect DocumentTabStrip::tabRect(const int index) const {
+    if (index < m_first || index > m_lastVisible || index >= static_cast<int>(m_tabs.size())) {
+        return {};
+    }
+    const prism::Rect r = rect();
+    const float x = r.x + m_x[static_cast<std::size_t>(index)];
+    const float limitRight = r.right() - (m_overflow ? kStripArrowW : 0.0F);
+    return prism::Rect{x, r.y + 2.0F, std::min(tabWidth(index), std::max(0.0F, limitRight - x)), r.h - 2.0F};
+}
+
+prism::Rect DocumentTabStrip::closeRect(const int index) const {
+    const prism::Rect t = tabRect(index);
+    if (t.empty()) {
+        return {};
+    }
+    return prism::Rect{t.right() - kStripCloseW - 4.0F, t.y + (t.h - kStripCloseW) * 0.5F, kStripCloseW, kStripCloseW};
+}
+
+prism::Rect DocumentTabStrip::leftArrowRect() const {
+    return m_overflow ? prism::Rect{rect().x, rect().y + 2.0F, kStripArrowW, rect().h - 2.0F} : prism::Rect{};
+}
+
+prism::Rect DocumentTabStrip::rightArrowRect() const {
+    return m_overflow ? prism::Rect{rect().right() - kStripArrowW, rect().y + 2.0F, kStripArrowW, rect().h - 2.0F} : prism::Rect{};
+}
+
+void DocumentTabStrip::paint(prism::Canvas& c) {
+    const prism::Theme& t = prism::theme();
+    c.pushClip(rect());
+    for (int i = m_first; i <= m_lastVisible && i < static_cast<int>(m_tabs.size()); ++i) {
+        const Tab& tab = m_tabs[static_cast<std::size_t>(i)];
+        const prism::Rect r = tabRect(i);
+        if (r.empty()) {
+            continue;
+        }
+        const bool active = i == m_selected;
+        const bool hot = i == m_hot;
+        c.fillRoundRect(r, 4.0F, active ? t.panel : (hot ? t.controlHover : t.control));
+        c.fillRect(prism::Rect{r.x, r.bottom() - 4.0F, r.w, 4.0F}, active ? t.panel : (hot ? t.controlHover : t.control));
+        if (active) {
+            c.fillRect(prism::Rect{r.x, r.y, r.w, 2.0F}, t.highlight);
+        }
+        const prism::Rect iconBox{r.x + 8.0F, std::floor(r.y + (r.h - 14.0F) * 0.5F), 14.0F, 14.0F};
+        prism::drawIcon(c, tab.icon, iconBox, active ? t.highlight : t.textDim);
+        c.textIn(*t.ui, prism::Rect{r.x + 28.0F, r.y, std::max(16.0F, r.w - 28.0F - kStripCloseW - 8.0F), r.h}, tab.name,
+                 active ? t.textBright : t.text, prism::HAlign::Left, true);
+        const prism::Rect x = closeRect(i);
+        if (i == m_hotClose) {
+            c.fillRoundRect(x, 3.0F, t.controlPress);
+        }
+        if (tab.dirty && i != m_hotClose) {
+            c.fillCircle(x.center(), 3.0F, t.textBright);
+        } else {
+            prism::drawIcon(c, prism::Icon::Close, prism::Rect{x.x + 5.0F, x.y + 5.0F, 8.0F, 8.0F},
+                            i == m_hotClose ? t.textBright : t.textDim, 1.3F);
+        }
+    }
+    if (m_overflow) {
+        const auto arrow = [&](const prism::Rect a, const bool left, const bool enabled) {
+            const prism::Vec2 m = a.center();
+            const prism::Color col = enabled ? t.text : t.textDisabled;
+            const float d = left ? -1.0F : 1.0F;
+            c.line({m.x - 2.5F * d, m.y - 5.0F}, {m.x + 2.5F * d, m.y}, col, 1.6F);
+            c.line({m.x + 2.5F * d, m.y}, {m.x - 2.5F * d, m.y + 5.0F}, col, 1.6F);
+        };
+        arrow(leftArrowRect(), true, m_first > 0);
+        arrow(rightArrowRect(), false, m_lastVisible < static_cast<int>(m_tabs.size()) - 1);
+    }
+    c.popClip();
+}
+
+bool DocumentTabStrip::onMouseDown(const prism::MouseEvent& e) {
+    if (e.button != prism::MouseButton::Left) {
+        return false;
+    }
+    if (m_overflow) {
+        if (leftArrowRect().contains(e.pos)) {
+            m_first = std::max(0, m_first - 1);
+            relayout();
+            return true;
+        }
+        if (rightArrowRect().contains(e.pos)) {
+            if (m_lastVisible < static_cast<int>(m_tabs.size()) - 1) {
+                ++m_first;
+                relayout();
+            }
+            return true;
+        }
+    }
+    for (int i = m_first; i <= m_lastVisible && i < static_cast<int>(m_tabs.size()); ++i) {
+        if (closeRect(i).contains(e.pos)) {
+            if (onClose) {
+                onClose(i);
+            }
+            return true;
+        }
+        if (tabRect(i).contains(e.pos)) {
+            if (onSelect) {
+                onSelect(i);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DocumentTabStrip::onMouseWheel(const prism::MouseEvent& e) {
+    if (!m_overflow) {
+        return false;
+    }
+    const int step = e.wheel.y > 0.0F ? -1 : 1;
+    const int next = std::clamp(m_first + step, 0, std::max(0, static_cast<int>(m_tabs.size()) - 1));
+    if (step > 0 && m_lastVisible >= static_cast<int>(m_tabs.size()) - 1) {
+        return true;
+    }
+    if (next != m_first) {
+        m_first = next;
+        relayout();
+    }
+    return true;
+}
+
+bool DocumentTabStrip::onMouseMove(const prism::MouseEvent& e) {
+    int hot = -1;
+    int hotClose = -1;
+    for (int i = m_first; i <= m_lastVisible && i < static_cast<int>(m_tabs.size()); ++i) {
+        if (closeRect(i).contains(e.pos)) {
+            hot = hotClose = i;
+        } else if (tabRect(i).contains(e.pos)) {
+            hot = i;
+        }
+    }
+    if (hot != m_hot || hotClose != m_hotClose) {
+        m_hot = hot;
+        m_hotClose = hotClose;
+        invalidate();
+    }
+    return false;
+}
+
+void DocumentTabStrip::onMouseLeave() {
+    if (m_hot != -1 || m_hotClose != -1) {
+        m_hot = m_hotClose = -1;
+        invalidate();
     }
 }
 
@@ -422,6 +664,11 @@ prism::Ref<prism::Widget> BuildEditorHeader(EditorHeaderDesc desc) {
     if (desc.documentTab) {
         desc.documentTab->setCompact(false);
         tabRow->add(desc.documentTab, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Fill});
+    }
+    for (const prism::Ref<prism::Widget>& extra : desc.afterDocumentTab) {
+        if (extra) {
+            tabRow->add(extra, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Fill});
+        }
     }
     tabRow->add(prism::make<DragStrip>(true), prism::Slot{1.0F});
 

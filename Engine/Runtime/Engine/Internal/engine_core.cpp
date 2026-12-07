@@ -12,6 +12,7 @@
 
 
 #include "engine_core.h"
+#include "plugin_services_runtime.h"
 
 #include "blueprint_asset.h"
 #include "blueprint_graph_lowering.h"
@@ -1261,6 +1262,24 @@ void EngineCore::InitPlugins() {
     if (!projectPlugins.empty() && !sameFolder) {
         m_pluginManager->Discover(projectPlugins, "project", platform);
     }
+    m_pluginManager->SetLogSink([](const int level, const std::string_view plugin, const std::string_view category, const std::string_view message) {
+        const std::string text(message);
+        const std::string name(plugin);
+        const std::string area(category);
+        if (level >= AE_LOG_ERROR) {
+            AE_ERROR("plugin {} [{}]: {}", name, area, text);
+        } else if (level == AE_LOG_WARNING) {
+            AE_WARNING("plugin {} [{}]: {}", name, area, text);
+        } else {
+            AE_INFO("plugin {} [{}]: {}", name, area, text);
+        }
+    });
+    // What the runtime offers plugins is registered before any of them loads. Registered by an earlier engine of this
+    // process already: the same tables, so nothing to do.
+    static_cast<void>(PluginRuntime::RegisterRuntimePluginServices(Plugins::GlobalPluginServices()));
+    PluginRuntime::BindProject(m_projectFileIndex.get(), m_assetDatabase.get());
+    PluginRuntime::BindPhysics(m_entityManager.get(), m_raycastSystem.get());
+    PluginRuntime::BindCharacters(m_entityManager.get(), m_sceneGraph.get());
     m_pluginManager->LoadAll();
     for (const Plugins::PluginInfo& plugin : m_pluginManager->Plugins()) {
         if (plugin.state == Plugins::PluginState::Loaded) {
@@ -1444,6 +1463,10 @@ void EngineCore::Update() {
     // one thing in this function that survives a pause.
     const float frameSimScale =
         (m_simulationExecutionMode == SimulationExecutionMode::Running) ? m_simulationSpeedScale : 1.0F;
+    if (m_simulationExecutionMode == SimulationExecutionMode::Running) {
+        // Plugins that act over time (ae.update.v1) run first, so what they ask of a character shows in this frame.
+        PluginRuntime::RunPluginUpdates(static_cast<float>(m_timer->GetDeltaTime()) * frameSimScale);
+    }
     {
         ScopedDiagnosticSpan animSpan(capture, DiagnosticCategory::Animation,
                                       "Animation::Sync", 0U, m_frameStats.frameNumber);
@@ -1787,6 +1810,9 @@ void EngineCore::Shutdown() {
         m_services->SetPluginManager(nullptr);
     }
     m_pluginManager.reset();
+    PluginRuntime::UnbindProject(m_projectFileIndex.get());
+    PluginRuntime::UnbindPhysics(m_entityManager.get());
+    PluginRuntime::UnbindCharacters(m_entityManager.get());
 
     // Exact reverse of Init()'s construction order: CheckpointManager,
     // then SaveGameSystem, then AudioSourceSystem, then AudioSystem, then AudioDevice, then

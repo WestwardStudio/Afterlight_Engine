@@ -1,0 +1,290 @@
+{
+ "tolerance": 3.0,
+ "cases": {
+  "100000|32|manifold|f32|kd-tree|avx2": {
+   "p50": 2511.4,
+   "p99": 5656.5,
+   "rows": 46826.5,
+   "image_mb": 14.2,
+   "load_ms": 27.2
+  },
+  "100000|32|manifold|f32|linear|avx2": {
+   "p50": 894.0,
+   "p99": 1191.6,
+   "rows": 100000.0,
+   "image_mb": 13.7,
+   "load_ms": 34.7
+  },
+  "100000|32|manifold|f32|linear|scalar": {
+   "p50": 1358.6,
+   "p99": 1800.6,
+   "rows": 100000.0,
+   "image_mb": 13.7,
+   "load_ms": 34.7
+  },
+  "100000|32|manifold|f32|vp-tree|avx2": {
+   "p50": 309.3,
+   "p99": 834.6,
+   "rows": 7457.5,
+   "image_mb": 14.5,
+   "load_ms": 23.2
+  },
+  "100000|64|manifold|f16|kd-tree|avx2": {
+   "p50": 3980.3,
+   "p99": 7668.3,
+   "rows": 86837.1,
+   "image_mb": 14.2,
+   "load_ms": 26.3
+  },
+  "100000|64|manifold|f16|linear|avx2": {
+   "p50": 1145.3,
+   "p99": 1316.5,
+   "rows": 100000.0,
+   "image_mb": 13.7,
+   "load_ms": 35.5
+  },
+  "100000|64|manifold|f16|linear|scalar": {
+   "p50": 23223.0,
+   "p99": 38758.4,
+   "rows": 100000.0,
+   "image_mb": 13.7,
+   "load_ms": 35.5
+  },
+  "100000|64|manifold|f16|vp-tree|avx2": {
+   "p50": 419.8,
+   "p99": 869.8,
+   "rows": 7323.3,
+   "image_mb": 14.5,
+   "load_ms": 31.1
+  },
+  "100000|64|manifold|f32|kd-tree|avx2": {
+   "p50": 4493.7,
+   "p99": 9551.0,
+   "rows": 86854.4,
+   "image_mb": 26.4,
+   "load_ms": 47.8
+  },
+  "100000|64|manifold|f32|linear|avx2": {
+   "p50": 1594.5,
+   "p99": 1693.4,
+   "rows": 100000.0,
+   "image_mb": 25.9,
+   "load_ms": 63.7
+  },
+  "100000|64|manifold|f32|linear|scalar": {
+   "p50": 2900.8,
+   "p99": 3442.0,
+   "rows": 100000.0,
+   "image_mb": 25.9,
+   "load_ms": 63.7
+  },
+  "100000|64|manifold|f32|vp-tree|avx2": {
+   "p50": 580.8,
+   "p99": 1230.0,
+   "rows": 7223.1,
+   "image_mb": 26.7,
+   "load_ms": 46.8
+  },
+  "100000|64|manifold|u8|kd-tree|avx2": {
+   "p50": 4386.1,
+   "p99": 11578.8,
+   "rows": 86736.2,
+   "image_mb": 8.1,
+   "load_ms": 14.2
+  },
+  "100000|64|manifold|u8|linear|avx2": {
+   "p50": 1124.4,
+   "p99": 1803.1,
+   "rows": 100000.0,
+   "image_mb": 7.6,
+   "load_ms": 16.0
+  },
+  "100000|64|manifold|u8|linear|scalar": {
+   "p50": 4391.8,
+   "p99": 6556.6,
+   "rows": 100000.0,
+   "image_mb": 7.6,
+   "load_ms": 16.0
+  },
+  "100000|64|manifold|u8|vp-tree|avx2": {
+   "p50": 379.5,
+   "p99": 739.9,
+   "rows": 7085.4,
+   "image_mb": 8.4,
+   "load_ms": 14.1
+  },
+  "100000|64|uniform|f32|kd-tree|avx2": {
+   "p50": 11668.2,
+   "p99": 15077.9,
+   "rows": 100000.0,
+   "image_mb": 26.4,
+   "load_ms": 48.2
+  },
+  "100000|64|uniform|f32|linear|avx2": {
+   "p50": 2047.1,
+   "p99": 3419.0,
+   "rows": 100000.0,
+   "image_mb": 25.9,
+   "load_ms": 57.0
+  },
+  "100000|64|uniform|f32|linear|scalar": {
+   "p50": 3382.6,
+   "p99": 3731.9,
+   "rows": 100000.0,
+   "image_mb": 25.9,
+   "load_ms": 57.0
+  },
+  "100000|64|uniform|f32|vp-tree|avx2": {
+   "p50": 6519.6,
+   "p99": 14730.5,
+   "rows": 99997.3,
+   "image_mb": 26.7,
+   "load_ms": 53.0
+  },
+  "10000|32|manifold|f32|kd-tree|avx2": {
+   "p50": 213.7,
+   "p99": 267.7,
+   "rows": 9378.7,
+   "image_mb": 1.4,
+   "load_ms": 2.5
+  },
+  "10000|32|manifold|f32|linear|avx2": {
+   "p50": 64.8,
+   "p99": 93.4,
+   "rows": 10000.0,
+   "image_mb": 1.4,
+   "load_ms": 3.0
+  },
+  "10000|32|manifold|f32|linear|scalar": {
+   "p50": 150.2,
+   "p99": 188.2,
+   "rows": 10000.0,
+   "image_mb": 1.4,
+   "load_ms": 3.0
+  },
+  "10000|32|manifold|f32|vp-tree|avx2": {
+   "p50": 85.9,
+   "p99": 156.3,
+   "rows": 3942.0,
+   "image_mb": 1.5,
+   "load_ms": 2.5
+  },
+  "10000|64|manifold|f16|kd-tree|avx2": {
+   "p50": 257.4,
+   "p99": 750.0,
+   "rows": 9983.5,
+   "image_mb": 1.4,
+   "load_ms": 2.8
+  },
+  "10000|64|manifold|f16|linear|avx2": {
+   "p50": 86.5,
+   "p99": 129.3,
+   "rows": 10000.0,
+   "image_mb": 1.4,
+   "load_ms": 3.3
+  },
+  "10000|64|manifold|f16|linear|scalar": {
+   "p50": 3106.3,
+   "p99": 4716.1,
+   "rows": 10000.0,
+   "image_mb": 1.4,
+   "load_ms": 3.3
+  },
+  "10000|64|manifold|f16|vp-tree|avx2": {
+   "p50": 102.6,
+   "p99": 212.1,
+   "rows": 4151.5,
+   "image_mb": 1.5,
+   "load_ms": 2.9
+  },
+  "10000|64|manifold|f32|kd-tree|avx2": {
+   "p50": 355.1,
+   "p99": 475.4,
+   "rows": 9983.5,
+   "image_mb": 2.6,
+   "load_ms": 4.6
+  },
+  "10000|64|manifold|f32|linear|avx2": {
+   "p50": 146.7,
+   "p99": 195.8,
+   "rows": 10000.0,
+   "image_mb": 2.6,
+   "load_ms": 5.6
+  },
+  "10000|64|manifold|f32|linear|scalar": {
+   "p50": 230.6,
+   "p99": 295.3,
+   "rows": 10000.0,
+   "image_mb": 2.6,
+   "load_ms": 5.6
+  },
+  "10000|64|manifold|f32|vp-tree|avx2": {
+   "p50": 146.6,
+   "p99": 1983.6,
+   "rows": 4105.8,
+   "image_mb": 2.7,
+   "load_ms": 4.9
+  },
+  "10000|64|manifold|u8|kd-tree|avx2": {
+   "p50": 381.4,
+   "p99": 580.2,
+   "rows": 9984.9,
+   "image_mb": 0.8,
+   "load_ms": 1.7
+  },
+  "10000|64|manifold|u8|linear|avx2": {
+   "p50": 164.6,
+   "p99": 242.0,
+   "rows": 10000.0,
+   "image_mb": 0.8,
+   "load_ms": 1.9
+  },
+  "10000|64|manifold|u8|linear|scalar": {
+   "p50": 432.4,
+   "p99": 975.3,
+   "rows": 10000.0,
+   "image_mb": 0.8,
+   "load_ms": 1.9
+  },
+  "10000|64|manifold|u8|vp-tree|avx2": {
+   "p50": 196.5,
+   "p99": 310.3,
+   "rows": 4228.4,
+   "image_mb": 0.8,
+   "load_ms": 1.7
+  },
+  "10000|64|uniform|f32|kd-tree|avx2": {
+   "p50": 461.4,
+   "p99": 567.5,
+   "rows": 10000.0,
+   "image_mb": 2.6,
+   "load_ms": 4.6
+  },
+  "10000|64|uniform|f32|linear|avx2": {
+   "p50": 174.4,
+   "p99": 262.7,
+   "rows": 10000.0,
+   "image_mb": 2.6,
+   "load_ms": 6.3
+  },
+  "10000|64|uniform|f32|linear|scalar": {
+   "p50": 410.4,
+   "p99": 605.1,
+   "rows": 10000.0,
+   "image_mb": 2.6,
+   "load_ms": 6.3
+  },
+  "10000|64|uniform|f32|vp-tree|avx2": {
+   "p50": 458.0,
+   "p99": 608.5,
+   "rows": 9996.0,
+   "image_mb": 2.7,
+   "load_ms": 4.7
+  }
+ },
+ "overhead_ns": {
+  "p50": 7146.0,
+  "p95": 7581.0,
+  "p99": 12391.0
+ }
+}

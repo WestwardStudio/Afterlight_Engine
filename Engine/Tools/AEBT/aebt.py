@@ -149,6 +149,7 @@ LINUX_GLEW_REPO = ("glew", "https://github.com/Perlmint/glew-cmake.git", "glew-c
 # Rust: the engine's Rust code is one crate built into a static library (Engine/Rust/ae_rust) and linked like the
 # other third-party static libraries. Each platform's Rust target triple (Android's come from ANDROID_ABI_TRIPLES).
 RUST_CRATE_DIRECTORY = ("Engine", "Rust", "ae_rust")
+POSEDRIVE_RUST_CRATE_DIRECTORY = ("Engine", "Plugins", "Animation", "PoseDrive", "Rust")
 RUST_LIBRARY_NAME = "libae_rust.a"
 RUST_PLATFORM_TRIPLES = {"Linux": "x86_64-unknown-linux-gnu", "Windows": "x86_64-pc-windows-gnu"}
 
@@ -227,6 +228,34 @@ class Toolchain:
                 f"-DANDROID_ABI={self.abi}", f"-DANDROID_PLATFORM=android-{ANDROID_MIN_API_LEVEL}"]
 
 
+PLUGIN_ROOT_MARKER = "plugin.json"
+# Module types compiled the way an outside plugin is: against the plugin SDK headers and nothing of the engine.
+# `Plugin` links into a shared library of its own; `PluginCore` is a static library of such code (a plugin's engine-free
+# logic) that the plugin links and that tests and editor modules may use too.
+PLUGIN_MODULE_TYPES = ("Plugin", "PluginCore")
+# What of a plugin folder ships beside the binary (its sources stay behind): the manifest and its config.
+PLUGIN_SHIPPED_ENTRIES = ("plugin.json", "Config")
+
+
+def is_nested_plugin_path(path: Path, mod_dir: Path) -> bool:
+    """Whether `path` lies inside a plugin folder that is itself inside `mod_dir`.
+
+    A folder holding a `plugin.json` is a plugin root: it is self-contained and owns its own modules (each with its
+    own *.Build.cs), so the module whose directory happens to contain it - `Plugins`, `Animation` - must not swallow
+    its sources or its Expose/Internal include folders. `mod_dir` itself is never a nested plugin.
+    """
+    try:
+        relative_parts = path.relative_to(mod_dir).parts
+    except ValueError:
+        return False
+    current = mod_dir
+    for part in relative_parts:
+        current = current / part
+        if (current / PLUGIN_ROOT_MARKER).is_file():
+            return True
+    return False
+
+
 class ModuleInfo:
     def __init__(self, name, directory, module_type="StaticLibrary"):
         self.name = name
@@ -244,6 +273,8 @@ class ModuleInfo:
         # Windows resource scripts (.rc): icons and version data, compiled and linked on Windows only.
         self.resource_files = []
         self.excluded_files = []
+        # A Plugin module's own Rust crate (a directory relative to the module, built as a static library).
+        self.rust_crate = None
 
     def __repr__(self):
         return f"<Module {self.name} ({self.module_type}) @ {self.directory}>"
@@ -284,6 +315,9 @@ class CSharpParser:
             mod_type = match_type.group(1)
 
         mod = ModuleInfo(mod_name, mod_dir, mod_type)
+        match_rust = re.search(r'RustCrate\s*=\s*"([^"]+)"', text)
+        if match_rust:
+            mod.rust_crate = match_rust.group(1)
 
         def extract_strings(field_name):
             pattern = re.compile(rf"{field_name}\s*\.\s*(?:AddRange|Add)\s*\(\s*(?:new\s*(?:string\[\]|List<string>)\s*\{{)?([^}};\)]+)", re.DOTALL)
@@ -309,7 +343,7 @@ class CSharpParser:
 
         # Standard AfterlightEngine conventions: discover all Expose and Internal directories under module
         for exp in mod_dir.rglob("Expose"):
-            if exp.is_dir() and exp not in mod.public_includes:
+            if exp.is_dir() and exp not in mod.public_includes and not is_nested_plugin_path(exp, mod_dir):
                 mod.public_includes.append(exp)
         for rel in custom_pub_inc:
             p = (mod_dir / rel).resolve()
@@ -317,7 +351,7 @@ class CSharpParser:
                 mod.public_includes.append(p)
 
         for intern in mod_dir.rglob("Internal"):
-            if intern.is_dir() and intern not in mod.private_includes:
+            if intern.is_dir() and intern not in mod.private_includes and not is_nested_plugin_path(intern, mod_dir):
                 mod.private_includes.append(intern)
         for rel in custom_priv_inc:
             p = (mod_dir / rel).resolve()
@@ -336,6 +370,8 @@ class CSharpParser:
                 for root_dir, dirnames, files in os.walk(s_dir):
                     if not is_test_module:
                         dirnames[:] = [d for d in dirnames if d not in ("Tests", "tests", "Testing")]
+                    # A nested plugin folder belongs to the plugin's own modules, not to this one.
+                    dirnames[:] = [d for d in dirnames if not (Path(root_dir) / d / PLUGIN_ROOT_MARKER).is_file()]
                     rpath = Path(root_dir).resolve()
                     if rpath in seen_roots or ".git" in rpath.parts or "build" in rpath.parts or ".aebt" in rpath.parts:
                         continue
@@ -637,7 +673,7 @@ class EngineBuilder:
             sel_out.write_text(text, encoding="utf-8")
 
         # 6. Test artifacts (co-located inside module Tests/ and Engine/Editor/EditorCore/Blueprint/Testing/)
-        plugin_fixtures_dir = self.repo_root / "Engine" / "Plugins" / "Tests" / "Fixtures"
+        plugin_fixtures_dir = self.repo_root / "Engine" / "PluginSDK" / "Tests" / "Fixtures"
         bp_native_dir = self.repo_root / "Engine" / "Editor" / "EditorCore" / "Blueprint" / "Testing" / "Compiler" / "native"
         if (plugin_fixtures_dir.is_dir() or bp_native_dir.is_dir()) and bin_dir is not None:
             # Build test plugins
@@ -645,11 +681,37 @@ class EngineBuilder:
                 (plugin_fixtures_dir / "ae_test_plugin_valid.cpp", bin_dir / "libae_test_plugin_valid.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_bad_protocol.cpp", bin_dir / "libae_test_plugin_bad_protocol.so"),
                 (plugin_fixtures_dir / "ae_test_plugin_no_entry.cpp", bin_dir / "libae_test_plugin_no_entry.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_assets.cpp", bin_dir / "libae_test_plugin_assets.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_ui.cpp", bin_dir / "libae_test_plugin_ui.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_windows.cpp", bin_dir / "libae_test_plugin_windows.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_graph.cpp", bin_dir / "libae_test_plugin_graph.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_animation.cpp", bin_dir / "libae_test_plugin_animation.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_project.cpp", bin_dir / "libae_test_plugin_project.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_physics.cpp", bin_dir / "libae_test_plugin_physics.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_character.cpp", bin_dir / "libae_test_plugin_character.so"),
+                (plugin_fixtures_dir / "ae_test_plugin_cpp.cpp", bin_dir / "libae_test_plugin_cpp.so"),
             ]
-            plugin_inc = self.repo_root / "Engine" / "Plugins" / "Expose"
+            plugin_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
+            sdk_inc = self.repo_root / "Engine" / "PluginSDK" / "Expose"
+            # A fixture is built against the SDK headers, so a changed header rebuilds it too.
+            sdk_newest = max((h.stat().st_mtime for h in sdk_inc.glob("*") if h.is_file()), default=0.0)
             for src, dst in plugin_fixtures:
-                if src.exists() and (not dst.exists() or src.stat().st_mtime > dst.stat().st_mtime):
-                    cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{plugin_inc}", str(src), "-o", str(dst)]
+                if src.exists() and (not dst.exists() or max(src.stat().st_mtime, sdk_newest) > dst.stat().st_mtime):
+                    cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{plugin_inc}", f"-I{sdk_inc}", str(src), "-o", str(dst)]
+                    subprocess.run(cmd, check=True)
+            # ABI 3 fixtures: one source, built three ways. Plain C ABI, so they include only the SDK header.
+            hosted_src = plugin_fixtures_dir / "ae_test_plugin_hosted.cpp"
+            for suffix, plugin_id, define in (
+                ("hosted", "ae.test-hosted", None),
+                ("hosted_denied", "ae.test-hosted-denied", "AE_FIXTURE_DENIED"),
+                ("hosted_failing", "ae.test-hosted-failing", "AE_FIXTURE_FAILING"),
+            ):
+                dst = bin_dir / f"libae_test_plugin_{suffix}.so"
+                if hosted_src.exists() and (not dst.exists() or hosted_src.stat().st_mtime > dst.stat().st_mtime):
+                    cmd = [cxx, "-std=c++23", "-fPIC", "-shared", f"-I{sdk_inc}", f'-DAE_FIXTURE_ID="{plugin_id}"']
+                    if define:
+                        cmd.append(f"-D{define}")
+                    cmd += [str(hosted_src), "-o", str(dst)]
                     subprocess.run(cmd, check=True)
 
             # Build Blueprint native compiler tool
@@ -726,6 +788,9 @@ class EngineBuilder:
         command = [cargo, "build", "--target", triple, "--target-dir", str(target_dir)]
         if release:
             command.append("--release")
+        # PoseDrive's Rust core is linked into this same static library (one Rust runtime in the program).
+        if (self.repo_root.joinpath(*POSEDRIVE_RUST_CRATE_DIRECTORY) / "Cargo.toml").is_file():
+            command.extend(["--features", "posedrive"])
         if (crate / "Cargo.lock").is_file():
             command.append("--locked")
         env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true")
@@ -748,6 +813,100 @@ class EngineBuilder:
         if not installed.is_file() or installed.read_bytes() != built.read_bytes():
             shutil.copyfile(built, installed)
         return True
+
+    def plugin_root_of(self, module):
+        """The folder of the plugin that owns `module`: the nearest one up the tree holding a plugin.json."""
+        for folder in [module.directory, *module.directory.parents]:
+            if (folder / PLUGIN_ROOT_MARKER).is_file():
+                return folder
+        raise RuntimeError(f"[AEBT] Plugin module {module.name} is not inside a plugin folder (no {PLUGIN_ROOT_MARKER}).")
+
+    def build_plugin_rust(self, module, toolchain, configuration):
+        """Builds the module's own Rust crate as a static library and returns its path (None without a crate).
+
+        Each plugin carries its own Rust runtime inside its shared library, so the engine's never has to share one."""
+        if not module.rust_crate:
+            return None
+        crate = (module.directory / module.rust_crate).resolve()
+        if not (crate / "Cargo.toml").is_file():
+            raise RuntimeError(f"[AEBT] {module.name}: RustCrate '{module.rust_crate}' has no Cargo.toml.")
+        cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
+        triple = ANDROID_ABI_TRIPLES[toolchain.abi] if toolchain.is_android else RUST_PLATFORM_TRIPLES.get(toolchain.platform)
+        if triple is None or not Path(cargo).is_file():
+            raise RuntimeError(f"[AEBT] {module.name} needs Rust but cargo or the target for {toolchain.platform} is missing.")
+        release = configuration in ("Release", "Shipping")
+        target_dir = self.repo_root / ".aebt" / "rust" / toolchain.output_dir / module.name
+        command = [cargo, "build", "--lib", "--target", triple, "--target-dir", str(target_dir)]
+        if release:
+            command.append("--release")
+        if (crate / "Cargo.lock").is_file():
+            command.append("--locked")
+        env = dict(os.environ, CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true")
+        print(f"[AEBT] Building Rust crate of {module.name} ({triple}, {'release' if release else 'dev'})...", flush=True)
+        result = subprocess.run(command, cwd=str(crate), env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            print((result.stderr or result.stdout).strip(), flush=True)
+            raise RuntimeError(f"[AEBT] Rust build of {module.name} failed.")
+        package = re.search(r'^\s*name\s*=\s*"([^"]+)"', (crate / "Cargo.toml").read_text(encoding="utf-8"), re.MULTILINE)
+        built = target_dir / triple / ("release" if release else "debug") / f"lib{package.group(1).replace('-', '_')}.a"
+        if not built.is_file():
+            raise RuntimeError(f"[AEBT] {module.name}: cargo did not produce {built.name} (the crate must be a staticlib).")
+        return built
+
+    def plugin_objects(self, module, module_objects):
+        """The objects of a Plugin module and of the PluginCore modules it depends on."""
+        objects = []
+        for dep in self.resolve_dependencies([module.name]):
+            if dep.module_type in PLUGIN_MODULE_TYPES:
+                objects.extend(module_objects[dep.name])
+        return objects
+
+    def link_plugin_library(self, module, objects, toolchain, configuration, bin_dir, platform):
+        """Links a Plugin module into `<bin>/Plugins/<folder>/<library>`, with its own Rust crate when it has one."""
+        if platform == "Windows":
+            library_name = f"{module.name}.dll"
+        else:
+            library_name = f"lib{module.name}.so"
+        destination = bin_dir / "Plugins" / self.plugin_root_of(module).name
+        destination.mkdir(parents=True, exist_ok=True)
+        output = destination / library_name
+        rust = self.build_plugin_rust(module, toolchain, configuration)
+        command = [toolchain.cxx, *toolchain.target_flags, "-shared", "-fPIC", "-static-libstdc++", "-static-libgcc",
+                   "-Wl,--exclude-libs,ALL", "-Wl,-Bsymbolic", "-Wl,--no-undefined"]
+        command += [str(o) for o in objects]
+        if rust is not None:
+            command.append(str(rust))
+        if platform == "Windows":
+            # What the Rust standard library of the windows-gnu target needs; there is no libdl on this platform.
+            command += ["-pthread", "-lm", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]
+        else:
+            command += ["-pthread", "-ldl", "-lm"]
+        command += [f"-l{lib}" for lib in module.public_sys_libs + module.private_sys_libs]
+        command += ["-o", str(output)]
+        print(f"[AEBT] Linking plugin library: {output}", flush=True)
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(result.stderr, flush=True)
+            raise RuntimeError(f"[AEBT] Linking plugin {module.name} failed.")
+
+    def ship_plugins(self, bin_dir):
+        """Copies each plugin's manifest and config to `<bin>/Plugins/<folder>/`, the flat layout the plugin manager
+        discovers (a plugin under a category folder, `Plugins/Animation/PoseDrive`, ships as `Plugins/PoseDrive`)."""
+        plugins_root = self.repo_root / "Engine" / "Plugins"
+        if not plugins_root.is_dir():
+            return
+        for manifest in sorted(plugins_root.rglob(PLUGIN_ROOT_MARKER)):
+            folder = manifest.parent
+            if "Tests" in folder.relative_to(plugins_root).parts:
+                continue   # test fixtures are not shipped
+            destination = bin_dir / "Plugins" / folder.name
+            destination.mkdir(parents=True, exist_ok=True)
+            for entry in PLUGIN_SHIPPED_ENTRIES:
+                source = folder / entry
+                if source.is_dir():
+                    shutil.copytree(source, destination / entry, dirs_exist_ok=True)
+                elif source.is_file():
+                    shutil.copy2(source, destination / entry)
 
     def ensure_third_party(self, toolchain):
         platform = toolchain.platform
@@ -1032,6 +1191,19 @@ class EngineBuilder:
                 f'AE_TEST_PLUGIN_VALID_PATH="{bin_dir / "libae_test_plugin_valid.so"}"',
                 f'AE_TEST_PLUGIN_BAD_PROTOCOL_PATH="{bin_dir / "libae_test_plugin_bad_protocol.so"}"',
                 f'AE_TEST_PLUGIN_NO_ENTRY_PATH="{bin_dir / "libae_test_plugin_no_entry.so"}"',
+                f'AE_TEST_PLUGIN_ASSETS_PATH="{bin_dir / "libae_test_plugin_assets.so"}"',
+                f'AE_TEST_PLUGIN_UI_PATH="{bin_dir / "libae_test_plugin_ui.so"}"',
+                f'AE_TEST_PLUGIN_WINDOWS_PATH="{bin_dir / "libae_test_plugin_windows.so"}"',
+                f'AE_TEST_PLUGIN_GRAPH_PATH="{bin_dir / "libae_test_plugin_graph.so"}"',
+                f'AE_TEST_PLUGIN_ANIMATION_PATH="{bin_dir / "libae_test_plugin_animation.so"}"',
+                f'AE_TEST_PLUGIN_PROJECT_PATH="{bin_dir / "libae_test_plugin_project.so"}"',
+                f'AE_TEST_PLUGIN_PHYSICS_PATH="{bin_dir / "libae_test_plugin_physics.so"}"',
+                f'AE_TEST_PLUGIN_CHARACTER_PATH="{bin_dir / "libae_test_plugin_character.so"}"',
+                f'AE_TEST_PLUGIN_CPP_PATH="{bin_dir / "libae_test_plugin_cpp.so"}"',
+                f'AE_POSEDRIVE_LIBRARY_PATH="{bin_dir / "Plugins" / "PoseDrive" / "libPoseDriveLibrary.so"}"',
+                f'AE_TEST_PLUGIN_HOSTED_PATH="{bin_dir / "libae_test_plugin_hosted.so"}"',
+                f'AE_TEST_PLUGIN_HOSTED_DENIED_PATH="{bin_dir / "libae_test_plugin_hosted_denied.so"}"',
+                f'AE_TEST_PLUGIN_HOSTED_FAILING_PATH="{bin_dir / "libae_test_plugin_hosted_failing.so"}"',
                 f'AE_BLUEPRINT_NATIVE_DIR="{self.repo_root / "Engine" / "Editor" / "EditorCore" / "Blueprint" / "Testing" / "Compiler" / "native"}"',
             ])
 
@@ -1041,6 +1213,11 @@ class EngineBuilder:
         print(f"[AEBT] ================================================================\n")
 
         ordered_modules = self.resolve_dependencies(target.extra_modules)
+        # Plugin modules are libraries of their own, never a dependency: a target that ships plugins builds them too.
+        plugin_modules = []
+        if any(m.name == "PluginSDK" for m in ordered_modules) and target.target_type in ("Editor", "Test"):
+            plugin_modules = [m for m in self.modules.values() if m.module_type == "Plugin"]
+            ordered_modules = self.resolve_dependencies([m.name for m in ordered_modules] + [m.name for m in plugin_modules])
         print(f"[AEBT] Resolved {len(ordered_modules)} modules in dependency order:")
         for m in ordered_modules:
             print(f"  -> {m.name} ({len(m.source_files)} source files)")
@@ -1172,7 +1349,9 @@ class EngineBuilder:
             # Determine include paths for this module:
             # - Its own public & private includes
             # - Public includes of all direct and transitive dependencies
-            mod_includes = list(global_includes)
+            # A plugin sees only its own folders and the SDK: that is all an outside plugin has.
+            restricted = mod.module_type in PLUGIN_MODULE_TYPES
+            mod_includes = [self.repo_root / "ThirdParty" / "nlohmann_json" / "include"] if restricted else list(global_includes)
             mod_includes.extend(mod.public_includes)
             mod_includes.extend(mod.private_includes)
 
@@ -1190,14 +1369,21 @@ class EngineBuilder:
                     clean_includes.append(inc)
 
             inc_flags = [f"-I{inc}" for inc in clean_includes]
-            def_flags = [f"-D{d}" for d in base_defs + mod.public_defs + mod.private_defs + target.global_defs]
+            if restricted:
+                # A plugin's code carries the plugin's own definitions: PluginCore objects are linked into the plugin's
+                # library, which links the plugin's own Rust library, and the tests link the engine's.
+                def_flags = [f"-D{d}" for d in ["AE_HAS_RUST=1"] + mod.public_defs + mod.private_defs]
+                mod_cflags = [f for f in base_cflags if f != "-fPIC"] + ["-fPIC", "-fvisibility=hidden"]
+            else:
+                def_flags = [f"-D{d}" for d in base_defs + mod.public_defs + mod.private_defs + target.global_defs]
+                mod_cflags = base_cflags
 
             for src in mod.source_files:
                 out_obj = mod_obj_dir / (src.stem + ".o")
                 out_dep = mod_obj_dir / (src.stem + ".d")
                 module_objects[mod.name].append(out_obj)
 
-                cmd = launcher + [cxx] + base_cflags + inc_flags + def_flags + [
+                cmd = launcher + [cxx] + mod_cflags + inc_flags + def_flags + [
                     "-MMD", "-MF", str(out_dep),
                     "-c", str(src),
                     "-o", str(out_obj)
@@ -1255,7 +1441,7 @@ class EngineBuilder:
         # Archive static libraries
         module_libs = {}
         for mod in ordered_modules:
-            if mod.module_type in ("StaticLibrary", "Executable"):
+            if mod.module_type in ("StaticLibrary", "Executable", "PluginCore"):
                 lib_file = lib_dir / f"lib{mod.name}.a"
                 module_libs[mod.name] = lib_file
                 objs = module_objects[mod.name]
@@ -1430,6 +1616,12 @@ class EngineBuilder:
             project_templates = self.repo_root.joinpath(*PROJECT_TEMPLATES_SOURCE)
             if project_templates.is_dir():
                 shutil.copytree(project_templates, bin_dir / PROJECT_TEMPLATES_DIRECTORY, dirs_exist_ok=True)
+
+        if any(m.name == "PluginSDK" for m in ordered_modules):
+            self.ship_plugins(bin_dir)
+            for plugin_module in plugin_modules:
+                self.link_plugin_library(plugin_module, self.plugin_objects(plugin_module, module_objects), toolchain,
+                                         configuration, bin_dir, platform)
 
         if any(m.name == "Online" for m in ordered_modules):
             # Where the launcher finds engine releases.

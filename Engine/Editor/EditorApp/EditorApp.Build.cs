@@ -13,7 +13,8 @@ public class EditorAppModule : ModuleRules
             "Viewport",
             "Engine",
             "World",
-            "Pack"
+            "Pack",
+            "PluginServices"
         });
 
         // The product editor entry point lives at Engine/App/Internal/editor/

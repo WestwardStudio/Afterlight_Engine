@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "animation_graph.h"
+#include "animation_external_node.h"
 
 #include "conformed_playback.h"
 #include "state_machine_alias.h"
@@ -220,8 +221,67 @@ public:
                 return EvaluateSavePose(index, node, deltaSeconds, weight, phase);
             case Kind::UsePose:
                 return EvaluateUsePose(node, deltaSeconds, weight, phase);
+            case Kind::External:
+                return EvaluateExternal(node, state, deltaSeconds, weight);
         }
         return {};
+    }
+
+    /// External: the node's type picks the clip and the place in it; this plays it, and fades from the one it
+    /// leaves when the type switches.
+    [[nodiscard]] Result EvaluateExternal(const AnimationGraphNode& node, AnimationGraphNodeState& state,
+                                          const float deltaSeconds, const float weight) {
+        if (state.external.IsEmpty()) {
+            const std::shared_ptr<const IAnimationExternalNodeType> type = AnimationExternalNodes().Find(node.externalType);
+            if (type == nullptr) {
+                return {};   // the plugin that supplies this type is not loaded: no pose
+            }
+            state.external = AnimationExternalInstanceHandle(type->Create(node));
+        }
+        auto* const instance = dynamic_cast<IAnimationExternalNodeInstance*>(state.external.Get());
+        if (instance == nullptr) {
+            return {};
+        }
+        const AnimationExternalContext context{node, m_tree.parameters, deltaSeconds, state.externalClip,
+                                               state.externalTimeSeconds, state.externalStarted};
+        if (const std::optional<AnimationExternalPlayback> next = instance->Step(context)) {
+            const bool hadAnimation = state.externalStarted || state.externalClip.value != 0U;
+            if (hadAnimation && next->fadeSeconds > 0.0F && state.externalClip.value != 0U) {
+                state.externalFromClip = state.externalClip;
+                state.externalFromTimeSeconds = state.externalTimeSeconds;
+                state.externalFromSpeed = state.externalSpeed;
+                state.externalFromLoop = state.externalLoop;
+                state.externalFromStarted = state.externalStarted;
+                state.externalFadeElapsedSeconds = 0.0F;
+                state.externalFadeSeconds = next->fadeSeconds;
+            } else {
+                state.externalFadeSeconds = 0.0F;
+                state.externalFromClip = {};
+            }
+            state.externalClip = next->clip;
+            state.externalTimeSeconds = std::max(0.0, next->timeSeconds);
+            state.externalSpeed = next->speed;
+            state.externalLoop = next->loop;
+            state.externalStarted = false;   // a switch starts there: no events or travel for the step it lands on
+        }
+        if (state.externalClip.value == 0U) {
+            return {};
+        }
+        Result current = PlayClip(state.externalClip, state.externalSpeed, state.externalLoop, state.externalTimeSeconds,
+                                  state.externalStarted, deltaSeconds, weight, std::nullopt);
+        if (state.externalFadeSeconds > 0.0F && state.externalFromClip.value != 0U) {
+            state.externalFadeElapsedSeconds += deltaSeconds;
+            const float progress = std::clamp(state.externalFadeElapsedSeconds / state.externalFadeSeconds, 0.0F, 1.0F);
+            const Result leaving = PlayClip(state.externalFromClip, state.externalFromSpeed, state.externalFromLoop,
+                                            state.externalFromTimeSeconds, state.externalFromStarted, deltaSeconds, 0.0F,
+                                            std::nullopt);
+            if (progress >= 1.0F) {
+                state.externalFadeSeconds = 0.0F;
+                state.externalFromClip = {};
+            }
+            return Mix(leaving, current, progress);
+        }
+        return current;
     }
 
     /// Save Pose: its input passes through, and the result is kept for the rest of the step so every
@@ -294,6 +354,58 @@ public:
     }
 
     [[nodiscard]] std::vector<std::string> TakeEvents() { return std::move(m_events); }
+
+    /// Takes the host's request, steps its clip on its own clock and mixes it over `graph` by its weight. A clip that is
+    /// not loaded (yet) leaves the graph's pose alone and keeps the request's state, so a late load joins in.
+    [[nodiscard]] Result ApplyHostClip(AnimationHostClip& host, const float deltaSeconds, Result graph) {
+        float step = deltaSeconds;
+        if (host.playRequested) {
+            host.playRequested = false;
+            const bool seek = host.active && !host.releasing && host.playing == host.clip;
+            host.playing = host.clip;
+            host.playingTimeSeconds = std::isfinite(host.timeSeconds) ? std::max(0.0, host.timeSeconds) : 0.0;
+            host.started = false;
+            host.releasing = false;
+            host.atEnd = false;
+            if (!seek) {
+                host.fadeInSeconds = std::isfinite(host.fadeSeconds) ? std::max(0.0F, host.fadeSeconds) : 0.0F;
+                host.weight = host.fadeInSeconds > 0.0F ? 0.0F : 1.0F;
+            }
+            host.active = host.playing.value != 0U;
+            step = 0.0F; // the clock starts exactly where the host said
+        }
+        if (host.releaseRequested) {
+            host.releaseRequested = false;
+            if (host.active && !host.releasing) {
+                host.releasing = true;
+                host.fadeOutSeconds = std::isfinite(host.releaseSeconds) ? std::max(0.0F, host.releaseSeconds) : 0.0F;
+                if (host.fadeOutSeconds <= 0.0F) {
+                    host.weight = 0.0F;
+                }
+            }
+        }
+        if (!host.active) {
+            return graph;
+        }
+        if (host.releasing) {
+            host.weight = host.fadeOutSeconds > 0.0F ? host.weight - deltaSeconds / host.fadeOutSeconds : 0.0F;
+            if (host.weight <= 0.0F) {
+                host = AnimationHostClip{};
+                return graph;
+            }
+        } else if (host.weight < 1.0F) {
+            host.weight = host.fadeInSeconds > 0.0F ? std::min(1.0F, host.weight + step / host.fadeInSeconds) : 1.0F;
+        }
+        Result played = PlayClip(host.playing, host.speed, host.loop, host.playingTimeSeconds, host.started, step, host.weight, std::nullopt);
+        host.atEnd = played.atEnd;
+        if (!played.pose.has_value()) {
+            return graph;
+        }
+        // The host places the characters it plays clips on (a takedown puts both roots where its row says), so the clip's
+        // own travel never moves the object: the graph's root motion fades out as the host clip takes over.
+        played.rootMotion = Math::Vector3{};
+        return Mix(graph, played, host.weight);
+    }
 
 private:
     [[nodiscard]] std::size_t ChannelCount() const noexcept {
@@ -1388,6 +1500,7 @@ private:
         return std::nullopt;
     }
     Result result = evaluator.Evaluate(*output, deltaSeconds, 1.0F, std::nullopt);
+    result = evaluator.ApplyHostClip(tree.hostClip, deltaSeconds, std::move(result));
     tree.activeStates = evaluator.DescribeActiveStates();
     tree.firedEvents = evaluator.TakeEvents();
     tree.rootMotionDelta = result.rootMotion;

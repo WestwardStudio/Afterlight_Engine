@@ -29,7 +29,7 @@ enum class Icon : uint8_t {
   // timeline transport and keys
   SkipStart, SkipEnd, StepBack, StepForward, Key, Curve,
   // one glyph per concept: assets, objects, panels, animation nodes and parameters
-  AnimClip, AnimMontage, AnimLibrary, MontageLibrary, AnimSequencer, MontageSequencer, AnimTree, AnimClipNode,
+  AnimClip, AnimMontage, AnimLibrary, MontageLibrary, PoseDatabase, AnimSequencer, MontageSequencer, AnimTree, AnimClipNode,
   LayeredBlend, TwoBoneIK, LookAt, ModifyBone, OneShot, TimeScale, TimeSeek, AnimSelect, BlendByBool,
   StateMachine, AnimEvent, DopeSheet, BoneTrack, ParamFloat, ParamBool, ParamTrigger, ParamVector, Fire,
   PreviewPose, Components, OutputLog, CompileResults, FindResults, DiffView, Profiler, LayoutFull,
@@ -37,6 +37,7 @@ enum class Icon : uint8_t {
   MeshInstance, Skeleton, BoneAttachment, Object3D, Marker, Environment, DirectionalLight, Projection,
   Prefab, Bundle, Model, Shader, EntityAsset, MeshAsset, SceneAsset,
   AdditivePose, TransformTrack, ProfTimeline, ProfSpans, ProfFrame, ProfCounters, ProfBreadcrumbs, BlueprintClass,
+  PoseRouter, PoseTraversal, PoseEnvironment,
 };
 
 // Draws `icon` centred in `box`, scaled so a 16x16 design grid fits the shorter side.

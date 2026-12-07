@@ -1,0 +1,341 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "native_plugin_host.h"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+#include <cstring>
+#include <limits>
+#include <system_error>
+#include <utility>
+
+namespace AE::Plugins {
+namespace {
+
+// Memory-safety scan bounds for foreign strings: generous on purpose. The manifest validator
+// enforces the real policy limits afterwards; these only stop the host from reading past a
+// missing NUL into unmapped memory.
+inline constexpr std::size_t kForeignIdentifierScanBytes = 1024U;
+inline constexpr std::size_t kForeignDisplayNameScanBytes = 4096U;
+inline constexpr std::size_t kForeignCapabilityScanBytes = 1024U;
+
+[[nodiscard]] bool CopyForeignString(const char* text, const std::size_t scanBytes, std::string& out) {
+    out.clear();
+    if (text == nullptr) {
+        return false;
+    }
+    std::size_t length = 0U;
+    while (length < scanBytes && text[length] != '\0') {
+        ++length;
+    }
+    if (length >= scanBytes) {
+        return false;
+    }
+    out.assign(text, length);
+    return true;
+}
+
+[[nodiscard]] void* OpenLibrary(const std::filesystem::path& path, std::string& outError) {
+#ifdef _WIN32
+    const std::u8string utf8 = path.u8string();
+    if (utf8.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        outError = "The plugin path is too long to open.";
+        return nullptr;
+    }
+    const int wideLength =
+        ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, reinterpret_cast<const char*>(utf8.c_str()),
+                              static_cast<int>(utf8.size()), nullptr, 0);
+    if (wideLength <= 0) {
+        outError = "The plugin path is not valid UTF-8.";
+        return nullptr;
+    }
+    std::wstring wide(static_cast<std::size_t>(wideLength), L'\0');
+    if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, reinterpret_cast<const char*>(utf8.c_str()),
+                              static_cast<int>(utf8.size()), wide.data(), wideLength) != wideLength) {
+        outError = "The plugin path could not be converted for loading.";
+        return nullptr;
+    }
+    void* handle = ::LoadLibraryW(wide.c_str());
+    if (handle == nullptr) {
+        outError = "LoadLibraryW failed (error " + std::to_string(::GetLastError()) + ").";
+    }
+    return handle;
+#else
+    static_cast<void>(::dlerror());
+    void* handle = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (handle == nullptr) {
+        const char* error = ::dlerror();
+        outError = error != nullptr ? error : "dlopen failed with no diagnostic.";
+    }
+    return handle;
+#endif
+}
+
+[[nodiscard]] void* FindSymbol(void* handle, const char* name) noexcept {
+#ifdef _WIN32
+    return reinterpret_cast<void*>(::GetProcAddress(static_cast<HMODULE>(handle), name));
+#else
+    return ::dlsym(handle, name);
+#endif
+}
+
+void CloseLibrary(void* handle) noexcept {
+#ifdef _WIN32
+    static_cast<void>(::FreeLibrary(static_cast<HMODULE>(handle)));
+#else
+    static_cast<void>(::dlclose(handle));
+#endif
+}
+
+} // namespace
+
+NativePluginDescriptorResult ValidateNativePluginDescriptor(
+    const NativePluginDescriptor* descriptor, NativePluginManifest& outManifest) {
+    outManifest = NativePluginManifest{};
+    if (descriptor == nullptr) {
+        return {NativePluginDescriptorCode::NullDescriptor, "The plugin entry point returned null."};
+    }
+    if (descriptor->abiVersion != kNativePluginProtocolVersion) {
+        return {NativePluginDescriptorCode::UnsupportedAbi,
+                "The plugin speaks ABI v" + std::to_string(descriptor->abiVersion) + "; the host speaks v" +
+                    std::to_string(kNativePluginProtocolVersion) + "."};
+    }
+    NativePluginManifest manifest;
+    manifest.requiredEngineProtocol = descriptor->requiredEngineProtocol;
+    manifest.version = NativePluginVersion{descriptor->versionMajor, descriptor->versionMinor,
+                                              descriptor->versionPatch};
+    if (!CopyForeignString(descriptor->pluginId, kForeignIdentifierScanBytes, manifest.pluginId)) {
+        return {NativePluginDescriptorCode::InvalidIdentifier,
+                "The plugin identifier is null or not NUL-terminated."};
+    }
+    if (!CopyForeignString(descriptor->displayName, kForeignDisplayNameScanBytes, manifest.displayName)) {
+        return {NativePluginDescriptorCode::InvalidDisplayName,
+                "The plugin display name is null or not NUL-terminated."};
+    }
+    if (descriptor->capabilityCount > NativePluginRegistry::kMaximumCapabilitiesPerPlugin) {
+        return {NativePluginDescriptorCode::TooManyCapabilities,
+                "The plugin claims " + std::to_string(descriptor->capabilityCount) + " capabilities; at most " +
+                    std::to_string(NativePluginRegistry::kMaximumCapabilitiesPerPlugin) + " are read."};
+    }
+    if (descriptor->capabilityCount > 0U && descriptor->capabilityIds == nullptr) {
+        return {NativePluginDescriptorCode::InvalidCapabilityId,
+                "The plugin claims capabilities but provides no capability array."};
+    }
+    for (std::uint32_t index = 0U; index < descriptor->capabilityCount; ++index) {
+        std::string capability;
+        if (!CopyForeignString(descriptor->capabilityIds[index], kForeignCapabilityScanBytes, capability)) {
+            return {NativePluginDescriptorCode::InvalidCapabilityId,
+                    "Capability " + std::to_string(index) + " is null or not NUL-terminated."};
+        }
+        manifest.capabilityIds.push_back(std::move(capability));
+    }
+    outManifest = std::move(manifest);
+    return {NativePluginDescriptorCode::Valid, {}};
+}
+
+NativePluginDescriptorResult ValidateNativePluginDescriptorV3(const AePluginDescriptor* descriptor,
+                                                              NativePluginManifest& outManifest) {
+    outManifest = NativePluginManifest{};
+    if (descriptor == nullptr) {
+        return {NativePluginDescriptorCode::NullDescriptor, "The plugin entry point returned null."};
+    }
+    if (descriptor->abiVersion != AE_PLUGIN_ABI_VERSION) {
+        return {NativePluginDescriptorCode::UnsupportedAbi,
+                "The plugin speaks ABI v" + std::to_string(descriptor->abiVersion) + "; the host speaks v" +
+                    std::to_string(AE_PLUGIN_ABI_VERSION) + "."};
+    }
+    if (descriptor->structSize < sizeof(AePluginDescriptor)) {
+        return {NativePluginDescriptorCode::UnsupportedAbi, "The plugin descriptor is smaller than ABI v3's."};
+    }
+    NativePluginDescriptor v1{};
+    v1.abiVersion = kNativePluginProtocolVersion;
+    v1.pluginId = descriptor->pluginId;
+    v1.displayName = descriptor->displayName;
+    v1.versionMajor = descriptor->versionMajor;
+    v1.versionMinor = descriptor->versionMinor;
+    v1.versionPatch = descriptor->versionPatch;
+    v1.requiredEngineProtocol = descriptor->requiredEngineProtocol;
+    v1.capabilityIds = descriptor->capabilityIds;
+    v1.capabilityCount = descriptor->capabilityCount;
+    return ValidateNativePluginDescriptor(&v1, outManifest);
+}
+
+NativePluginHost::NativePluginHost(NativePluginRegistry& registry, PluginServiceRegistry* services) noexcept
+    : m_registry(registry), m_services(services) {}
+
+void NativePluginHost::SetLogSink(PluginLogSink sink) {
+    m_sink = std::move(sink);
+}
+
+NativePluginHost::~NativePluginHost() {
+    try {
+        UnloadAll();
+    } catch (...) {
+        // Best effort by design: destruction must not throw.
+    }
+}
+
+NativePluginLoadResult NativePluginHost::Load(const std::filesystem::path& libraryPath,
+                                                       const NativePluginCapabilityPolicy& policy,
+                                                       const std::string_view expectedPluginId) {
+    std::error_code error;
+    const bool exists = std::filesystem::exists(libraryPath, error);
+    if (error || !exists) {
+        return {NativePluginLoadCode::FileNotFound,
+                "No plugin file at '" + libraryPath.generic_string() + "'.", {}};
+    }
+    std::string openError;
+    void* handle = OpenLibrary(libraryPath, openError);
+    if (handle == nullptr) {
+        return {NativePluginLoadCode::OpenFailed, openError, {}};
+    }
+    const auto entry = reinterpret_cast<NativePluginEntryFn>(
+        FindSymbol(handle, kNativePluginEntrySymbol.data()));
+    if (entry == nullptr) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::EntryMissing,
+                "The library exports no '" + std::string(kNativePluginEntrySymbol) + "'.", {}};
+    }
+    const void* raw = nullptr;
+    try {
+        raw = reinterpret_cast<const void* (*)()>(entry)();
+    } catch (...) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::InvalidDescriptor, "The plugin entry point threw an exception.", {}};
+    }
+    // Both descriptors begin with `abiVersion`: it says which one this is.
+    std::uint32_t abi = 0U;
+    if (raw != nullptr) {
+        std::memcpy(&abi, raw, sizeof(abi));
+    }
+    const bool isV3 = abi == AE_PLUGIN_ABI_VERSION;
+    const auto* descriptor = isV3 ? nullptr : static_cast<const NativePluginDescriptor*>(raw);
+    const auto* descriptorV3 = isV3 ? static_cast<const AePluginDescriptor*>(raw) : nullptr;
+    NativePluginManifest manifest;
+    const NativePluginDescriptorResult shape = isV3 ? ValidateNativePluginDescriptorV3(descriptorV3, manifest)
+                                                    : ValidateNativePluginDescriptor(descriptor, manifest);
+    if (!shape.IsValid()) {
+        CloseLibrary(handle);
+        const NativePluginLoadCode code =
+            shape.code == NativePluginDescriptorCode::UnsupportedAbi
+                ? NativePluginLoadCode::UnsupportedProtocol
+                : NativePluginLoadCode::InvalidDescriptor;
+        return {code, shape.message, {}};
+    }
+    if (!expectedPluginId.empty() && manifest.pluginId != expectedPluginId) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::ManifestRejected,
+                "The library declares '" + manifest.pluginId + "', expected '" +
+                    std::string(expectedPluginId) + "'.",
+                {}};
+    }
+    if (m_loaded.find(manifest.pluginId) != m_loaded.end()) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::ManifestRejected,
+                "The plugin '" + manifest.pluginId + "' is already loaded.", {}};
+    }
+    // Negotiation before validation: protocol compatibility is the cheapest disqualifier, and it
+    // keeps UnsupportedProtocol reachable (validation also rejects unknown protocols, so running it
+    // first would swallow every such failure into ManifestRejected).
+    const NativePluginAbiNegotiationResult negotiated = NegotiateNativePluginAbi(manifest);
+    if (!negotiated.IsCompatible()) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::UnsupportedProtocol, negotiated.message, {}};
+    }
+    const NativePluginManifestValidationResult valid = ValidateNativePluginManifest(manifest, policy);
+    if (!valid.IsValid()) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::ManifestRejected,
+                "The manifest is invalid: " + valid.diagnostics.front().message, {}};
+    }
+    const std::string pluginId = manifest.pluginId;
+    const std::vector<std::string> capabilities = manifest.capabilityIds;
+    const NativePluginRegistryResult registered = m_registry.RegisterManifest(std::move(manifest), policy);
+    if (!registered.IsAccepted()) {
+        CloseLibrary(handle);
+        return {NativePluginLoadCode::ManifestRejected, registered.message, {}};
+    }
+    std::unique_ptr<PluginHostContext> context;
+    if (isV3) {
+        context = std::make_unique<PluginHostContext>(pluginId, capabilities, m_services, &m_sink);
+    }
+    if (isV3 ? descriptorV3->initialize != nullptr : descriptor->initialize != nullptr) {
+        int status = 0;
+        bool threw = false;
+        try {
+            status = isV3 ? descriptorV3->initialize(context->Host()) : descriptor->initialize();
+        } catch (...) {
+            threw = true;
+        }
+        if (threw || status != 0) {
+            if (context) {
+                // Whatever the plugin and the services made before it failed goes with it.
+                context->RunUnload();
+            }
+            static_cast<void>(m_registry.UnregisterManifest(pluginId));
+            CloseLibrary(handle);
+            return {NativePluginLoadCode::InitializeFailed,
+                    threw ? "The plugin initialize function threw an exception."
+                          : "The plugin initialize function returned " + std::to_string(status) + ".",
+                    {}};
+        }
+    }
+    m_loaded.emplace(pluginId, LoadedPlugin{handle, isV3 ? nullptr : descriptor->shutdown,
+                                            isV3 ? descriptorV3->shutdown : nullptr, std::move(context)});
+    m_loadOrder.push_back(pluginId);
+    return {NativePluginLoadCode::Loaded, "The plugin '" + pluginId + "' loaded.", pluginId};
+}
+
+bool NativePluginHost::Unload(const std::string_view pluginId) {
+    const auto loaded = m_loaded.find(std::string(pluginId));
+    if (loaded == m_loaded.end()) {
+        return false;
+    }
+    const NativePluginRegistryResult removed = m_registry.UnregisterManifest(loaded->first);
+    if (removed.code == NativePluginRegistryCode::Busy) {
+        return false;
+    }
+    if (loaded->second.shutdown != nullptr || loaded->second.shutdownV3 != nullptr) {
+        try {
+            if (loaded->second.shutdownV3 != nullptr) {
+                loaded->second.shutdownV3(loaded->second.context->Host());
+            } else {
+                loaded->second.shutdown();
+            }
+        } catch (...) {
+            // A throwing shutdown cannot stop an unload already past unregistering.
+        }
+    }
+    if (loaded->second.context) {
+        // The library is still mapped here: the plugin's own cleanups, and the services' for it, run in it.
+        loaded->second.context->RunUnload();
+    }
+    CloseLibrary(loaded->second.handle);
+    std::erase(m_loadOrder, loaded->first);
+    m_loaded.erase(loaded);
+    return true;
+}
+
+void NativePluginHost::UnloadAll() {
+    const std::vector<std::string> order = m_loadOrder;
+    for (auto id = order.rbegin(); id != order.rend(); ++id) {
+        static_cast<void>(Unload(*id));
+    }
+}
+
+bool NativePluginHost::IsLoaded(const std::string_view pluginId) const noexcept {
+    return m_loaded.find(std::string(pluginId)) != m_loaded.end();
+}
+
+std::size_t NativePluginHost::LoadedCount() const noexcept {
+    return m_loaded.size();
+}
+
+} // namespace AE::Plugins

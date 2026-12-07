@@ -15,7 +15,7 @@ struct EnvelopeExtensionEntry final {
     bool cookableContent;
 };
 
-constexpr std::array<EnvelopeExtensionEntry, 21> kEnvelopeExtensionTable{{
+constexpr std::array<EnvelopeExtensionEntry, 27> kEnvelopeExtensionTable{{
     {"aescene", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
     {"aeprefab", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
     {"aentity", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
@@ -37,9 +37,15 @@ constexpr std::array<EnvelopeExtensionEntry, 21> kEnvelopeExtensionTable{{
     {"aemontagelib", AssetKind::MontageLibrary, AssetImportSourceKind::MontageLibraryEnvelope, true},
     {"aebp", AssetKind::Blueprint, AssetImportSourceKind::BlueprintEnvelope, true},
     {"aefx", AssetKind::ParticleSystem, AssetImportSourceKind::ParticleSystemEnvelope, true},
+    {"aeposedb", AssetKind::PoseDatabase, AssetImportSourceKind::PoseDatabaseEnvelope, true},
+    {"aeposerouter", AssetKind::PoseRouter, AssetImportSourceKind::PoseRouterEnvelope, true},
+    {"aetraversal", AssetKind::PoseTraversal, AssetImportSourceKind::PoseTraversalEnvelope, true},
+    {"aeenvironment", AssetKind::PoseEnvironment, AssetImportSourceKind::PoseEnvironmentEnvelope, true},
+    {"aeinteraction", AssetKind::PoseInteraction, AssetImportSourceKind::PoseInteractionEnvelope, true},
+    {"aetakedown", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
 }};
 
-constexpr std::array<std::string_view, 19> kBuiltInGenericEnvelopeExtensions{{
+constexpr std::array<std::string_view, 25> kBuiltInGenericEnvelopeExtensions{{
     "aescene",
     "aeprefab",
     "aentity",
@@ -59,6 +65,12 @@ constexpr std::array<std::string_view, 19> kBuiltInGenericEnvelopeExtensions{{
     "aemontagelib",
     "aebp",
     "aefx",
+    "aeposedb",
+    "aeposerouter",
+    "aetraversal",
+    "aeenvironment",
+    "aeinteraction",
+    "aetakedown",
 }};
 
 constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
@@ -199,6 +211,18 @@ std::string_view AssetImportSourceKindLabel(const AssetImportSourceKind kind) no
             return "montageLibraryEnvelope";
         case AssetImportSourceKind::BlueprintEnvelope:
             return "blueprintEnvelope";
+        case AssetImportSourceKind::PoseDatabaseEnvelope:
+            return "poseDatabaseEnvelope";
+        case AssetImportSourceKind::PoseRouterEnvelope:
+            return "poseRouterEnvelope";
+        case AssetImportSourceKind::PoseTraversalEnvelope:
+            return "poseTraversalEnvelope";
+        case AssetImportSourceKind::PoseEnvironmentEnvelope:
+            return "poseEnvironmentEnvelope";
+        case AssetImportSourceKind::PoseInteractionEnvelope:
+            return "poseInteractionEnvelope";
+        case AssetImportSourceKind::PoseTakedownEnvelope:
+            return "poseTakedownEnvelope";
         case AssetImportSourceKind::ParticleSystemEnvelope:
             return "particleSystemEnvelope";
         case AssetImportSourceKind::DataTableEnvelope:

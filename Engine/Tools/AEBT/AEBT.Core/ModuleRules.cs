@@ -10,7 +10,11 @@ namespace AEBuildTool
         StaticLibrary,
         SharedLibrary,
         HeaderOnly,
-        Executable
+        Executable,
+        /// <summary>A plugin: its own shared library, built against the PluginSDK headers alone and shipped in its plugin folder.</summary>
+        Plugin,
+        /// <summary>Engine-free code of a plugin, built like one (SDK headers only) as a static library the plugin links and tests may use.</summary>
+        PluginCore
     }
 
     /// <summary>
@@ -22,6 +26,9 @@ namespace AEBuildTool
         public string Name { get; set; } = string.Empty;
         public string Directory { get; set; } = string.Empty;
         public ModuleType Type { get; set; } = ModuleType.StaticLibrary;
+
+        /// <summary>A Plugin module's own Rust crate, relative to the module: built as a static library and linked into its library.</summary>
+        public string RustCrate { get; set; } = string.Empty;
 
         public ReadOnlyTargetRules Target { get; }
 

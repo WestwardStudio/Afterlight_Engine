@@ -137,6 +137,14 @@ struct ScriptServices final {
     /// Plays the AnimationSequencer `player`'s clip named `clip` (its file's name, from its own list;
     /// empty: the one it has) from the start.
     std::function<bool(Scene::Entity player, const std::string& clip)> playAnimation;
+    /// What a plugin command answered (see `ae.commands.v1`): `ok` when it ran, its JSON `answer`, or the `error`.
+    struct PluginAnswer final {
+        bool ok = false;
+        std::string answer;
+        std::string error;
+    };
+    /// Calls the command a plugin offers by name with a JSON object as text. Empty: no plugin commands.
+    std::function<PluginAnswer(const std::string& name, const std::string& argumentsJson)> pluginCommand;
     /// Save slots: the game data below, written to and read from a named slot.
     std::function<bool(const std::string& slot)> saveSlot;
     std::function<bool(const std::string& slot)> loadSlot;
@@ -336,6 +344,8 @@ private:
     std::map<std::string, Timer> m_timers;
     /// The last trace's result, read by `trace.location/normal/object/distance`.
     ScriptServices::TraceHit m_lastTrace;
+    /// The last `plugin.call`'s answer, read by `plugin.answer/error/answer_*`.
+    ScriptServices::PluginAnswer m_lastPlugin;
 };
 
 } // namespace AE::Core

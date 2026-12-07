@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "ae_file_envelope.h"
+#include "ae_project.h"
+#include "asset_database.h"
+#include "native_plugin_host.h"
+#include "plugin_services_runtime.h"
+#include "project_file_index.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace AE::PluginRuntime::Tests {
+namespace {
+
+const std::filesystem::path kProjectPluginPath{AE_TEST_PLUGIN_PROJECT_PATH};
+
+struct ReportService final {
+    AeServiceHeader header{sizeof(ReportService), 1U};
+    void (*note)(const char* what) = nullptr;
+    const char* (*argument)() = nullptr;
+};
+
+std::vector<std::string>& Notes() {
+    static std::vector<std::string> notes;
+    return notes;
+}
+
+std::string& Argument() {
+    static std::string argument;
+    return argument;
+}
+
+ReportService& Report() {
+    static ReportService report{{sizeof(ReportService), 1U}, [](const char* what) { Notes().emplace_back(what); },
+                                []() -> const char* { return Argument().c_str(); }};
+    return report;
+}
+
+bool WriteText(const std::filesystem::path& path, const std::string& text) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+    return file.good();
+}
+
+TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAssetFiles) {
+    Notes().clear();
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "ae_plugin_project_test";
+    std::filesystem::remove_all(root);
+    ASSERT_TRUE(WriteText(root / "Things" / "one.aetest", "one"));
+    ASSERT_TRUE(WriteText(root / "other.txt", "other"));
+    const std::filesystem::path library = root / "Animations" / "walk.aeanimlib";
+    std::filesystem::create_directories(library.parent_path());
+    const std::string payload = "hello";
+    ASSERT_TRUE(Asset::WriteAeFile(library, Asset::AssetKind::AnimationLibrary,
+                                   std::vector<std::byte>(reinterpret_cast<const std::byte*>(payload.data()),
+                                                          reinterpret_cast<const std::byte*>(payload.data()) + payload.size())));
+
+    Asset::AssetDatabase database;
+    const Asset::AssetGuid guid = database.Register(root / "Things" / "one.aetest");
+    ASSERT_NE(guid.value, 0U);
+    Asset::ProjectFileIndex index(root);
+    ASSERT_TRUE(index.Refresh(database));
+
+    Argument() = library.generic_string();
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(services.Register("ae.report.v1", &Report()));
+    ASSERT_TRUE(RegisterRuntimePluginServices(services));
+    EXPECT_FALSE(RegisterRuntimePluginServices(services)) << "registered once";
+    BindProject(&index, &database);
+
+    Plugins::NativePluginRegistry registry;
+    Plugins::NativePluginHost host(registry, &services);
+    const Plugins::NativePluginLoadResult loaded = host.Load(kProjectPluginPath);
+    ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+
+    const auto noted = [](const std::string& line) { return std::ranges::find(Notes(), line) != Notes().end(); };
+    EXPECT_TRUE(noted("root " + index.GetSnapshot().contentRoot.generic_string()));
+    EXPECT_TRUE(noted("listed 1 Things/one.aetest guid=" + std::to_string(guid.value)));
+    EXPECT_TRUE(noted("resolved " + database.Resolve(guid).generic_string()));
+    EXPECT_TRUE(noted("guid 0: unknown"));
+    EXPECT_TRUE(noted("read 5/5 hello"));
+    EXPECT_TRUE(noted("wrong kind: nothing"));
+    EXPECT_TRUE(noted("missing file: nothing"));
+
+    EXPECT_TRUE(host.Unload("ae.test-project"));
+    UnbindProject(&index);
+    UnregisterRuntimePluginServices(services);
+    std::filesystem::remove_all(root);
+}
+
+TEST(PluginProjectService, WithoutAProjectTheQueriesAnswerNothing) {
+    BindProject(nullptr, nullptr);
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(RegisterRuntimePluginServices(services));
+    const Plugins::PluginServiceEntry entry = services.Find(AE_SERVICE_PROJECT);
+    ASSERT_NE(entry.table, nullptr);
+    EXPECT_EQ(entry.requiredCapability, AE_CAPABILITY_PROJECT_READ);
+    const auto* table = static_cast<const AeProjectService*>(entry.table);
+    char buffer[16];
+    EXPECT_EQ(table->copyContentRoot(nullptr, buffer, sizeof(buffer)), 0U);
+    EXPECT_EQ(table->resolveGuid(nullptr, 5U, buffer, sizeof(buffer)), 0U);
+    EXPECT_EQ(table->listFiles(nullptr, ".aeanim", nullptr, nullptr), 0U);
+    UnregisterRuntimePluginServices(services);
+}
+
+} // namespace
+} // namespace AE::PluginRuntime::Tests

@@ -965,6 +965,8 @@ public:
         ViewportRenderCallback montage;
         /// The VFX / Particle Graph Editor's live particle preview viewport (`vfx_viewport`).
         ViewportRenderCallback vfx;
+        /// A plugin editor's studio preview (`studio_viewport`): sky, floor and the bones the plugin hands in.
+        ViewportRenderCallback studio;
     };
 
     /// Replaces all seven per-window viewport callbacks at once.
@@ -982,6 +984,25 @@ public:
     void SetRetargetViewportRenderer(ViewportRenderCallback renderer);
     void SetMontageViewportRenderer(ViewportRenderCallback renderer);
     void SetVfxViewportRenderer(ViewportRenderCallback renderer);
+    void SetStudioViewportRenderer(ViewportRenderCallback renderer);
+
+    /// A studio preview a plugin's editor window owns: a world of its own (the level is never touched), a camera, and
+    /// the bones to draw. Make one per window and keep it for as long as the window is open.
+    struct StudioPreviewSession final {
+        std::shared_ptr<Core::DocumentScene> scene;
+        ViewportOverlayState overlay;
+        /// Set to have the camera frame `focus` (metres) at `radius` on the next render.
+        bool frameRequested = true;
+        std::array<float, 3> focus{0.0F, 1.0F, 0.0F};
+        float radius = 2.0F;
+    };
+    /// Renders `bones` in the session's studio view and returns the GL texture (0 when it cannot render yet);
+    /// `outUsed` is the part of it that holds the image. Makes the session's world on first use.
+    [[nodiscard]] std::uint64_t RenderStudioPreview(StudioPreviewSession& session, const Math::Vector2& size,
+                                                       Math::Vector2& outUsed, const EditorViewportInput& input,
+                                                       std::vector<ViewportBone> bones);
+    /// Closes the session's world.
+    void EndStudioPreview(StudioPreviewSession& session);
 
     /// Makes a scene beside the level for an asset document (the Entity Editor's entity), so
     /// editing it never touches the level. The app passes EngineCore::CreateDocumentScene;
@@ -2342,6 +2363,18 @@ private:
         MotionMontage,
         /// A named list of montages (`.aemontagelib`) MontageSequencers link to.
         MontageLibrary,
+        /// A Pose Database (`.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
+        PoseDatabase,
+        /// A Pose Router (`.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
+        PoseRouter,
+        /// Traversal rules (`.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
+        PoseTraversal,
+        /// An Environment Profile (`.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
+        PoseEnvironment,
+        /// Takedowns (`.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
+        PoseTakedown,
+        /// Interactions (`.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
+        PoseInteraction,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
