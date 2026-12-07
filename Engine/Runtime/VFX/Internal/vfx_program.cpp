@@ -962,11 +962,9 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         if (!mod.enabled || !IsRendererModule(mod.type)) {
             continue;
         }
-        if (mod.type == ParticleModuleType::MeshRenderer || mod.type == ParticleModuleType::LightRenderer) {
+        if (mod.type == ParticleModuleType::LightRenderer) {
             PushError(messages, mod.id,
-                      mod.type == ParticleModuleType::MeshRenderer
-                          ? "Mesh Renderer is not connected to the VFX render pipeline yet; use Sprite or Ribbon."
-                          : "Light Renderer is not connected to the scene lighting pipeline yet; use Sprite or Ribbon.");
+                      "Light Renderer is not connected to the scene lighting pipeline yet; use Sprite, Ribbon, or Mesh.");
             hasError = true;
             continue;
         }
