@@ -154,6 +154,9 @@ public:
 
     /// Enables opt-in per-emitter CPU timing for subsequent Tick calls.
     void SetProfilingEnabled(bool enabled) noexcept;
+    /// Starts/ends one outer world-frame sample; allows several bounded Tick calls to aggregate.
+    void BeginProfilingFrame() noexcept;
+    void EndProfilingFrame() noexcept;
     [[nodiscard]] bool IsProfilingEnabled() const noexcept { return m_profilingEnabled; }
     [[nodiscard]] float GetLastTickCpuMs() const noexcept { return m_lastTickCpuMs; }
     [[nodiscard]] const std::vector<VfxEmitterProfileSample>& GetEmitterProfileSamples() const noexcept {
@@ -213,6 +216,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> m_parameterIndices;
     std::vector<EmitterRuntime> m_emitters;
     bool m_profilingEnabled = false;
+    bool m_profileFrameActive = false;
     float m_lastTickCpuMs = 0.0F;
     std::chrono::steady_clock::time_point m_profileTickStart{};
     std::vector<VfxEmitterProfileSample> m_profileSamples;
