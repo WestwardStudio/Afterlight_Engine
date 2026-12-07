@@ -192,7 +192,7 @@ TEST(VfxEditorEmitterTest, RenameRejectsInvalidOrDuplicateNamesWithoutMutatingAs
     EXPECT_FALSE(RenameVfxEmitter(system, 0U, ""));
     EXPECT_FALSE(RenameVfxEmitter(
         system, 0U, std::string(Asset::kMaximumParticleNameBytes + 1U, 'x')));
-    EXPECT_FALSE(RenameVfxEmitter(system, 0U, std::string("bad\\0name", 8U)));
+    EXPECT_FALSE(RenameVfxEmitter(system, 0U, std::string("bad\0name", 8U)));
     EXPECT_EQ(system.emitters[0].name, "Sparks");
 
     EXPECT_TRUE(RenameVfxEmitter(system, 0U, "Sparks_Main"));
