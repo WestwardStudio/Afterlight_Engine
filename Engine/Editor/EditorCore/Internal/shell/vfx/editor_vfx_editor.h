@@ -70,6 +70,7 @@ private:
     void RequestClose();
     void Refresh();
     void RebuildEmittersList();
+    void RebuildSystemOverview();
     void RebuildStackList();
     void RebuildParametersList();
     void RebuildGraphFromAsset();
@@ -108,6 +109,7 @@ private:
     std::shared_ptr<prism::Label> m_status;
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
+    std::shared_ptr<prism::TreeView> m_hierarchyTree;
     std::shared_ptr<prism::ScrollBox> m_stackScroll;
     std::shared_ptr<prism::Button> m_addEmitterButton;
     std::shared_ptr<prism::ScrollBox> m_parametersScroll;
