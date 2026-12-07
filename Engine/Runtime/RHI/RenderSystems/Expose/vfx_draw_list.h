@@ -18,6 +18,7 @@ namespace AE::Render {
 
 inline constexpr std::size_t kMaximumVfxSpriteInstancesPerFrame = 1'000'000U;
 inline constexpr std::size_t kMaximumVfxMeshInstancesPerFrame = 100'000U;
+inline constexpr std::size_t kMaximumVfxLightCandidatesPerFrame = 256U;
 inline constexpr std::size_t kVfxSpriteVerticesPerQuad = 6U;
 
 /// 48-byte GPU instance record uploaded to `layout(std430, binding = 0)` for instanced sprite drawing.
@@ -142,6 +143,15 @@ struct VfxSpriteBatch final {
     std::vector<float> sortDepths;
 };
 
+/// One point light emitted by a live VFX particle. The renderer merges these candidates with
+/// scene lights before applying the engine-wide fixed light-slot budget.
+struct VfxLightInstance final {
+    Math::Vector3 position{};
+    Math::Vector3 color{1.0F, 1.0F, 1.0F};
+    float intensity = 1.0F;
+    float range = 2.0F;
+};
+
 /// One world-space transform produced for a live VFX mesh particle.
 struct VfxMeshInstance final {
     Math::Matrix4x4 worldMatrix{};
@@ -183,6 +193,8 @@ struct VfxDrawStats final {
     std::size_t meshBatchesExtracted = 0U;
     std::size_t meshInstancesExtracted = 0U;
     std::size_t meshInstancesTruncated = 0U;
+    std::size_t lightCandidatesExtracted = 0U;
+    std::size_t lightCandidatesTruncated = 0U;
 };
 
 /// Per-frame collection of sprite and ribbon batches extracted from `VfxWorld`.
@@ -190,12 +202,14 @@ struct VfxDrawList final {
     std::vector<VfxSpriteBatch> batches;
     std::vector<VfxRibbonBatch> ribbonBatches;
     std::vector<VfxMeshBatch> meshBatches;
+    std::vector<VfxLightInstance> lightCandidates;
     VfxDrawStats stats{};
 
     void Clear() noexcept {
         batches.clear();
         ribbonBatches.clear();
         meshBatches.clear();
+        lightCandidates.clear();
         stats = VfxDrawStats{};
     }
 
