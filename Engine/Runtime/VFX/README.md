@@ -48,15 +48,22 @@ synchronization, renderer-integration, and test path.
 
 ## Editor inspection
 
-The VFX Editor exposes a read-only Attribute Spreadsheet alongside Compile Results.
+The VFX Editor exposes a read-only Particle Debugger alongside Compile Results.
 It reads the selected emitter's live CPU preview state and displays particle identity,
 position, velocity, age, lifetime, normalized age, size, rotation, spin, flipbook frame,
 mass, and color channels. Attributes that the compiled program does not populate are
 shown as unavailable rather than synthesized.
 
-The table is virtualized by PRISM and caps its visible model at the first 512 live
-particles for predictable editor responsiveness. It is a runtime inspection view, not
-an asset authoring surface; editing the table does not mutate the `.aefx` document.
+The PRISM table is virtualized and caps its visible model at the first 512 live particles
+for predictable editor responsiveness. Selecting a row opens a live detail readout for
+that particle. Selection is tracked by the runtime particle ID rather than its current
+structure-of-arrays slot, so swap-remove compaction does not silently change which
+particle is being inspected. A particle that dies is reported as no longer alive; a
+particle outside the visible 512-row window remains identified but cannot be selected
+from the current table view.
+
+This is a runtime inspection view, not an asset authoring surface; inspecting the table
+does not mutate the `.aefx` document.
 
 ## Handles
 
