@@ -2,12 +2,50 @@
 
 #include "particle_render_bridge.h"
 #include "render_queue.h"
+#include "particle_system_asset.h"
+#include "vfx_templates.h"
+#include "vfx_world.h"
 
 #include <limits>
 
 #include <gtest/gtest.h>
 
 namespace AE::Render::Tests {
+
+TEST(ParticleRenderBridgeTest, ExtractVfx_EmitsParticleColoredPointLightsInWorldSpace) {
+    VFX::ParticleSystemAsset asset = VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Empty);
+    asset.looping = true;
+    asset.duration = 1.0F;
+    asset.emitters[0].maxParticles = 64U;
+    asset.emitters[0].emitterUpdate[0].floats["Rate"].constant = 20.0F;
+
+    auto initialColor = Asset::MakeDefaultParticleModule(501U, Asset::ParticleModuleType::InitialColor);
+    initialColor.colors["Color"].constant = Math::Color{0.25F, 0.5F, 0.75F};
+    initialColor.colors["Color"].alpha = 0.5F;
+    asset.emitters[0].particleSpawn.push_back(std::move(initialColor));
+
+    auto lightRenderer = Asset::MakeDefaultParticleModule(502U, Asset::ParticleModuleType::LightRenderer);
+    lightRenderer.floats["Radius"].constant = 6.0F;
+    lightRenderer.floats["Intensity"].constant = 4.0F;
+    asset.emitters[0].render[0] = std::move(lightRenderer);
+
+    VFX::VfxWorld world;
+    const VFX::VfxHandle handle = world.SpawnFromAsset("light_renderer_test", asset);
+    ASSERT_TRUE(handle.IsValid());
+    world.Tick(0.25F);
+
+    VfxDrawList drawList;
+    ParticleRenderBridge::ExtractVfx(world, drawList, Math::Vector3{}, Math::Vector3{0.0F, 0.0F, -1.0F});
+    ASSERT_FALSE(drawList.lightCandidates.empty());
+    EXPECT_EQ(drawList.stats.lightCandidatesExtracted, drawList.lightCandidates.size());
+    EXPECT_EQ(drawList.stats.lightCandidatesTruncated, 0U);
+    const VfxLightInstance& light = drawList.lightCandidates.front();
+    EXPECT_NEAR(light.color.x, 0.25F, 1.0e-5F);
+    EXPECT_NEAR(light.color.y, 0.5F, 1.0e-5F);
+    EXPECT_NEAR(light.color.z, 0.75F, 1.0e-5F);
+    EXPECT_NEAR(light.intensity, 2.0F, 1.0e-5F) << "particle alpha scales emitted light energy";
+    EXPECT_FLOAT_EQ(light.range, 6.0F);
+}
 
 TEST(ParticleRenderBridgeTest, ValidateParticleRenderSnapshot_AcceptsValidAndTruncatedBatches) {
     ParticleRenderSnapshot valid;
