@@ -979,6 +979,7 @@ void EditorVfxEditor::RebuildSystemOverview() {
     if (!m_hierarchyTree) {
         return;
     }
+    m_hierarchyModuleSelection.clear();
     const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
     if (session == nullptr) {
         m_hierarchyTree->clear();
@@ -986,7 +987,6 @@ void EditorVfxEditor::RebuildSystemOverview() {
     }
 
     m_hierarchyTree->clear();
-    m_hierarchyModuleSelection.clear();
     int nextModuleNodeId = std::numeric_limits<int>::max();
     const std::string systemName = session->path.stem().empty()
                                        ? "Particle System"
