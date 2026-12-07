@@ -109,6 +109,7 @@ private:
     std::shared_ptr<prism::Label> m_previewStateBadge;
     std::shared_ptr<prism::Label> m_timecodeLabel;
     std::shared_ptr<prism::Label> m_compileSummaryLabel;
+    std::shared_ptr<prism::Label> m_lowerPanelTitle;
     std::shared_ptr<prism::Label> m_status;
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
