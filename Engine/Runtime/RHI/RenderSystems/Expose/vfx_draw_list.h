@@ -171,7 +171,7 @@ struct VfxRibbonBatch final {
     std::vector<VfxSpriteFallbackVertex> vertices;
 };
 
-/// Frame-level extraction and rendering statistics for the VFX sprite & ribbon pipeline.
+/// Frame-level extraction and rendering statistics for VFX sprite, ribbon, and mesh particles.
 struct VfxDrawStats final {
     std::size_t batchesExtracted = 0U;
     std::size_t opaqueBatchesExtracted = 0U;
