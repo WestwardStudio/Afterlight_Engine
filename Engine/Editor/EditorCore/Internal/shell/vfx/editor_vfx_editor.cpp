@@ -1443,7 +1443,8 @@ void EditorVfxEditor::RebuildParametersList() {
         typeCombo->onChange = [this, i](const int typeIdx) {
             m_editor.EditVfxSystem([i, typeIdx](Asset::ParticleSystemAsset& sys) {
                 if (i < sys.parameters.size() && typeIdx >= 0 && typeIdx <= 4) {
-                    sys.parameters[i].type = static_cast<Asset::ParticleUserParameterType>(typeIdx);
+                    static_cast<void>(ChangeVfxUserParameterType(
+                        sys, i, static_cast<Asset::ParticleUserParameterType>(typeIdx)));
                 }
             });
         };
