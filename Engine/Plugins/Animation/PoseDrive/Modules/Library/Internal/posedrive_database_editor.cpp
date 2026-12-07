@@ -519,6 +519,9 @@ ae::Widget DatabaseEditor::BuildCenter() {
     transport.Add(m_scrubber, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
     m_clock = Dim("0.00 / 0.00 s", "regular");
     transport.Add(m_clock, Centre());
+    m_trajectoryBox = ae::CheckBox("Trajectory", true);
+    m_trajectoryBox.Tooltip("Show where the root is at the offsets of the schema's trajectory channels: blue before the pose, orange after");
+    transport.Add(m_trajectoryBox, Centre());
     column.Add(transport);
 
     // The panels under the preview: one at a time, chosen by the tabs.
@@ -814,6 +817,10 @@ void DatabaseEditor::TickPreview() {
     m_playButton.Icon(m_playing ? "pause" : "play");
     if (m_view) {
         std::vector<AeViewBone> bones = PreviewBones();
+        if (m_trajectoryBox && m_trajectoryBox.IsChecked()) {
+            const std::vector<AeViewBone> trajectory = TrajectoryViewBones();
+            bones.insert(bones.end(), trajectory.begin(), trajectory.end());
+        }
         for (const Match& match : m_matches) {
             static_cast<void>(ClipOfAsset(match.clip));
         }
@@ -828,6 +835,83 @@ std::vector<AeViewBone> DatabaseEditor::PreviewBones() const {
         return {};
     }
     return PoseBones(*m_previewClip, m_time, m_previewLooping, 0.0F, 0);
+}
+
+std::vector<AeViewBone> DatabaseEditor::TrajectoryViewBones() const {
+    if (!m_previewClip) {
+        return {};
+    }
+    // The offsets of every trajectory channel, once each, in time order: the points the database stores for a pose.
+    std::vector<float> offsets;
+    for (const FeatureChannel& channel : m_document.Schema().channels) {
+        if (channel.kind == ChannelKind::TrajectoryPosition) {
+            for (const float offset : channel.offsetsSeconds) {
+                if (std::isfinite(offset) && std::ranges::find(offsets, offset) == offsets.end()) {
+                    offsets.push_back(offset);
+                }
+            }
+        }
+    }
+    if (offsets.empty()) {
+        return {};
+    }
+    std::ranges::sort(offsets);
+    const auto rootOf = [this](const double time, float& x, float& z) {
+        for (const Api::PosedJoint& joint : Api::SamplePose(*m_previewClip, time, m_previewLooping)) {
+            if (joint.parent < 0) {
+                x = joint.x;
+                z = joint.z;
+                return true;
+            }
+        }
+        return false;
+    };
+    float originX = 0.0F;
+    float originZ = 0.0F;
+    if (!rootOf(m_time, originX, originZ)) {
+        return {};
+    }
+    constexpr float kHeight = 0.02F;
+    constexpr float kMark = 0.06F;
+    std::vector<AeViewBone> bones;
+    const auto segment = [&bones](const float x0, const float z0, const float x1, const float z1, const float r, const float g, const float b) {
+        AeViewBone bone{};
+        bone.head[0] = x0;
+        bone.head[1] = bone.tail[1] = kHeight;
+        bone.head[2] = z0;
+        bone.tail[0] = x1;
+        bone.tail[2] = z1;
+        bone.hasColor = 1;
+        bone.color[0] = r;
+        bone.color[1] = g;
+        bone.color[2] = b;
+        bones.push_back(bone);
+    };
+    bool have = false;
+    float lastX = 0.0F;
+    float lastZ = 0.0F;
+    for (const float offset : offsets) {
+        float x = 0.0F;
+        float z = 0.0F;
+        if (!rootOf(m_time + static_cast<double>(offset), x, z)) {
+            continue;
+        }
+        x -= originX;
+        z -= originZ;
+        const bool past = offset < 0.0F;
+        const float r = past ? 0.35F : 1.0F;
+        const float g = past ? 0.65F : 0.55F;
+        const float b = past ? 1.0F : 0.20F;
+        if (have) {
+            segment(lastX, lastZ, x, z, r, g, b);
+        }
+        segment(x - kMark, z, x + kMark, z, r, g, b);
+        segment(x, z - kMark, x, z + kMark, r, g, b);
+        lastX = x;
+        lastZ = z;
+        have = true;
+    }
+    return bones;
 }
 
 std::vector<AeViewBone> DatabaseEditor::PoseBones(const PoseClip& clip, const double time, const bool looping, const float offsetX,
