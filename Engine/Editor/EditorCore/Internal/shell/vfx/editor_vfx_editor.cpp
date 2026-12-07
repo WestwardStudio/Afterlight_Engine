@@ -679,22 +679,12 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildLeftColumn() {
         } else if (id < 0) {
             emitterIndex = static_cast<std::size_t>(-id - 1);
         } else {
-            moduleId = static_cast<std::uint32_t>(id);
-            const auto findModule = [moduleId](const std::vector<Asset::ParticleModule>& modules) {
-                return std::any_of(modules.begin(), modules.end(), [moduleId](const Asset::ParticleModule& module) {
-                    return module.id == moduleId;
-                });
-            };
-            const auto it = std::find_if(session->system.emitters.begin(), session->system.emitters.end(),
-                [&findModule](const Asset::ParticleEmitterAsset& emitter) {
-                    return findModule(emitter.emitterUpdate) || findModule(emitter.particleSpawn) ||
-                           findModule(emitter.particleUpdate) || findModule(emitter.render) ||
-                           findModule(emitter.detached);
-                });
-            if (it == session->system.emitters.end()) {
+            const auto selection = m_hierarchyModuleSelection.find(id);
+            if (selection == m_hierarchyModuleSelection.end()) {
                 return;
             }
-            emitterIndex = static_cast<std::size_t>(std::distance(session->system.emitters.begin(), it));
+            emitterIndex = selection->second.first;
+            moduleId = selection->second.second;
         }
         if (emitterIndex >= session->system.emitters.size()) {
             return;
@@ -996,6 +986,8 @@ void EditorVfxEditor::RebuildSystemOverview() {
     }
 
     m_hierarchyTree->clear();
+    m_hierarchyModuleSelection.clear();
+    int nextModuleNodeId = std::numeric_limits<int>::max();
     const std::string systemName = session->path.stem().empty()
                                        ? "Particle System"
                                        : session->path.stem().string();
@@ -1003,7 +995,7 @@ void EditorVfxEditor::RebuildSystemOverview() {
     root->toggles = false;
     root->expanded = true;
 
-    const auto addStage = [this](prism::TreeNode* emitterNode, const std::size_t emitterIndex,
+    const auto addStage = [this, &nextModuleNodeId](prism::TreeNode* emitterNode, const std::size_t emitterIndex,
                                  const std::size_t stageIndex, const char* label,
                                  const std::vector<Asset::ParticleModule>& modules) {
         const int stageId = -2000 - static_cast<int>(emitterIndex * 5U + stageIndex);
@@ -1021,8 +1013,10 @@ void EditorVfxEditor::RebuildSystemOverview() {
             if (module.id == 0U || module.id > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
                 continue;
             }
+            const int moduleNodeId = nextModuleNodeId--;
+            m_hierarchyModuleSelection.emplace(moduleNodeId, std::pair{emitterIndex, module.id});
             prism::TreeNode* const moduleNode = m_hierarchyTree->addNode(
-                stageNode, moduleName, prism::Icon::VfxGraph, static_cast<int>(module.id));
+                stageNode, moduleName, prism::Icon::VfxGraph, moduleNodeId);
             moduleNode->toggles = false;
             moduleNode->badge = module.enabled ? ("#" + std::to_string(module.id))
                                                : ("OFF  #" + std::to_string(module.id));
@@ -1046,9 +1040,15 @@ void EditorVfxEditor::RebuildSystemOverview() {
         addStage(emitterNode, i, 4U, "Detached", emitter.detached);
     }
 
-    const int selectedId = m_selectedModuleId != 0U
-                               ? static_cast<int>(m_selectedModuleId)
-                               : -1 - static_cast<int>(session->selectedEmitter);
+    int selectedId = -1 - static_cast<int>(session->selectedEmitter);
+    if (m_selectedModuleId != 0U) {
+        for (const auto& [nodeId, selection] : m_hierarchyModuleSelection) {
+            if (selection.first == session->selectedEmitter && selection.second == m_selectedModuleId) {
+                selectedId = nodeId;
+                break;
+            }
+        }
+    }
     m_hierarchyTree->setSelection({selectedId});
     m_hierarchyTree->refresh();
 }
