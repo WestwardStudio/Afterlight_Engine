@@ -187,7 +187,12 @@ void EditorVfxEditor::Sync() {
         m_graph.reset();
         m_timeline.reset();
         m_compileTable.reset();
+        m_attributeTable.reset();
+        m_diagnosticsViewButton.reset();
+        m_attributesViewButton.reset();
+        m_lowerPanelTitle.reset();
         m_compileSummaryLabel.reset();
+        m_showAttributeSpreadsheet = false;
         m_emittersScroll.reset();
         m_hierarchyTree.reset();
         m_stackScroll.reset();
@@ -822,6 +827,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Compile Results");
         if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(true);
         if (m_attributesViewButton) m_attributesViewButton->setChecked(false);
+        RebuildCompileTable();
     };
     m_attributesViewButton->onClick = [this] {
         m_showAttributeSpreadsheet = true;
@@ -1777,6 +1783,30 @@ void EditorVfxEditor::Refresh() {
     Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
     if (session == nullptr) {
         return;
+    }
+    if (m_attributeTable) {
+        std::size_t liveCount = 0U;
+        const VFX::VfxInstance* const instance =
+            session->previewWorld.TryGetInstance(session->previewHandle);
+        if (instance != nullptr && session->selectedEmitter < instance->GetEmitterCount()) {
+            liveCount = instance->GetEmitterState(session->selectedEmitter).liveCount;
+        }
+        const std::size_t visibleCount = std::min(liveCount, kVfxAttributeSpreadsheetRowLimit);
+        const int rowCount = static_cast<int>(visibleCount);
+        if (m_attributeTable->rowCount() != rowCount) {
+            m_attributeTable->setRowCount(rowCount);
+        }
+        if (m_showAttributeSpreadsheet) {
+            if (m_compileSummaryLabel) {
+                std::string summary = std::to_string(liveCount) + " live particles";
+                if (liveCount > visibleCount) {
+                    summary += " • showing first " + std::to_string(visibleCount);
+                }
+                m_compileSummaryLabel->setText(summary);
+                m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
+            }
+            m_attributeTable->invalidate();
+        }
     }
     if (m_tab) {
         m_tab->setDirty(m_editor.IsVfxEditorDirty());
