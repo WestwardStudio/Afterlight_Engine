@@ -194,6 +194,33 @@ TEST(VfxProgramTest, ReportsAllRequiredCompileWarnings) {
     }
 }
 
+TEST(VfxProgramTest, RejectsUnavailableGpuAndRendererBackends) {
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].target = ParticleSimTarget::Gpu;
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Error));
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].target = ParticleSimTarget::Auto;
+        ASSERT_TRUE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_EQ(program.target, ParticleSimTarget::Cpu);
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Warning));
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].render[0] = MakeDefaultParticleModule(32U, ParticleModuleType::LightRenderer);
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Error, 32U, true));
+    }
+}
+
 TEST(VfxProgramTest, AllocatesMinimalAttributeMaskAndValidatesExistingTexture) {
     const auto dir = ::AE::Tests::MakeTestCaseDirectory("prog-tex");
     {
