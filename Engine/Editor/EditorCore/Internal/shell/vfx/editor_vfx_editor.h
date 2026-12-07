@@ -27,6 +27,7 @@ class EngineView;
 class Label;
 class ScrollBox;
 class TableView;
+class TreeView;
 } // namespace prism
 
 namespace AE::Editor {
