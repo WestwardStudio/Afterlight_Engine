@@ -14,6 +14,7 @@
 
 #include "i_project_file_index.h"
 #include "vfx_templates.h"
+#include "vfx_instance.h"
 
 #include "prism/Application.h"
 #include "prism/BlueprintGraph.h"
@@ -52,6 +53,7 @@ namespace {
 
 constexpr int kVfxWindowWidth = 1440;
 constexpr int kVfxWindowHeight = 860;
+constexpr std::size_t kVfxAttributeSpreadsheetRowLimit = 512U;
 
 constexpr std::uint8_t kPreviewStateStopped = 0U;
 constexpr std::uint8_t kPreviewStatePaused = 1U;
@@ -801,12 +803,36 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     // Bottom pane: Compile Results header + diagnostics table.
     auto compileHeader = prism::hbox(6.0F);
     compileHeader->setPadding(prism::Margin(8.0F, 4.0F, 8.0F, 4.0F));
-    auto compileTitle = prism::make<prism::Label>("Compile Results", prism::FontRole::Medium);
-    compileHeader->add(compileTitle, CentreSlot());
+    m_lowerPanelTitle = prism::make<prism::Label>("Compile Results", prism::FontRole::Medium);
+    compileHeader->add(m_lowerPanelTitle, CentreSlot());
     compileHeader->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
     m_compileSummaryLabel = prism::make<prism::Label>("Ready", prism::FontRole::Small);
     m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
     compileHeader->add(m_compileSummaryLabel, CentreSlot());
+    m_diagnosticsViewButton = prism::make<prism::Button>("Diagnostics", prism::ButtonStyle::Flat);
+    m_attributesViewButton = prism::make<prism::Button>("Attributes", prism::ButtonStyle::Flat);
+    m_diagnosticsViewButton->setTooltip("Show compiler diagnostics");
+    m_attributesViewButton->setTooltip("Inspect live particle attributes from the preview simulation");
+    m_diagnosticsViewButton->onClick = [this] {
+        m_showAttributeSpreadsheet = false;
+        if (m_compileTable) m_compileTable->setVisible(true);
+        if (m_attributeTable) m_attributeTable->setVisible(false);
+        if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Compile Results");
+        if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(true);
+        if (m_attributesViewButton) m_attributesViewButton->setChecked(false);
+    };
+    m_attributesViewButton->onClick = [this] {
+        m_showAttributeSpreadsheet = true;
+        if (m_compileTable) m_compileTable->setVisible(false);
+        if (m_attributeTable) m_attributeTable->setVisible(true);
+        if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Attribute Spreadsheet");
+        if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(false);
+        if (m_attributesViewButton) m_attributesViewButton->setChecked(true);
+    };
+    compileHeader->add(m_diagnosticsViewButton, CentreSlot());
+    compileHeader->add(m_attributesViewButton, CentreSlot());
+    m_diagnosticsViewButton->setChecked(true);
+    m_attributesViewButton->setChecked(false);
 
     m_compileTable = prism::make<prism::TableView>();
     m_compileTable->addColumn(prism::TableColumn{"sev", "Severity", 80.0F});
@@ -863,9 +889,91 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
         }
     };
 
+    m_attributeTable = prism::make<prism::TableView>();
+    const std::array<prism::TableColumn, 21> attributeColumns{{
+        {"particle", "Particle", 76.0F, 56.0F, true, true},
+        {"id", "ID", 82.0F, 60.0F, true, true},
+        {"px", "Position X", 92.0F, 70.0F, true, true},
+        {"py", "Position Y", 92.0F, 70.0F, true, true},
+        {"pz", "Position Z", 92.0F, 70.0F, true, true},
+        {"vx", "Velocity X", 92.0F, 70.0F, true, true},
+        {"vy", "Velocity Y", 92.0F, 70.0F, true, true},
+        {"vz", "Velocity Z", 92.0F, 70.0F, true, true},
+        {"age", "Age", 78.0F, 60.0F, true, true},
+        {"lifetime", "Lifetime", 86.0F, 64.0F, true, true},
+        {"normalized_age", "Age %", 76.0F, 60.0F, true, true},
+        {"size_x", "Size X", 78.0F, 60.0F, true, true},
+        {"size_y", "Size Y", 78.0F, 60.0F, true, true},
+        {"rotation", "Rotation", 86.0F, 64.0F, true, true},
+        {"spin", "Spin", 78.0F, 60.0F, true, true},
+        {"frame", "Frame", 72.0F, 56.0F, true, true},
+        {"mass", "Mass", 72.0F, 56.0F, true, true},
+        {"red", "Red", 68.0F, 52.0F, true, true},
+        {"green", "Green", 68.0F, 52.0F, true, true},
+        {"blue", "Blue", 68.0F, 52.0F, true, true},
+        {"alpha", "Alpha", 68.0F, 52.0F, true, true},
+    }};
+    for (const prism::TableColumn& column : attributeColumns) {
+        m_attributeTable->addColumn(column);
+    }
+    m_attributeTable->cellText = [this](const int row, const int column) -> std::string {
+        const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+        if (session == nullptr || row < 0 || column < 0 || column >= 21 ||
+            session->selectedEmitter >= session->system.emitters.size()) {
+            return {};
+        }
+        const VFX::VfxInstance* const instance =
+            session->previewWorld.TryGetInstance(session->previewHandle);
+        if (instance == nullptr || session->selectedEmitter >= instance->GetEmitterCount()) {
+            return {};
+        }
+        const VFX::VfxEmitterState& state = instance->GetEmitterState(session->selectedEmitter);
+        const std::size_t particle = static_cast<std::size_t>(row);
+        if (particle >= state.liveCount) {
+            return {};
+        }
+        const auto floatCell = [particle](const std::vector<float>& values) {
+            if (particle >= values.size()) return std::string("—");
+            char buffer[32];
+            std::snprintf(buffer, sizeof(buffer), "%.4g", static_cast<double>(values[particle]));
+            return std::string(buffer);
+        };
+        switch (column) {
+            case 0: return std::to_string(particle);
+            case 1: return particle < state.id.size() ? std::to_string(state.id[particle]) : "—";
+            case 2: return floatCell(state.posX);
+            case 3: return floatCell(state.posY);
+            case 4: return floatCell(state.posZ);
+            case 5: return floatCell(state.velX);
+            case 6: return floatCell(state.velY);
+            case 7: return floatCell(state.velZ);
+            case 8: return floatCell(state.age);
+            case 9: return floatCell(state.lifetime);
+            case 10:
+                if (particle >= state.age.size() || particle >= state.lifetime.size() ||
+                    state.lifetime[particle] <= 0.0F) return "—";
+                return floatCell(std::vector<float>{std::clamp(
+                    state.age[particle] / state.lifetime[particle], 0.0F, 1.0F)});
+            case 11: return floatCell(state.sizeX);
+            case 12: return floatCell(state.sizeY);
+            case 13: return floatCell(state.rotation);
+            case 14: return floatCell(state.spin);
+            case 15: return floatCell(state.frame);
+            case 16: return floatCell(state.mass);
+            case 17: return floatCell(state.colR);
+            case 18: return floatCell(state.colG);
+            case 19: return floatCell(state.colB);
+            case 20: return floatCell(state.colA);
+            default: return {};
+        }
+    };
+    m_attributeTable->setRowCount(0);
+    m_attributeTable->setVisible(false);
+
     auto compileBox = prism::vbox(0.0F);
     compileBox->add(MakeSectionHeader(std::move(compileHeader)));
     compileBox->add(m_compileTable, prism::Slot{1.0F});
+    compileBox->add(m_attributeTable, prism::Slot{1.0F});
 
     // The lower workspace pairs the module stack with diagnostics. Both are views over the
     // same session/asset; the graph remains authoritative for execution order and connections.
