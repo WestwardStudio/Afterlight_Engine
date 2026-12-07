@@ -1472,10 +1472,15 @@ prism::Ref<prism::Widget> BuildVfxInspectorContent(
     return prism::make<FitWidth>(grid);
 }
 
-std::optional<std::size_t> FindVfxParticleIndexById(const std::vector<std::uint32_t>& particleIds, const std::size_t liveCount, const std::uint32_t particleId) noexcept {
+std::optional<std::size_t> FindVfxParticleIndexById(
+    const std::vector<std::uint32_t>& particleIds,
+    const std::size_t liveCount,
+    const std::uint32_t particleId) noexcept {
     const std::size_t count = std::min(liveCount, particleIds.size());
     for (std::size_t index = 0U; index < count; ++index) {
-        if (particleIds[index] == particleId) return index;
+        if (particleIds[index] == particleId) {
+            return index;
+        }
     }
     return std::nullopt;
 }
