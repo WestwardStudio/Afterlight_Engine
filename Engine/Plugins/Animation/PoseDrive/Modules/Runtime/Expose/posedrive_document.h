@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace AE::PoseDrive {
@@ -63,6 +64,9 @@ struct ClipRule final {
     /// What must hold around the character for the clip to be played ("env.wallDistance=0.2..1.0"; see
     /// ParseRequirement): the clip's capability. Empty: it can be played anywhere.
     std::vector<std::string> requirements;
+    /// Also build a left/right mirrored copy, and copies played at these speeds (see `TimeWarpsProblem`).
+    bool mirrored = false;
+    std::vector<float> timeWarps;
     [[nodiscard]] bool operator==(const ClipRule&) const noexcept = default;
 };
 
@@ -81,8 +85,18 @@ struct PoseDatabaseFile final {
     std::vector<CategoryRule> categories;
     std::string quantization = "float32";
     std::string index = "auto";
+    /// The plane mirrored copies are reflected in ("x" or "z") and the joints that are each other's left and right.
+    std::string mirrorAxis = "x";
+    std::vector<std::pair<std::string, std::string>> mirrorPairs;
     [[nodiscard]] bool operator==(const PoseDatabaseFile&) const noexcept = default;
 };
+
+/// Why `warps` cannot be the speeds of a clip's copies (empty: they can): at most 4, each from 0.25 to 4, none 1, none
+/// twice.
+[[nodiscard]] std::string TimeWarpsProblem(const std::vector<float>& warps);
+/// Why the pairs cannot be a mirror table (empty: they can): a name empty, a joint with itself, a joint in two pairs, or
+/// too many. `axis` is "x" or "z".
+[[nodiscard]] std::string MirrorProblem(const std::string& axis, const std::vector<std::pair<std::string, std::string>>& pairs);
 
 /// Whether the file's content is storable (the same rules the engine checks when it cooks the asset).
 [[nodiscard]] bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept;
@@ -103,6 +117,8 @@ struct DocumentClip final {
     bool looping = false;
     std::vector<std::string> tags;
     std::vector<std::string> requirements;
+    bool mirrored = false;
+    std::vector<float> timeWarps;
     /// The clip's file could not be found.
     bool missing = false;
 };
@@ -117,6 +133,7 @@ enum class DocumentCode : std::uint8_t {
     InvalidSchema,
     UnknownTag,
     CannotWrite,
+    NoMirrorPairs,
 };
 
 struct DocumentResult final {
@@ -169,6 +186,15 @@ public:
         return m_clips;
     }
     [[nodiscard]] std::size_t EnabledClipCount() const noexcept;
+    /// How many clips a build makes of the enabled ones: each clip, its time-warped copies and its mirrored copy (which
+    /// has the same warped copies).
+    [[nodiscard]] std::size_t BuiltClipCount() const noexcept;
+    [[nodiscard]] const std::string& MirrorAxis() const noexcept {
+        return m_asset.mirrorAxis;
+    }
+    [[nodiscard]] const std::vector<std::pair<std::string, std::string>>& MirrorPairs() const noexcept {
+        return m_asset.mirrorPairs;
+    }
 
     // Edits. Each one is a single undo step, makes the document dirty, and returns false (changing nothing) when it
     // refers to something that is not there or would store something invalid.
@@ -178,6 +204,13 @@ public:
     [[nodiscard]] bool SetClipEnabled(AssetId clip, bool enabled);
     [[nodiscard]] bool SetClipLooping(AssetId clip, bool looping);
     [[nodiscard]] bool SetClipTags(AssetId clip, std::vector<std::string> tags);
+    /// Also build a mirrored copy of the clip. False for an unknown clip.
+    [[nodiscard]] bool SetClipMirrored(AssetId clip, bool mirrored);
+    /// Also build copies played at these speeds (an empty list: none). False for an unknown clip or speeds that
+    /// `TimeWarpsProblem` refuses.
+    [[nodiscard]] bool SetClipTimeWarps(AssetId clip, std::vector<float> warps);
+    /// The mirror plane and joint pairs (one undo step). The reason it was refused (nothing changes), or empty.
+    [[nodiscard]] std::string SetMirror(const std::string& axis, std::vector<std::pair<std::string, std::string>> pairs);
     /// Sets what must hold for a clip to be played. False for an unknown clip or a requirement that cannot be read.
     [[nodiscard]] bool SetClipRequirements(AssetId clip, std::vector<std::string> requirements);
     [[nodiscard]] bool SetAllClipsEnabled(bool enabled);

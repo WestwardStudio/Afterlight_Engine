@@ -3,6 +3,7 @@
 #include "pose_database_asset.h"
 
 #include <filesystem>
+#include <limits>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -30,6 +31,10 @@ PoseDatabaseAsset MakeAsset() {
     asset.clipRules = {PoseDatabaseClipRule{AssetGuid{7U}, true, true, {"walk"}, {"env.wallDistance=0..1"}},
                        PoseDatabaseClipRule{AssetGuid{9U}, false, false, {}}};
     asset.movementCategories = {PoseDatabaseCategory{"walk", "speed=0..1; tags=walk"}, PoseDatabaseCategory{"slide", "param.sliding=1; tags=slide"}};
+    asset.clipRules[0].mirrored = true;
+    asset.clipRules[0].timeWarps = {0.5F, 2.0F};
+    asset.mirrorAxis = "z";
+    asset.mirrorPairs = {{"LeftHand", "RightHand"}, {"LeftFoot", "RightFoot"}};
     return asset;
 }
 
@@ -64,6 +69,44 @@ TEST(PoseDatabaseAssetTest, MovementCategoriesAreBounded) {
     asset = MakeAsset();
     asset.movementCategories.assign(kMaximumPoseDatabaseCategories + 1U, PoseDatabaseCategory{"x", "speed=0..1"});
     EXPECT_FALSE(IsPoseDatabaseAssetValid(asset));
+}
+
+TEST(PoseDatabaseAssetTest, CopiesAndMirrorPairsAreBounded) {
+    PoseDatabaseAsset asset = MakeAsset();
+    EXPECT_TRUE(IsPoseDatabaseAssetValid(asset));
+    asset.clipRules[0].timeWarps = {0.1F};
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "a speed under 0.25";
+    asset.clipRules[0].timeWarps = {5.0F};
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "a speed over 4";
+    asset.clipRules[0].timeWarps = {0.5F, 0.75F, 1.5F, 2.0F, 3.0F};
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "more than four copies";
+    asset.clipRules[0].timeWarps = {std::numeric_limits<float>::quiet_NaN()};
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "not a number";
+    asset = MakeAsset();
+    asset.mirrorAxis = "y";
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset));
+    asset = MakeAsset();
+    asset.mirrorPairs.push_back({"", "RightArm"});
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "a joint with no name";
+    asset = MakeAsset();
+    asset.mirrorPairs.assign(kMaximumPoseDatabaseMirrorPairs + 1U, {"L", "R"});
+    EXPECT_FALSE(IsPoseDatabaseAssetValid(asset)) << "too many pairs";
+}
+
+TEST(PoseDatabaseAssetTest, AFileWithNoCopiesLoadsAsBefore) {
+    const std::filesystem::path path = TestPath("ae_pose_database_plain.aeposedb");
+    std::filesystem::remove(path);
+    PoseDatabaseAsset plain = MakeAsset();
+    plain.clipRules[0].mirrored = false;
+    plain.clipRules[0].timeWarps.clear();
+    plain.mirrorAxis = "x";
+    plain.mirrorPairs.clear();
+    ASSERT_TRUE(SavePoseDatabaseAsset(plain, path));
+    PoseDatabaseAsset reloaded;
+    ASSERT_TRUE(LoadPoseDatabaseAsset(path, reloaded));
+    EXPECT_EQ(reloaded, plain);
+    EXPECT_FALSE(reloaded.clipRules[0].mirrored);
+    std::filesystem::remove(path);
 }
 
 TEST(PoseDatabaseAssetTest, AFreshDatabaseIsValid) {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <exception>
 #include <optional>
 #include <string_view>
@@ -22,6 +23,7 @@ using Json = nlohmann::json;
 constexpr std::string_view kPoseDatabaseSchema = "ae-pose-database-v1";
 constexpr std::array<std::string_view, 3> kQuantizations{"float32", "float16", "uint8"};
 constexpr std::array<std::string_view, 4> kIndexes{"auto", "linear", "kd", "vp"};
+constexpr std::array<std::string_view, 2> kMirrorAxes{"x", "z"};
 
 [[nodiscard]] bool OneOf(const std::string_view value, const std::span<const std::string_view> allowed) noexcept {
     return std::ranges::find(allowed, value) != allowed.end();
@@ -36,8 +38,14 @@ constexpr std::array<std::string_view, 4> kIndexes{"auto", "linear", "kd", "vp"}
 bool IsPoseDatabaseAssetValid(const PoseDatabaseAsset& asset) noexcept {
     if (!GoodName(asset.databaseId) || asset.schemaJson.size() > kMaximumPoseDatabaseSchemaBytes ||
         asset.schemaJson.contains('\0') || asset.clipRules.size() > kMaximumPoseDatabaseClipRules ||
-        !OneOf(asset.quantization, kQuantizations) || !OneOf(asset.index, kIndexes)) {
+        !OneOf(asset.quantization, kQuantizations) || !OneOf(asset.index, kIndexes) || !OneOf(asset.mirrorAxis, kMirrorAxes) ||
+        asset.mirrorPairs.size() > kMaximumPoseDatabaseMirrorPairs) {
         return false;
+    }
+    for (const auto& [left, right] : asset.mirrorPairs) {
+        if (!GoodName(left) || !GoodName(right)) {
+            return false;
+        }
     }
     if (asset.movementCategories.size() > kMaximumPoseDatabaseCategories) {
         return false;
@@ -57,6 +65,14 @@ bool IsPoseDatabaseAssetValid(const PoseDatabaseAsset& asset) noexcept {
         }
         for (const std::string& requirement : rule.requirements) {
             if (!GoodName(requirement)) {
+                return false;
+            }
+        }
+        if (rule.timeWarps.size() > kMaximumPoseDatabaseTimeWarps) {
+            return false;
+        }
+        for (const float warp : rule.timeWarps) {
+            if (!std::isfinite(warp) || warp < 0.25F || warp > 4.0F) {
                 return false;
             }
         }
@@ -87,6 +103,19 @@ bool SavePoseDatabaseAsset(const PoseDatabaseAsset& asset, const std::filesystem
         if (!rule.requirements.empty()) {
             document["clipRules"].back()["requires"] = rule.requirements;
         }
+        if (rule.mirrored) {
+            document["clipRules"].back()["mirrored"] = true;
+        }
+        if (!rule.timeWarps.empty()) {
+            document["clipRules"].back()["timeWarps"] = rule.timeWarps;
+        }
+    }
+    if (!asset.mirrorPairs.empty() || asset.mirrorAxis != "x") {
+        Json pairs = Json::array();
+        for (const auto& [left, right] : asset.mirrorPairs) {
+            pairs.push_back(Json::array({left, right}));
+        }
+        document["mirror"] = {{"axis", asset.mirrorAxis}, {"pairs", std::move(pairs)}};
     }
     if (!asset.movementCategories.empty()) {
         document["movement"] = Json::array();
@@ -134,6 +163,10 @@ bool LoadPoseDatabaseAsset(const std::filesystem::path& path, PoseDatabaseAsset&
             if (value.contains("requires")) {
                 rule.requirements = value.at("requires").get<std::vector<std::string>>();
             }
+            rule.mirrored = value.value("mirrored", false);
+            if (value.contains("timeWarps")) {
+                rule.timeWarps = value.at("timeWarps").get<std::vector<float>>();
+            }
             candidate.clipRules.push_back(std::move(rule));
         }
         if (document.contains("movement")) {
@@ -144,6 +177,20 @@ bool LoadPoseDatabaseAsset(const std::filesystem::path& path, PoseDatabaseAsset&
             for (const Json& value : movement) {
                 candidate.movementCategories.push_back(
                     PoseDatabaseCategory{value.at("id").get<std::string>(), value.at("text").get<std::string>()});
+            }
+        }
+        if (document.contains("mirror")) {
+            const Json& mirror = document.at("mirror");
+            candidate.mirrorAxis = mirror.at("axis").get<std::string>();
+            const Json& pairs = mirror.at("pairs");
+            if (!pairs.is_array() || pairs.size() > kMaximumPoseDatabaseMirrorPairs) {
+                return false;
+            }
+            for (const Json& pair : pairs) {
+                if (!pair.is_array() || pair.size() != 2U) {
+                    return false;
+                }
+                candidate.mirrorPairs.emplace_back(pair[0].get<std::string>(), pair[1].get<std::string>());
             }
         }
         if (!IsPoseDatabaseAssetValid(candidate)) {

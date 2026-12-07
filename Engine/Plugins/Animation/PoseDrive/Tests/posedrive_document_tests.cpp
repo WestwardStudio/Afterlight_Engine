@@ -39,7 +39,8 @@ AnimationClipAsset MakeClip(const std::string& id, const float speed) {
     clip.durationSeconds = 2.0;
     clip.conformed = true;
     clip.rest = {AnimationAssetRestBone{"Hips", -1, {0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
-                 AnimationAssetRestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
+                 AnimationAssetRestBone{"LeftFoot", 0, {0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}},
+                 AnimationAssetRestBone{"RightFoot", 0, {-0.2F, -0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}}};
     const AnimationAssetPose start{{0.0F, 1.0F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}};
     const AnimationAssetPose end{{0.0F, 1.0F, 2.0F * speed}, {}, {1.0F, 1.0F, 1.0F}};
     clip.bones = {AnimationAssetBoneTrack{"Hips", {{0.0, start}, {2.0, end}}}};
@@ -285,6 +286,124 @@ TEST_F(PoseDatabaseDocumentTest, RemovingATagTakesItOffTheClips) {
     EXPECT_EQ(document.Clips()[0].tags, (std::vector<std::string>{"turn"}));
     EXPECT_TRUE(document.Undo());
     EXPECT_EQ(document.Clips()[0].tags, (std::vector<std::string>{"idle", "turn"}));
+}
+
+TEST_F(PoseDatabaseDocumentTest, CopiesAndMirrorPairsAreKeptCheckedUndoneAndSaved) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    EXPECT_EQ(document.BuiltClipCount(), 3U);
+    ASSERT_TRUE(document.SetClipMirrored(100U, true));
+    ASSERT_TRUE(document.SetClipTimeWarps(100U, {0.5F, 2.0F}));
+    EXPECT_EQ(document.BuiltClipCount(), 3U + 5U) << "clip 0: itself, two warped, its mirror and the mirror's two warped = 6; the others 1 each";
+    EXPECT_FALSE(document.SetClipTimeWarps(100U, {1.0F})) << "1 is the clip itself";
+    EXPECT_FALSE(document.SetClipTimeWarps(100U, {0.1F})) << "under 0.25";
+    EXPECT_FALSE(document.SetClipTimeWarps(100U, {5.0F})) << "over 4";
+    EXPECT_FALSE(document.SetClipTimeWarps(100U, {2.0F, 2.0F})) << "twice";
+    EXPECT_FALSE(document.SetClipTimeWarps(100U, {0.5F, 0.75F, 1.5F, 2.0F, 3.0F})) << "five";
+    EXPECT_FALSE(document.SetClipTimeWarps(999U, {2.0F})) << "no such clip";
+    EXPECT_FALSE(document.SetClipMirrored(999U, true));
+    EXPECT_EQ(document.Clips()[0].timeWarps, (std::vector<float>{0.5F, 2.0F})) << "a refused edit changes nothing";
+    EXPECT_NE(document.SetMirror("y", {}), "");
+    EXPECT_NE(document.SetMirror("x", {{"LeftFoot", "LeftFoot"}}), "") << "a joint with itself";
+    EXPECT_NE(document.SetMirror("x", {{"LeftFoot", "RightFoot"}, {"RightFoot", "LeftHand"}}), "") << "a joint in two pairs";
+    EXPECT_NE(document.SetMirror("x", {{"", "RightFoot"}}), "") << "no name";
+    EXPECT_EQ(document.SetMirror("z", {{"LeftFoot", "RightFoot"}}), "");
+    EXPECT_EQ(document.MirrorAxis(), "z");
+    ASSERT_TRUE(document.Save().IsOk());
+
+    PoseDatabaseDocument again(Resolver());
+    ASSERT_TRUE(again.Open(assetPath).IsOk());
+    ASSERT_TRUE(again.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    EXPECT_TRUE(again.Clips()[0].mirrored);
+    EXPECT_EQ(again.Clips()[0].timeWarps, (std::vector<float>{0.5F, 2.0F}));
+    EXPECT_FALSE(again.Clips()[1].mirrored);
+    EXPECT_EQ(again.MirrorAxis(), "z");
+    EXPECT_EQ(again.MirrorPairs(), (std::vector<std::pair<std::string, std::string>>{{"LeftFoot", "RightFoot"}}));
+
+    EXPECT_TRUE(document.Undo());   // the pairs
+    EXPECT_TRUE(document.MirrorPairs().empty());
+    EXPECT_EQ(document.MirrorAxis(), "x");
+    EXPECT_TRUE(document.Undo());   // the speeds
+    EXPECT_TRUE(document.Clips()[0].timeWarps.empty());
+    EXPECT_TRUE(document.Undo());   // the mirrored copy
+    EXPECT_FALSE(document.Clips()[0].mirrored);
+}
+
+TEST(PoseDriveDocumentFile, AFileWithNoCopiesLoadsAndABadMirrorDoesNot) {
+    PoseDatabaseFile file;
+    file.databaseId = "plain";
+    file.schemaJson = SerializePoseSchema(Api::MakeStarterSchema());
+    file.clipRules = {ClipRule{7U, true, false, {}, {}, true, {0.5F}}};
+    file.mirrorPairs = {{"LeftHand", "RightHand"}};
+    PoseDatabaseFile back;
+    ASSERT_TRUE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), back));
+    EXPECT_EQ(back, file);
+    PoseDatabaseFile plain;
+    plain.databaseId = "plain";
+    plain.schemaJson = file.schemaJson;
+    const std::string text = SerializePoseDatabaseFile(plain);
+    EXPECT_EQ(text.find("mirror"), std::string::npos) << "none is not written";
+    EXPECT_TRUE(ParsePoseDatabaseFile(text, back));
+    PoseDatabaseFile bad = file;
+    bad.mirrorAxis = "y";
+    EXPECT_FALSE(IsPoseDatabaseFileValid(bad));
+    bad = file;
+    bad.clipRules[0].timeWarps = {1.0F};
+    EXPECT_FALSE(IsPoseDatabaseFileValid(bad));
+    bad = file;
+    bad.mirrorPairs = {{"A", "B"}, {"B", "C"}};
+    EXPECT_FALSE(IsPoseDatabaseFileValid(bad));
+}
+
+TEST_F(PoseDatabaseDocumentTest, AMirroredCopyNeedsPairsAndTheRequestCarriesTheCopies) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipMirrored(101U, true));
+    ASSERT_TRUE(document.SetClipTimeWarps(101U, {2.0F}));
+    Api::BuildRequest plan;
+    const DocumentResult refused = document.PrepareBuild(plan);
+    EXPECT_EQ(refused.code, DocumentCode::NoMirrorPairs);
+    EXPECT_NE(refused.message.find("Clip1"), std::string::npos);
+    ASSERT_EQ(document.SetMirror("z", {{"LeftFoot", "RightFoot"}}), "");
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+    EXPECT_EQ(plan.mirrorAxis, "z");
+    EXPECT_EQ(plan.mirrorPairs.size(), 1U);
+    ASSERT_EQ(plan.clips.size(), 3U);
+    EXPECT_FALSE(plan.clips[0].addMirrored);
+    EXPECT_TRUE(plan.clips[1].addMirrored);
+    EXPECT_EQ(plan.clips[1].timeWarps, (std::vector<float>{2.0F}));
+}
+
+TEST_F(PoseDatabaseDocumentTest, TheCopiesAreBuiltIntoTheDatabase) {
+    SKIP_WITHOUT_RUST();
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    UseSmallSchema(document);
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipMirrored(100U, true));
+    ASSERT_TRUE(document.SetClipTimeWarps(100U, {2.0F}));
+    ASSERT_EQ(document.SetMirror("x", {{"LeftFoot", "RightFoot"}}), "");
+    Api::BuildRequest plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+    const auto job = Api::StartBuild(std::move(plan));
+    ASSERT_NE(job, nullptr);
+    job->Wait();
+    Api::BuildReport report;
+    ASSERT_TRUE(job->Finish(report));
+    ASSERT_TRUE(report.ok) << report.message;
+    PoseDatabase database;
+    ASSERT_TRUE(PoseDatabase::Load(document.OutputPath(), database).IsOk());
+    EXPECT_EQ(database.Clips().size(), document.BuiltClipCount()) << "clip 0, its 2x copy, its mirror and the mirror's 2x copy, and two plain clips";
+    std::size_t mirrored = 0U;
+    std::size_t doubled = 0U;
+    for (const DatabaseClip& clip : database.Clips()) {
+        mirrored += clip.mirrored ? 1U : 0U;
+        doubled += clip.speed == 2.0F ? 1U : 0U;
+    }
+    EXPECT_EQ(mirrored, 2U);
+    EXPECT_EQ(doubled, 2U);
 }
 
 TEST_F(PoseDatabaseDocumentTest, ABuildNeedsALibrarySomeClipsAndAValidSchema) {

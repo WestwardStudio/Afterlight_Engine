@@ -3,12 +3,14 @@
 #include "posedrive_document.h"
 
 #include "posedrive_clip_names.h"
+#include "posedrive_mirror_table.h"
 #include "posedrive_movement.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <exception>
 #include <limits>
 #include <string_view>
@@ -66,7 +68,7 @@ private:
 };
 
 [[nodiscard]] bool IsDefaultRule(const DocumentClip& clip) noexcept {
-    return clip.enabled && !clip.looping && clip.tags.empty() && clip.requirements.empty();
+    return clip.enabled && !clip.looping && clip.tags.empty() && clip.requirements.empty() && !clip.mirrored && clip.timeWarps.empty();
 }
 
 } // namespace
@@ -84,6 +86,8 @@ constexpr std::size_t kMaximumCategoryBytes = 1024U;
 constexpr std::size_t kMaximumPayloadBytes = 16U * 1024U * 1024U;
 constexpr std::array<std::string_view, 3> kQuantizations{"float32", "float16", "uint8"};
 constexpr std::array<std::string_view, 4> kIndexes{"auto", "linear", "kd", "vp"};
+constexpr std::array<std::string_view, 2> kMirrorAxes{"x", "z"};
+constexpr std::size_t kMaximumMirrorPairs = 256U;
 
 [[nodiscard]] bool GoodName(const std::string& name) noexcept {
     return !name.empty() && name.size() <= kMaximumIdentifierBytes && name.find('\0') == std::string::npos;
@@ -96,13 +100,50 @@ template <std::size_t N>
 
 } // namespace
 
+std::string TimeWarpsProblem(const std::vector<float>& warps) {
+    if (warps.size() > 4U) {
+        return "a clip has at most 4 time-warped copies";
+    }
+    for (std::size_t i = 0U; i < warps.size(); ++i) {
+        if (!std::isfinite(warps[i]) || warps[i] < kMinimumTimeWarp || warps[i] > kMaximumTimeWarp) {
+            return "a speed must be from 0.25 to 4";
+        }
+        if (warps[i] == 1.0F) {
+            return "a speed of 1 is the clip itself";
+        }
+        if (std::ranges::find(warps.begin(), warps.begin() + static_cast<std::ptrdiff_t>(i), warps[i]) != warps.begin() + static_cast<std::ptrdiff_t>(i)) {
+            return "a speed is given twice";
+        }
+    }
+    return {};
+}
+
+std::string MirrorProblem(const std::string& axis, const std::vector<std::pair<std::string, std::string>>& pairs) {
+    if (!OneOf(axis, kMirrorAxes)) {
+        return "the mirror plane is x or z";
+    }
+    if (pairs.size() > kMaximumMirrorPairs) {
+        return "at most " + std::to_string(kMaximumMirrorPairs) + " joint pairs";
+    }
+    MirrorTable table;
+    for (const auto& [left, right] : pairs) {
+        if (!GoodName(left) || !GoodName(right)) {
+            return "a joint name is empty or too long";
+        }
+        table.pairs.push_back(MirrorPair{left, right});
+    }
+    std::string problem;
+    static_cast<void>(ValidateMirrorTable(table, problem));
+    return problem;
+}
+
 bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept {
     if (!GoodName(file.databaseId) || file.schemaJson.size() > kMaximumSchemaBytes ||
         file.schemaJson.find('\0') != std::string::npos || file.clipRules.size() > kMaximumRules ||
         !OneOf(file.quantization, kQuantizations) || !OneOf(file.index, kIndexes)) {
         return false;
     }
-    if (file.categories.size() > kMaximumCategories) {
+    if (file.categories.size() > kMaximumCategories || !MirrorProblem(file.mirrorAxis, file.mirrorPairs).empty()) {
         return false;
     }
     std::unordered_set<std::string> categoryIds;
@@ -122,7 +163,7 @@ bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept {
                 return false;
             }
         }
-        if (rule.requirements.size() > kMaximumRuleRequirements) {
+        if (rule.requirements.size() > kMaximumRuleRequirements || !TimeWarpsProblem(rule.timeWarps).empty()) {
             return false;
         }
         for (const std::string& requirement : rule.requirements) {
@@ -147,6 +188,19 @@ std::string SerializePoseDatabaseFile(const PoseDatabaseFile& file) {
         if (!rule.requirements.empty()) {
             document["clipRules"].back()["requires"] = rule.requirements;
         }
+        if (rule.mirrored) {
+            document["clipRules"].back()["mirrored"] = true;
+        }
+        if (!rule.timeWarps.empty()) {
+            document["clipRules"].back()["timeWarps"] = rule.timeWarps;
+        }
+    }
+    if (!file.mirrorPairs.empty() || file.mirrorAxis != "x") {
+        Json pairs = Json::array();
+        for (const auto& [left, right] : file.mirrorPairs) {
+            pairs.push_back(Json::array({left, right}));
+        }
+        document["mirror"] = {{"axis", file.mirrorAxis}, {"pairs", std::move(pairs)}};
     }
     if (!file.categories.empty()) {
         document["movement"] = Json::array();
@@ -185,6 +239,10 @@ bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out) {
             if (value.contains("requires")) {
                 rule.requirements = value.at("requires").get<std::vector<std::string>>();
             }
+            rule.mirrored = value.value("mirrored", false);
+            if (value.contains("timeWarps")) {
+                rule.timeWarps = value.at("timeWarps").get<std::vector<float>>();
+            }
             candidate.clipRules.push_back(std::move(rule));
         }
         if (document.contains("movement")) {
@@ -194,6 +252,20 @@ bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out) {
             }
             for (const Json& value : movement) {
                 candidate.categories.push_back(CategoryRule{value.at("id").get<std::string>(), value.at("text").get<std::string>()});
+            }
+        }
+        if (document.contains("mirror")) {
+            const Json& mirror = document.at("mirror");
+            candidate.mirrorAxis = mirror.at("axis").get<std::string>();
+            const Json& pairs = mirror.at("pairs");
+            if (!pairs.is_array() || pairs.size() > kMaximumMirrorPairs) {
+                return false;
+            }
+            for (const Json& pair : pairs) {
+                if (!pair.is_array() || pair.size() != 2U) {
+                    return false;
+                }
+                candidate.mirrorPairs.emplace_back(pair[0].get<std::string>(), pair[1].get<std::string>());
             }
         }
         if (!IsPoseDatabaseFileValid(candidate)) {
@@ -244,7 +316,7 @@ void PoseDatabaseDocument::StoreRules() {
     m_asset.clipRules.clear();
     for (const DocumentClip& clip : m_clips) {
         if (!IsDefaultRule(clip)) {
-            m_asset.clipRules.push_back(ClipRule{clip.clip, clip.enabled, clip.looping, clip.tags, clip.requirements});
+            m_asset.clipRules.push_back(ClipRule{clip.clip, clip.enabled, clip.looping, clip.tags, clip.requirements, clip.mirrored, clip.timeWarps});
         }
     }
 }
@@ -309,6 +381,8 @@ namespace {
             clip.looping = rule->looping;
             clip.tags = rule->tags;
             clip.requirements = rule->requirements;
+            clip.mirrored = rule->mirrored;
+            clip.timeWarps = rule->timeWarps;
         }
         std::error_code error;
         const std::string file = io.resolve ? io.resolve(entry.clip) : std::string{};
@@ -412,6 +486,54 @@ bool PoseDatabaseDocument::SetClipLooping(const AssetId clip, const bool looping
     found->looping = looping;
     StoreRules();
     return true;
+}
+
+bool PoseDatabaseDocument::SetClipMirrored(const AssetId clip, const bool mirrored) {
+    DocumentClip* const found = Find(clip);
+    if (found == nullptr || found->mirrored == mirrored) {
+        return found != nullptr;
+    }
+    Remember();
+    found->mirrored = mirrored;
+    StoreRules();
+    return true;
+}
+
+bool PoseDatabaseDocument::SetClipTimeWarps(const AssetId clip, std::vector<float> warps) {
+    DocumentClip* const found = Find(clip);
+    if (found == nullptr || !TimeWarpsProblem(warps).empty()) {
+        return false;
+    }
+    if (found->timeWarps == warps) {
+        return true;
+    }
+    Remember();
+    found->timeWarps = std::move(warps);
+    StoreRules();
+    return true;
+}
+
+std::string PoseDatabaseDocument::SetMirror(const std::string& axis, std::vector<std::pair<std::string, std::string>> pairs) {
+    if (std::string problem = MirrorProblem(axis, pairs); !problem.empty()) {
+        return problem;
+    }
+    if (m_asset.mirrorAxis == axis && m_asset.mirrorPairs == pairs) {
+        return {};
+    }
+    Remember();
+    m_asset.mirrorAxis = axis;
+    m_asset.mirrorPairs = std::move(pairs);
+    return {};
+}
+
+std::size_t PoseDatabaseDocument::BuiltClipCount() const noexcept {
+    std::size_t count = 0U;
+    for (const DocumentClip& clip : m_clips) {
+        if (clip.enabled) {
+            count += (1U + clip.timeWarps.size()) * (clip.mirrored ? 2U : 1U);
+        }
+    }
+    return count;
 }
 
 bool PoseDatabaseDocument::SetClipRequirements(const AssetId clip, std::vector<std::string> requirements) {
@@ -591,9 +713,14 @@ DocumentResult PoseDatabaseDocument::PrepareBuild(Api::BuildRequest& outRequest)
             }
             mask |= 1U << static_cast<std::uint32_t>(at - m_schema.tags.begin());
         }
-        plan.clips.push_back(
-            Api::BuildClip{std::make_shared<BuiltClip>(std::move(loaded), MakeBuiltClipId(clip.name, clip.clip)), clip.looping, mask});
+        if (clip.mirrored && m_asset.mirrorPairs.empty()) {
+            return Fail(DocumentCode::NoMirrorPairs, "The clip \"" + clip.name + "\" has a mirrored copy, but no left/right joint pairs are set.");
+        }
+        plan.clips.push_back(Api::BuildClip{std::make_shared<BuiltClip>(std::move(loaded), MakeBuiltClipId(clip.name, clip.clip)), clip.looping, mask,
+                                            clip.mirrored, clip.timeWarps});
     }
+    plan.mirrorAxis = m_asset.mirrorAxis;
+    plan.mirrorPairs = m_asset.mirrorPairs;
     if (plan.clips.empty()) {
         return Fail(DocumentCode::NoClips, "No clip is switched on.");
     }

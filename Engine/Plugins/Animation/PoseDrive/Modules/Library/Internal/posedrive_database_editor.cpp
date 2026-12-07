@@ -24,6 +24,7 @@ namespace AE::PoseDrive {
 namespace {
 
 constexpr std::array<const char*, 3> kQuantizationNames{"float32", "float16", "uint8"};
+constexpr std::array<const char*, 2> kMirrorAxisNames{"x", "z"};
 constexpr std::array<const char*, 4> kIndexNames{"auto", "linear", "kd", "vp"};
 constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, ChannelKind::JointVelocity,
                                                    ChannelKind::RootVelocity, ChannelKind::TrajectoryPosition,
@@ -87,6 +88,41 @@ constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, 
     std::string out;
     for (std::size_t i = 0U; i < values.size(); ++i) {
         out += (i == 0U ? "" : ", ") + FormatFloat(values[i]);
+    }
+    return out;
+}
+
+/// "LeftFoot=RightFoot, LeftHand=RightHand" as pairs; false when an entry has no two names around its "=".
+[[nodiscard]] bool ParsePairs(std::string_view text, std::vector<std::pair<std::string, std::string>>& out) {
+    out.clear();
+    for (const std::string& entry : SplitList(text)) {
+        const std::size_t at = entry.find('=');
+        if (at == std::string::npos) {
+            return false;
+        }
+        std::string left = Trim(std::string_view(entry).substr(0U, at));
+        std::string right = Trim(std::string_view(entry).substr(at + 1U));
+        if (left.empty() || right.empty()) {
+            return false;
+        }
+        out.emplace_back(std::move(left), std::move(right));
+    }
+    return true;
+}
+
+[[nodiscard]] std::string JoinPairs(const std::vector<std::pair<std::string, std::string>>& pairs) {
+    std::string out;
+    for (const auto& [left, right] : pairs) {
+        out += (out.empty() ? "" : ", ") + left + "=" + right;
+    }
+    return out;
+}
+
+/// What the Copies column and the status line say of a clip: "mirror, 0.5x 2x".
+[[nodiscard]] std::string CopiesText(const DocumentClip& clip) {
+    std::string out = clip.mirrored ? "mirror" : "";
+    for (const float warp : clip.timeWarps) {
+        out += (out.empty() ? "" : ", ") + FormatFloat(warp) + "x";
     }
     return out;
 }
@@ -309,6 +345,14 @@ ae::Widget DatabaseEditor::BuildLeft() {
     loop.Tooltip("Mark the picked clips as looping or not");
     loop.OnClick(Guard(weak, [](DatabaseEditor& self) { self.ToggleSelected(true); }));
     picks.Add(loop, Centre());
+    ae::Widget mirror = ae::Button("Mirror on/off");
+    mirror.Tooltip("Also build a left/right mirrored copy of the picked clips (set the joint pairs under Database Details > Mirror)");
+    mirror.OnClick(Guard(weak, [](DatabaseEditor& self) { self.ToggleMirror(self.SelectedClips()); }));
+    picks.Add(mirror, Centre());
+    ae::Widget speeds = ae::Button("Speeds...");
+    speeds.Tooltip("Also build copies of the picked clips played faster or slower");
+    speeds.OnClick(Guard(weak, [](DatabaseEditor& self) { self.EditSpeeds(self.SelectedClips()); }));
+    picks.Add(speeds, Centre());
     ae::Widget tags = ae::Button("Tags...");
     tags.Tooltip("Choose the schema tags the picked clips carry");
     tags.OnClick(Guard(weak, [](DatabaseEditor& self) { self.EditTags(self.SelectedClips()); }));
@@ -318,6 +362,7 @@ ae::Widget DatabaseEditor::BuildLeft() {
     m_clips.Columns({{"on", "On", 44.0F, 36.0F, AE_ALIGN_CENTER},
                      {"clip", "Clip", 240.0F, 80.0F, AE_ALIGN_START},
                      {"loop", "Loop", 52.0F, 40.0F, AE_ALIGN_CENTER},
+                     {"copies", "Copies", 120.0F, 60.0F, AE_ALIGN_START},
                      {"tags", "Tags", 200.0F, 60.0F, AE_ALIGN_START}});
     m_clips.Cells(Guard(weak, [](DatabaseEditor& self, const int row, const int col) -> std::string {
         if (row < 0 || row >= static_cast<int>(self.m_visible.size())) {
@@ -328,6 +373,7 @@ ae::Widget DatabaseEditor::BuildLeft() {
         case 0: return clip.enabled ? "on" : "off";
         case 1: return clip.missing ? clip.name + "  (missing)" : clip.name;
         case 2: return clip.looping ? "loop" : "";
+        case 3: return CopiesText(clip);
         default: return JoinStrings(clip.tags);
         }
     }));
@@ -412,6 +458,20 @@ ae::Widget DatabaseEditor::BuildRight() {
     column.Add(Row("Root joint", m_rootField, "Ground position and facing are taken from this joint"));
     column.Add(Row("Forward axis", m_forwardField, "The root joint's own axis that points where the character faces"));
     column.Add(Row("Tags", m_tagsField, "Names a clip may carry; searches can ask for or avoid them"));
+
+    column.Add(Heading("Mirror"));
+    m_mirrorAxis = ae::Combo(std::vector<std::string>(kMirrorAxisNames.begin(), kMirrorAxisNames.end()));
+    m_mirrorAxis.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
+        if (event.row >= 0 && event.row < static_cast<int>(kMirrorAxisNames.size())) {
+            self.CommitMirror(kMirrorAxisNames[static_cast<std::size_t>(event.row)], JoinPairs(self.m_document.MirrorPairs()));
+        }
+    }));
+    column.Add(Row("Mirror axis", m_mirrorAxis, "The axis a mirrored copy flips: x for a character facing z, z for one facing x"));
+    m_mirrorPairs = ae::TextInput("", "LeftFoot=RightFoot, LeftHand=RightHand");
+    m_mirrorPairs.OnCommit(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
+        self.CommitMirror(self.m_document.MirrorAxis(), event.text);
+    }));
+    column.Add(Row("Joint pairs", m_mirrorPairs, "Left=Right joint names; a mirrored copy swaps each pair. Both joints should share one local-axis convention"));
 
     column.Add(Heading("Build"));
     m_quantization = ae::Combo(std::vector<std::string>(kQuantizationNames.begin(), kQuantizationNames.end()));
@@ -623,6 +683,8 @@ void DatabaseEditor::Refresh() {
     show(m_rootField, schema.rootJoint);
     show(m_forwardField, FormatFloat(schema.forwardAxis.x) + ", " + FormatFloat(schema.forwardAxis.y) + ", " + FormatFloat(schema.forwardAxis.z));
     show(m_tagsField, JoinStrings(schema.tags));
+    m_mirrorAxis.Selected(IndexOf(kMirrorAxisNames.data(), kMirrorAxisNames.size(), m_document.MirrorAxis()));
+    show(m_mirrorPairs, JoinPairs(m_document.MirrorPairs()));
     m_quantization.Selected(IndexOf(kQuantizationNames.data(), kQuantizationNames.size(), m_document.Quantization()));
     m_index.Selected(IndexOf(kIndexNames.data(), kIndexNames.size(), m_document.Index()));
     m_problem.Text(m_document.SchemaProblem());
@@ -655,7 +717,8 @@ void DatabaseEditor::RefreshStatistics() {
     const std::filesystem::path output = m_document.OutputPath();
     const bool built = std::filesystem::is_regular_file(output, error);
     const std::uintmax_t bytes = built ? std::filesystem::file_size(output, error) : 0U;
-    m_statRows[0].Text("Clips searched: " + std::to_string(m_document.EnabledClipCount()) + " of " + std::to_string(m_document.Clips().size()));
+    m_statRows[0].Text("Clips searched: " + std::to_string(m_document.EnabledClipCount()) + " of " + std::to_string(m_document.Clips().size()) +
+                       " (" + std::to_string(m_document.BuiltClipCount()) + " with copies)");
     m_statRows[1].Text("Channels: " + std::to_string(schema.channels.size()) + "   Dimensions: " + std::to_string(dimensions) + " of " +
                        std::to_string(kMaximumFeatureDimensions));
     m_statRows[2].Text("Sample rate: " + FormatFloat(schema.sampleRate) + " poses per second");
@@ -1217,6 +1280,82 @@ void DatabaseEditor::ToggleSelected(const bool loop) {
     Changed();
 }
 
+void DatabaseEditor::ToggleMirror(const std::vector<std::size_t>& picked) {
+    const std::vector<DocumentClip> clips = m_document.Clips();   // the edits below change the document's own list
+    if (picked.empty() || picked.front() >= clips.size()) {
+        SetStatus("Pick one or more clips first.", true);
+        return;
+    }
+    const bool value = !clips[picked.front()].mirrored;
+    for (const std::size_t index : picked) {
+        if (index < clips.size()) {
+            (void)m_document.SetClipMirrored(clips[index].clip, value);
+        }
+    }
+    if (value && m_document.MirrorPairs().empty()) {
+        SetStatus("Mirror is on, but no joint pairs are set: add them under Database Details > Mirror before building.", true);
+    }
+    Changed();
+}
+
+void DatabaseEditor::CommitMirror(const std::string& axis, const std::string& pairsText) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!ParsePairs(pairsText, pairs)) {
+        SetStatus("Joint pairs read as Left=Right, Left=Right.", true);
+        m_shownRevision = 0U;
+        return;
+    }
+    const std::string problem = m_document.SetMirror(axis, std::move(pairs));
+    if (!problem.empty()) {
+        SetStatus(problem, true);
+        m_shownRevision = 0U;
+        return;
+    }
+    Changed();
+}
+
+void DatabaseEditor::EditSpeeds(std::vector<std::size_t> clips) {
+    const auto& all = m_document.Clips();
+    std::erase_if(clips, [&all](const std::size_t i) { return i >= all.size(); });
+    if (clips.empty()) {
+        SetStatus("Pick one or more clips first.", true);
+        return;
+    }
+    std::vector<AssetId> guids;
+    guids.reserve(clips.size());
+    for (const std::size_t index : clips) {
+        guids.push_back(all[index].clip);
+    }
+    ae::Widget content = ae::VBox(6.0);
+    content.Padding(8.0);
+    content.Add(Dim("Speeds to build copies at, separated by commas (for example 0.5, 2). Empty means none."));
+    const ae::Widget input = ae::TextInput(JoinFloats(all[clips.front()].timeWarps), "0.5, 2");
+    content.Add(input);
+    const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
+    ae::ShowDialog(clips.size() == 1U ? "Speeds of " + all[clips.front()].name : "Speeds of " + std::to_string(clips.size()) + " clips", content,
+                   {{"Cancel", false, {}},
+                    {"OK", true, Guard(weak, [guids, input](DatabaseEditor& self) {
+                         std::vector<float> warps;
+                         for (const std::string& part : SplitList(input.GetText())) {
+                             float value = 0.0F;
+                             if (!ParseFloat(part, value)) {
+                                 self.SetStatus("\"" + part + "\" is not a speed.", true);
+                                 return;
+                             }
+                             warps.push_back(value);
+                         }
+                         if (const std::string problem = TimeWarpsProblem(warps); !problem.empty()) {
+                             self.SetStatus(problem, true);
+                             return;
+                         }
+                         for (const AssetId guid : guids) {
+                             (void)self.m_document.SetClipTimeWarps(guid, warps);
+                         }
+                         self.Changed();
+                     })}},
+                   360.0F);
+}
+
 void DatabaseEditor::ShowClipMenu(const float x, const float y) {
     const std::vector<std::size_t> picked = SelectedClips();
     if (picked.empty()) {
@@ -1240,6 +1379,10 @@ void DatabaseEditor::ShowClipMenu(const float x, const float y) {
     items.push_back(ae::MenuItem::Sep());
     items.push_back(ae::MenuItem::Item("Mark as looping", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipLooping(c.clip, true); })));
     items.push_back(ae::MenuItem::Item("Mark as not looping", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipLooping(c.clip, false); })));
+    items.push_back(ae::MenuItem::Sep());
+    items.push_back(ae::MenuItem::Item("Build mirrored copy", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipMirrored(c.clip, true); })));
+    items.push_back(ae::MenuItem::Item("No mirrored copy", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipMirrored(c.clip, false); })));
+    items.push_back(ae::MenuItem::Item("Speeds...", Guard(weak, [picked](DatabaseEditor& self) { self.EditSpeeds(picked); })));
     items.push_back(ae::MenuItem::Sep());
     items.push_back(ae::MenuItem::Item("Tags...", Guard(weak, [picked](DatabaseEditor& self) { self.EditTags(picked); })));
     ae::ShowMenu(items, x, y);

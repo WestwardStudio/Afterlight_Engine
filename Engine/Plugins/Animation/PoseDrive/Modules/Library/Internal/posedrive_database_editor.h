@@ -95,6 +95,9 @@ private:
     void ShowClipMenu(float x, float y);
     void ToggleSelected(bool loop);
     void EditTags(std::vector<std::size_t> clips);
+    void EditSpeeds(std::vector<std::size_t> clips);
+    void ToggleMirror(const std::vector<std::size_t>& clips);
+    void CommitMirror(const std::string& axis, const std::string& pairsText);
     void EditChannel(int index);
     void RemoveChannel(int index);
     void DuplicateChannel(int index);
@@ -167,6 +170,8 @@ private:
     ae::Widget m_rootField;
     ae::Widget m_forwardField;
     ae::Widget m_tagsField;
+    ae::Widget m_mirrorAxis;
+    ae::Widget m_mirrorPairs;
     ae::Widget m_quantization;
     ae::Widget m_index;
     ae::Table m_channels;

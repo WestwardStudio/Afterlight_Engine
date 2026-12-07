@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "asset_guid.h"
@@ -19,6 +20,8 @@ inline constexpr std::size_t kMaximumPoseDatabaseTags = 32U;
 inline constexpr std::size_t kMaximumPoseDatabaseRequirements = 16U;
 inline constexpr std::size_t kMaximumPoseDatabaseCategories = 64U;
 inline constexpr std::size_t kMaximumPoseDatabaseCategoryBytes = 1024U;
+inline constexpr std::size_t kMaximumPoseDatabaseTimeWarps = 4U;
+inline constexpr std::size_t kMaximumPoseDatabaseMirrorPairs = 256U;
 inline constexpr std::size_t kMaximumPoseDatabasePayloadBytes = 16U * 1024U * 1024U;
 
 /// What a Pose Database does with one clip of its animation library. A clip with no rule is used as is (enabled, not
@@ -32,6 +35,11 @@ struct PoseDatabaseClipRule final {
     /// What must hold around the character for the clip to be played, as text the PoseDrive plugin reads
     /// ("env.wallDistance=0.2..1.0"). The engine stores and bounds it; it does not interpret it.
     std::vector<std::string> requirements;
+    /// Also build a left/right mirrored copy of the clip (needs the database's mirror pairs).
+    bool mirrored = false;
+    /// Also build copies of the clip played at these speeds (each from 0.25 to 4, not 1, not repeated). The engine
+    /// stores and bounds them; the PoseDrive plugin builds the copies.
+    std::vector<float> timeWarps;
     [[nodiscard]] bool operator==(const PoseDatabaseClipRule&) const noexcept = default;
 };
 
@@ -55,6 +63,10 @@ struct PoseDatabaseAsset final {
     std::vector<PoseDatabaseClipRule> clipRules;
     /// The movement categories of the database (empty: none).
     std::vector<PoseDatabaseCategory> movementCategories;
+    /// The plane a mirrored copy is reflected in ("x": left and right are along X; "z") and the joints that are each
+    /// other's left and right (a left name, a right name). The engine stores and bounds them; the plugin reads them.
+    std::string mirrorAxis = "x";
+    std::vector<std::pair<std::string, std::string>> mirrorPairs;
     /// "float32", "float16" or "uint8".
     std::string quantization = "float32";
     /// "auto", "linear", "kd" or "vp".
