@@ -1806,6 +1806,9 @@ public:
         double playhead = 0.0;
         std::uint32_t restartCounter = 0U;
         std::vector<float> lastEmitterCpuMs;
+        double lastVfxTickCpuMs = 0.0;
+        std::uint64_t vfxProfileFrameSerial = 0U;
+        bool profilingEnabled = false;
         std::size_t lastInstancesDrawn = 0U;
         EditorLoadSessionId compileSession = 0U;
         EditorLoadRequestId compileRequest = 0U;
