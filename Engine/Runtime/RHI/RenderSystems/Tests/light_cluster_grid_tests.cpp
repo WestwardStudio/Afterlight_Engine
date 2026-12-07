@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -89,6 +90,36 @@ TEST(LightClusterGridTest, ExtractsMoreThanSixteenDynamicLightsUpToClusterCap) {
     const std::vector<LightData> extracted =
         ExtractClusteredLightsForView(em, Math::Vector3{0.0F, 0.0F, 0.0F}, 64U);
     EXPECT_EQ(extracted.size(), 40U);
+}
+
+TEST(LightClusterGridTest, RanksAdditionalParticleLightsWithSceneLightsUnderSameBudget) {
+    Memory::MemoryManager memoryManager;
+    Events::EventSystem eventSystem;
+    Scene::EntityManager em{memoryManager.GetDefaultAllocator(), eventSystem};
+
+    const Scene::Entity sceneEntity = em.CreateEntity();
+    Scene::WorldTransformComponent wt{};
+    wt.worldPosition = Math::Vector3{0.0F, 0.0F, -20.0F};
+    wt.dirty = false;
+    em.AddComponent<Scene::WorldTransformComponent>(sceneEntity, wt);
+    Scene::LightComponent sceneLight{};
+    sceneLight.type = Scene::LightType::Point;
+    sceneLight.intensity = 1.0F;
+    sceneLight.range = 10.0F;
+    em.AddComponent<Scene::LightComponent>(sceneEntity, sceneLight);
+
+    LightData particleLight{};
+    particleLight.type = Scene::LightType::Point;
+    particleLight.position = Math::Vector3{0.0F, 0.0F, -2.0F};
+    particleLight.intensity = 100.0F;
+    particleLight.range = 8.0F;
+    const std::array<LightData, 1U> additional{particleLight};
+
+    const std::vector<LightData> extracted =
+        ExtractClusteredLightsForView(em, Math::Vector3{}, 1U, additional);
+    ASSERT_EQ(extracted.size(), 1U);
+    EXPECT_FLOAT_EQ(extracted.front().position.z, -2.0F)
+        << "the stronger particle light must compete for the same clustered-light slot";
 }
 
 TEST(LightClusterGridTest, DistantPointLightBeyondOwnRangeFromCameraIsNotDropped) {
