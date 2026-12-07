@@ -27,6 +27,11 @@ class Editor;
 [[nodiscard]] bool DeleteVfxUserParameter(Asset::ParticleSystemAsset& system,
                                           std::size_t parameterIndex);
 
+/// Changes a parameter type while converting existing bindings to their current defaults.
+[[nodiscard]] bool ChangeVfxUserParameterType(Asset::ParticleSystemAsset& system,
+                                              std::size_t parameterIndex,
+                                              Asset::ParticleUserParameterType newType);
+
 /// Built-in curve presets for VFX float curve inputs.
 enum class VfxCurvePreset : std::uint8_t {
     Linear = 0,
