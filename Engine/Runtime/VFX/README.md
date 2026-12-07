@@ -23,9 +23,9 @@ through Renderer3D's standard mesh, material, batching, and culling pipeline.
 | Sprite | Extracted, prepared, and drawn. |
 | Ribbon | Trail geometry extracted, uploaded, and drawn through the VFX sprite renderer. |
 | Mesh | Static mesh particles extracted and submitted through Renderer3D; per-particle transform, size, rotation/orientation, and alpha are applied. |
-| Light | Module metadata and compiler representation exist; a complete VFX extraction and draw path is not established. |
+| Light | Particle color, radius, and intensity are extracted into bounded point-light candidates and merged with authored lights before the standard clustered-light upload. |
 
-Mesh particles use a separate 100,000-instance extraction ceiling per frame. Asset loading
+Particle light candidates use a separate 256-candidate extraction ceiling per frame. They compete with authored scene lights using the same view-contribution ranking and the existing 16-slot light budget; they do not create extra shader slots or cast shadows. Particle alpha scales light intensity, and invalid/non-finite candidates are discarded. Mesh particles use a separate 100,000-instance extraction ceiling per frame. Asset loading
 is asynchronous; pending or failed mesh/material assets are skipped and reported through
 Renderer3D frame diagnostics. Static meshes are supported; skinned mesh assets are currently
 rejected by the VFX mesh submission path. A material must be assigned on the Mesh Renderer
