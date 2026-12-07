@@ -5,10 +5,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "Support/test_scratch.h"
 #include "particle_render_bridge.h"
 #include "vfx_draw_list.h"
 #include "vfx_sprite_renderer.h"
@@ -191,6 +194,50 @@ TEST(VfxSpriteRendererTest, ExtractVfx_ExtractsLiveParticlesFromWorldIntoBatches
     EXPECT_GT(drawList.stats.instancesExtracted, 0U);
     EXPECT_EQ(drawList.stats.instancesTruncated, 0U);
     EXPECT_TRUE(drawList.HasTranslucentBatches());
+}
+
+TEST(VfxSpriteRendererTest, ExtractVfx_ExtractsMeshParticleTransformsFromWorld) {
+    const auto dir = ::AE::Tests::MakeTestCaseDirectory("vfx-mesh-bridge");
+    {
+        std::ofstream meshFile(dir / "particle.aemodel", std::ios::binary);
+        meshFile << "test asset placeholder";
+    }
+
+    Asset::ParticleSystemAsset system =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    ASSERT_FALSE(system.emitters.empty());
+    system.emitters[0].render.clear();
+    auto mesh = Asset::MakeDefaultParticleModule(302U, Asset::ParticleModuleType::MeshRenderer);
+    mesh.strings["Mesh"] = "particle.aemodel";
+    mesh.ints["Orient"] = 1;
+    system.emitters[0].render.push_back(std::move(mesh));
+
+    VFX::VfxWorld world;
+    world.SetProjectRoot(dir);
+    const VFX::VfxHandle handle = world.SpawnFromAsset("mesh_particles", system, VFX::VfxOwner{});
+    ASSERT_TRUE(handle.IsValid());
+    world.Tick(0.1F);
+
+    VfxDrawList drawList;
+    ParticleRenderBridge::ExtractVfx(
+        world, drawList, Math::Vector3{0.0F, 0.0F, 5.0F}, Math::Vector3{0.0F, 0.0F, -1.0F});
+
+    ASSERT_EQ(drawList.meshBatches.size(), 1U);
+    EXPECT_EQ(drawList.meshBatches[0].meshPath, "particle.aemodel");
+    EXPECT_GT(drawList.meshBatches[0].instances.size(), 0U);
+    EXPECT_EQ(drawList.stats.meshBatchesExtracted, 1U);
+    EXPECT_EQ(drawList.stats.meshInstancesExtracted, drawList.meshBatches[0].instances.size());
+    for (const VfxMeshInstance& instance : drawList.meshBatches[0].instances) {
+        EXPECT_TRUE(std::isfinite(instance.sortDepth));
+        EXPECT_TRUE(std::isfinite(instance.opacity));
+        for (const auto& row : instance.worldMatrix.m) {
+            for (const float value : row) {
+                EXPECT_TRUE(std::isfinite(value));
+            }
+        }
+    }
+
+    std::filesystem::remove_all(dir);
 }
 
 TEST(VfxSpriteRendererTest, ExtractVfx_ExtractsRibbonBatchesOrderedByParticleId) {
