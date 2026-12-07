@@ -618,6 +618,7 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     m_profileSamples.clear();
     m_profileSamples.reserve(m_emitters.size() * 3U);
     m_lastTickCpuMs = 0.0F;
+    m_profileFrameActive = false;
     m_instanceSeed = instanceSeed != 0U ? instanceSeed : 1U;
     m_duration = system.duration;
     m_looping = system.looping;
@@ -642,6 +643,7 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 void VfxInstance::Reset(const VfxOwner& initialOwner) {
     const bool profilingWasEnabled = m_profilingEnabled;
     m_profilingEnabled = false; // Warm-up is initialization work, not a live-frame sample.
+    m_profileFrameActive = false;
     m_profileSamples.clear();
     m_lastTickCpuMs = 0.0F;
     m_stopped = false;
@@ -716,13 +718,19 @@ void VfxInstance::Tick(const float dt,
     if (!m_initialized || m_killed) {
         return;
     }
-    m_profileSamples.clear();
-    m_lastTickCpuMs = 0.0F;
-    if (m_profilingEnabled) {
-        m_profileTickStart = std::chrono::steady_clock::now();
+    const bool ownsProfileFrame = m_profilingEnabled && !m_profileFrameActive;
+    if (ownsProfileFrame) {
+        BeginProfilingFrame();
+    }
+    if (!m_profilingEnabled) {
+        m_profileSamples.clear();
+        m_lastTickCpuMs = 0.0F;
     }
     const float clampedDt = std::clamp(dt, 0.0F, kMaxFrameDt);
     if (clampedDt <= 0.0F) {
+        if (ownsProfileFrame) {
+            EndProfilingFrame();
+        }
         return;
     }
 
@@ -750,6 +758,9 @@ void VfxInstance::Tick(const float dt,
         m_lastTickCpuMs = static_cast<float>(
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - m_profileTickStart).count());
+    }
+    if (ownsProfileFrame) {
+        EndProfilingFrame();
     }
 }
 
@@ -824,9 +835,30 @@ void VfxInstance::ClearParameterOverrides() noexcept {
 void VfxInstance::SetProfilingEnabled(const bool enabled) noexcept {
     m_profilingEnabled = enabled;
     if (!enabled) {
+        m_profileFrameActive = false;
         m_profileSamples.clear();
         m_lastTickCpuMs = 0.0F;
     }
+}
+
+void VfxInstance::BeginProfilingFrame() noexcept {
+    if (!m_profilingEnabled) {
+        return;
+    }
+    m_profileSamples.clear();
+    m_lastTickCpuMs = 0.0F;
+    m_profileTickStart = std::chrono::steady_clock::now();
+    m_profileFrameActive = true;
+}
+
+void VfxInstance::EndProfilingFrame() noexcept {
+    if (!m_profilingEnabled || !m_profileFrameActive) {
+        return;
+    }
+    m_lastTickCpuMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - m_profileTickStart).count());
+    m_profileFrameActive = false;
 }
 
 bool VfxInstance::IsAlive() const noexcept {
