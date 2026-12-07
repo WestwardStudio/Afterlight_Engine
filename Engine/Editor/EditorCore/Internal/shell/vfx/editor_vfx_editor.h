@@ -27,6 +27,7 @@ class Button;
 class ComboBox;
 class EngineView;
 class Label;
+class Profiler;
 class ScrollBox;
 class TableView;
 class TreeView;
@@ -111,6 +112,8 @@ private:
     std::shared_ptr<prism::Label> m_compileSummaryLabel;
     std::shared_ptr<prism::Label> m_lowerPanelTitle;
     std::shared_ptr<prism::Label> m_particleDetailsLabel;
+    std::shared_ptr<prism::Profiler> m_vfxProfiler;
+    std::shared_ptr<prism::TableView> m_vfxProfilerTable;
     std::shared_ptr<prism::Label> m_status;
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
@@ -128,7 +131,10 @@ private:
     std::shared_ptr<prism::TableView> m_attributeTable;
     std::shared_ptr<prism::Button> m_diagnosticsViewButton;
     std::shared_ptr<prism::Button> m_attributesViewButton;
+    std::shared_ptr<prism::Button> m_profilerViewButton;
     bool m_showAttributeSpreadsheet = false;
+    bool m_showProfiler = false;
+    std::uint64_t m_lastProfilerFrameSerial = 0U;
     std::optional<std::uint32_t> m_selectedParticleId;
     bool m_syncingParticleSelection = false;
     std::size_t m_particleSelectionEmitter = static_cast<std::size_t>(-1);
