@@ -1848,9 +1848,7 @@ void EditorVfxEditor::Refresh() {
         if (m_particleSelectionEmitter != session->selectedEmitter) {
             m_particleSelectionEmitter = session->selectedEmitter;
             m_selectedParticleId.reset();
-            m_syncingParticleSelection = true;
             setParticleTableSelection({});
-            m_syncingParticleSelection = false;
         }
         if (m_selectedParticleId.has_value() && state != nullptr) {
             const auto selectedIndex = FindVfxParticleIndexById(state->id, liveCount, *m_selectedParticleId);
@@ -1862,9 +1860,7 @@ void EditorVfxEditor::Refresh() {
                 const int selectedRow = static_cast<int>(*selectedIndex);
                 const auto& selectedRows = m_attributeTable->selection();
                 if (selectedRows.size() != 1U || *selectedRows.begin() != selectedRow) {
-                    m_syncingParticleSelection = true;
                     setParticleTableSelection({selectedRow});
-                    m_syncingParticleSelection = false;
                 }
                 if (m_particleDetailsLabel) {
                     const std::size_t p = *selectedIndex;
