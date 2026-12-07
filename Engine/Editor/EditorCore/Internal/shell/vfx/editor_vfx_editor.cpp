@@ -1068,17 +1068,24 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     m_vfxProfilerTable->addColumn(prism::TableColumn{"cpu_share", "CPU %", 75.0F});
     m_vfxProfilerTable->cellText = [this](const int row, const int column) -> std::string {
         const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
-        if (session == nullptr || row < 0 || static_cast<std::size_t>(row) >= session->system.emitters.size()) {
+        if (session == nullptr || row < 0) {
             return {};
         }
         const std::size_t emitterIndex = static_cast<std::size_t>(row);
         const VFX::VfxInstance* const instance =
             session->previewWorld.TryGetInstance(session->previewHandle);
+        const std::size_t emitterCount =
+            instance != nullptr ? instance->GetEmitterCount() : session->system.emitters.size();
+        if (emitterIndex >= emitterCount) {
+            return {};
+        }
         std::size_t liveCount = 0U;
-        std::uint32_t capacity = session->system.emitters[emitterIndex].maxParticles;
-        if (instance != nullptr && emitterIndex < instance->GetEmitterCount()) {
+        std::uint32_t capacity = 0U;
+        if (instance != nullptr) {
             liveCount = instance->GetEmitterState(emitterIndex).liveCount;
             capacity = instance->GetProgram(emitterIndex).maxParticles;
+        } else {
+            capacity = session->system.emitters[emitterIndex].maxParticles;
         }
         const bool hasCpuSample = emitterIndex < session->lastEmitterCpuMs.size();
         const float cpuMs = hasCpuSample ? session->lastEmitterCpuMs[emitterIndex] : 0.0F;
@@ -1090,7 +1097,9 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
             return std::string(buffer);
         };
         switch (column) {
-            case 0: return session->system.emitters[emitterIndex].name;
+            case 0:
+                return instance != nullptr ? instance->GetProgram(emitterIndex).emitterName
+                                           : session->system.emitters[emitterIndex].name;
             case 1: return std::to_string(liveCount);
             case 2: return std::to_string(capacity);
             case 3: return hasCpuSample ? format("%.3f", static_cast<double>(cpuMs)) : std::string("—");
@@ -1926,10 +1935,10 @@ void EditorVfxEditor::Refresh() {
             frame.scopes.push_back(prism::ProfileScope{
                 "VFX World Tick", 0, 0, 0.0F, frame.cpuMs});
             for (const VFX::VfxEmitterProfileSample& sample : samples) {
-                if (sample.emitterIndex >= session->system.emitters.size()) {
+                if (sample.emitterIndex >= instance->GetEmitterCount()) {
                     continue;
                 }
-                const std::string& emitterName = session->system.emitters[sample.emitterIndex].name;
+                const std::string& emitterName = instance->GetProgram(sample.emitterIndex).emitterName;
                 frame.scopes.push_back(prism::ProfileScope{
                     emitterName.empty() ? "Emitter" : emitterName,
                     0,
@@ -1942,18 +1951,20 @@ void EditorVfxEditor::Refresh() {
         m_lastProfilerFrameSerial = session->vfxProfileFrameSerial;
     }
     if (m_showProfiler && m_vfxProfilerTable) {
-        const int emitterRows = static_cast<int>(session->system.emitters.size());
+        const VFX::VfxInstance* const instance =
+            session->previewWorld.TryGetInstance(session->previewHandle);
+        const std::size_t emitterCount =
+            instance != nullptr ? instance->GetEmitterCount() : session->system.emitters.size();
+        const int emitterRows = static_cast<int>(emitterCount);
         if (m_vfxProfilerTable->rowCount() != emitterRows) {
             m_vfxProfilerTable->setRowCount(emitterRows);
         }
         m_vfxProfilerTable->invalidate();
         if (m_compileSummaryLabel) {
-            const VFX::VfxInstance* const instance =
-                session->previewWorld.TryGetInstance(session->previewHandle);
             const std::size_t liveParticles = instance != nullptr ? instance->GetLiveCount() : 0U;
             char summary[160];
             std::snprintf(summary, sizeof(summary), "%zu particles  |  %zu emitters  |  CPU %.3f ms  |  GPU unavailable",
-                          liveParticles, session->system.emitters.size(), session->lastVfxTickCpuMs);
+                          liveParticles, emitterCount, session->lastVfxTickCpuMs);
             m_compileSummaryLabel->setText(summary);
             m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
         }
