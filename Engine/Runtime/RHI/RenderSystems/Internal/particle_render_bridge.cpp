@@ -287,7 +287,11 @@ void ParticleRenderBridge::ExtractVfx(
                                 ? state.rotation[particleIndex] : 0.0F;
                         Math::Quaternion particleRotation{};
                         if (rendererDesc.orient == 1 && Math::LengthSquared(velocity) > 1.0e-8F) {
-                            if (!Math::TryMakeLookAt(velocity, worldAxis, particleRotation)) {
+                            if (!Math::TryMakeLookAt(velocity, worldAxis, particleRotation) &&
+                                !Math::TryMakeLookAt(velocity, Math::Vector3{0.0F, 0.0F, 1.0F},
+                                                     particleRotation) &&
+                                !Math::TryMakeLookAt(velocity, Math::Vector3{1.0F, 0.0F, 0.0F},
+                                                     particleRotation)) {
                                 particleRotation = Math::Quaternion{};
                             }
                         }
