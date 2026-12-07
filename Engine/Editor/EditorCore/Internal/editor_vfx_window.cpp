@@ -711,8 +711,8 @@ void Editor::TickVfxEditor(const double deltaSeconds) {
 
     // Per-emitter values are measured around actual StepEmitter calls, never inferred from particle count.
     const VFX::VfxInstance* const instance = session.previewWorld.TryGetInstance(session.previewHandle);
-    session.lastEmitterCpuMs.assign(session.system.emitters.size(), 0.0F);
     if (instance != nullptr && session.profilingEnabled) {
+        session.lastEmitterCpuMs.assign(session.system.emitters.size(), 0.0F);
         for (const VFX::VfxEmitterProfileSample& sample : instance->GetEmitterProfileSamples()) {
             if (sample.emitterIndex < session.lastEmitterCpuMs.size()) {
                 session.lastEmitterCpuMs[sample.emitterIndex] += sample.durationMs;
