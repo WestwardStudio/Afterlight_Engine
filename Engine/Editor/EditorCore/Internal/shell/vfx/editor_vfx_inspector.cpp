@@ -128,6 +128,25 @@ constexpr float kCurveTimeEpsilon = 1e-4F;
 
 } // namespace
 
+bool RenameVfxEmitter(Asset::ParticleSystemAsset& system,
+                    const std::size_t emitterIndex,
+                    const std::string& newName) {
+    if (emitterIndex >= system.emitters.size() || newName.empty() ||
+        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\\0') != std::string::npos) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < system.emitters.size(); ++i) {
+        if (i != emitterIndex && system.emitters[i].name == newName) {
+            return false;
+        }
+    }
+    if (system.emitters[emitterIndex].name == newName) {
+        return true;
+    }
+    system.emitters[emitterIndex].name = newName;
+    return true;
+}
+
 bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
                               const std::size_t parameterIndex,
                               const std::string& newName) {
