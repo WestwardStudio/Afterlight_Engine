@@ -497,6 +497,14 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         hasError = true;
     }
 
+    if (emitter.target == ParticleSimTarget::Gpu) {
+        PushError(messages, 0U,
+                  "GPU simulation is not available for .aefx emitters yet; select CPU or Auto.");
+        hasError = true;
+    } else if (emitter.target == ParticleSimTarget::Auto) {
+        PushWarning(messages, 0U,
+                    "Auto simulation currently falls back to the CPU backend; GPU execution is not available.");
+    }
     if (emitter.target != ParticleSimTarget::Gpu && emitter.maxParticles > 100'000U) {
         PushWarning(messages, 0U, "Emitter maxParticles exceeds 100,000 on CPU target.");
     }
@@ -537,7 +545,7 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
     candidate.emitterName = emitter.name;
     candidate.enabled = emitter.enabled;
     candidate.space = emitter.space;
-    candidate.target = emitter.target;
+    candidate.target = emitter.target == ParticleSimTarget::Auto ? ParticleSimTarget::Cpu : emitter.target;
     candidate.maxParticles = emitter.maxParticles;
     candidate.seed = emitter.seed;
 
@@ -952,6 +960,14 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         }
 
         if (!mod.enabled || !IsRendererModule(mod.type)) {
+            continue;
+        }
+        if (mod.type == ParticleModuleType::MeshRenderer || mod.type == ParticleModuleType::LightRenderer) {
+            PushError(messages, mod.id,
+                      mod.type == ParticleModuleType::MeshRenderer
+                          ? "Mesh Renderer is not connected to the VFX render pipeline yet; use Sprite or Ribbon."
+                          : "Light Renderer is not connected to the scene lighting pipeline yet; use Sprite or Ribbon.");
+            hasError = true;
             continue;
         }
         ++enabledRendererCount;
