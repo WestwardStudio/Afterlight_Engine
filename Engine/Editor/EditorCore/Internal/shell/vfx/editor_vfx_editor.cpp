@@ -1827,23 +1827,53 @@ void EditorVfxEditor::Refresh() {
         return;
     }
     if (m_attributeTable) {
-        std::size_t liveCount = 0U;
         const VFX::VfxInstance* const instance =
             session->previewWorld.TryGetInstance(session->previewHandle);
+        const VFX::VfxEmitterState* state = nullptr;
         if (instance != nullptr && session->selectedEmitter < instance->GetEmitterCount()) {
-            liveCount = instance->GetEmitterState(session->selectedEmitter).liveCount;
+            state = &instance->GetEmitterState(session->selectedEmitter);
         }
+        const std::size_t liveCount = state != nullptr ? state->liveCount : 0U;
         const std::size_t visibleCount = std::min(liveCount, kVfxAttributeSpreadsheetRowLimit);
         const int rowCount = static_cast<int>(visibleCount);
-        if (m_attributeTable->rowCount() != rowCount) {
-            m_attributeTable->setRowCount(rowCount);
+        if (m_attributeTable->rowCount() != rowCount) m_attributeTable->setRowCount(rowCount);
+        if (m_particleSelectionEmitter != session->selectedEmitter) {
+            m_particleSelectionEmitter = session->selectedEmitter;
+            m_selectedParticleId.reset();
+        }
+        if (m_selectedParticleId.has_value() && state != nullptr) {
+            const auto selectedIndex = FindVfxParticleIndexById(state->id, liveCount, *m_selectedParticleId);
+            if (!selectedIndex.has_value()) {
+                m_selectedParticleId.reset();
+                m_attributeTable->select({});
+                if (m_particleDetailsLabel) m_particleDetailsLabel->setText("Selected particle is no longer alive.");
+            } else if (*selectedIndex < visibleCount) {
+                const int selectedRow = static_cast<int>(*selectedIndex);
+                const auto& selectedRows = m_attributeTable->selection();
+                if (selectedRows.size() != 1U || *selectedRows.begin() != selectedRow) {
+                    m_attributeTable->select({selectedRow});
+                }
+                if (m_particleDetailsLabel) {
+                    const std::size_t p = *selectedIndex;
+                    const auto value = [p](const std::vector<float>& values) {
+                        if (p >= values.size()) return std::string("—");
+                        char buffer[32];
+                        std::snprintf(buffer, sizeof(buffer), "%.4g", static_cast<double>(values[p]));
+                        return std::string(buffer);
+                    };
+                    m_particleDetailsLabel->setText("ID " + std::to_string(*m_selectedParticleId) +
+                        " | Position " + value(state->posX) + ", " + value(state->posY) + ", " + value(state->posZ) +
+                        " | Velocity " + value(state->velX) + ", " + value(state->velY) + ", " + value(state->velZ) +
+                        " | Age " + value(state->age) + " / " + value(state->lifetime));
+                }
+            }
+        } else if (m_particleDetailsLabel && !m_selectedParticleId.has_value()) {
+            m_particleDetailsLabel->setText("Select a particle to inspect its live attributes.");
         }
         if (m_showAttributeSpreadsheet) {
             if (m_compileSummaryLabel) {
                 std::string summary = std::to_string(liveCount) + " live particles";
-                if (liveCount > visibleCount) {
-                    summary += " • showing first " + std::to_string(visibleCount);
-                }
+                if (liveCount > visibleCount) summary += " • showing first " + std::to_string(visibleCount);
                 m_compileSummaryLabel->setText(summary);
                 m_compileSummaryLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
             }
