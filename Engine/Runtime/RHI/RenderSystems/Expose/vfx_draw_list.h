@@ -17,6 +17,7 @@
 namespace AE::Render {
 
 inline constexpr std::size_t kMaximumVfxSpriteInstancesPerFrame = 1'000'000U;
+inline constexpr std::size_t kMaximumVfxMeshInstancesPerFrame = 100'000U;
 inline constexpr std::size_t kVfxSpriteVerticesPerQuad = 6U;
 
 /// 48-byte GPU instance record uploaded to `layout(std430, binding = 0)` for instanced sprite drawing.
