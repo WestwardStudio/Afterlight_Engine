@@ -6353,4 +6353,77 @@ TEST_F(Renderer3DTest, VfxMeshParticleMaterialOverrideReplacesEverySurfaceMateri
     EXPECT_EQ(sourceSurfaceColorDraws, 0U) << "per-surface materials must not leak through the override";
 }
 
+
+TEST_F(Renderer3DTest, VfxMeshTransparentMaterialUsesTransparentQueueAfterOpaqueMeshes) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const std::string meshPath = "vfx_transparency_order_mesh.aemodel";
+    const std::string opaquePath = "vfx_particle_opaque.aemat";
+    const std::string transparentPath = "vfx_particle_transparent.aemat";
+    const Asset::AssetGuid meshGuid = assetDatabase.Register(meshPath);
+    const Asset::AssetGuid opaqueGuid = assetDatabase.Register(opaquePath);
+    const Asset::AssetGuid transparentGuid = assetDatabase.Register(transparentPath);
+    ASSERT_NE(meshGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(opaqueGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(transparentGuid, Asset::kInvalidAssetGuid);
+
+    assetManager.RegisterLoader<Asset::MaterialAsset>(
+        [vertexGuid = vertexShaderGuid, fragmentGuid = fragmentShaderGuid](
+            const std::filesystem::path& path, Asset::MaterialAsset& material) {
+            material.vertexShader = vertexGuid;
+            material.fragmentShader = fragmentGuid;
+            const bool transparent = path.filename().string().contains("transparent");
+            material.isTransparent = transparent;
+            material.albedoColor = transparent ? Math::Color{0.0F, 0.0F, 1.0F}
+                                               : Math::Color{1.0F, 0.0F, 0.0F};
+            return true;
+        });
+
+    VfxDrawList drawList;
+    VfxMeshBatch opaqueBatch;
+    opaqueBatch.meshPath = meshPath;
+    opaqueBatch.materialPath = opaquePath;
+    opaqueBatch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{-0.5F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        10.0F, 1.0F});
+    VfxMeshBatch transparentBatch;
+    transparentBatch.meshPath = meshPath;
+    transparentBatch.materialPath = transparentPath;
+    transparentBatch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{0.5F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        1.0F, 1.0F});
+    drawList.meshBatches.push_back(std::move(opaqueBatch));
+    drawList.meshBatches.push_back(std::move(transparentBatch));
+    renderer3D->SetVfxDrawList(&drawList);
+
+    CullingSettings cullingSettings;
+    cullingSettings.frustumCullingEnabled = false;
+    renderer3D->SetCullingSettings(cullingSettings);
+
+    WaitUntilAssetsReady(meshGuid, opaqueGuid);
+    PrimeMaterialProgram(*renderer3D, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.meshItemsExtracted, 2U);
+    EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 2U);
+
+    std::vector<Math::Vector3> shadedColors;
+    std::optional<Math::Vector3> currentAlbedo;
+    for (const RecordedCommand& command : renderDevice.GetLastSubmittedCommands()) {
+        if (std::holds_alternative<BindPipelineCommand>(command)) {
+            currentAlbedo.reset();
+        } else if (const auto* const uniform = std::get_if<SetUniformVector3Command>(&command);
+                   uniform != nullptr && uniform->name == "uAlbedoColor") {
+            currentAlbedo = uniform->value;
+        } else if (std::holds_alternative<DrawIndexedCommand>(command) && currentAlbedo.has_value()) {
+            shadedColors.push_back(*currentAlbedo);
+        }
+    }
+    ASSERT_EQ(shadedColors.size(), 2U);
+    EXPECT_GT(shadedColors[0].x, 0.9F) << "opaque VFX mesh must be submitted in the opaque pass first";
+    EXPECT_GT(shadedColors[1].z, 0.9F) << "transparent VFX mesh must be submitted after opaque geometry";
+}
+
 } // namespace AE::Render::Tests
