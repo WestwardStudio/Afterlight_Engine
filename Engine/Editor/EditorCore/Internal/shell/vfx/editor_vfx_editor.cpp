@@ -24,6 +24,7 @@
 #include "prism/EngineView.h"
 #include "prism/Layouts.h"
 #include "prism/Menu.h"
+#include "prism/Profiler.h"
 #include "prism/TableView.h"
 #include "prism/TextInput.h"
 #include "prism/Theme.h"
@@ -192,6 +193,11 @@ void EditorVfxEditor::Sync() {
         m_attributesViewButton.reset();
         m_lowerPanelTitle.reset();
         m_particleDetailsLabel.reset();
+        m_vfxProfiler.reset();
+        m_vfxProfilerTable.reset();
+        m_profilerViewButton.reset();
+        m_showProfiler = false;
+        m_lastProfilerFrameSerial = 0U;
         m_selectedParticleId.reset();
         m_particleSelectionEmitter = static_cast<std::size_t>(-1);
         m_compileSummaryLabel.reset();
@@ -255,6 +261,7 @@ void EditorVfxEditor::Sync() {
                           ? (1.0 / 60.0)
                           : std::chrono::duration<double>(now - m_lastTick).count();
     m_lastTick = now;
+    session->profilingEnabled = m_showProfiler;
     m_editor.TickVfxEditor(std::min(dt, 0.1));
     m_host.App().runInWindow(m_window, [this] { Refresh(); });
 }
@@ -819,33 +826,59 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     compileHeader->add(m_compileSummaryLabel, CentreSlot());
     m_diagnosticsViewButton = prism::make<prism::Button>("Diagnostics", prism::Icon::None, prism::ButtonStyle::Flat);
     m_attributesViewButton = prism::make<prism::Button>("Debugger", prism::Icon::None, prism::ButtonStyle::Flat);
+    m_profilerViewButton = prism::make<prism::Button>("Profiler", prism::Icon::None, prism::ButtonStyle::Flat);
     m_diagnosticsViewButton->setCheckable(true);
     m_attributesViewButton->setCheckable(true);
+    m_profilerViewButton->setCheckable(true);
     m_diagnosticsViewButton->setTooltip("Show compiler diagnostics");
     m_attributesViewButton->setTooltip("Inspect and select live particles from the preview simulation");
+    m_profilerViewButton->setTooltip("Record VFX simulation CPU timing and per-emitter particle statistics");
     m_diagnosticsViewButton->onClick = [this] {
         m_showAttributeSpreadsheet = false;
+        m_showProfiler = false;
         if (m_compileTable) m_compileTable->setVisible(true);
         if (m_attributeTable) m_attributeTable->setVisible(false);
         if (m_particleDetailsLabel) m_particleDetailsLabel->setVisible(false);
+        if (m_vfxProfiler) m_vfxProfiler->setVisible(false);
+        if (m_vfxProfilerTable) m_vfxProfilerTable->setVisible(false);
         if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Compile Results");
         if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(true);
         if (m_attributesViewButton) m_attributesViewButton->setChecked(false);
+        if (m_profilerViewButton) m_profilerViewButton->setChecked(false);
         RebuildCompileTable();
     };
     m_attributesViewButton->onClick = [this] {
         m_showAttributeSpreadsheet = true;
+        m_showProfiler = false;
         if (m_compileTable) m_compileTable->setVisible(false);
         if (m_attributeTable) m_attributeTable->setVisible(true);
         if (m_particleDetailsLabel) m_particleDetailsLabel->setVisible(true);
+        if (m_vfxProfiler) m_vfxProfiler->setVisible(false);
+        if (m_vfxProfilerTable) m_vfxProfilerTable->setVisible(false);
         if (m_lowerPanelTitle) m_lowerPanelTitle->setText("Particle Debugger");
         if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(false);
         if (m_attributesViewButton) m_attributesViewButton->setChecked(true);
+        if (m_profilerViewButton) m_profilerViewButton->setChecked(false);
+    };
+    m_profilerViewButton->onClick = [this] {
+        m_showAttributeSpreadsheet = false;
+        m_showProfiler = true;
+        if (m_compileTable) m_compileTable->setVisible(false);
+        if (m_attributeTable) m_attributeTable->setVisible(false);
+        if (m_particleDetailsLabel) m_particleDetailsLabel->setVisible(false);
+        if (m_vfxProfiler) m_vfxProfiler->setVisible(true);
+        if (m_vfxProfilerTable) m_vfxProfilerTable->setVisible(true);
+        if (m_lowerPanelTitle) m_lowerPanelTitle->setText("VFX Profiler");
+        if (m_diagnosticsViewButton) m_diagnosticsViewButton->setChecked(false);
+        if (m_attributesViewButton) m_attributesViewButton->setChecked(false);
+        if (m_profilerViewButton) m_profilerViewButton->setChecked(true);
     };
     compileHeader->add(m_diagnosticsViewButton, CentreSlot());
     compileHeader->add(m_attributesViewButton, CentreSlot());
+    compileHeader->add(m_profilerViewButton, CentreSlot());
     m_diagnosticsViewButton->setChecked(true);
     m_attributesViewButton->setChecked(false);
+    m_profilerViewButton->setChecked(false);
 
     m_compileTable = prism::make<prism::TableView>();
     m_compileTable->addColumn(prism::TableColumn{"sev", "Severity", 80.0F});
@@ -1024,11 +1057,59 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     m_particleDetailsLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
     m_particleDetailsLabel->setVisible(false);
 
+    m_vfxProfiler = prism::make<prism::Profiler>();
+    m_vfxProfiler->setVisible(false);
+
+    m_vfxProfilerTable = prism::make<prism::TableView>();
+    m_vfxProfilerTable->addColumn(prism::TableColumn{"emitter", "Emitter", 150.0F, 90.0F, true, true});
+    m_vfxProfilerTable->addColumn(prism::TableColumn{"live", "Live", 70.0F});
+    m_vfxProfilerTable->addColumn(prism::TableColumn{"capacity", "Capacity", 80.0F});
+    m_vfxProfilerTable->addColumn(prism::TableColumn{"cpu_ms", "CPU ms", 80.0F});
+    m_vfxProfilerTable->addColumn(prism::TableColumn{"cpu_share", "CPU %", 75.0F});
+    m_vfxProfilerTable->cellText = [this](const int row, const int column) -> std::string {
+        const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
+        if (session == nullptr || row < 0 || static_cast<std::size_t>(row) >= session->system.emitters.size()) {
+            return {};
+        }
+        const std::size_t emitterIndex = static_cast<std::size_t>(row);
+        const VFX::VfxInstance* const instance =
+            session->previewWorld.TryGetInstance(session->previewHandle);
+        std::size_t liveCount = 0U;
+        std::uint32_t capacity = session->system.emitters[emitterIndex].maxParticles;
+        if (instance != nullptr && emitterIndex < instance->GetEmitterCount()) {
+            liveCount = instance->GetEmitterState(emitterIndex).liveCount;
+            capacity = instance->GetProgram(emitterIndex).maxParticles;
+        }
+        const float cpuMs = emitterIndex < session->lastEmitterCpuMs.size()
+                                ? session->lastEmitterCpuMs[emitterIndex] : 0.0F;
+        float totalCpuMs = 0.0F;
+        for (const float value : session->lastEmitterCpuMs) totalCpuMs += value;
+        const auto format = [](const char* pattern, const double value) {
+            char buffer[32];
+            std::snprintf(buffer, sizeof(buffer), pattern, value);
+            return std::string(buffer);
+        };
+        switch (column) {
+            case 0: return session->system.emitters[emitterIndex].name;
+            case 1: return std::to_string(liveCount);
+            case 2: return std::to_string(capacity);
+            case 3: return format("%.3f", static_cast<double>(cpuMs));
+            case 4: return totalCpuMs > 0.0F
+                                ? format("%.1f", static_cast<double>(cpuMs / totalCpuMs * 100.0F))
+                                : std::string("—");
+            default: return {};
+        }
+    };
+    m_vfxProfilerTable->setRowCount(0);
+    m_vfxProfilerTable->setVisible(false);
+
     auto compileBox = prism::vbox(0.0F);
     compileBox->add(MakeSectionHeader(std::move(compileHeader)));
     compileBox->add(m_particleDetailsLabel);
     compileBox->add(m_compileTable, prism::Slot{1.0F});
     compileBox->add(m_attributeTable, prism::Slot{1.0F});
+    compileBox->add(m_vfxProfiler, prism::Slot{1.0F});
+    compileBox->add(m_vfxProfilerTable);
 
     // The lower workspace pairs the module stack with diagnostics. Both are views over the
     // same session/asset; the graph remains authoritative for execution order and connections.
