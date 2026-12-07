@@ -701,25 +701,24 @@ void Editor::TickVfxEditor(const double deltaSeconds) {
             CollectSceneVfxColliders(m_vfxScene->GetServices().GetEntityManager()));
     }
     const double dt = std::clamp(deltaSeconds, 0.0, 0.1) * std::clamp(session.speed, 0.01, 16.0);
+    static_cast<void>(session.previewWorld.SetProfilingEnabled(session.previewHandle, session.profilingEnabled));
     const auto begin = std::chrono::steady_clock::now();
     session.previewWorld.Tick(static_cast<float>(dt));
     const double elapsedMs =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+    session.lastVfxTickCpuMs = elapsedMs;
     session.playhead += dt;
 
-    // The measured time is split among emitters by their share of the live particles.
+    // Per-emitter values are measured around actual StepEmitter calls, never inferred from particle count.
     const VFX::VfxInstance* const instance = session.previewWorld.TryGetInstance(session.previewHandle);
     session.lastEmitterCpuMs.assign(session.system.emitters.size(), 0.0F);
-    if (instance != nullptr) {
-        std::size_t total = 0U;
-        for (std::size_t i = 0U; i < instance->GetEmitterCount(); ++i) {
-            total += instance->GetEmitterState(i).liveCount;
+    if (instance != nullptr && session.profilingEnabled) {
+        for (const VFX::VfxEmitterProfileSample& sample : instance->GetEmitterProfileSamples()) {
+            if (sample.emitterIndex < session.lastEmitterCpuMs.size()) {
+                session.lastEmitterCpuMs[sample.emitterIndex] += sample.durationMs;
+            }
         }
-        for (std::size_t i = 0U; i < instance->GetEmitterCount() && i < session.lastEmitterCpuMs.size(); ++i) {
-            const std::size_t live = instance->GetEmitterState(i).liveCount;
-            session.lastEmitterCpuMs[i] =
-                total > 0U ? static_cast<float>(elapsedMs * static_cast<double>(live) / static_cast<double>(total)) : 0.0F;
-        }
+        ++session.vfxProfileFrameSerial;
     }
 
     const double duration = std::max(0.1, static_cast<double>(session.system.duration));
