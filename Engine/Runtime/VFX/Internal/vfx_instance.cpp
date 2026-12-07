@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -614,6 +615,9 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     }
 
     m_emitters = std::move(compiledEmitters);
+    m_profileSamples.clear();
+    m_profileSamples.reserve(m_emitters.size() * 3U);
+    m_lastTickCpuMs = 0.0F;
     m_instanceSeed = instanceSeed != 0U ? instanceSeed : 1U;
     m_duration = system.duration;
     m_looping = system.looping;
@@ -636,6 +640,8 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 }
 
 void VfxInstance::Reset(const VfxOwner& initialOwner) {
+    m_profileSamples.clear();
+    m_lastTickCpuMs = 0.0F;
     m_stopped = false;
     m_killed = false;
     m_lastOwnerPos = initialOwner.position;
@@ -707,6 +713,11 @@ void VfxInstance::Tick(const float dt,
     if (!m_initialized || m_killed) {
         return;
     }
+    m_profileSamples.clear();
+    m_lastTickCpuMs = 0.0F;
+    if (m_profilingEnabled) {
+        m_profileTickStart = std::chrono::steady_clock::now();
+    }
     const float clampedDt = std::clamp(dt, 0.0F, kMaxFrameDt);
     if (clampedDt <= 0.0F) {
         return;
@@ -732,6 +743,11 @@ void VfxInstance::Tick(const float dt,
         StepSingleSubstep(subDt, prevStepPos, stepOwner, externalSpawnScale, sceneColliders);
     }
     m_lastOwnerPos = owner.position;
+    if (m_profilingEnabled) {
+        m_lastTickCpuMs = static_cast<float>(
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - m_profileTickStart).count());
+    }
 }
 
 bool VfxInstance::SetParameterFloat(const std::string_view name, const float value) noexcept {
@@ -802,6 +818,14 @@ void VfxInstance::ClearParameterOverrides() noexcept {
     m_parameters = m_defaultParameters;
 }
 
+void VfxInstance::SetProfilingEnabled(const bool enabled) noexcept {
+    m_profilingEnabled = enabled;
+    if (!enabled) {
+        m_profileSamples.clear();
+        m_lastTickCpuMs = 0.0F;
+    }
+}
+
 bool VfxInstance::IsAlive() const noexcept {
     if (!m_initialized || m_killed) {
         return false;
@@ -862,8 +886,22 @@ void VfxInstance::StepSingleSubstep(const float dt,
                                           const std::span<const VfxColliderVolume> sceneColliders) {
     std::vector<VfxSubEmitEvent> subEmits;
     for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {
-        StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
-                    sceneColliders, subEmits);
+        if (m_profilingEnabled) {
+            const auto begin = std::chrono::steady_clock::now();
+            StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
+                        sceneColliders, subEmits);
+            const auto end = std::chrono::steady_clock::now();
+            const float startMs = static_cast<float>(
+                std::chrono::duration<double, std::milli>(begin - m_profileTickStart).count());
+            const float durationMs = static_cast<float>(
+                std::chrono::duration<double, std::milli>(end - begin).count());
+            if (m_emitters[idx].program.enabled) {
+                m_profileSamples.push_back(VfxEmitterProfileSample{idx, startMs, durationMs});
+            }
+        } else {
+            StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
+                        sceneColliders, subEmits);
+        }
     }
     const Math::Quaternion invOwnerRot = Math::Conjugate(owner.rotation);
     for (const VfxSubEmitEvent& ev : subEmits) {
