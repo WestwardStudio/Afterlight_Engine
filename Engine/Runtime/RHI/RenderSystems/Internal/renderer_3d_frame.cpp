@@ -889,6 +889,10 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         m_impl->lastFrameDiagnostics.particleItemsTruncated = particleSnapshot.truncated;
     }
     if (m_impl->vfxDrawListForFrame != nullptr && !capturingProbe) {
+        const std::size_t invalidReferencesBeforeVfxMeshes = queue.invalidAssetReferences;
+        const std::size_t pendingLoadsBeforeVfxMeshes = queue.pendingAssetLoads;
+        const std::size_t failedLoadsBeforeVfxMeshes = queue.failedAssetLoads;
+        std::size_t vfxMeshItemsAdded = 0U;
         for (const VfxMeshBatch& meshBatch : m_impl->vfxDrawListForFrame->meshBatches) {
             if (meshBatch.meshPath.empty() || meshBatch.instances.empty()) {
                 continue;
@@ -972,9 +976,17 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     } else {
                         queue.opaqueItems.push_back(std::move(item));
                     }
+                    ++vfxMeshItemsAdded;
                 }
             }
         }
+        m_impl->lastFrameDiagnostics.meshItemsExtracted += vfxMeshItemsAdded;
+        m_impl->lastFrameDiagnostics.invalidAssetReferences +=
+            queue.invalidAssetReferences - invalidReferencesBeforeVfxMeshes;
+        m_impl->lastFrameDiagnostics.pendingAssetLoads +=
+            queue.pendingAssetLoads - pendingLoadsBeforeVfxMeshes;
+        m_impl->lastFrameDiagnostics.failedAssetLoads +=
+            queue.failedAssetLoads - failedLoadsBeforeVfxMeshes;
     }
 
     queue.Sort();
