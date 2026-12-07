@@ -72,6 +72,8 @@ private:
     /// Once a frame: the clips of the selected row, the clock, and what the view draws.
     void TickPreview();
     void LoadPreviewClips();
+    /// The two clip dropdowns: the library's clips, with the selected row's clip chosen.
+    void SyncClipCombos(const TakedownRow& row);
     [[nodiscard]] std::vector<AeViewBone> PreviewBones(const TakedownRow& row);
     [[nodiscard]] int SelectedRow() const;
     void SetStatus(const std::string& text, bool problem = false);
@@ -160,6 +162,7 @@ private:
     ae::Table m_problems;
     ae::Widget m_problemSummary;
     ae::Widget m_libraryCombo;
+    ae::Widget m_clipCombos[2];
     ae::Widget m_status;
 };
 

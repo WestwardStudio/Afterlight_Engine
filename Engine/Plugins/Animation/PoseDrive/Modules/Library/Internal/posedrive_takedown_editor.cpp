@@ -163,6 +163,9 @@ bool TakedownEditor::Start() {
         return false;
     }
     m_libraries = ProjectLibraries();
+    if (m_libraries.size() == 1U) {
+        m_checkAgainst = m_libraries.front();   // the only one there is
+    }
     // The test starts with the characters one metre apart and facing each other.
     PlaceVictim();
     return true;
@@ -306,17 +309,7 @@ ae::Widget TakedownEditor::BuildProblemsPane() {
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
     column.Add(Heading("Problems"));
-    std::vector<std::string> items{"(set alone)"};
-    for (const std::string& library : m_libraries) {
-        items.push_back(library);
-    }
-    m_libraryCombo = ae::Combo(items, 0);
-    m_libraryCombo.OnChanged(Guard(weak, [](TakedownEditor& self, const ae::Event& event) {
-        const int index = event.row - 1;
-        self.m_checkAgainst = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
-        self.Changed();
-    }));
-    column.Add(Row("Check against", m_libraryCombo, "An Animation Library to check the clips the rows name against"));
+    column.Add(Dim("Checked against the animation library chosen in the Preview."));
     m_problemSummary = Dim("");
     column.Add(m_problemSummary);
     m_problems.Columns({{"problem", "What", 640.0F, 120.0F, AE_ALIGN_START}});
@@ -648,7 +641,7 @@ void TakedownEditor::ShowClipMenu(const int row, const TakedownWho who, const fl
                     }), "", "settings"));
     const std::vector<std::string> clips = LibraryClips();
     if (clips.empty()) {
-        items.push_back(ae::MenuItem::Item("Choose an animation library under Problems to pick from its clips.", {}).Disabled());
+        items.push_back(ae::MenuItem::Item("Choose an animation library in the Preview to pick from its clips.", {}).Disabled());
         ae::ShowMenu(items, x, y);
         return;
     }
@@ -867,6 +860,31 @@ ae::Widget TakedownEditor::BuildPreviewPane() {
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
     column.Add(Heading("Preview"));
+    std::vector<std::string> items{"(none)"};
+    for (const std::string& library : m_libraries) {
+        items.push_back(library);
+    }
+    const auto chosen = std::ranges::find(m_libraries, m_checkAgainst);
+    m_libraryCombo = ae::Combo(items, chosen == m_libraries.end() ? 0 : static_cast<int>(chosen - m_libraries.begin()) + 1);
+    m_libraryCombo.OnChanged(Guard(weak, [](TakedownEditor& self, const ae::Event& event) {
+        const int index = event.row - 1;
+        self.m_checkAgainst = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
+        self.Changed();
+    }));
+    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from; it also checks the clip names under Problems"));
+    for (std::size_t who = 0U; who < 2U; ++who) {
+        m_clipCombos[who] = ae::Combo({"(choose a clip)"}, 0);
+        const TakedownWho role = who == 0U ? TakedownWho::Attacker : TakedownWho::Victim;
+        m_clipCombos[who].OnChanged(Guard(weak, [role](TakedownEditor& self, const ae::Event& event) {
+            const std::vector<std::string> clips = self.LibraryClips();
+            const int index = event.row - 1;
+            if (index < 0 || index >= static_cast<int>(clips.size())) {
+                return;
+            }
+            self.Report(self.m_document.SetClip(static_cast<std::size_t>(self.SelectedRow()), role, clips[static_cast<std::size_t>(index)]));
+        }));
+        column.Add(Row(who == 0U ? "Attacker clip" : "Victim clip", m_clipCombos[who], "The clip this character plays in the selected row"));
+    }
     m_previewNote = Dim("");
     column.Add(m_previewNote);
     if (m_view) {
@@ -922,6 +940,17 @@ void TakedownEditor::PlaceVictim() {
     if (m_facingLabel) {
         std::snprintf(text, sizeof(text), "%.2f rad", m_facing);
         m_facingLabel.Text(text);
+    }
+}
+
+void TakedownEditor::SyncClipCombos(const TakedownRow& row) {
+    const std::vector<std::string> clips = LibraryClips();
+    std::vector<std::string> items{clips.empty() ? "(no library chosen)" : "(choose a clip)"};
+    items.insert(items.end(), clips.begin(), clips.end());
+    for (std::size_t who = 0U; who < 2U && row.pair.roles.size() > who; ++who) {
+        const auto found = std::ranges::find(clips, row.pair.roles[who].clip);
+        m_clipCombos[who].Items(items).Selected(found == clips.end() ? 0 : static_cast<int>(found - clips.begin()) + 1);
+        m_clipCombos[who].Enabled(!clips.empty());
     }
 }
 
@@ -1060,7 +1089,10 @@ void TakedownEditor::TickPreview() {
         m_previewTicks = 0;
         std::string note;
         if (m_checkAgainst.empty()) {
-            note = "Choose an animation library under Problems to play the clips; the rings and arrows show where the pair has to stand.";
+            note = m_libraries.empty() ? "There is no Animation Library in the project. Create one (+ Add > Animation), put the clips in it, then choose it above."
+                                    : "Choose an animation library above to pick and play the clips; the rings and arrows show where the pair has to stand.";
+        } else if (LibraryClips().empty()) {
+            note = m_checkAgainst + " has no clips yet. Put the attacker's and the victim's clips in it, then pick them above.";
         } else if (!m_previewClips[0] || !m_previewClips[1]) {
             note = std::string("Could not load the clip of the ") + (!m_previewClips[0] ? "attacker" : "victim") + " from " + m_checkAgainst + ".";
         } else {
