@@ -596,8 +596,8 @@ public:
         static_cast<void>(uiRuntime);
     }
 
-    /// Points the renderer at the frame's extracted VFX sprite draw list (`VfxDrawList`),
-    /// drawn in `MainColor` (opaque cutout batches) and `VfxParticles` (translucent batches).
+    /// Points the renderer at the frame's extracted VFX draw list (`VfxDrawList`).
+    /// Sprite/ribbon batches use the VFX passes; mesh particles join the standard mesh queue.
     /// Pass `nullptr` (the default) to draw no VFX sprites this frame.
     virtual void SetVfxDrawList(const VfxDrawList* vfxDrawList) noexcept {
         static_cast<void>(vfxDrawList);
