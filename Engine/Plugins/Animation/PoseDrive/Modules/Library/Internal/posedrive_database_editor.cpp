@@ -4,6 +4,7 @@
 
 #include "posedrive_ae_clip.h"
 #include "posedrive_editor_io.h"
+#include "posedrive_movement.h"
 #include "posedrive_runtime_databases.h"
 #include "posedrive_search.h"
 
@@ -353,6 +354,10 @@ ae::Widget DatabaseEditor::BuildLeft() {
     speeds.Tooltip("Also build copies of the picked clips played faster or slower");
     speeds.OnClick(Guard(weak, [](DatabaseEditor& self) { self.EditSpeeds(self.SelectedClips()); }));
     picks.Add(speeds, Centre());
+    ae::Widget needs = ae::Button("Needs...");
+    needs.Tooltip("Where the picked clips may be played: ranges of graph numbers, e.g. env.wallDistance=0.2..1.0");
+    needs.OnClick(Guard(weak, [](DatabaseEditor& self) { self.EditRequirements(self.SelectedClips()); }));
+    picks.Add(needs, Centre());
     ae::Widget tags = ae::Button("Tags...");
     tags.Tooltip("Choose the schema tags the picked clips carry");
     tags.OnClick(Guard(weak, [](DatabaseEditor& self) { self.EditTags(self.SelectedClips()); }));
@@ -363,6 +368,7 @@ ae::Widget DatabaseEditor::BuildLeft() {
                      {"clip", "Clip", 240.0F, 80.0F, AE_ALIGN_START},
                      {"loop", "Loop", 52.0F, 40.0F, AE_ALIGN_CENTER},
                      {"copies", "Copies", 120.0F, 60.0F, AE_ALIGN_START},
+                     {"needs", "Needs", 150.0F, 60.0F, AE_ALIGN_START},
                      {"tags", "Tags", 200.0F, 60.0F, AE_ALIGN_START}});
     m_clips.Cells(Guard(weak, [](DatabaseEditor& self, const int row, const int col) -> std::string {
         if (row < 0 || row >= static_cast<int>(self.m_visible.size())) {
@@ -374,6 +380,7 @@ ae::Widget DatabaseEditor::BuildLeft() {
         case 1: return clip.missing ? clip.name + "  (missing)" : clip.name;
         case 2: return clip.looping ? "loop" : "";
         case 3: return CopiesText(clip);
+        case 4: return JoinStrings(clip.requirements);
         default: return JoinStrings(clip.tags);
         }
     }));
@@ -1398,6 +1405,47 @@ void DatabaseEditor::CommitMirror(const std::string& axis, const std::string& pa
     Changed();
 }
 
+void DatabaseEditor::EditRequirements(std::vector<std::size_t> clips) {
+    const auto& all = m_document.Clips();
+    std::erase_if(clips, [&all](const std::size_t i) { return i >= all.size(); });
+    if (clips.empty()) {
+        SetStatus("Pick one or more clips first.", true);
+        return;
+    }
+    std::vector<AssetId> guids;
+    guids.reserve(clips.size());
+    for (const std::size_t index : clips) {
+        guids.push_back(all[index].clip);
+    }
+    ae::Widget content = ae::VBox(6.0);
+    content.Padding(8.0);
+    content.Add(Dim("What must hold around the character for these clips to play, separated by commas: a graph number and its range, "
+                    "like env.wallDistance=0.2..1.0 or sliding=1. Empty means anywhere."));
+    const ae::Widget input = ae::TextInput(JoinStrings(all[clips.front()].requirements), "env.wallDistance=0.2..1.0");
+    content.Add(input);
+    const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
+    ae::ShowDialog(clips.size() == 1U ? "Needs of " + all[clips.front()].name : "Needs of " + std::to_string(clips.size()) + " clips", content,
+                   {{"Cancel", false, {}},
+                    {"OK", true, Guard(weak, [guids, input](DatabaseEditor& self) {
+                         const std::vector<std::string> requirements = SplitList(input.GetText());
+                         if (requirements.size() > kMaximumRuleRequirements) {
+                             self.SetStatus("A clip takes at most " + std::to_string(kMaximumRuleRequirements) + " requirements.", true);
+                             return;
+                         }
+                         for (const std::string& requirement : requirements) {
+                             if (const std::string problem = ParseRequirement(requirement).problem; !problem.empty()) {
+                                 self.SetStatus("\"" + requirement + "\": " + problem, true);
+                                 return;
+                             }
+                         }
+                         for (const AssetId guid : guids) {
+                             (void)self.m_document.SetClipRequirements(guid, requirements);
+                         }
+                         self.Changed();
+                     })}},
+                   520.0F);
+}
+
 void DatabaseEditor::EditSpeeds(std::vector<std::size_t> clips) {
     const auto& all = m_document.Clips();
     std::erase_if(clips, [&all](const std::size_t i) { return i >= all.size(); });
@@ -1467,6 +1515,7 @@ void DatabaseEditor::ShowClipMenu(const float x, const float y) {
     items.push_back(ae::MenuItem::Item("Build mirrored copy", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipMirrored(c.clip, true); })));
     items.push_back(ae::MenuItem::Item("No mirrored copy", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipMirrored(c.clip, false); })));
     items.push_back(ae::MenuItem::Item("Speeds...", Guard(weak, [picked](DatabaseEditor& self) { self.EditSpeeds(picked); })));
+    items.push_back(ae::MenuItem::Item("Needs...", Guard(weak, [picked](DatabaseEditor& self) { self.EditRequirements(picked); })));
     items.push_back(ae::MenuItem::Sep());
     items.push_back(ae::MenuItem::Item("Tags...", Guard(weak, [picked](DatabaseEditor& self) { self.EditTags(picked); })));
     ae::ShowMenu(items, x, y);

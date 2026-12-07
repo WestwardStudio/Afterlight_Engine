@@ -96,6 +96,7 @@ private:
     void ToggleSelected(bool loop);
     void EditTags(std::vector<std::size_t> clips);
     void EditSpeeds(std::vector<std::size_t> clips);
+    void EditRequirements(std::vector<std::size_t> clips);
     void ToggleMirror(const std::vector<std::size_t>& clips);
     void CommitMirror(const std::string& axis, const std::string& pairsText);
     void EditChannel(int index);
