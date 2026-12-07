@@ -225,6 +225,15 @@ bool VfxWorld::IsAlive(const VfxHandle handle) const noexcept {
     return slot != nullptr && slot->instance.IsAlive();
 }
 
+bool VfxWorld::SetProfilingEnabled(const VfxHandle handle, const bool enabled) noexcept {
+    InstanceSlot* const slot = ResolveSlot(handle);
+    if (slot == nullptr) {
+        return false;
+    }
+    slot->instance.SetProfilingEnabled(enabled);
+    return true;
+}
+
 bool VfxWorld::SetOwner(const VfxHandle handle, const VfxOwner& owner) noexcept {
     InstanceSlot* const slot = ResolveSlot(handle);
     if (slot == nullptr) {
