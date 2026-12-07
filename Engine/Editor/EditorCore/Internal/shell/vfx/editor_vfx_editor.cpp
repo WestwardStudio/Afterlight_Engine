@@ -1851,7 +1851,11 @@ void EditorVfxEditor::Refresh() {
             const auto selectedIndex = FindVfxParticleIndexById(state->id, liveCount, *m_selectedParticleId);
             if (!selectedIndex.has_value()) {
                 m_selectedParticleId.reset();
+                m_syncingParticleSelection = true;
+                m_syncingParticleSelection = true;
                 m_attributeTable->select({});
+                m_syncingParticleSelection = false;
+                m_syncingParticleSelection = false;
                 if (m_particleDetailsLabel) m_particleDetailsLabel->setText("Selected particle is no longer alive.");
             } else if (*selectedIndex < visibleCount) {
                 const int selectedRow = static_cast<int>(*selectedIndex);
