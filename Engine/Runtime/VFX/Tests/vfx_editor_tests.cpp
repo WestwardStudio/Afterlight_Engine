@@ -63,6 +63,18 @@ void EnsurePrismHosted() {
     ASSERT_TRUE(ready);
 }
 
+TEST(VfxParticleDebuggerTest, ParticleIdLookupTracksSwapMovedSlotsAndRespectsLiveCount) {
+    const std::vector<std::uint32_t> ids{11U, 42U, 7U, 99U};
+    EXPECT_EQ(FindVfxParticleIndexById(ids, 4U, 11U), std::optional<std::size_t>{0U});
+    EXPECT_EQ(FindVfxParticleIndexById(ids, 4U, 42U), std::optional<std::size_t>{1U});
+    EXPECT_EQ(FindVfxParticleIndexById(ids, 4U, 99U), std::optional<std::size_t>{3U});
+    EXPECT_FALSE(FindVfxParticleIndexById(ids, 3U, 99U).has_value());
+    EXPECT_FALSE(FindVfxParticleIndexById(ids, 4U, 1234U).has_value());
+    EXPECT_FALSE(FindVfxParticleIndexById({}, 8U, 11U).has_value());
+    const std::vector<std::uint32_t> afterSwapRemove{11U, 99U, 7U};
+    EXPECT_EQ(FindVfxParticleIndexById(afterSwapRemove, 3U, 99U), std::optional<std::size_t>{1U});
+}
+
 TEST(VfxEditorGraphTest, BuildThenExtract_RoundTripsEveryTemplateEmitter) {
     EnsurePrismHosted();
     for (const ParticleTemplateKind kind : kAllTemplates) {
