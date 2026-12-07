@@ -16,6 +16,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace prism {
@@ -111,6 +113,7 @@ private:
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
     std::shared_ptr<prism::TreeView> m_hierarchyTree;
+    std::unordered_map<int, std::pair<std::size_t, std::uint32_t>> m_hierarchyModuleSelection;
     std::shared_ptr<prism::ScrollBox> m_stackScroll;
     std::shared_ptr<prism::Button> m_addEmitterButton;
     std::shared_ptr<prism::ScrollBox> m_parametersScroll;
