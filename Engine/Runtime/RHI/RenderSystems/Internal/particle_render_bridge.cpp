@@ -233,6 +233,63 @@ void ParticleRenderBridge::ExtractVfx(
                     }
                     continue;
                 }
+                if (rendererDesc.type == Asset::ParticleModuleType::LightRenderer) {
+                    if (!hasPos) {
+                        continue;
+                    }
+                    const float lightRange = VFX::EvaluateCompiledFloatInput(
+                        rendererDesc.radius, emitterNormAge, nullptr, program.curveTables, parameters);
+                    const float lightIntensity = VFX::EvaluateCompiledFloatInput(
+                        rendererDesc.intensity, emitterNormAge, nullptr, program.curveTables, parameters);
+                    if (!std::isfinite(lightRange) || lightRange <= 0.0F ||
+                        !std::isfinite(lightIntensity) || lightIntensity <= 0.0F) {
+                        continue;
+                    }
+
+                    const std::size_t remainingBudget =
+                        outDrawList.stats.lightCandidatesExtracted < kMaximumVfxLightCandidatesPerFrame
+                            ? (kMaximumVfxLightCandidatesPerFrame -
+                               outDrawList.stats.lightCandidatesExtracted)
+                            : 0U;
+                    const std::size_t countToExtract = std::min(state.liveCount, remainingBudget);
+                    if (state.liveCount > countToExtract) {
+                        outDrawList.stats.lightCandidatesTruncated += state.liveCount - countToExtract;
+                    }
+                    for (std::size_t particleIndex = 0U; particleIndex < countToExtract; ++particleIndex) {
+                        Math::Vector3 position{state.posX[particleIndex], state.posY[particleIndex],
+                                               state.posZ[particleIndex]};
+                        if (isLocalSpace) {
+                            position = ownerPosition + Math::RotateVector(ownerRotation, position);
+                        }
+                        if (!Math::IsFinite(position)) {
+                            continue;
+                        }
+
+                        Math::Vector3 color{1.0F, 1.0F, 1.0F};
+                        float alpha = 1.0F;
+                        if (hasCol) {
+                            const float red = state.colR[particleIndex];
+                            const float green = state.colG[particleIndex];
+                            const float blue = state.colB[particleIndex];
+                            alpha = state.colA[particleIndex];
+                            if (!std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue) ||
+                                !std::isfinite(alpha)) {
+                                continue;
+                            }
+                            color = Math::Vector3{std::max(0.0F, red), std::max(0.0F, green),
+                                                  std::max(0.0F, blue)};
+                            alpha = std::clamp(alpha, 0.0F, 1.0F);
+                        }
+                        const float effectiveIntensity = lightIntensity * alpha;
+                        if (effectiveIntensity <= 0.0F || !std::isfinite(effectiveIntensity)) {
+                            continue;
+                        }
+                        outDrawList.lightCandidates.push_back(
+                            VfxLightInstance{position, color, effectiveIntensity, lightRange});
+                        ++outDrawList.stats.lightCandidatesExtracted;
+                    }
+                    continue;
+                }
                 if (rendererDesc.type == Asset::ParticleModuleType::MeshRenderer) {
                     if (!hasPos || rendererDesc.meshPath.empty()) {
                         continue;
