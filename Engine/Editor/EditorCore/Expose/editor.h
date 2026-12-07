@@ -2356,6 +2356,8 @@ private:
         PoseEnvironment,
         /// Takedowns (`.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
         PoseTakedown,
+        /// Interactions (`.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
+        PoseInteraction,
         /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.

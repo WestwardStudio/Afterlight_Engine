@@ -9,6 +9,7 @@
 #include "plugin_services_editor.h"
 #include "plugin_services_runtime.h"
 #include "posedrive_document.h"
+#include "posedrive_interaction_document.h"
 #include "posedrive_takedown_document.h"
 
 #include <filesystem>
@@ -88,6 +89,40 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsTheTakedownTypeAndCreatesAFileTheEngin
 
     EXPECT_TRUE(host.Unload("ae.posedrive"));
     EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aetakedown").extension.empty()) << "the type goes with the plugin";
+    PluginServices::UnregisterEditorPluginServices(services);
+    std::filesystem::remove_all(directory);
+}
+
+TEST(PoseDriveEditorPlugin, TheLibraryAddsTheInteractionTypeAndCreatesAFileTheEngineReads) {
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(PluginRuntime::RegisterRuntimePluginServices(services));
+    ASSERT_TRUE(PluginServices::RegisterEditorPluginServices(services));
+    Plugins::NativePluginRegistry registry;
+    Plugins::NativePluginHost host(registry, &services);
+    const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
+    ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+
+    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".aeinteraction");
+    EXPECT_EQ(type.label, "Interaction");
+    EXPECT_EQ(type.addGroup, "Animation");
+
+    const std::filesystem::path directory = ::AE::Tests::ScratchRoot() / "posedrive_editor_interaction";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path file = directory / "Hug.aeinteraction";
+    ASSERT_TRUE(type.create(file.generic_string()));
+
+    const auto envelope = Asset::ReadAeFile(file);
+    ASSERT_TRUE(envelope.has_value());
+    EXPECT_EQ(static_cast<std::uint32_t>(envelope->first.assetType), kPoseInteractionKind);
+    InteractionSet set;
+    const InteractionResult parsed = ParseInteractionSet(std::string(reinterpret_cast<const char*>(envelope->second.data()), envelope->second.size()), set);
+    ASSERT_TRUE(parsed.IsValid()) << parsed.message;
+    EXPECT_EQ(set.id, "Hug");
+    ASSERT_EQ(set.roles.size(), 2U);
+
+    EXPECT_TRUE(host.Unload("ae.posedrive"));
+    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aeinteraction").extension.empty()) << "the type goes with the plugin";
     PluginServices::UnregisterEditorPluginServices(services);
     std::filesystem::remove_all(directory);
 }

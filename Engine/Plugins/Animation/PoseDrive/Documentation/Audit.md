@@ -463,7 +463,7 @@ Audit first: the engine's graph nodes read parameters and play a clip, so two ch
 | I6 | `posedrive_pair_group` | The characters that act together: shared start time, per-role placement from the anchor, end condition. **Done (§20.20).** |
 | I7 | `posedrive_pair_sync` | Keeps the roles' clocks together; interruption and exit. **Done (§20.21).** |
 | I8 | `posedrive_interaction_hub` | The runtime service that finds a partner and starts or ends a pair. **Done (§20.22).** |
-| I9 | `posedrive_interaction_editor` | Interaction Editor and viewport (when the user says go). |
+| I9 | `posedrive_interaction_editor` | Interaction Editor and viewport. Done, see 21.15. |
 
 ### 20.12 Step I1 done: posedrive_pair_math (2026-12-06)
 
@@ -529,7 +529,7 @@ Honest limits: not seen in a running editor (built and unit-tested only); boxes 
 
 Tests: library 4 (find, refusal keeps the good set, replacement while held, ordered All and Remove), asset 5, and the loading test now has a good set and a bad one in the project so the scan runs through both.
 
-Honest limits: nothing reads the sets yet (the search is I5, the hub I8), so the loader is exercised by the scan in the loading test but its effect is not observable until then; no editor asset type, icon or asset-table entry (the Interaction Editor, I9, waits for the user's "go").
+Honest limits: nothing reads the sets yet (the search is I5, the hub I8), so the loader is exercised by the scan in the loading test but its effect is not observable until then; the editor asset type and asset-table entry came with I9 (21.15).
 
 ### 20.19 Step I5 done: posedrive_interaction_search (2026-12-06)
 
@@ -764,3 +764,13 @@ Found by running the real editor (Xvfb, Mesa software GL, input through XTEST, o
 Honest limits of the preview: no animation library with skeletal clips exists in this container, so the playing skeletons were not seen; that part reuses the Pose Database preview's sampling and is checked by reading the code only. The camera starts further back than intended (the framing call has no visible effect; scroll to zoom). The drag is by sliders, not by dragging a character in the view (the viewport service has no picking). The Test pane's slider readouts are cut off at the pane's right edge at the default width.
 
 Clip slots (2026-12-07, after the user asked where the attacker's and the victim's animations go): the Preview pane now has the Animation library dropdown and two dropdowns, Attacker clip and Victim clip, for the selected row; picking a clip sets it in the row and plays it in the view at once. The library is chosen by itself when the project has only one; with none, the note says to create one (+ Add > Animation) and put the clips in it. The table cells still work. Seen in the real editor (Xvfb): the library chosen by itself and the two dropdowns shown; the clip lists themselves were not seen with clips in them, since the only library there was empty.
+
+### 21.15 Step I9: the Interaction Editor (2026-12-07)
+
+`.aeinteraction` assets open in a window of their own (asset type "Interaction", group Animation, asset-table entry with open menu, thumbnail label and double-click open, like the Takedown).
+
+- `posedrive_interaction_document` (Runtime): the engine-free document. Every edit works on a copy, is validated, is a no-op when nothing changes, undo is capped at 200. Edits: id, leader, roles (add, rename, remove with their links, clip, anchor), contacts (add, edit, remove; links follow renames), links, start conditions, correction window. `Problems` finds invalid sets, clips missing from the chosen library, and followers with no link to the leader. `Test` runs the real pair search for two standing poses and, when it fits, places every role with `PairGroup`. 11 tests.
+- `posedrive_interaction_editor` (Library): roles table, start conditions, links, correction row, Preview (library and a clip dropdown per role, all clips played together at the group's placements, one colour per role, crosses for base placements, anchor cross), Test (leader numbers, partner distance/bearing/facing, graph numbers), Problems.
+- Plugin test: the type registers, creates a starter set the engine reads (kind 24, two roles) and goes with the plugin.
+
+Honest limits: no skeletal clips in this container, so the colour skeletons were not seen moving; sets with more than two roles can be authored and previewed, but the pair search never matches them (the test says so); anchors and contacts are typed in dialogs, not dragged in the viewport; slider drag is not picked in the viewport; yaw is in radians; the pose-router icon is reused.

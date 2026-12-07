@@ -1,0 +1,1221 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_interaction_editor.h"
+
+#include "posedrive_ae_clip.h"
+#include "posedrive_api.h"
+#include "posedrive_editor_io.h"
+#include "posedrive_library_clips.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <numbers>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+namespace AE::PoseDrive {
+
+namespace {
+
+[[nodiscard]] std::string Trim(std::string_view text) {
+    std::size_t begin = 0U;
+    std::size_t end = text.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0) {
+        ++begin;
+    }
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1U])) != 0) {
+        --end;
+    }
+    return std::string(text.substr(begin, end - begin));
+}
+
+[[nodiscard]] bool ParseNumber(std::string_view text, double& out) {
+    const std::string trimmed = Trim(text);
+    if (trimmed.empty()) {
+        return false;
+    }
+    char* end = nullptr;
+    const double value = std::strtod(trimmed.c_str(), &end);
+    if (end != trimmed.c_str() + trimmed.size() || !std::isfinite(value)) {
+        return false;
+    }
+    out = value;
+    return true;
+}
+
+[[nodiscard]] bool ParseFloat(std::string_view text, float& out) {
+    double value = 0.0;
+    if (!ParseNumber(text, value)) {
+        return false;
+    }
+    out = static_cast<float>(value);
+    return true;
+}
+
+[[nodiscard]] std::string FormatNumber(const double value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%g", value);
+    return buffer;
+}
+
+[[nodiscard]] ae::Widget Dim(const std::string& text, const std::string& font = "small") {
+    ae::Widget label = ae::Label(text);
+    label.Font(font).Color("dim");
+    return label;
+}
+
+[[nodiscard]] ae::Widget Heading(const std::string& text) {
+    ae::Widget label = ae::Label(text);
+    label.Font("semibold");
+    return label;
+}
+
+[[nodiscard]] ae::Slot Centre() {
+    return ae::Slot::Aligned(AE_ALIGN_START, AE_ALIGN_CENTER);
+}
+
+[[nodiscard]] ae::Widget Row(const std::string& name, const ae::Widget& widget, const std::string& tooltip = {}) {
+    ae::Widget row = ae::HBox(8.0);
+    ae::Widget label = ae::Label(name);
+    label.FixedWidth(110.0).Color("dim");
+    if (!tooltip.empty()) {
+        label.Tooltip(tooltip);
+    }
+    row.Add(label, Centre());
+    row.Add(widget, ae::Slot::Fill().Stretch(1.0F));
+    return row;
+}
+
+/// A weak reference to `self`: a callback made with it does nothing once the editor is gone.
+template <class F>
+[[nodiscard]] auto Guard(const std::weak_ptr<InteractionEditor>& weak, F fn) {
+    return [weak, fn = std::move(fn)](auto&&... args) {
+        using Result = std::invoke_result_t<const F&, InteractionEditor&, decltype(args)&...>;
+        if (const std::shared_ptr<InteractionEditor> self = weak.lock()) {
+            return fn(*self, args...);
+        }
+        if constexpr (!std::is_void_v<Result>) {
+            return Result{};
+        }
+    };
+}
+
+/// "partner.distance 0 .. 2.5", "partner.distance up to 2", "env.slope from 10".
+[[nodiscard]] std::string DescribeCondition(const TraversalCondition& condition) {
+    if (condition.hasMin && condition.hasMax) {
+        return condition.name + " " + FormatNumber(condition.min) + " .. " + FormatNumber(condition.max);
+    }
+    if (condition.hasMin) {
+        return condition.name + " from " + FormatNumber(condition.min);
+    }
+    if (condition.hasMax) {
+        return condition.name + " up to " + FormatNumber(condition.max);
+    }
+    return condition.name;
+}
+
+
+[[nodiscard]] std::string Point(const Math::Vector3& v) {
+    return FormatNumber(v.x) + ", " + FormatNumber(v.y) + ", " + FormatNumber(v.z);
+}
+
+constexpr float kRoleColours[8][3] = {{0.95F, 0.45F, 0.30F}, {0.35F, 0.65F, 0.95F}, {0.45F, 0.85F, 0.45F}, {0.90F, 0.80F, 0.30F},
+                                      {0.75F, 0.50F, 0.90F}, {0.30F, 0.85F, 0.85F}, {0.95F, 0.55F, 0.75F}, {0.70F, 0.70F, 0.70F}};
+
+void AddLine(std::vector<AeViewBone>& bones, const Math::Vector3& a, const Math::Vector3& b, const float r, const float g, const float blue) {
+    AeViewBone bone{};
+    bone.head[0] = a.x;
+    bone.head[1] = a.y;
+    bone.head[2] = a.z;
+    bone.tail[0] = b.x;
+    bone.tail[1] = b.y;
+    bone.tail[2] = b.z;
+    bone.hasColor = 1;
+    bone.color[0] = r;
+    bone.color[1] = g;
+    bone.color[2] = blue;
+    bones.push_back(bone);
+}
+
+/// A ring of `radius` metres on the ground around `centre`, and a cross at its centre.
+void AddRing(std::vector<AeViewBone>& bones, const Math::Vector3& centre, const float radius, const float r, const float g, const float b) {
+    constexpr int kSegments = 32;
+    const float lift = 0.02F;
+    for (int i = 0; i < kSegments; ++i) {
+        const float a0 = 2.0F * std::numbers::pi_v<float> * static_cast<float>(i) / kSegments;
+        const float a1 = 2.0F * std::numbers::pi_v<float> * static_cast<float>(i + 1) / kSegments;
+        AddLine(bones, Math::Vector3{centre.x + radius * std::sin(a0), lift, centre.z + radius * std::cos(a0)},
+                Math::Vector3{centre.x + radius * std::sin(a1), lift, centre.z + radius * std::cos(a1)}, r, g, b);
+    }
+}
+
+void AddCross(std::vector<AeViewBone>& bones, const Math::Vector3& at, const float arm, const float r, const float g, const float b) {
+    AddLine(bones, Math::Vector3{at.x - arm, 0.02F, at.z}, Math::Vector3{at.x + arm, 0.02F, at.z}, r, g, b);
+    AddLine(bones, Math::Vector3{at.x, 0.02F, at.z - arm}, Math::Vector3{at.x, 0.02F, at.z + arm}, r, g, b);
+}
+
+/// An arrow on the ground from `pose` along its facing.
+void AddFacing(std::vector<AeViewBone>& bones, const PlanarPose& pose, const float r, const float g, const float b) {
+    const float sine = std::sin(pose.yaw);
+    const float cosine = std::cos(pose.yaw);
+    AddLine(bones, Math::Vector3{pose.position.x, 0.02F, pose.position.z},
+            Math::Vector3{pose.position.x + 0.5F * sine, 0.02F, pose.position.z + 0.5F * cosine}, r, g, b);
+}
+
+} // namespace
+
+InteractionEditor::InteractionEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo()) {}
+
+InteractionEditor::~InteractionEditor() = default;
+
+bool InteractionEditor::Start() {
+    const DocumentResult result = m_document.Open(PathFromUtf8(m_path));
+    if (!result.IsOk()) {
+        m_error = result.message;
+        return false;
+    }
+    m_libraries = ProjectLibraries();
+    if (m_libraries.size() == 1U) {
+        m_checkAgainst = m_libraries.front();   // the only one there is
+    }
+    PlacePartner();
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------ widgets
+
+ae::Widget InteractionEditor::Toolbar() {
+    return BuildToolbar();
+}
+
+ae::Widget InteractionEditor::Body(const bool toolbar) {
+    ae::Widget window = ae::VBox();
+    if (toolbar) {
+        ae::Widget bar = ae::Panel();
+        bar.Add(BuildToolbar());
+        window.Add(bar);
+    }
+    ae::Widget top = ae::SplitH();
+    top.Add(ae::Panel().Add(BuildRolesPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(3.0F));
+    top.Add(ae::Panel().Add(BuildRulesPane()), ae::Slot::Pane(0.0F, 340.0F).Stretch(2.0F));
+    ae::Widget bottom = ae::SplitH();
+    bottom.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(2.0F));
+    bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 380.0F).Stretch(1.0F));
+    bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 260.0F).Stretch(1.0F));
+    ae::Widget body = ae::SplitV();
+    body.Add(top, ae::Slot::Pane(0.0F, 170.0F).Stretch(1.0F));
+    body.Add(bottom, ae::Slot::Pane(520.0F, 300.0F));
+    window.Add(body, ae::Slot::Fill());
+
+    m_status = Dim("");
+    ae::Widget footer = ae::HBox(8.0);
+    footer.Add(m_status, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F).Margin(8.0F, 2.0F, 8.0F, 2.0F));
+    window.Add(footer);
+    m_shownRevision = 0U;
+    return window;
+}
+
+ae::Widget InteractionEditor::BuildToolbar() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget row = ae::HBox(4.0);
+    row.Padding(4.0);
+    m_saveButton = ae::ToolButton("save", "Save the interaction", "Save");
+    m_saveButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.Save(); }));
+    row.Add(m_saveButton, Centre());
+    m_undoButton = ae::ToolButton("undo", "Undo the last edit");
+    m_undoButton.OnClick(Guard(weak, [](InteractionEditor& self) {
+        if (self.m_document.Undo()) {
+            self.Changed();
+        }
+    }));
+    row.Add(m_undoButton, Centre());
+    m_redoButton = ae::ToolButton("redo", "Redo");
+    m_redoButton.OnClick(Guard(weak, [](InteractionEditor& self) {
+        if (self.m_document.Redo()) {
+            self.Changed();
+        }
+    }));
+    row.Add(m_redoButton, Centre());
+    return row;
+}
+
+ae::Widget InteractionEditor::BuildRolesPane() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(4.0);
+    column.Padding(8.0);
+    ae::Widget header = ae::HBox(4.0);
+    header.Add(Heading("Roles"), ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    ae::Widget add = ae::ToolButton("plus", "Add a role", "Role");
+    add.OnClick(Guard(weak, [](InteractionEditor& self) {
+        const std::weak_ptr<InteractionEditor> again = self.weak_from_this();
+        self.AskText("Add Role", "Name", {}, "Add", [again](const std::string& id) {
+            if (const auto editor = again.lock()) {
+                editor->Report(editor->m_document.AddRole(id));
+            }
+        });
+    }));
+    header.Add(add, Centre());
+    column.Add(header);
+    column.Add(Dim("Each role plays one clip. The anchor is where the clip is built around; contacts are the points that touch the other role. Click a cell to edit it."));
+    m_roles.Columns({{"role", "Role", 110.0F, 60.0F, AE_ALIGN_START},
+                     {"clip", "Clip", 150.0F, 70.0F, AE_ALIGN_START},
+                     {"anchor", "Anchor (x, y, z, yaw)", 170.0F, 90.0F, AE_ALIGN_START},
+                     {"contacts", "Contacts", 150.0F, 70.0F, AE_ALIGN_START},
+                     {"test", "Test", 170.0F, 70.0F, AE_ALIGN_START}});
+    m_roles.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int col) { return self.RoleCell(row, col); }));
+    m_roles.Sortable(false);
+    m_roles.OnCellClick(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.RoleClicked(event.row, event.column, event.x, event.y); }));
+    m_roles.OnContext(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowRoleMenu(event.row, event.x, event.y); }));
+    column.Add(m_roles, ae::Slot::Fill());
+    return column;
+}
+
+ae::Widget InteractionEditor::BuildRulesPane() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(4.0);
+    column.Padding(8.0);
+    column.Add(Heading("Fits when"));
+    column.Add(Dim("All the conditions must hold; none means anywhere. Click for the menu."));
+    m_conditions.Columns({{"name", "Number", 150.0F, 80.0F, AE_ALIGN_START}, {"range", "Range", 170.0F, 80.0F, AE_ALIGN_START}});
+    m_conditions.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int col) { return self.ConditionCell(row, col); }));
+    m_conditions.Sortable(false);
+    m_conditions.OnCellClick(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowConditionsMenu(event.x, event.y); }));
+    m_conditions.OnContext(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowConditionsMenu(event.x, event.y); }));
+    column.Add(m_conditions, ae::Slot::Fill());
+    column.Add(Heading("Links"));
+    column.Add(Dim("Two contacts of two roles that should meet; the followers are moved to the leader's."));
+    m_links.Columns({{"from", "From", 120.0F, 60.0F, AE_ALIGN_START}, {"to", "To", 120.0F, 60.0F, AE_ALIGN_START}, {"weight", "Weight", 60.0F, 40.0F, AE_ALIGN_END}});
+    m_links.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int col) { return self.LinkCell(row, col); }));
+    m_links.Sortable(false);
+    m_links.OnCellClick(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowLinksMenu(event.x, event.y); }));
+    m_links.OnContext(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowLinksMenu(event.x, event.y); }));
+    column.Add(m_links, ae::Slot::Fill());
+    ae::Widget correction = ae::HBox(6.0);
+    m_correctionLabel = Dim("", "regular");
+    correction.Add(m_correctionLabel, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    ae::Widget edit = ae::ToolButton("settings", "Which part of the clip the last offset to the anchors is worked off over", "Correction");
+    edit.OnClick(Guard(weak, [](InteractionEditor& self) { self.CorrectionDialog(); }));
+    correction.Add(edit, Centre());
+    column.Add(correction);
+    return column;
+}
+
+ae::Widget InteractionEditor::BuildPreviewPane() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(4.0);
+    column.Padding(8.0);
+    column.Add(Heading("Preview"));
+    std::vector<std::string> items{"(none)"};
+    for (const std::string& library : m_libraries) {
+        items.push_back(library);
+    }
+    const auto chosen = std::ranges::find(m_libraries, m_checkAgainst);
+    m_libraryCombo = ae::Combo(items, chosen == m_libraries.end() ? 0 : static_cast<int>(chosen - m_libraries.begin()) + 1);
+    m_libraryCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+        const int index = event.row - 1;
+        self.m_checkAgainst = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
+        self.Changed();
+    }));
+    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from; it also checks the clip names under Problems"));
+    m_clipRows = ae::VBox(4.0);
+    column.Add(m_clipRows);
+    m_previewNote = Dim("");
+    column.Add(m_previewNote);
+    if (m_view) {
+        column.Add(m_view.GetWidget(), ae::Slot::Fill());
+    } else {
+        column.Add(Dim("The editor cannot show a 3D preview."), ae::Slot::Fill());
+    }
+    ae::Widget transport = ae::HBox(6.0);
+    m_playButton = ae::ToolButton("pause", "Play or pause the clips");
+    m_playButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.m_playing = !self.m_playing; }));
+    transport.Add(m_playButton, Centre());
+    m_scrubber = ae::Slider(0.0, 1.0, 0.0);
+    m_scrubber.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+        self.m_seeking = true;
+        double duration = 0.0;
+        for (const auto& clip : self.m_previewClips) {
+            duration = clip ? std::max(duration, clip->Duration()) : duration;
+        }
+        self.m_time = static_cast<double>(event.value) * duration;
+    }));
+    m_scrubber.OnCommit(Guard(weak, [](InteractionEditor& self, const ae::Event&) { self.m_seeking = false; }));
+    transport.Add(m_scrubber, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    m_clock = Dim("0.00 / 0.00 s", "regular");
+    transport.Add(m_clock, Centre());
+    column.Add(transport);
+    return column;
+}
+
+ae::Widget InteractionEditor::BuildTestPane() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(6.0);
+    column.Padding(8.0);
+    column.Add(Heading("Test"));
+    column.Add(Dim("Where the two characters stand: the leader by numbers (x right, z ahead, yaw in radians), the partner by distance, bearing and facing from the leader."));
+    const auto field = [&](const std::string& label, const int part) {
+        const float value = part == 0 ? m_leader.position.x : part == 1 ? m_leader.position.z : m_leader.yaw;
+        ae::Widget input = ae::TextInput(FormatNumber(value), "0");
+        input.OnChanged(Guard(weak, [part](InteractionEditor& self, const ae::Event& event) {
+            float parsed = 0.0F;
+            if (!ParseFloat(event.text, parsed)) {
+                return;
+            }
+            (part == 0 ? self.m_leader.position.x : part == 1 ? self.m_leader.position.z : self.m_leader.yaw) = parsed;
+            self.PlacePartner();
+            self.m_testStale = true;
+        }));
+        column.Add(Row(label, input));
+    };
+    field("Leader x", 0);
+    field("Leader z", 1);
+    field("Leader yaw", 2);
+    const auto slider = [&](const std::string& label, const double low, const double high, const double value, ae::Widget InteractionEditor::*readout,
+                            const std::function<void(InteractionEditor&, float)>& set) {
+        ae::Widget input = ae::Slider(low, high, value);
+        input.OnChanged(Guard(weak, [set](InteractionEditor& self, const ae::Event& event) {
+            set(self, static_cast<float>(event.value));
+            self.PlacePartner();
+            self.m_testStale = true;
+        }));
+        this->*readout = Dim("");
+        ae::Widget line = ae::HBox(6.0);
+        line.Add(input, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+        line.Add(this->*readout, ae::Slot::Aligned(AE_ALIGN_END, AE_ALIGN_CENTER));
+        column.Add(Row(label, line));
+    };
+    slider("Partner distance", 0.0, 6.0, m_distance, &InteractionEditor::m_distanceLabel, [](InteractionEditor& self, const float v) { self.m_distance = v; });
+    slider("Partner bearing", -std::numbers::pi, std::numbers::pi, m_bearing, &InteractionEditor::m_bearingLabel, [](InteractionEditor& self, const float v) { self.m_bearing = v; });
+    slider("Partner facing", -std::numbers::pi, std::numbers::pi, m_facing, &InteractionEditor::m_facingLabel, [](InteractionEditor& self, const float v) { self.m_facing = v; });
+    PlacePartner();
+    m_numberRows = ae::VBox(4.0);
+    column.Add(m_numberRows);
+    m_testResult = ae::Label("");
+    m_testResult.Font("semibold");
+    column.Add(m_testResult);
+    return column;
+}
+
+ae::Widget InteractionEditor::BuildProblemsPane() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(4.0);
+    column.Padding(8.0);
+    column.Add(Heading("Problems"));
+    column.Add(Dim("Checked against the animation library chosen in the Preview."));
+    m_problemSummary = Dim("");
+    column.Add(m_problemSummary);
+    m_problems.Columns({{"problem", "What", 640.0F, 120.0F, AE_ALIGN_START}});
+    m_problems.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int) -> std::string {
+        if (row < 0 || row >= static_cast<int>(self.m_problemList.size())) {
+            return {};
+        }
+        return self.m_problemList[static_cast<std::size_t>(row)].text;
+    }));
+    m_problems.Sortable(false);
+    column.Add(m_problems, ae::Slot::Fill());
+    return column;
+}
+
+std::vector<ae::MenuItem> InteractionEditor::Menus() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    std::vector<ae::MenuItem> menus;
+    menus.push_back(ae::MenuItem::Submenu(
+        "File", {ae::MenuItem::Item("Save", Guard(weak, [](InteractionEditor& self) { self.Save(); }), "Ctrl+S", "save")}));
+    menus.push_back(ae::MenuItem::Submenu(
+        "Edit", {ae::MenuItem::Item("Undo", Guard(weak, [](InteractionEditor& self) {
+                     if (self.m_document.Undo()) {
+                         self.Changed();
+                     }
+                 }), "Ctrl+Z", "undo"),
+                 ae::MenuItem::Item("Redo", Guard(weak, [](InteractionEditor& self) {
+                     if (self.m_document.Redo()) {
+                         self.Changed();
+                     }
+                 }), "Ctrl+Y", "redo")}));
+    menus.push_back(ae::MenuItem::Submenu(
+        "Help", {ae::MenuItem::Item("An interaction is what characters do together: each role plays a clip.", {}).Disabled(),
+                 ae::MenuItem::Item("Links say which contacts meet; the followers are moved to the leader's.", {}).Disabled()}));
+    return menus;
+}
+
+// ------------------------------------------------------------------------------------------------ frame
+
+void InteractionEditor::Frame() {
+    Refresh();
+    TickPreview();
+    if (m_document.IsDirty() != m_shownDirty) {
+        m_shownDirty = m_document.IsDirty();
+        if (m_onDirty) {
+            m_onDirty(m_shownDirty);
+        }
+    }
+}
+
+void InteractionEditor::SetStatus(const std::string& text, const bool problem) {
+    if (m_status) {
+        m_status.Text(text).Color(problem ? "error" : "dim");
+    }
+}
+
+void InteractionEditor::Report(const std::string& refusal) {
+    if (refusal.empty()) {
+        Changed();
+        SetStatus({});
+    } else {
+        SetStatus(refusal, true);
+    }
+}
+
+std::vector<std::string> InteractionEditor::GraphNumbersRead() const {
+    std::vector<std::string> names;
+    for (const TraversalCondition& condition : m_document.Set().start) {
+        if (!IsPartnerName(condition.name) && std::ranges::find(names, condition.name) == names.end()) {
+            names.push_back(condition.name);
+        }
+    }
+    return names;
+}
+
+void InteractionEditor::Refresh() {
+    m_saveButton.Enabled(m_document.IsDirty());
+    m_undoButton.Enabled(m_document.CanUndo());
+    m_redoButton.Enabled(m_document.CanRedo());
+    if (m_shownRevision == m_revision && !m_testStale) {
+        return;
+    }
+    if (m_shownRevision != m_revision) {
+        m_shownRevision = m_revision;
+        std::string structure;
+        for (const std::string& name : GraphNumbersRead()) {
+            structure += name + ";";
+        }
+        if (structure != m_structure || m_structure.empty()) {
+            m_structure = structure.empty() ? ";" : structure;
+            RebuildNumbersStrip();
+        }
+        const std::vector<std::string> clips = LibraryClips();
+        const bool checked = !m_checkAgainst.empty() && !clips.empty();
+        m_problemList = checked ? m_document.Problems([&clips](const std::string& clip) { return std::ranges::find(clips, clip) != clips.end(); })
+                                : m_document.Problems();
+        m_problems.Rows(static_cast<int>(m_problemList.size())).Refresh();
+        std::string summary = m_problemList.empty() ? "No problems." : std::to_string(m_problemList.size()) + " to look at.";
+        if (!m_checkAgainst.empty() && clips.empty()) {
+            summary += " The library " + m_checkAgainst + " has no clips or cannot be read, so the clips were not checked.";
+        }
+        m_problemSummary.Text(summary);
+        const CorrectionWindow& window = m_document.Set().correction;
+        m_correctionLabel.Text("Correction window: " + FormatNumber(window.from) + " .. " + FormatNumber(window.to) + " of the clip");
+        m_conditions.Rows(static_cast<int>(m_document.Set().start.size())).Refresh();
+        m_links.Rows(static_cast<int>(m_document.Set().links.size())).Refresh();
+    }
+    m_testStale = false;
+    RunTest();
+    m_roles.Rows(static_cast<int>(m_document.Set().roles.size())).Refresh();
+}
+
+void InteractionEditor::RebuildNumbersStrip() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    m_numberRows.Clear();
+    const std::vector<std::string> names = GraphNumbersRead();
+    std::erase_if(m_graphNumbers, [&](const auto& entry) { return std::ranges::find(names, entry.first) == names.end(); });
+    for (const std::string& name : names) {
+        const auto found = m_graphNumbers.find(name);
+        ae::Widget field = ae::TextInput(found == m_graphNumbers.end() ? std::string{} : FormatNumber(found->second), "not set");
+        field.OnChanged(Guard(weak, [name](InteractionEditor& self, const ae::Event& event) {
+            double value = 0.0;
+            if (ParseNumber(event.text, value)) {
+                self.m_graphNumbers[name] = value;
+            } else {
+                self.m_graphNumbers.erase(name);
+            }
+            self.m_testStale = true;
+        }));
+        m_numberRows.Add(Row(name, field, "A number of the graph a start condition reads"));
+    }
+}
+
+void InteractionEditor::RunTest() {
+    const std::map<std::string, double> numbers = m_graphNumbers;
+    m_test = m_document.Test(m_leader, m_partner, [numbers](const std::string& name, double& out) {
+        const auto found = numbers.find(name);
+        if (found == numbers.end()) {
+            return false;
+        }
+        out = found->second;
+        return true;
+    });
+    std::string text;
+    if (!m_test.problem.empty()) {
+        text = m_test.problem;
+    } else if (!m_test.fits) {
+        text = "It does not fit where they stand: " + m_test.reason + ".";
+    } else {
+        text = "It fits (margin " + FormatNumber(m_test.margin) + ").";
+    }
+    m_testResult.Text(text).Color(m_test.fits ? "text" : "error");
+}
+
+// ------------------------------------------------------------------------------------------------ the tables
+
+std::string InteractionEditor::RoleCell(const int row, const int column) const {
+    const auto& roles = m_document.Set().roles;
+    if (row < 0 || row >= static_cast<int>(roles.size())) {
+        return {};
+    }
+    const InteractionRole& role = roles[static_cast<std::size_t>(row)];
+    switch (column) {
+    case 0:
+        return role.id + (role.id == LeaderOf(m_document.Set()).id ? " (leader)" : "");
+    case 1:
+        return role.clip;
+    case 2:
+        return FormatNumber(role.anchor.position.x) + ", " + FormatNumber(role.anchor.position.y) + ", " + FormatNumber(role.anchor.position.z) + ", " + FormatNumber(role.anchor.yaw);
+    case 3: {
+        std::string text;
+        for (const InteractionContact& contact : role.contacts) {
+            text += (text.empty() ? "" : ", ") + contact.id;
+        }
+        return text.empty() ? "none" : text;
+    }
+    default:
+        break;
+    }
+    if (!m_test.placed || static_cast<std::size_t>(row) >= m_test.places.size()) {
+        return m_test.fits ? std::string{} : m_test.reason;
+    }
+    const PlanarPose& place = m_test.places[static_cast<std::size_t>(row)];
+    return "stands at " + FormatNumber(place.position.x) + ", " + FormatNumber(place.position.z) + " (off by " + FormatNumber(m_test.residuals[static_cast<std::size_t>(row)]) + " m)";
+}
+
+std::string InteractionEditor::ConditionCell(const int row, const int column) const {
+    const auto& start = m_document.Set().start;
+    if (row < 0 || row >= static_cast<int>(start.size())) {
+        return {};
+    }
+    const TraversalCondition& condition = start[static_cast<std::size_t>(row)];
+    if (column == 0) {
+        return condition.name;
+    }
+    if (condition.hasMin && condition.hasMax) {
+        return FormatNumber(condition.min) + " .. " + FormatNumber(condition.max);
+    }
+    return condition.hasMin ? "from " + FormatNumber(condition.min) : "up to " + FormatNumber(condition.max);
+}
+
+std::string InteractionEditor::LinkCell(const int row, const int column) const {
+    const auto& links = m_document.Set().links;
+    if (row < 0 || row >= static_cast<int>(links.size())) {
+        return {};
+    }
+    const ContactLink& link = links[static_cast<std::size_t>(row)];
+    if (column == 0) {
+        return link.fromRole + "." + link.fromContact;
+    }
+    return column == 1 ? link.toRole + "." + link.toContact : FormatNumber(link.weight);
+}
+
+void InteractionEditor::RoleClicked(const int row, const int column, const float x, const float y) {
+    if (row < 0 || row >= static_cast<int>(m_document.Set().roles.size())) {
+        return;
+    }
+    switch (column) {
+    case 0:
+        ShowRoleMenu(row, x, y);
+        break;
+    case 1:
+        ShowClipMenu(row, x, y);
+        break;
+    case 2:
+        AnchorDialog(row);
+        break;
+    case 3:
+        ShowContactsMenu(row, x, y);
+        break;
+    default:
+        break;
+    }
+}
+
+void InteractionEditor::ShowRoleMenu(const int row, const float x, const float y) {
+    const auto& roles = m_document.Set().roles;
+    if (row < 0 || row >= static_cast<int>(roles.size())) {
+        return;
+    }
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    const std::size_t index = static_cast<std::size_t>(row);
+    std::vector<ae::MenuItem> items;
+    items.push_back(ae::MenuItem::Item("Rename...", Guard(weak, [index](InteractionEditor& self) {
+                        const auto& all = self.m_document.Set().roles;
+                        if (index >= all.size()) {
+                            return;
+                        }
+                        self.AskText("Rename role", "Name", all[index].id, "Rename", [weak = self.weak_from_this(), index](const std::string& name) {
+                            if (const auto editor = weak.lock()) {
+                                editor->Report(editor->m_document.RenameRole(index, name));
+                            }
+                        });
+                    }), "", "settings"));
+    items.push_back(ae::MenuItem::Item("Make the leader", Guard(weak, [index](InteractionEditor& self) {
+                        const auto& all = self.m_document.Set().roles;
+                        if (index < all.size()) {
+                            self.Report(self.m_document.SetLeader(all[index].id));
+                        }
+                    })));
+    items.push_back(ae::MenuItem::Sep());
+    ae::MenuItem remove = ae::MenuItem::Item("Remove", Guard(weak, [index](InteractionEditor& self) { self.Report(self.m_document.RemoveRole(index)); }), "", "trash");
+    remove.enabled = roles.size() > kMinimumInteractionRoles;
+    items.push_back(std::move(remove));
+    ae::ShowMenu(items, x, y);
+}
+
+void InteractionEditor::ShowClipMenu(const int row, const float x, const float y) {
+    const auto& roles = m_document.Set().roles;
+    if (row < 0 || row >= static_cast<int>(roles.size())) {
+        return;
+    }
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    const std::size_t index = static_cast<std::size_t>(row);
+    std::vector<ae::MenuItem> items;
+    items.push_back(ae::MenuItem::Item("Type a name...", Guard(weak, [index](InteractionEditor& self) {
+                        const auto& all = self.m_document.Set().roles;
+                        if (index >= all.size()) {
+                            return;
+                        }
+                        self.AskText("Clip of " + all[index].id, "Clip name", all[index].clip, "Apply", [weak = self.weak_from_this(), index](const std::string& name) {
+                            if (const auto editor = weak.lock()) {
+                                editor->Report(editor->m_document.SetRoleClip(index, name));
+                            }
+                        });
+                    }), "", "settings"));
+    const std::vector<std::string> clips = LibraryClips();
+    if (clips.empty()) {
+        items.push_back(ae::MenuItem::Item("Choose an animation library in the Preview to pick from its clips.", {}).Disabled());
+    } else {
+        items.push_back(ae::MenuItem::Sep());
+        for (const std::string& clip : clips) {
+            items.push_back(ae::MenuItem::Item(clip, Guard(weak, [index, clip](InteractionEditor& self) { self.Report(self.m_document.SetRoleClip(index, clip)); }), "", "anim_clip"));
+        }
+    }
+    ae::ShowMenu(items, x, y);
+}
+
+void InteractionEditor::ShowContactsMenu(const int row, const float x, const float y) {
+    const auto& roles = m_document.Set().roles;
+    if (row < 0 || row >= static_cast<int>(roles.size())) {
+        return;
+    }
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    const std::size_t index = static_cast<std::size_t>(row);
+    std::vector<ae::MenuItem> items;
+    items.push_back(ae::MenuItem::Item("Add a contact...", Guard(weak, [row](InteractionEditor& self) { self.ContactDialog(row, -1); }), "", "plus"));
+    std::vector<ae::MenuItem> edit;
+    std::vector<ae::MenuItem> remove;
+    for (std::size_t i = 0U; i < roles[index].contacts.size(); ++i) {
+        const std::string text = roles[index].contacts[i].id + " (" + Point(roles[index].contacts[i].position) + ")";
+        const int contact = static_cast<int>(i);
+        edit.push_back(ae::MenuItem::Item(text, Guard(weak, [row, contact](InteractionEditor& self) { self.ContactDialog(row, contact); })));
+        remove.push_back(ae::MenuItem::Item(text, Guard(weak, [index, i](InteractionEditor& self) { self.Report(self.m_document.RemoveContact(index, i)); })));
+    }
+    items.push_back(ae::MenuItem::Submenu("Edit a contact", std::move(edit)));
+    items.push_back(ae::MenuItem::Submenu("Remove a contact", std::move(remove)));
+    ae::ShowMenu(items, x, y);
+}
+
+void InteractionEditor::ShowConditionsMenu(const float x, const float y) {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    std::vector<ae::MenuItem> items;
+    items.push_back(ae::MenuItem::Item("Add a condition...", Guard(weak, [](InteractionEditor& self) { self.ConditionDialog(-1); }), "", "plus"));
+    std::vector<ae::MenuItem> edit;
+    std::vector<ae::MenuItem> remove;
+    const auto& start = m_document.Set().start;
+    for (std::size_t i = 0U; i < start.size(); ++i) {
+        const std::string text = DescribeCondition(start[i]);
+        const int condition = static_cast<int>(i);
+        edit.push_back(ae::MenuItem::Item(text, Guard(weak, [condition](InteractionEditor& self) { self.ConditionDialog(condition); })));
+        remove.push_back(ae::MenuItem::Item(text, Guard(weak, [i](InteractionEditor& self) { self.Report(self.m_document.RemoveStartCondition(i)); })));
+    }
+    items.push_back(ae::MenuItem::Submenu("Edit a condition", std::move(edit)));
+    items.push_back(ae::MenuItem::Submenu("Remove a condition", std::move(remove)));
+    ae::ShowMenu(items, x, y);
+}
+
+void InteractionEditor::ShowLinksMenu(const float x, const float y) {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    std::vector<ae::MenuItem> items;
+    items.push_back(ae::MenuItem::Item("Add a link...", Guard(weak, [](InteractionEditor& self) { self.LinkDialog(-1); }), "", "plus"));
+    std::vector<ae::MenuItem> edit;
+    std::vector<ae::MenuItem> remove;
+    const auto& links = m_document.Set().links;
+    for (std::size_t i = 0U; i < links.size(); ++i) {
+        const std::string text = links[i].fromRole + "." + links[i].fromContact + " - " + links[i].toRole + "." + links[i].toContact;
+        const int link = static_cast<int>(i);
+        edit.push_back(ae::MenuItem::Item(text, Guard(weak, [link](InteractionEditor& self) { self.LinkDialog(link); })));
+        remove.push_back(ae::MenuItem::Item(text, Guard(weak, [i](InteractionEditor& self) { self.Report(self.m_document.RemoveLink(i)); })));
+    }
+    items.push_back(ae::MenuItem::Submenu("Edit a link", std::move(edit)));
+    items.push_back(ae::MenuItem::Submenu("Remove a link", std::move(remove)));
+    ae::ShowMenu(items, x, y);
+}
+
+// ------------------------------------------------------------------------------------------------ dialogs
+
+void InteractionEditor::AskText(const std::string& title, const std::string& label, const std::string& initial, const std::string& accept,
+                                std::function<void(const std::string&)> onAccepted) {
+    const ae::Widget field = ae::TextInput(initial, label);
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Row(label, field));
+    ae::ShowDialog(title, form,
+                   {{"Cancel", false, {}},
+                    {accept, true, [field, onAccepted = std::move(onAccepted)] { onAccepted(Trim(field.GetText())); }}},
+                   380.0F);
+}
+
+void InteractionEditor::AnchorDialog(const int role) {
+    const auto& roles = m_document.Set().roles;
+    if (role < 0 || role >= static_cast<int>(roles.size())) {
+        return;
+    }
+    const PlanarPose& anchor = roles[static_cast<std::size_t>(role)].anchor;
+    const ae::Widget x = ae::TextInput(FormatNumber(anchor.position.x), "0");
+    const ae::Widget y = ae::TextInput(FormatNumber(anchor.position.y), "0");
+    const ae::Widget z = ae::TextInput(FormatNumber(anchor.position.z), "0");
+    const ae::Widget yaw = ae::TextInput(FormatNumber(anchor.yaw), "radians");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Dim("Where the clip is built around, in the clip's own root frame (x right, y up, z ahead, yaw in radians)."));
+    form.Add(Row("x", x));
+    form.Add(Row("y", y));
+    form.Add(Row("z", z));
+    form.Add(Row("yaw", yaw));
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog("Anchor of " + roles[static_cast<std::size_t>(role)].id, form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [role, x, y, z, yaw](InteractionEditor& self) {
+                         float v[4] = {};
+                         const ae::Widget* fields[4] = {&x, &y, &z, &yaw};
+                         for (int i = 0; i < 4; ++i) {
+                             if (!ParseFloat(fields[i]->GetText(), v[i])) {
+                                 self.SetStatus("Every anchor value needs a number.", true);
+                                 return;
+                             }
+                         }
+                         PlanarPose pose;
+                         pose.position = Math::Vector3{v[0], v[1], v[2]};
+                         pose.yaw = v[3];
+                         self.Report(self.m_document.SetRoleAnchor(static_cast<std::size_t>(role), pose));
+                     })}},
+                   420.0F);
+}
+
+void InteractionEditor::ContactDialog(const int role, const int contact) {
+    const auto& roles = m_document.Set().roles;
+    if (role < 0 || role >= static_cast<int>(roles.size()) || contact >= static_cast<int>(roles[static_cast<std::size_t>(role)].contacts.size())) {
+        return;
+    }
+    InteractionContact current;
+    current.id = "hand";
+    if (contact >= 0) {
+        current = roles[static_cast<std::size_t>(role)].contacts[static_cast<std::size_t>(contact)];
+    }
+    const ae::Widget id = ae::TextInput(current.id, "Name of the contact");
+    const ae::Widget x = ae::TextInput(FormatNumber(current.position.x), "0");
+    const ae::Widget y = ae::TextInput(FormatNumber(current.position.y), "0");
+    const ae::Widget z = ae::TextInput(FormatNumber(current.position.z), "0");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Dim("A point on the character, in the frame of the clip's root (metres)."));
+    form.Add(Row("Name", id));
+    form.Add(Row("x", x));
+    form.Add(Row("y", y));
+    form.Add(Row("z", z));
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog(contact >= 0 ? "Edit Contact" : "Add Contact", form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [role, contact, id, x, y, z](InteractionEditor& self) {
+                         InteractionContact value;
+                         value.id = Trim(id.GetText());
+                         float v[3] = {};
+                         const ae::Widget* fields[3] = {&x, &y, &z};
+                         for (int i = 0; i < 3; ++i) {
+                             if (!ParseFloat(fields[i]->GetText(), v[i])) {
+                                 self.SetStatus("The place of a contact needs three numbers.", true);
+                                 return;
+                             }
+                         }
+                         value.position = Math::Vector3{v[0], v[1], v[2]};
+                         const std::size_t index = static_cast<std::size_t>(role);
+                         self.Report(contact >= 0 ? self.m_document.SetContact(index, static_cast<std::size_t>(contact), value) : self.m_document.AddContact(index, value));
+                     })}},
+                   420.0F);
+}
+
+void InteractionEditor::LinkDialog(const int link) {
+    const auto& links = m_document.Set().links;
+    if (link >= static_cast<int>(links.size())) {
+        return;
+    }
+    ContactLink current;
+    current.fromRole = LeaderOf(m_document.Set()).id;
+    if (link >= 0) {
+        current = links[static_cast<std::size_t>(link)];
+    }
+    const ae::Widget fromRole = ae::TextInput(current.fromRole, "role");
+    const ae::Widget fromContact = ae::TextInput(current.fromContact, "contact");
+    const ae::Widget toRole = ae::TextInput(current.toRole, "role");
+    const ae::Widget toContact = ae::TextInput(current.toContact, "contact");
+    const ae::Widget weight = ae::TextInput(FormatNumber(current.weight), "1");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Dim("Two contacts of two different roles that should meet. Weight says how much it matters when not all can."));
+    form.Add(Row("From role", fromRole));
+    form.Add(Row("From contact", fromContact));
+    form.Add(Row("To role", toRole));
+    form.Add(Row("To contact", toContact));
+    form.Add(Row("Weight", weight));
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog(link >= 0 ? "Edit Link" : "Add Link", form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [link, fromRole, fromContact, toRole, toContact, weight](InteractionEditor& self) {
+                         ContactLink value;
+                         value.fromRole = Trim(fromRole.GetText());
+                         value.fromContact = Trim(fromContact.GetText());
+                         value.toRole = Trim(toRole.GetText());
+                         value.toContact = Trim(toContact.GetText());
+                         if (!ParseFloat(weight.GetText(), value.weight)) {
+                             self.SetStatus("\"Weight\" is not a number.", true);
+                             return;
+                         }
+                         self.Report(link >= 0 ? self.m_document.SetLink(static_cast<std::size_t>(link), value) : self.m_document.AddLink(value));
+                     })}},
+                   460.0F);
+}
+
+void InteractionEditor::ConditionDialog(const int condition) {
+    const auto& start = m_document.Set().start;
+    if (condition >= static_cast<int>(start.size())) {
+        return;
+    }
+    TraversalCondition current;
+    current.name = "partner.distance";
+    current.hasMin = current.hasMax = true;
+    current.min = 0.0;
+    current.max = 2.0;
+    if (condition >= 0) {
+        current = start[static_cast<std::size_t>(condition)];
+    }
+    const ae::Widget number = ae::TextInput(current.name, "A number the set reads");
+    const ae::Widget low = ae::TextInput(current.hasMin ? FormatNumber(current.min) : "", "empty: open");
+    const ae::Widget high = ae::TextInput(current.hasMax ? FormatNumber(current.max) : "", "empty: open");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Dim("Partner numbers: partner.distance, partner.height, partner.bearing, partner.facing, partner.angle, partner.turn."));
+    form.Add(Dim("Any other name is a number of the graph (give it a value in the test strip)."));
+    form.Add(Row("Number", number, "A partner number or a graph parameter"));
+    form.Add(Row("From", low, "The lowest value that fits, included; empty for no lower limit"));
+    form.Add(Row("To", high, "The highest value that fits, included; empty for no upper limit"));
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog(condition >= 0 ? "Edit Condition" : "Add Condition", form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [condition, number, low, high](InteractionEditor& self) {
+                         TraversalCondition parsed;
+                         parsed.name = Trim(number.GetText());
+                         if (!Trim(low.GetText()).empty() && !(parsed.hasMin = ParseNumber(low.GetText(), parsed.min))) {
+                             self.SetStatus("\"From\" is not a number.", true);
+                             return;
+                         }
+                         if (!Trim(high.GetText()).empty() && !(parsed.hasMax = ParseNumber(high.GetText(), parsed.max))) {
+                             self.SetStatus("\"To\" is not a number.", true);
+                             return;
+                         }
+                         self.Report(condition >= 0 ? self.m_document.SetStartCondition(static_cast<std::size_t>(condition), parsed)
+                                                    : self.m_document.AddStartCondition(parsed));
+                     })}},
+                   520.0F);
+}
+
+void InteractionEditor::CorrectionDialog() {
+    const CorrectionWindow& window = m_document.Set().correction;
+    const ae::Widget from = ae::TextInput(FormatNumber(window.from), "0 to 1");
+    const ae::Widget to = ae::TextInput(FormatNumber(window.to), "0 to 1");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Dim("The part of the clip (0 to 1 of its length) over which the last offset between the anchors is worked off."));
+    form.Add(Row("From", from));
+    form.Add(Row("To", to));
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog("Correction Window", form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [from, to](InteractionEditor& self) {
+                         float a = 0.0F;
+                         float b = 0.0F;
+                         if (!ParseFloat(from.GetText(), a) || !ParseFloat(to.GetText(), b)) {
+                             self.SetStatus("The window needs two numbers.", true);
+                             return;
+                         }
+                         self.Report(self.m_document.SetCorrection(a, b));
+                     })}},
+                   420.0F);
+}
+
+// ------------------------------------------------------------------------------------------------ preview
+
+void InteractionEditor::PlacePartner() {
+    const float sine = std::sin(m_bearing + m_leader.yaw);
+    const float cosine = std::cos(m_bearing + m_leader.yaw);
+    m_partner.position = Math::Vector3{m_leader.position.x + m_distance * sine, m_leader.position.y, m_leader.position.z + m_distance * cosine};
+    m_partner.yaw = m_facing;
+    char text[32];
+    if (m_distanceLabel) {
+        std::snprintf(text, sizeof(text), "%.2f m", m_distance);
+        m_distanceLabel.Text(text);
+    }
+    if (m_bearingLabel) {
+        std::snprintf(text, sizeof(text), "%.2f rad", m_bearing);
+        m_bearingLabel.Text(text);
+    }
+    if (m_facingLabel) {
+        std::snprintf(text, sizeof(text), "%.2f rad", m_facing);
+        m_facingLabel.Text(text);
+    }
+}
+
+void InteractionEditor::RebuildClipRows() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    m_clipRows.Clear();
+    m_clipCombos.clear();
+    const std::vector<std::string> clips = LibraryClips();
+    std::vector<std::string> items{clips.empty() ? "(no library chosen)" : "(choose a clip)"};
+    items.insert(items.end(), clips.begin(), clips.end());
+    const auto& roles = m_document.Set().roles;
+    for (std::size_t r = 0U; r < roles.size(); ++r) {
+        ae::Widget combo = ae::Combo(items, 0);
+        combo.Enabled(!clips.empty());
+        combo.OnChanged(Guard(weak, [r](InteractionEditor& self, const ae::Event& event) {
+            const std::vector<std::string> names = self.LibraryClips();
+            const int index = event.row - 1;
+            if (index < 0 || index >= static_cast<int>(names.size())) {
+                return;
+            }
+            self.Report(self.m_document.SetRoleClip(r, names[static_cast<std::size_t>(index)]));
+        }));
+        m_clipCombos.push_back(combo);
+        m_clipRows.Add(Row(roles[r].id + " clip", combo, "The clip this role plays"));
+    }
+}
+
+void InteractionEditor::LoadPreviewClips() {
+    for (auto& clip : m_previewClips) {
+        clip.reset();
+    }
+    if (m_checkAgainst.empty()) {
+        return;
+    }
+    const std::vector<ClipName> names = ReadLibraryClipNames(m_checkAgainst);
+    const auto& roles = m_document.Set().roles;
+    for (std::size_t r = 0U; r < roles.size() && r < kMaximumPreviewRoles; ++r) {
+        const auto found = std::ranges::find_if(names, [&](const ClipName& n) { return n.name == roles[r].clip; });
+        if (found == names.end()) {
+            continue;
+        }
+        const std::string path = ae::ResolveGuid(found->clip);
+        std::shared_ptr<const PoseClip> clip = path.empty() ? nullptr : LoadPoseClip(path);
+        if (clip != nullptr && clip->Skeletal()) {
+            m_previewClips[r] = std::move(clip);
+        }
+    }
+}
+
+std::vector<AeViewBone> InteractionEditor::PreviewBones() {
+    std::vector<AeViewBone> bones;
+    // Where the two stand now: a cross and an arrow for the facing, in dark colours.
+    AddCross(bones, m_leader.position, 0.12F, 0.55F, 0.28F, 0.20F);
+    AddFacing(bones, m_leader, 0.55F, 0.28F, 0.20F);
+    AddCross(bones, m_partner.position, 0.12F, 0.20F, 0.35F, 0.55F);
+    AddFacing(bones, m_partner, 0.20F, 0.35F, 0.55F);
+    const auto set = std::make_shared<const InteractionSet>(m_document.Set());
+    std::vector<GroupMember> members;
+    for (std::size_t r = 0U; r < set->roles.size(); ++r) {
+        const double duration = r < kMaximumPreviewRoles && m_previewClips[r] ? m_previewClips[r]->Duration() : 1.0;
+        members.push_back(GroupMember{set->roles[r].id, "c" + std::to_string(r), duration > 0.0 ? duration : 1.0});
+    }
+    const InteractionRole& leading = LeaderOf(*set);
+    const bool leaderFirst = leading.id == set->roles.front().id;
+    const PairGroup::Started started = PairGroup::Start(set, members, AnchorBetween(m_leader, m_partner), 0.0);
+    if (!started.group) {
+        return bones;
+    }
+    AddCross(bones, started.group->WorldAnchor().position, 0.2F, 0.9F, 0.9F, 0.9F);
+    static_cast<void>(leaderFirst);
+    for (std::size_t r = 0U; r < set->roles.size() && r < kMaximumPreviewRoles; ++r) {
+        const float* colour = kRoleColours[r];
+        const PlanarPose base = started.group->BasePlacement(set->roles[r].id);
+        AddCross(bones, base.position, 0.1F, colour[0], colour[1], colour[2]);
+        AddFacing(bones, base, colour[0], colour[1], colour[2]);
+        if (!m_previewClips[r]) {
+            continue;
+        }
+        const PlanarPose place = started.group->Placement(set->roles[r].id, m_time);
+        const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClips[r], m_time, false);
+        if (pose.empty()) {
+            continue;
+        }
+        float originX = 0.0F;
+        float originZ = 0.0F;
+        for (const Api::PosedJoint& joint : Api::SamplePose(*m_previewClips[r], 0.0, false)) {
+            if (joint.parent < 0) {
+                originX = joint.x;
+                originZ = joint.z;
+                break;
+            }
+        }
+        const auto world = [&](const Api::PosedJoint& joint) {
+            return TransformPoint(place, Math::Vector3{joint.x - originX, joint.y, joint.z - originZ});
+        };
+        for (const Api::PosedJoint& joint : pose) {
+            if (joint.parent < 0 || static_cast<std::size_t>(joint.parent) >= pose.size()) {
+                continue;
+            }
+            AddLine(bones, world(pose[static_cast<std::size_t>(joint.parent)]), world(joint), colour[0], colour[1], colour[2]);
+        }
+    }
+    return bones;
+}
+
+void InteractionEditor::TickPreview() {
+    if (!m_view) {
+        return;
+    }
+    const auto& roles = m_document.Set().roles;
+    // What the clips depend on: the roles, their clip names and the library. A change loads them again.
+    std::string key = m_checkAgainst;
+    std::string roleKey = m_checkAgainst;
+    for (const InteractionRole& role : roles) {
+        key += "|" + role.id + ":" + role.clip;
+        roleKey += "|" + role.id;
+    }
+    if (roleKey != m_roleKey) {
+        m_roleKey = roleKey;
+        RebuildClipRows();
+        m_previewKey.clear();
+    }
+    if (key != m_previewKey) {
+        m_previewKey = key;
+        m_time = 0.0;
+        LoadPreviewClips();
+        m_previewTicks = 0;
+        const std::vector<std::string> clips = LibraryClips();
+        for (std::size_t r = 0U; r < roles.size() && r < m_clipCombos.size(); ++r) {
+            const auto found = std::ranges::find(clips, roles[r].clip);
+            m_clipCombos[r].Selected(found == clips.end() ? 0 : static_cast<int>(found - clips.begin()) + 1);
+        }
+        std::string note;
+        if (m_checkAgainst.empty()) {
+            note = m_libraries.empty() ? "There is no Animation Library in the project. Create one (+ Add > Animation), put the clips in it, then choose it above."
+                                       : "Choose an animation library above to pick and play the clips; the crosses and arrows show where each role would stand.";
+        } else if (clips.empty()) {
+            note = m_checkAgainst + " has no clips yet. Put the roles' clips in it, then pick them above.";
+        } else {
+            note = "One colour per role. Crosses are where each role's clip starts, the pale cross is the anchor between the two.";
+        }
+        m_previewNote.Text(note);
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = m_ticked ? std::min(0.25, std::chrono::duration<double>(now - m_lastTick).count()) : 0.0;
+    m_lastTick = now;
+    m_ticked = true;
+    double duration = 0.0;
+    for (const auto& clip : m_previewClips) {
+        duration = clip ? std::max(duration, clip->Duration()) : duration;
+    }
+    if (duration > 0.0) {
+        if (m_playing && !m_seeking) {
+            m_time += dt;
+        }
+        m_time = std::fmod(std::max(0.0, m_time), duration);
+    } else {
+        m_time = 0.0;
+    }
+    if (m_scrubber && !m_seeking) {
+        m_scrubber.Value(duration > 0.0 ? m_time / duration : 0.0);
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.2f / %.2f s", m_time, duration);
+    m_clock.Text(buffer);
+    m_playButton.Icon(m_playing ? "pause" : "play");
+    if (m_previewTicks == 3 || m_previewTicks == 30) {
+        const float cx = (m_leader.position.x + m_partner.position.x) * 0.5F;
+        const float cz = (m_leader.position.z + m_partner.position.z) * 0.5F;
+        const float span = std::max(2.0F, std::hypot(m_leader.position.x - m_partner.position.x, m_leader.position.z - m_partner.position.z));
+        m_view.Frame(cx, 0.5F, cz, std::max(1.2F, span * 0.75F));
+    }
+    ++m_previewTicks;
+    m_view.SetBones(PreviewBones());
+}
+
+// ------------------------------------------------------------------------------------------------ the project
+
+std::vector<std::string> InteractionEditor::ProjectLibraries() const {
+    std::vector<std::string> paths;
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeanimlib")) {
+        paths.push_back(file.path);
+    }
+    std::ranges::sort(paths);
+    return paths;
+}
+
+std::vector<std::string> InteractionEditor::LibraryClips() const {
+    std::vector<std::string> names;
+    if (m_checkAgainst.empty()) {
+        return names;
+    }
+    for (const ClipName& clip : ReadLibraryClipNames(m_checkAgainst)) {
+        names.push_back(clip.name);
+    }
+    return names;
+}
+
+// ------------------------------------------------------------------------------------------------ saving and closing
+
+void InteractionEditor::Save() {
+    const DocumentResult result = m_document.Save();
+    Changed();
+    SetStatus(result.IsOk() ? "Saved." : result.message, !result.IsOk());
+}
+
+void InteractionEditor::RequestClose(std::function<void()> onClosed) {
+    if (m_closeAsked) {
+        return;
+    }
+    if (!m_document.IsDirty()) {
+        onClosed();
+        return;
+    }
+    m_closeAsked = true;
+    m_onClosed = std::move(onClosed);
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget content = ae::Label("This interaction has unsaved changes.");
+    content.Padding(8.0);
+    std::vector<ae::DialogButton> buttons;
+    buttons.push_back({"Cancel", false, Guard(weak, [](InteractionEditor& self) { self.m_closeAsked = false; })});
+    buttons.push_back({"Don't Save", false, Guard(weak, [](InteractionEditor& self) {
+                           self.m_closeAsked = false;
+                           if (self.m_onClosed) {
+                               self.m_onClosed();
+                           }
+                       })});
+    buttons.push_back({"Save", true, Guard(weak, [](InteractionEditor& self) {
+                           self.m_closeAsked = false;
+                           self.Save();
+                           if (!self.m_document.IsDirty() && self.m_onClosed) {
+                               self.m_onClosed();
+                           }
+                       })});
+    ae::ShowDialog("Close Interaction", content, std::move(buttons), 420.0F);
+}
+
+} // namespace AE::PoseDrive

@@ -7,6 +7,7 @@
 #include "posedrive_editor_io.h"
 #include "posedrive_environment_editor.h"
 #include "posedrive_router_editor.h"
+#include "posedrive_interaction_editor.h"
 #include "posedrive_takedown_editor.h"
 #include "posedrive_traversal_editor.h"
 
@@ -322,6 +323,81 @@ bool OpenTakedownInWindow(const std::string& path) {
         }
     });
     TakedownWindows()[path] = OpenTakedownWindow{std::move(editor), window};
+    window.Focus();
+    return true;
+}
+
+/// Interactions in a window of their own, the same way.
+struct OpenInteractionWindow final {
+    std::shared_ptr<InteractionEditor> editor;
+    ae::Window window;
+};
+
+std::map<std::string, OpenInteractionWindow>& InteractionWindows() {
+    static std::map<std::string, OpenInteractionWindow> windows;
+    return windows;
+}
+
+std::vector<std::shared_ptr<InteractionEditor>>& ClosedInteractions() {
+    static std::vector<std::shared_ptr<InteractionEditor>> closed;
+    return closed;
+}
+
+void CloseInteractionWindow(const std::string& path) {
+    const auto found = InteractionWindows().find(path);
+    if (found == InteractionWindows().end()) {
+        return;
+    }
+    found->second.window.Close();
+    ClosedInteractions().push_back(std::move(found->second.editor));
+    InteractionWindows().erase(found);
+}
+
+bool OpenInteractionInWindow(const std::string& path) {
+    if (const auto open = InteractionWindows().find(path); open != InteractionWindows().end()) {
+        open->second.window.Focus();
+        return true;
+    }
+    ClosedInteractions().clear();
+    auto editor = std::make_shared<InteractionEditor>(path);
+    if (!editor->Start()) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", editor->Error());
+        return false;
+    }
+    ae::WindowSpec spec;
+    spec.title = "Interactions - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
+    spec.icon = "pose_router";
+    spec.width = 1360;
+    spec.height = 860;
+    spec.body = editor->Body();
+    spec.toolbar = editor->Toolbar();
+    spec.menus = editor->Menus();
+    const std::weak_ptr<InteractionEditor> weak = editor;
+    spec.onFrame = [weak] {
+        if (const auto self = weak.lock()) {
+            self->Frame();
+        }
+    };
+    spec.onCloseRequested = [weak, path] {
+        if (const auto self = weak.lock()) {
+            self->RequestClose([path] { CloseInteractionWindow(path); });
+        }
+    };
+    ae::Window window = ae::Window::Open(std::move(spec));
+    if (!window) {
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Interactions window could not be opened.");
+        return false;
+    }
+    editor->OnDirtyChanged([weak, path](const bool dirty) {
+        if (const auto self = weak.lock()) {
+            const auto found = InteractionWindows().find(path);
+            if (found != InteractionWindows().end()) {
+                found->second.window.SetDirty(dirty);
+            }
+        }
+    });
+    InteractionWindows()[path] = OpenInteractionWindow{std::move(editor), window};
     window.Focus();
     return true;
 }
@@ -839,6 +915,16 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(takedown))) {
         return false;
     }
+
+    ae::AssetType interaction;
+    interaction.extension = std::string(kPoseInteractionExtension);
+    interaction.label = "Interaction";
+    interaction.group = "Animation";
+    interaction.create = [](const std::string& path) { return CreateStarterInteractionSet(MakeEditorIo(), PathFromUtf8(path)); };
+    interaction.open = [](const std::string& path) { return OpenInteractionInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(interaction))) {
+        return false;
+    }
     ae::AssetType environment;
     environment.extension = std::string(kPoseEnvironmentExtension);
     environment.label = "Environment Profile";
@@ -873,6 +959,11 @@ void ShutdownEditor() {
     }
     TakedownWindows().clear();
     ClosedTakedowns().clear();
+    for (auto& [path, open] : InteractionWindows()) {
+        open.window.Close();
+    }
+    InteractionWindows().clear();
+    ClosedInteractions().clear();
     for (auto& [path, open] : EnvironmentWindows()) {
         open.window.Close();
     }
