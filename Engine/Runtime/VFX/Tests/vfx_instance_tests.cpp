@@ -147,6 +147,45 @@ TEST(VfxInstanceTest, MaxParticlesIsNeverExceeded) {
     }
 }
 
+TEST(VfxInstanceTest, EmitterProfilingIsOptInAndReportsMeasuredSlices) {
+    ParticleSystemAsset sys = MakeTestSystem(2.0F, true);
+    ParticleEmitterAsset second;
+    second.name = "Secondary";
+    second.maxParticles = 5000U;
+    second.render.push_back(MakeDefaultParticleModule(200U, ParticleModuleType::SpriteRenderer));
+    sys.emitters.push_back(std::move(second));
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+    const VfxOwner owner{};
+
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_TRUE(instance.GetEmitterProfileSamples().empty());
+    EXPECT_FLOAT_EQ(instance.GetLastTickCpuMs(), 0.0F);
+
+    instance.SetProfilingEnabled(true);
+    EXPECT_TRUE(instance.IsProfilingEnabled());
+    instance.Tick(1.0F / 60.0F, owner);
+
+    const auto& samples = instance.GetEmitterProfileSamples();
+    ASSERT_EQ(samples.size(), 2U);
+    EXPECT_EQ(samples[0].emitterIndex, 0U);
+    EXPECT_EQ(samples[1].emitterIndex, 1U);
+    for (const VfxEmitterProfileSample& sample : samples) {
+        EXPECT_GE(sample.startMs, 0.0F);
+        EXPECT_GE(sample.durationMs, 0.0F);
+        EXPECT_LE(sample.startMs + sample.durationMs, instance.GetLastTickCpuMs() + 0.1F);
+    }
+    EXPECT_GE(instance.GetLastTickCpuMs(), 0.0F);
+
+    instance.SetProfilingEnabled(false);
+    EXPECT_FALSE(instance.IsProfilingEnabled());
+    EXPECT_TRUE(instance.GetEmitterProfileSamples().empty());
+    EXPECT_FLOAT_EQ(instance.GetLastTickCpuMs(), 0.0F);
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_TRUE(instance.GetEmitterProfileSamples().empty());
+}
+
 TEST(VfxInstanceTest, SameSeedSameState) {
     const ParticleSystemAsset sparks = CreateParticleTemplate(ParticleTemplateKind::Sparks);
     VfxInstance a;
