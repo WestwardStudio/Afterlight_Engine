@@ -19,7 +19,10 @@ namespace AE::Editor {
 class Editor;
 
 /// Resolves a live particle ID to its current SoA slot. The search is bounded by liveCount.
-[[nodiscard]] std::optional<std::size_t> FindVfxParticleIndexById(const std::vector<std::uint32_t>& particleIds, std::size_t liveCount, std::uint32_t particleId) noexcept;
+[[nodiscard]] std::optional<std::size_t> FindVfxParticleIndexById(
+    const std::vector<std::uint32_t>& particleIds,
+    std::size_t liveCount,
+    std::uint32_t particleId) noexcept;
 
 /// Renames a user parameter without creating duplicate names; updates every module binding atomically.
 [[nodiscard]] bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
