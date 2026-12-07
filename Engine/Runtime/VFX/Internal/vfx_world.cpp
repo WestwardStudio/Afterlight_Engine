@@ -427,6 +427,18 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
         VfxOwner effectiveOwner = slot.owner;
         effectiveOwner.qualityLevel = m_qualityLevel;
 
+        const auto advanceInstance = [&](const float totalDt) {
+            const bool profiling = slot.instance.IsProfilingEnabled();
+            if (profiling) {
+                slot.instance.BeginProfilingFrame();
+            }
+            AdvanceInstanceByTotalDt(slot.instance, totalDt, effectiveOwner, instanceSpawnScale,
+                                     m_sceneColliders);
+            if (profiling) {
+                slot.instance.EndProfilingFrame();
+            }
+        };
+
         float instanceSpawnScale = budgetScale;
         const Asset::ParticleScalability& scalability = slot.instance.GetScalability(m_qualityLevel);
         if (frameView.hasCamera && scalability.cullDistance > 0.0F) {
@@ -451,8 +463,7 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
             slot.accumulatedOutOfFrustumDt = 0.0F;
             slot.outOfFrustumFrameCounter = 0U;
             if (stepDt > 0.0F) {
-                AdvanceInstanceByTotalDt(slot.instance, stepDt, effectiveOwner, instanceSpawnScale,
-                                            m_sceneColliders);
+                advanceInstance(stepDt);
             }
         } else {
             slot.accumulatedOutOfFrustumDt += dt;
@@ -462,8 +473,7 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
                 slot.accumulatedOutOfFrustumDt = 0.0F;
                 slot.outOfFrustumFrameCounter = 0U;
                 if (stepDt > 0.0F) {
-                    AdvanceInstanceByTotalDt(slot.instance, stepDt, effectiveOwner, instanceSpawnScale,
-                                                m_sceneColliders);
+                    advanceInstance(stepDt);
                 }
             } else {
                 ++m_stats.quarterRateSkippedTicks;
