@@ -46,6 +46,18 @@ a diagnostic instead of silently running on the CPU. `Auto` currently resolves t
 emits a warning. A production GPU VFX backend requires its own execution, memory,
 synchronization, renderer-integration, and test path.
 
+## Editor inspection
+
+The VFX Editor exposes a read-only Attribute Spreadsheet alongside Compile Results.
+It reads the selected emitter's live CPU preview state and displays particle identity,
+position, velocity, age, lifetime, normalized age, size, rotation, spin, flipbook frame,
+mass, and color channels. Attributes that the compiled program does not populate are
+shown as unavailable rather than synthesized.
+
+The table is virtualized by PRISM and caps its visible model at the first 512 live
+particles for predictable editor responsiveness. It is a runtime inspection view, not
+an asset authoring surface; editing the table does not mutate the `.aefx` document.
+
 ## Handles
 
 `VfxWorld` hands out a generational `VfxHandle` for every effect it plays. A handle that
