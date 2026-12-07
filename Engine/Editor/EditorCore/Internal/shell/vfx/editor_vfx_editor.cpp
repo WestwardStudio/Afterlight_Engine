@@ -1910,6 +1910,53 @@ void EditorVfxEditor::Refresh() {
     if (session == nullptr) {
         return;
     }
+    if (m_showProfiler && m_vfxProfiler &&
+        session->vfxProfileFrameSerial != m_lastProfilerFrameSerial) {
+        const VFX::VfxInstance* const instance =
+            session->previewWorld.TryGetInstance(session->previewHandle);
+        if (instance != nullptr) {
+            prism::ProfileFrame frame;
+            frame.cpuMs = static_cast<float>(std::max(0.0, session->lastVfxTickCpuMs));
+            frame.gpuMs = -1.0F;
+            frame.drawCalls = -1;
+            frame.triangles = -1;
+            frame.hasFrameRate = false;
+            const auto& samples = instance->GetEmitterProfileSamples();
+            frame.scopes.reserve(samples.size() + 1U);
+            frame.scopes.push_back(prism::ProfileScope{
+                "VFX World Tick", 0, 0, 0.0F, frame.cpuMs});
+            for (const VFX::VfxEmitterProfileSample& sample : samples) {
+                if (sample.emitterIndex >= session->system.emitters.size()) {
+                    continue;
+                }
+                const std::string& emitterName = session->system.emitters[sample.emitterIndex].name;
+                frame.scopes.push_back(prism::ProfileScope{
+                    emitterName.empty() ? "Emitter" : emitterName,
+                    0,
+                    1,
+                    sample.startMs,
+                    sample.durationMs});
+            }
+            m_vfxProfiler->pushFrame(std::move(frame));
+        }
+        m_lastProfilerFrameSerial = session->vfxProfileFrameSerial;
+    }
+    if (m_showProfiler && m_vfxProfilerTable) {
+        const int emitterRows = static_cast<int>(session->system.emitters.size());
+        if (m_vfxProfilerTable->rowCount() != emitterRows) {
+            m_vfxProfilerTable->setRowCount(emitterRows);
+        }
+        m_vfxProfilerTable->invalidate();
+        if (m_compileSummaryLabel) {
+            const VFX::VfxInstance* const instance =
+                session->previewWorld.TryGetInstance(session->previewHandle);
+            const std::size_t liveParticles = instance != nullptr ? instance->GetLiveCount() : 0U;
+            char summary[160];
+            std::snprintf(summary, sizeof(summary), "%zu particles  |  %zu emitters  |  CPU %.3f ms  |  GPU unavailable",
+                          liveParticles, session->system.emitters.size(), session->lastVfxTickCpuMs);
+            m_compileSummaryLabel->setText(summary);
+        }
+    }
     if (m_attributeTable) {
         const VFX::VfxInstance* const instance =
             session->previewWorld.TryGetInstance(session->previewHandle);
