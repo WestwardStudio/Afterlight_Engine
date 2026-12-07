@@ -640,6 +640,8 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 }
 
 void VfxInstance::Reset(const VfxOwner& initialOwner) {
+    const bool profilingWasEnabled = m_profilingEnabled;
+    m_profilingEnabled = false; // Warm-up is initialization work, not a live-frame sample.
     m_profileSamples.clear();
     m_lastTickCpuMs = 0.0F;
     m_stopped = false;
@@ -657,6 +659,7 @@ void VfxInstance::Reset(const VfxOwner& initialOwner) {
             remaining -= step;
         }
     }
+    m_profilingEnabled = profilingWasEnabled;
 }
 
 void VfxInstance::Stop() noexcept {
