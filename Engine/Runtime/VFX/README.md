@@ -13,16 +13,25 @@ their emitter graphs into runtime programs, and simulates effect instances. The 
 
 ## Rendering support
 
-The current VFX render bridge extracts sprite and ribbon draw data from `VfxWorld`.
-The VFX sprite renderer prepares and submits both sprite batches and ribbon geometry
-through the RHI.
+The VFX render bridge extracts sprite, ribbon, and mesh-particle draw data from
+`VfxWorld`. Sprite and ribbon geometry use the dedicated VFX RHI renderer. Mesh particles
+are converted into world-space transforms and submitted as frame-local `RenderItem` entries
+through Renderer3D's standard mesh, material, batching, and culling pipeline.
 
 | Renderer | Current status |
 |---|---|
 | Sprite | Extracted, prepared, and drawn. |
 | Ribbon | Trail geometry extracted, uploaded, and drawn through the VFX sprite renderer. |
-| Mesh | Module metadata and compiler representation exist; a complete VFX extraction and draw path is not established. |
+| Mesh | Static mesh particles extracted and submitted through Renderer3D; per-particle transform, size, rotation/orientation, and alpha are applied. |
 | Light | Module metadata and compiler representation exist; a complete VFX extraction and draw path is not established. |
+
+Mesh particles use a separate 100,000-instance extraction ceiling per frame. Asset loading
+is asynchronous; pending or failed mesh/material assets are skipped and reported through
+Renderer3D frame diagnostics. Static meshes are supported; skinned mesh assets are currently
+rejected by the VFX mesh submission path. A material must be assigned on the Mesh Renderer
+or supplied by the mesh's imported surface material slots. The standard mesh pipeline keeps
+its normal per-material instancing rules; materials without an instancing contract use the
+existing per-item fallback.
 
 A renderer should only be described as fully supported when its asset validation,
 compilation, runtime extraction, RHI submission, resource lifetime, and visible output
