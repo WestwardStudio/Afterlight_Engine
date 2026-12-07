@@ -888,6 +888,84 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         m_impl->lastFrameDiagnostics.particleItemsExtracted = particleSnapshot.items.size();
         m_impl->lastFrameDiagnostics.particleItemsTruncated = particleSnapshot.truncated;
     }
+    if (m_impl->vfxDrawListForFrame != nullptr && !capturingProbe) {
+        for (const VfxMeshBatch& meshBatch : m_impl->vfxDrawListForFrame->meshBatches) {
+            if (meshBatch.meshPath.empty() || meshBatch.instances.empty()) {
+                continue;
+            }
+            const Asset::AssetGuid meshGuid = m_impl->assetDatabase.Register(meshBatch.meshPath);
+            if (meshGuid == Asset::kInvalidAssetGuid) {
+                ++queue.invalidAssetReferences;
+                continue;
+            }
+            Asset::AssetHandle<Asset::MeshAsset> meshHandle =
+                m_impl->assetManager.Load<Asset::MeshAsset>(meshGuid, m_impl->assetDatabase);
+            if (!meshHandle.IsReady()) {
+                if (meshHandle.HasFailed()) {
+                    ++queue.failedAssetLoads;
+                } else {
+                    ++queue.pendingAssetLoads;
+                }
+                continue;
+            }
+            const Asset::MeshAsset* const mesh = meshHandle.TryGet();
+            if (mesh == nullptr || mesh->indices.empty() || mesh->IsSkinned()) {
+                ++queue.invalidRenderEligibility;
+                continue;
+            }
+
+            Asset::AssetGuid materialOverrideGuid = Asset::kInvalidAssetGuid;
+            if (!meshBatch.materialPath.empty()) {
+                materialOverrideGuid = m_impl->assetDatabase.Register(meshBatch.materialPath);
+                if (materialOverrideGuid == Asset::kInvalidAssetGuid) {
+                    ++queue.invalidAssetReferences;
+                    continue;
+                }
+            }
+
+            for (const VfxMeshInstance& instance : meshBatch.instances) {
+                const Math::Aabb worldBounds = mesh->localBounds.Transform(instance.worldMatrix);
+                if (!frustumCullingFrozen && !frustum.Intersects(worldBounds)) {
+                    continue;
+                }
+                for (std::size_t surfaceIndex = 0U; surfaceIndex < mesh->SurfaceCount(); ++surfaceIndex) {
+                    const Asset::MeshSurface surface = mesh->GetSurface(surfaceIndex);
+                    const Asset::AssetGuid materialGuid =
+                        materialOverrideGuid != Asset::kInvalidAssetGuid
+                            ? materialOverrideGuid : mesh->SurfaceMaterialGuid(surfaceIndex);
+                    if (materialGuid == Asset::kInvalidAssetGuid) {
+                        ++queue.invalidAssetReferences;
+                        continue;
+                    }
+                    Asset::AssetHandle<Asset::MaterialAsset> materialHandle =
+                        m_impl->assetManager.Load<Asset::MaterialAsset>(materialGuid, m_impl->assetDatabase);
+                    if (!materialHandle.IsReady()) {
+                        if (materialHandle.HasFailed()) {
+                            ++queue.failedAssetLoads;
+                        } else {
+                            ++queue.pendingAssetLoads;
+                        }
+                        continue;
+                    }
+                    const Asset::MaterialAsset* const material = materialHandle.TryGet();
+                    if (material == nullptr || !Asset::IsMaterialAssetValid(*material)) {
+                        ++queue.failedAssetLoads;
+                        continue;
+                    }
+
+                    RenderItem item{instance.worldMatrix, meshHandle, materialHandle, instance.sortDepth,
+                                    1U, std::clamp(instance.opacity, 0.0F, 1.0F), false,
+                                    surface.firstIndex, surface.indexCount};
+                    if (Asset::ShouldBucketMaterialTransparent(*material) || item.opacity < 1.0F) {
+                        queue.transparentItems.push_back(std::move(item));
+                    } else {
+                        queue.opaqueItems.push_back(std::move(item));
+                    }
+                }
+            }
+        }
+    }
+
     queue.Sort();
     // WP3: last frame's completed occlusion brackets decide which opaque items this frame skips;
     // this frame's proxies are planned from the same walk and recorded at the end of MainColor.
@@ -924,11 +1002,14 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             vfxZeroToOneDepth ? 0.0F : -1.0F,
         };
         m_impl->lastFrameDiagnostics.vfxBatchesExtracted =
-            m_impl->vfxDrawListForFrame->stats.batchesExtracted;
+            m_impl->vfxDrawListForFrame->stats.batchesExtracted +
+            m_impl->vfxDrawListForFrame->stats.meshBatchesExtracted;
         m_impl->lastFrameDiagnostics.vfxInstancesExtracted =
-            m_impl->vfxDrawListForFrame->stats.instancesExtracted;
+            m_impl->vfxDrawListForFrame->stats.instancesExtracted +
+            m_impl->vfxDrawListForFrame->stats.meshInstancesExtracted;
         m_impl->lastFrameDiagnostics.vfxInstancesTruncated =
-            m_impl->vfxDrawListForFrame->stats.instancesTruncated;
+            m_impl->vfxDrawListForFrame->stats.instancesTruncated +
+            m_impl->vfxDrawListForFrame->stats.meshInstancesTruncated;
         m_impl->vfxSpriteRenderer.PrepareFrameBatches(
             m_impl->renderDevice, *m_impl->vfxDrawListForFrame, m_impl->vfxFrameContext);
     } else if (!capturingProbe) {
