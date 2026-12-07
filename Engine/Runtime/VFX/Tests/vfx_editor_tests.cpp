@@ -193,6 +193,27 @@ TEST(VfxEditorParameterTest, RenamePropagatesBindingsAndRejectsDuplicateNames) {
     EXPECT_EQ(module.floats["Strength"].parameter, "BurstStrength");
 }
 
+TEST(VfxEditorParameterTest, ChangingTypeResolvesExistingBindingsBeforeChangingType) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    system.parameters.push_back(Asset::ParticleUserParameter{
+        .name = "SharedValue",
+        .type = Asset::ParticleUserParameterType::Float,
+        .value = Math::Vector3{2.75F, 0.0F, 0.0F}});
+    ASSERT_FALSE(system.emitters.empty());
+    auto& module = system.emitters.front().particleUpdate.emplace_back();
+    module.id = 900003U;
+    module.floats["Scalar"].kind = Asset::ParticleValueKind::UserParameter;
+    module.floats["Scalar"].parameter = "SharedValue";
+
+    ASSERT_TRUE(ChangeVfxUserParameterType(system, 0U, Asset::ParticleUserParameterType::Vector));
+    EXPECT_EQ(system.parameters[0].type, Asset::ParticleUserParameterType::Vector);
+    EXPECT_EQ(module.floats["Scalar"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.floats["Scalar"].constant, 2.75F);
+    EXPECT_TRUE(module.floats["Scalar"].parameter.empty());
+    EXPECT_EQ(module.floats["Scalar"].wireNode, 0U);
+    EXPECT_TRUE(IsParticleSystemAssetValid(system));
+}
+
 TEST(VfxEditorParameterTest, DeleteResolvesBindingsToCurrentDefaults) {
     ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
     system.parameters.push_back(Asset::ParticleUserParameter{.name = "Scalar", .type = Asset::ParticleUserParameterType::Float, .value = Math::Vector3{4.25F, 0.0F, 0.0F}});
