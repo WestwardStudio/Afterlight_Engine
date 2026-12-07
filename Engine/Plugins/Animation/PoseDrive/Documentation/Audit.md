@@ -797,3 +797,14 @@ Audit: the first takedown node (§21.16) asked for Takedown, Row, Side and Anima
 - Tests: set JSON round trip and path refusals, document undo/save, role picking (side, row, one-row default, out of range, missing numbers), node validation, the command without `library`, node fields, display names.
 
 Honest limits: the game or a script must write `takedown.active/.time/.rate/.row/.side` for the node path; the start command path plays clips without the node. `interaction_role` still shows Role and library (the interaction set has no library yet). `pose_search` and `traversal_search` are still not described. The new node look was not re-screenshotted.
+
+### 21.18 The interaction node gets the same single slot (2026-12-07)
+
+Audit: `interaction_role` still showed Role and Animation library, unlike `takedown_role` (§21.17).
+
+- `.aeinteraction` holds an optional `library` (same rules, `LibraryPathProblem` moved to `posedrive_interaction_set` since the takedown uses the interaction set); set in the Interaction Editor's Preview library combo (one undo step, `InteractionDocument::SetLibrary`, saved with the file, undo/redo keep the combo in step). The editor no longer picks the only library by itself.
+- The node has one setting, `interaction.set`. The role a character plays is the graph number `<numbers>.role` (place in the set, from 0), picked each step (`PickInteractionClip`); `ValidateInteractionNode` says: none chosen, not in the project, no library, a clip not in the library.
+- Tests: set JSON and path refusals, document undo/save, role picking, node validation, the node through the project loader.
+
+Honest limits: a graph file saved before this with `interaction.role` / `animation.library` shows them as plain unknown settings and they are ignored; the game must write `interaction.role` too. `pose_search` and `traversal_search` are still not described, so they have no slots in the palette. Not re-screenshotted.
+

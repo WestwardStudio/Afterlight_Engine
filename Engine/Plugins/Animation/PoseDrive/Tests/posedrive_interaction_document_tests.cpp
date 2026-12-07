@@ -73,6 +73,17 @@ TEST(InteractionDocumentTest, OpeningRefusesWhatIsNotAnInteractionSet) {
     EXPECT_NE(document.SetId("y"), "");
 }
 
+TEST(InteractionDocumentTest, TheLibraryIsOneUndoStepAndIsSaved) {
+    Rig rig;
+    EXPECT_EQ(rig.document.SetLibrary("Animations/moves.aeanimlib"), "");
+    EXPECT_NE(rig.document.SetLibrary("/abs.aeanimlib"), "");
+    EXPECT_EQ(rig.document.Set().library, "Animations/moves.aeanimlib") << "a refused one changes nothing";
+    EXPECT_TRUE(rig.document.Save().IsOk());
+    EXPECT_NE(rig.files.files["handshake.aeinteraction"].find("Animations/moves.aeanimlib"), std::string::npos);
+    EXPECT_TRUE(rig.document.Undo());
+    EXPECT_EQ(rig.document.Set().library, "");
+}
+
 TEST(InteractionDocumentTest, EveryEditIsOneUndoStepAndSaveWritesWhatIsEdited) {
     Rig rig;
     EXPECT_EQ(rig.document.SetRoleClip(0U, "greet_a"), "");

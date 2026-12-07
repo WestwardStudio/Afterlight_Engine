@@ -51,6 +51,53 @@ std::string ValidateRoleSettings(const RoleSettings& settings, const Interaction
     return {};
 }
 
+ClipGuid PickInteractionClip(const InteractionSet& set, const std::string& parameters, const ClipByName& clipOf, const NumberByName& number, std::string& note) {
+    double role = 0.0;
+    if (!number || !number(parameters + ".role", role) || !std::isfinite(role)) {
+        note = "the graph has no number " + parameters + ".role (the place of this character's role in the interaction, from 0)";
+        return 0U;
+    }
+    const double rounded = std::round(role);
+    if (rounded < 0.0 || rounded >= static_cast<double>(set.roles.size())) {
+        note = parameters + ".role is " + std::to_string(role) + ", but the interaction has " + std::to_string(set.roles.size()) + " roles";
+        return 0U;
+    }
+    const InteractionRole& chosen = set.roles[static_cast<std::size_t>(rounded)];
+    const ClipGuid clip = clipOf ? clipOf(chosen.clip) : 0U;
+    if (clip == 0U) {
+        note = "the clip \"" + chosen.clip + "\" of the role \"" + chosen.id + "\" is not in the animation library";
+    }
+    return clip;
+}
+
+std::string ValidateInteractionNode(const RoleSettings& settings, const InteractionLibrary& library, const ClipByName& clipOf) {
+    if (!GoodParameters(settings.parameters)) {
+        return "the number names (parameters) must be 1 to 64 characters without control characters";
+    }
+    if (!(settings.driftSeconds > 0.0F) || settings.driftSeconds > kMaximumSeconds) {
+        return "drift must be above 0 and at most 10 seconds";
+    }
+    if (!(settings.fadeSeconds >= 0.0F) || settings.fadeSeconds > kMaximumSeconds) {
+        return "fade must be from 0 to 10 seconds";
+    }
+    if (settings.set.empty()) {
+        return "no interaction is chosen";
+    }
+    const std::shared_ptr<const InteractionSet> set = library.Find(settings.set);
+    if (set == nullptr) {
+        return "the interaction \"" + settings.set + "\" is not in the project";
+    }
+    if (set->library.empty()) {
+        return "the interaction \"" + settings.set + "\" has no animation library: choose one in its editor";
+    }
+    for (const InteractionRole& role : set->roles) {
+        if (!clipOf || clipOf(role.clip) == 0U) {
+            return "the clip \"" + role.clip + "\" of the role \"" + role.id + "\" is not in the animation library " + set->library;
+        }
+    }
+    return {};
+}
+
 ResolvedRole ResolveTakedownRole(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf) {
     ResolvedRole resolved;
     resolved.settings.parameters = settings.parameters;

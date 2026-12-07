@@ -227,6 +227,45 @@ TEST(TakedownRoleTest, NamesWhatCannotWork) {
 }
 
 } // namespace
+TEST(RolePlayerTest, TheGraphsRoleNumberPicksTheClip) {
+    const std::unique_ptr<InteractionLibrary> holder = MakeLibrary();
+    const InteractionSet& set = *holder->Find("greeting");
+    Numbers numbers;
+    const auto pick = [&](std::string& note) { return PickInteractionClip(set, "interaction", ClipOf, numbers.Input().numberParameter, note); };
+    std::string note;
+    EXPECT_EQ(pick(note), 0U);
+    EXPECT_NE(note.find("interaction.role"), std::string::npos) << note;
+    numbers.values["interaction.role"] = 1.0;
+    EXPECT_EQ(pick(note), kTakeClip);
+    numbers.values["interaction.role"] = 0.0;
+    EXPECT_EQ(pick(note), 41U);
+    numbers.values["interaction.role"] = 2.0;
+    note.clear();
+    EXPECT_EQ(pick(note), 0U);
+    EXPECT_NE(note.find("2 roles"), std::string::npos) << note;
+}
+
+TEST(RolePlayerTest, AnInteractionNodeNamesWhatCannotWork) {
+    InteractionSet set = *MakeLibrary()->Find("greeting");
+    set.library = "Animations/moves.aeanimlib";
+    InteractionLibrary library;
+    ASSERT_EQ(library.Set(set), "");
+    RoleSettings settings;
+    EXPECT_NE(ValidateInteractionNode(settings, library, ClipOf).find("no interaction is chosen"), std::string::npos);
+    settings.set = "other";
+    EXPECT_NE(ValidateInteractionNode(settings, library, ClipOf).find("not in the project"), std::string::npos);
+    settings.set = "greeting";
+    EXPECT_EQ(ValidateInteractionNode(settings, library, ClipOf), "");
+    const ClipByName missing = [](const std::string& id) { return id == "give" ? ClipGuid{41U} : ClipGuid{0U}; };
+    EXPECT_NE(ValidateInteractionNode(settings, library, missing).find("not in the animation library"), std::string::npos);
+    InteractionSet bare = set;
+    bare.library.clear();
+    bare.id = "bare";
+    ASSERT_EQ(library.Set(bare), "");
+    settings.set = "bare";
+    EXPECT_NE(ValidateInteractionNode(settings, library, ClipOf).find("no animation library"), std::string::npos);
+}
+
 TEST(TakedownRoleTest, TheGraphsNumbersPickTheClip) {
     const std::unique_ptr<TakedownLibrary> library = MakeTakedowns();
     const TakedownSet& set = *library->Find("silent");

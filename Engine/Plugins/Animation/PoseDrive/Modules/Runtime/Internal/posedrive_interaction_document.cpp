@@ -139,6 +139,16 @@ std::string InteractionDocument::SetId(const std::string& id) {
     });
 }
 
+std::string InteractionDocument::SetLibrary(const std::string& path) {
+    return Apply([&](InteractionSet& set) -> std::string {
+        if (std::string problem = LibraryPathProblem(path); !problem.empty()) {
+            return problem;
+        }
+        set.library = path;
+        return {};
+    });
+}
+
 std::string InteractionDocument::SetLeader(const std::string& roleId) {
     return Apply([&](InteractionSet& set) -> std::string {
         set.leader = roleId;

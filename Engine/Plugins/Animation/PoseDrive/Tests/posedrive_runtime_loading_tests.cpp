@@ -157,6 +157,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     // first and refuses the second without touching the rest (the role node below plays a role of the first).
     InteractionSet greeting;
     greeting.id = "greeting";
+    greeting.library = "Animations/moves.aeanimlib";
     greeting.roles = {InteractionRole{"giver", "Walk0", PlanarPose{}, {}}, InteractionRole{"taker", "Walk1", PlanarPose{}, {}}};
     ASSERT_EQ(ValidateInteractionSet(greeting), "");
     ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{greeting.id, WriteInteractionSetJson(greeting)}, root / "Greeting.aeinteraction"));
@@ -309,11 +310,14 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     };
     Scene::AnimationGraphNode roleNode = node;
     roleNode.externalType = std::string(kInteractionRoleNodeType);
-    roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "taker"), text("animation.library", "Animations/moves.aeanimlib")};
+    roleNode.externalParameters = {text("interaction.set", "greeting")};
     EXPECT_EQ(roleType->Validate(roleNode), "");
     auto role = roleType->Create(roleNode);
     ASSERT_NE(role, nullptr);
-    std::vector<Scene::AnimationParameter> pair(2U);
+    std::vector<Scene::AnimationParameter> pair(3U);
+    pair[2].name = "interaction.role";
+    pair[2].type = Scene::AnimationParameterType::Float;
+    pair[2].value = 1.0F;
     pair[0].name = "interaction.active";
     pair[0].type = Scene::AnimationParameterType::Float;
     pair[0].value = 0.0F;
@@ -336,14 +340,23 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     const auto back = role->Step(drifted);
     ASSERT_TRUE(back.has_value());
     EXPECT_NEAR(back->timeSeconds, 0.8, 1.0e-6);
-    // A role the set lacks, a set the project lacks and a clip the library lacks are refused.
-    roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "bystander"), text("animation.library", "Animations/moves.aeanimlib")};
-    EXPECT_NE(roleType->Validate(roleNode).find("no role \"bystander\""), std::string::npos);
-    EXPECT_EQ(roleType->Create(roleNode), nullptr);
-    roleNode.externalParameters = {text("interaction.set", "nothing"), text("interaction.role", "taker"), text("animation.library", "Animations/moves.aeanimlib")};
+    // The role is the graph's number: 0 plays the giver's clip, a role the set lacks plays nothing and says why.
+    pair[2].value = 0.0F;
+    Scene::AnimationExternalContext giver{roleNode, pair, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    const auto giverStart = roleType->Create(roleNode)->Step(giver);
+    ASSERT_TRUE(giverStart.has_value());
+    EXPECT_EQ(giverStart->clip.value, clipGuids[0]);
+    pair[2].value = 5.0F;
+    Scene::AnimationExternalContext stranger{roleNode, pair, 0.1F, Asset::AssetGuid{}, 0.0, false};
+    auto strangerNode = roleType->Create(roleNode);
+    EXPECT_FALSE(strangerNode->Step(stranger).has_value());
+    EXPECT_NE(strangerNode->Explain().find("interaction.role"), std::string::npos) << strangerNode->Explain();
+    // A set the project lacks and none chosen are refused.
+    roleNode.externalParameters = {text("interaction.set", "nothing")};
     EXPECT_NE(roleType->Validate(roleNode).find("\"nothing\" is not in the project"), std::string::npos);
-    roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "taker")};
-    EXPECT_NE(roleType->Validate(roleNode).find("not in the animation library"), std::string::npos);
+    EXPECT_EQ(roleType->Create(roleNode), nullptr);
+    roleNode.externalParameters = {};
+    EXPECT_NE(roleType->Validate(roleNode).find("no interaction is chosen"), std::string::npos);
 
     // The takedown node has one slot, the takedown. Its animation library is in the takedown, and which row and which side a
     // character plays come from the graph's numbers while the game runs, so a victim's graph needs only this node.
@@ -398,7 +411,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     roleNode.externalParameters = {text("interaction.set", "greeting")};
     const std::vector<Scene::AnimationExternalField> roleFields = roleType->Fields(roleNode);
     EXPECT_EQ(choicesOf(roleFields, "interaction.set"), (std::vector<std::string>{"greeting"}));
-    EXPECT_EQ(choicesOf(roleFields, "interaction.role"), (std::vector<std::string>{"giver", "taker"}));
+    EXPECT_EQ(roleFields.size(), 1U) << "the interaction is the only thing to choose";
     Scene::AnimationGraphNode made;
     ASSERT_TRUE(Scene::InitializeAnimationExternalNode(made, std::string(kTakedownRoleNodeType)));
     EXPECT_EQ(made.externalParameters.size(), 1U) << "every described setting is there";

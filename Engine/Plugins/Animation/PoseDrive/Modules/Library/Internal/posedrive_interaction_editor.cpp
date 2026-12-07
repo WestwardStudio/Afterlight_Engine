@@ -179,8 +179,9 @@ bool InteractionEditor::Start() {
         return false;
     }
     m_libraries = ProjectLibraries();
-    if (m_libraries.size() == 1U) {
-        m_checkAgainst = m_libraries.front();   // the only one there is
+    m_checkAgainst = m_document.Set().library;
+    if (!m_checkAgainst.empty() && std::ranges::find(m_libraries, m_checkAgainst) == m_libraries.end()) {
+        m_libraries.push_back(m_checkAgainst);   // named by the file, not found in the project: shown so, not dropped
     }
     PlacePartner();
     return true;
@@ -317,10 +318,11 @@ ae::Widget InteractionEditor::BuildPreviewPane() {
     m_libraryCombo = ae::Combo(items, chosen == m_libraries.end() ? 0 : static_cast<int>(chosen - m_libraries.begin()) + 1);
     m_libraryCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
         const int index = event.row - 1;
-        self.m_checkAgainst = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
-        self.Changed();
+        const std::string chosen = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
+        // Kept in the interaction (saved with it), so a node needs only the interaction.
+        self.Report(self.m_document.SetLibrary(chosen));
     }));
-    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from; it also checks the clip names under Problems"));
+    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from, saved with the interaction; it also checks the clip names under Problems"));
     m_clipRows = ae::VBox(4.0);
     column.Add(m_clipRows);
     m_previewNote = Dim("");
@@ -445,6 +447,14 @@ std::vector<ae::MenuItem> InteractionEditor::Menus() {
 // ------------------------------------------------------------------------------------------------ frame
 
 void InteractionEditor::Frame() {
+    // Undo and redo bring the library back with the rest of the document.
+    if (m_checkAgainst != m_document.Set().library) {
+        m_checkAgainst = m_document.Set().library;
+        if (m_libraryCombo) {
+            const auto shown = std::ranges::find(m_libraries, m_checkAgainst);
+            m_libraryCombo.Selected(shown == m_libraries.end() ? 0 : static_cast<int>(shown - m_libraries.begin()) + 1);
+        }
+    }
     Refresh();
     TickPreview();
     if (m_document.IsDirty() != m_shownDirty) {

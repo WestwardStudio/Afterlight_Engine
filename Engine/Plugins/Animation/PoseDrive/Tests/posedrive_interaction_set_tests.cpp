@@ -40,6 +40,22 @@ TEST(InteractionSetTest, AGoodSetIsValidAndRoundTripsThroughJson) {
     EXPECT_EQ(back, set);
 }
 
+TEST(InteractionSetTest, TheLibraryIsSavedWithTheSetAndCheckedForASafePath) {
+    InteractionSet set = MakeSet();
+    set.library = "Animations/moves.aeanimlib";
+    ASSERT_EQ(ValidateInteractionSet(set), "");
+    InteractionSet back;
+    ASSERT_TRUE(ParseInteractionSet(WriteInteractionSetJson(set), back).IsValid());
+    EXPECT_EQ(back.library, set.library);
+    EXPECT_EQ(WriteInteractionSetJson(MakeSet()).find("library"), std::string::npos) << "none is not written";
+    EXPECT_EQ(LibraryPathProblem(""), "");
+    EXPECT_NE(LibraryPathProblem("/abs/moves.aeanimlib"), "");
+    EXPECT_NE(LibraryPathProblem("a/../moves.aeanimlib"), "");
+    EXPECT_NE(LibraryPathProblem("Animations/moves.json"), "");
+    set.library = "../x.aeanimlib";
+    EXPECT_NE(ValidateInteractionSet(set), "");
+}
+
 TEST(InteractionSetTest, OptionalPartsHaveSaneDefaults) {
     const std::string json = R"({"schemaVersion":1,"id":"x","roles":[
         {"id":"a","clip":"ca"},{"id":"b","clip":"cb"}]})";

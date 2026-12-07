@@ -74,6 +74,8 @@ public:
     // Edits. Each is one undo step and returns the reason it was refused (the set is then unchanged), or empty.
     [[nodiscard]] std::string SetId(const std::string& id);
     /// The role that starts it; empty: the first.
+    /// The animation library the roles' clips are in (a project path; empty for none). Refused when `LibraryPathProblem` says so.
+    [[nodiscard]] std::string SetLibrary(const std::string& path);
     [[nodiscard]] std::string SetLeader(const std::string& roleId);
     /// A new role at the end, playing a clip named `interaction_<id>` to be replaced.
     [[nodiscard]] std::string AddRole(const std::string& id);

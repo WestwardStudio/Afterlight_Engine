@@ -38,9 +38,22 @@ struct RoleSettings final {
 /// The guid of a clip by the id the role names, or 0 when it is not known.
 using ClipByName = std::function<ClipGuid(const std::string&)>;
 
+/// A graph number by name, false when the graph has none.
+using NumberByName = std::function<bool(const std::string&, double&)>;
+
 /// Why the settings cannot be used (empty: they can): the set is not in the library, has no such role, the role's clip is
 /// not known, or a number is out of range or the names are empty.
 [[nodiscard]] std::string ValidateRoleSettings(const RoleSettings& settings, const InteractionLibrary& library, const ClipByName& clipOf);
+
+/// Which role of an interaction a node plays now, from the graph number `<parameters>.role` (the role's place in the
+/// set, counted from 0) and that role's clip by `clipOf`. 0, with the reason in `note`, when the number is not there
+/// or names no role or the clip is not known.
+[[nodiscard]] ClipGuid PickInteractionClip(const InteractionSet& set, const std::string& parameters, const ClipByName& clipOf, const NumberByName& number,
+                                           std::string& note);
+
+/// Why a node that plays whichever role the graph names cannot be used (empty: it can): the number names, drift and
+/// fade, the set is known and names an animation library, and the clip of every role is in that library.
+[[nodiscard]] std::string ValidateInteractionNode(const RoleSettings& settings, const InteractionLibrary& library, const ClipByName& clipOf);
 
 /// The graph node type that plays one side of a takedown row.
 inline constexpr std::string_view kTakedownRoleNodeType = "posedrive.takedown_role";
@@ -67,9 +80,6 @@ struct ResolvedRole final {
 };
 /// Finds the set, the row and the role of the side in the library and the clip of the role by `clipOf`.
 [[nodiscard]] ResolvedRole ResolveTakedownRole(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf);
-
-/// A graph number by name, false when the graph has none.
-using NumberByName = std::function<bool(const std::string&, double&)>;
 
 /// Which of a takedown's clips a node plays now, from the numbers the graph holds: `<parameters>.row` (the row's place in
 /// the set, counted from 0; may be left out when the set has one row) and `<parameters>.side` (0 the attacker, 1 the

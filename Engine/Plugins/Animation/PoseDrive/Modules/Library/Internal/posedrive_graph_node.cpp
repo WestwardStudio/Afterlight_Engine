@@ -197,20 +197,9 @@ private:
     bool m_traversalOnly = false;
 };
 
-/// The clips of the animation library a role node names (`animation.library`, a path from the project's content root):
-/// by the name each has in the library. Empty when there is no such library.
-std::vector<ClipName> ReadClipNames(const ae::GraphNode& node) {
-    std::string path;
-    if (!node.Text("animation.library", path)) {
-        return {};
-    }
-    return ReadLibraryClipNames(path);
-}
-
 RoleSettings ReadRoleSettings(const ae::GraphNode& node) {
     RoleSettings settings;
     node.Text("interaction.set", settings.set);
-    node.Text("interaction.role", settings.role);
     if (std::string parameters; node.Text("interaction.parameters", parameters) && !parameters.empty()) {
         settings.parameters = std::move(parameters);
     }
@@ -250,20 +239,6 @@ private:
     RolePlayer m_player;
 };
 
-/// The animation libraries of the project, as the paths a role node's `animation.library` holds (empty when the host
-/// cannot list files, as in a game build).
-std::vector<std::string> ProjectLibraryPaths() {
-    std::vector<std::string> paths;
-    if (ae::Plugin::Assets() == nullptr) {
-        return paths;
-    }
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeanimlib")) {
-        paths.push_back(file.path);
-    }
-    std::ranges::sort(paths);
-    return paths;
-}
-
 ae::GraphField ChoiceField(std::string name, std::string label, std::string tooltip, std::vector<std::string> choices) {
     ae::GraphField field;
     field.kind = ae::GraphField::Kind::Choice;
@@ -296,18 +271,15 @@ ae::GraphField TextField(std::string name, std::string label, std::string toolti
     return field;
 }
 
-/// The node that plays one role of an interaction set while the game says the pair is on.
+/// The node that plays one role of an interaction while the game says the pair is on.
 class RoleNodeType final : public ae::GraphNodeType {
 public:
     [[nodiscard]] std::string Name() const override {
         return std::string(kInteractionRoleNodeType);
     }
-    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
-        EnsureInteraction(node);
-        const std::vector<ClipName> names = ReadClipNames(node);
-        return ValidateRoleSettings(ReadRoleSettings(node), *LoadedInteractions(), [&names](const std::string& id) { return ClipOfName(names, id); });
-    }
-    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode& node) const override {
+    /// The only thing an author chooses is the interaction: its roles and its animation library are in it, and the role
+    /// a character plays comes from the game at run time (the graph number `interaction.role`).
+    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode&) const override {
         if (LoadedInteractions()->Count() == 0U) {
             static_cast<void>(LoadProjectDatabases());
         }
@@ -315,39 +287,47 @@ public:
         for (const auto& set : LoadedInteractions()->All()) {
             sets.push_back(set->id);
         }
-        const RoleSettings current = ReadRoleSettings(node);
-        std::vector<std::string> roles;
-        if (const std::shared_ptr<const InteractionSet> set = LoadedInteractions()->Find(current.set)) {
-            for (const InteractionRole& role : set->roles) {
-                roles.push_back(role.id);
-            }
-        }
-        const RoleSettings defaults;
-        return {ChoiceField("interaction.set", "Interaction", "The interaction (an .aeinteraction asset) this node plays a role of", std::move(sets)),
-                ChoiceField("interaction.role", "Role", "Which role of the interaction this character plays", std::move(roles)),
-                ChoiceField("animation.library", "Animation library", "The library the role's clip is found in, by the name the interaction gives it", ProjectLibraryPaths()),
-                TextField("interaction.parameters", "Graph numbers", "The start of the names of the numbers the game writes (.active, .time, .rate)", defaults.parameters),
-                NumberField("interaction.drift", "Drift", "How far (seconds) the clip may be from the game's time before it is put back", 0.0, 5.0, defaults.driftSeconds),
-                NumberField("interaction.fade", "Fade", "The blend (seconds) when the clip starts", 0.0, 5.0, defaults.fadeSeconds)};
+        return {ChoiceField("interaction.set", "Interaction", "The interaction (an .aeinteraction asset) this character plays a role of", std::move(sets))};
+    }
+    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
+        return Resolve(node).problem;
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
-        EnsureInteraction(node);
-        const std::vector<ClipName> names = ReadClipNames(node);
-        const RoleSettings settings = ReadRoleSettings(node);
-        const ClipByName clipOf = [&names](const std::string& id) { return ClipOfName(names, id); };
-        if (!ValidateRoleSettings(settings, *LoadedInteractions(), clipOf).empty()) {
+        const Resolved resolved = Resolve(node);
+        if (!resolved.problem.empty()) {
             return nullptr;
         }
-        const std::shared_ptr<const InteractionSet> set = LoadedInteractions()->Find(settings.set);
-        return std::make_unique<RoleInstance>(RolePlayer(settings, clipOf(FindRole(*set, settings.role)->clip)));
+        RoleSettings settings = resolved.settings;
+        settings.role = "interaction";
+        const std::shared_ptr<const InteractionSet> set = resolved.set;
+        const std::vector<ClipName> names = resolved.names;
+        const std::string parameters = settings.parameters;
+        ClipPicker pick = [set, names, parameters](const NumberByName& number, std::string& note) {
+            return PickInteractionClip(*set, parameters, [&names](const std::string& id) { return ClipOfName(names, id); }, number, note);
+        };
+        return std::make_unique<RoleInstance>(RolePlayer(std::move(settings), std::move(pick)));
     }
 
 private:
-    /// The sets are loaded with the project; a node naming one that is not there yet asks for a scan.
-    static void EnsureInteraction(const ae::GraphNode& node) {
-        if (std::string id; node.Text("interaction.set", id) && !id.empty() && LoadedInteractions()->Find(id) == nullptr) {
+    struct Resolved final {
+        std::string problem;
+        RoleSettings settings;
+        std::shared_ptr<const InteractionSet> set;
+        std::vector<ClipName> names;
+    };
+    static Resolved Resolve(const ae::GraphNode& node) {
+        Resolved resolved;
+        resolved.settings = ReadRoleSettings(node);
+        if (!resolved.settings.set.empty() && LoadedInteractions()->Find(resolved.settings.set) == nullptr) {
             static_cast<void>(LoadProjectDatabases());
         }
+        resolved.set = LoadedInteractions()->Find(resolved.settings.set);
+        if (resolved.set != nullptr && !resolved.set->library.empty()) {
+            resolved.names = ReadLibraryClipNames(resolved.set->library);
+        }
+        const std::vector<ClipName>& names = resolved.names;
+        resolved.problem = ValidateInteractionNode(resolved.settings, *LoadedInteractions(), [&names](const std::string& id) { return ClipOfName(names, id); });
+        return resolved;
     }
 };
 

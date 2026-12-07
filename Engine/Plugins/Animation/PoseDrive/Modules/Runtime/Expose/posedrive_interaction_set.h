@@ -63,8 +63,16 @@ struct CorrectionWindow final {
     [[nodiscard]] bool operator==(const CorrectionWindow&) const noexcept = default;
 };
 
+/// Why `path` cannot be a library path (empty: it can, or it is empty = none chosen): at most 260 bytes, no control
+/// characters, not absolute, no ".." part, ending in ".aeanimlib".
+[[nodiscard]] std::string LibraryPathProblem(const std::string& path);
+
 struct InteractionSet final {
     std::string id;
+    /// The animation library (a project path such as "Animations/moves.aeanimlib") whose clips the roles name; empty
+    /// when none is chosen yet. A node that plays the set needs only the set. (A takedown's row pair leaves it empty:
+    /// the takedown holds the library.)
+    std::string library;
     /// The role of the character that starts it; empty: the first role.
     std::string leader;
     std::vector<InteractionRole> roles;

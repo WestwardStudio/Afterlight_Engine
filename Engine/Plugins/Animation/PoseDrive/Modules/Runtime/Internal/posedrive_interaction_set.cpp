@@ -118,9 +118,41 @@ const InteractionRole& LeaderOf(const InteractionSet& set) noexcept {
     return named != nullptr ? *named : set.roles.front();
 }
 
+std::string LibraryPathProblem(const std::string& path) {
+    constexpr std::string_view kExtension = ".aeanimlib";
+    if (path.empty()) {
+        return {};
+    }
+    if (path.size() > 260U || std::ranges::any_of(path, [](const char c) { return static_cast<unsigned char>(c) < 0x20U; })) {
+        return "the library path must be at most 260 characters without control characters";
+    }
+    if (path.front() == '/' || path.front() == '\\' || (path.size() > 1U && path[1] == ':')) {
+        return "the library path must be from the project's content root, not absolute";
+    }
+    std::size_t start = 0U;
+    while (start <= path.size()) {
+        const std::size_t end = path.find_first_of("/\\", start);
+        const std::string_view part = std::string_view{path}.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (part == "..") {
+            return "the library path must not go up with \"..\"";
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1U;
+    }
+    if (path.size() <= kExtension.size() || path.compare(path.size() - kExtension.size(), kExtension.size(), kExtension) != 0) {
+        return "the library must be an animation library (.aeanimlib)";
+    }
+    return {};
+}
+
 std::string ValidateInteractionSet(const InteractionSet& set) {
     if (!IsName(set.id)) {
         return "the interaction needs an id of 1 to 64 letters, digits, '_', '-' or '.'";
+    }
+    if (std::string problem = LibraryPathProblem(set.library); !problem.empty()) {
+        return problem;
     }
     if (set.roles.size() < kMinimumInteractionRoles || set.roles.size() > kMaximumInteractionRoles) {
         return "the interaction needs " + std::to_string(kMinimumInteractionRoles) + " to " + std::to_string(kMaximumInteractionRoles) + " roles";
@@ -236,7 +268,7 @@ InteractionResult ParseInteractionSet(const std::string_view jsonText, Interacti
         return Fail(InteractionCode::WrongType, {}, "Expected a JSON object at the top level.");
     }
     InteractionResult result =
-        FromJson(Json::RejectUnknownFields(root, {}, {"schemaVersion", "id", "leader", "roles", "links", "start", "correction"}));
+        FromJson(Json::RejectUnknownFields(root, {}, {"schemaVersion", "id", "library", "leader", "roles", "links", "start", "correction"}));
     if (!result.IsValid()) {
         return result;
     }
@@ -250,6 +282,9 @@ InteractionResult ParseInteractionSet(const std::string_view jsonText, Interacti
         return Fail(InteractionCode::OutOfRange, "schemaVersion", "Only interaction schema version 1 is supported.");
     }
     result = FromJson(Json::ReadString(root, {}, "id", true, set.id));
+    if (result.IsValid()) {
+        result = FromJson(Json::ReadString(root, {}, "library", false, set.library));
+    }
     if (result.IsValid()) {
         result = FromJson(Json::ReadString(root, {}, "leader", false, set.leader));
     }
@@ -423,6 +458,9 @@ std::string WriteInteractionSetJson(const InteractionSet& set) {
     Json::Value root = Json::Value::object();
     root["schemaVersion"] = kInteractionSchemaVersion;
     root["id"] = set.id;
+    if (!set.library.empty()) {
+        root["library"] = set.library;
+    }
     if (!set.leader.empty()) {
         root["leader"] = set.leader;
     }

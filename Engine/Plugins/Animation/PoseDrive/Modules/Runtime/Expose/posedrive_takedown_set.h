@@ -95,10 +95,6 @@ struct TakedownSet final {
     [[nodiscard]] bool operator==(const TakedownSet&) const noexcept = default;
 };
 
-/// Why `path` cannot be a library path (empty: it can, or it is empty = none chosen): at most 260 bytes, no control
-/// characters, not absolute, no ".." part, ending in ".aeanimlib".
-[[nodiscard]] std::string LibraryPathProblem(const std::string& path);
-
 /// Why the set cannot be used (empty: it can): ids, a library path that `LibraryPathProblem` accepts, 1 to 64 rows with distinct ids, a row whose pair is two roles that
 /// are the attacker and the victim (distinct) and a valid interaction set under the row's id with the attacker leading, a
 /// tolerance above 0, a handoff with a clip exactly when it plays one, a finite push.
