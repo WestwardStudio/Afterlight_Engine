@@ -1840,29 +1840,30 @@ void EditorVfxEditor::Refresh() {
         const std::size_t visibleCount = std::min(liveCount, kVfxAttributeSpreadsheetRowLimit);
         const int rowCount = static_cast<int>(visibleCount);
         if (m_attributeTable->rowCount() != rowCount) m_attributeTable->setRowCount(rowCount);
+        const auto setParticleTableSelection = [this](const std::vector<int>& rows) {
+            m_syncingParticleSelection = true;
+            m_attributeTable->select(rows);
+            m_syncingParticleSelection = false;
+        };
         if (m_particleSelectionEmitter != session->selectedEmitter) {
             m_particleSelectionEmitter = session->selectedEmitter;
             m_selectedParticleId.reset();
             m_syncingParticleSelection = true;
-            m_attributeTable->select({});
+            setParticleTableSelection({});
             m_syncingParticleSelection = false;
         }
         if (m_selectedParticleId.has_value() && state != nullptr) {
             const auto selectedIndex = FindVfxParticleIndexById(state->id, liveCount, *m_selectedParticleId);
             if (!selectedIndex.has_value()) {
                 m_selectedParticleId.reset();
-                m_syncingParticleSelection = true;
-                m_syncingParticleSelection = true;
-                m_attributeTable->select({});
-                m_syncingParticleSelection = false;
-                m_syncingParticleSelection = false;
+                setParticleTableSelection({});
                 if (m_particleDetailsLabel) m_particleDetailsLabel->setText("Selected particle is no longer alive.");
             } else if (*selectedIndex < visibleCount) {
                 const int selectedRow = static_cast<int>(*selectedIndex);
                 const auto& selectedRows = m_attributeTable->selection();
                 if (selectedRows.size() != 1U || *selectedRows.begin() != selectedRow) {
                     m_syncingParticleSelection = true;
-                    m_attributeTable->select({selectedRow});
+                    setParticleTableSelection({selectedRow});
                     m_syncingParticleSelection = false;
                 }
                 if (m_particleDetailsLabel) {
