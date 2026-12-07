@@ -176,6 +176,49 @@ TEST(VfxEditorGraphTest, BuildThenExtract_PreservesEmitterStackModuleOrder) {
     }
 }
 
+TEST(VfxEditorParameterTest, RenamePropagatesBindingsAndRejectsDuplicateNames) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Intensity", .type = Asset::ParticleUserParameterType::Float, .value = Math::Vector3{3.5F, 0.0F, 0.0F}});
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Tint", .type = Asset::ParticleUserParameterType::Color, .value = Math::Vector3{1.0F, 0.5F, 0.25F}});
+    ASSERT_FALSE(system.emitters.empty());
+    auto& module = system.emitters.front().particleUpdate.emplace_back();
+    module.id = 900001U;
+    module.floats["Strength"].kind = Asset::ParticleValueKind::UserParameter;
+    module.floats["Strength"].parameter = "Intensity";
+    module.colors["Color"].kind = Asset::ParticleValueKind::UserParameter;
+    module.colors["Color"].parameter = "Tint";
+    EXPECT_FALSE(RenameVfxUserParameter(system, 0U, "Tint"));
+    EXPECT_EQ(system.parameters[0].name, "Intensity");
+    ASSERT_TRUE(RenameVfxUserParameter(system, 0U, "BurstStrength"));
+    EXPECT_EQ(module.floats["Strength"].parameter, "BurstStrength");
+}
+
+TEST(VfxEditorParameterTest, DeleteResolvesBindingsToCurrentDefaults) {
+    ParticleSystemAsset system = VFX::CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Scalar", .type = Asset::ParticleUserParameterType::Float, .value = Math::Vector3{4.25F, 0.0F, 0.0F}});
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Direction", .type = Asset::ParticleUserParameterType::Vector, .value = Math::Vector3{1.0F, 2.0F, 3.0F}});
+    system.parameters.push_back(Asset::ParticleUserParameter{.name = "Tint", .type = Asset::ParticleUserParameterType::Color, .value = Math::Vector3{0.2F, 0.4F, 0.6F}, .alpha = 0.35F});
+    ASSERT_FALSE(system.emitters.empty());
+    auto& module = system.emitters.front().particleUpdate.emplace_back();
+    module.id = 900002U;
+    module.floats["Scalar"].kind = Asset::ParticleValueKind::UserParameter; module.floats["Scalar"].parameter = "Scalar";
+    module.vectors["Direction"].kind = Asset::ParticleValueKind::UserParameter; module.vectors["Direction"].parameter = "Direction";
+    module.colors["Tint"].kind = Asset::ParticleValueKind::UserParameter; module.colors["Tint"].parameter = "Tint";
+    ASSERT_TRUE(DeleteVfxUserParameter(system, 0U));
+    ASSERT_TRUE(DeleteVfxUserParameter(system, 0U));
+    ASSERT_TRUE(DeleteVfxUserParameter(system, 0U));
+    EXPECT_TRUE(system.parameters.empty());
+    EXPECT_EQ(module.floats["Scalar"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.floats["Scalar"].constant, 4.25F);
+    EXPECT_EQ(module.vectors["Direction"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.vectors["Direction"].constant.x, 1.0F);
+    EXPECT_FLOAT_EQ(module.vectors["Direction"].constant.y, 2.0F);
+    EXPECT_FLOAT_EQ(module.vectors["Direction"].constant.z, 3.0F);
+    EXPECT_EQ(module.colors["Tint"].kind, Asset::ParticleValueKind::Constant);
+    EXPECT_FLOAT_EQ(module.colors["Tint"].constant.g, 0.4F);
+    EXPECT_FLOAT_EQ(module.colors["Tint"].alpha, 0.35F);
+}
+
 TEST(VfxEditorCurveTest, AddMoveDeleteAndTangentsKeepKeysSortedAndBounded) {
     Asset::ParticleCurve curve;
     ApplyVfxCurvePreset(curve, VfxCurvePreset::Linear);
