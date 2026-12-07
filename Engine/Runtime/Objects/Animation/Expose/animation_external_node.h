@@ -136,6 +136,11 @@ private:
 /// `kMaximumAnimationExternalParameters` settings and 256 choices each are kept.
 [[nodiscard]] std::vector<AnimationExternalField> ParseAnimationExternalFields(std::string_view text);
 
+/// What an author reads for a type: its name without the plugin's prefix (everything up to the last '.'), with the
+/// underscores as spaces and each word capitalised ("posedrive.takedown_role" is "Takedown Role"). The type's own name
+/// is still what a graph file holds.
+[[nodiscard]] std::string AnimationExternalDisplayName(std::string_view typeName);
+
 /// A new External node of the type, with every setting its type describes at its default. False when no such type is
 /// registered.
 [[nodiscard]] bool InitializeAnimationExternalNode(AnimationGraphNode& node, std::string_view typeName);

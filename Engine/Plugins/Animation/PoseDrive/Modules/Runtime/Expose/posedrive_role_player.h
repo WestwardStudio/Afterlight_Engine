@@ -68,18 +68,37 @@ struct ResolvedRole final {
 /// Finds the set, the row and the role of the side in the library and the clip of the role by `clipOf`.
 [[nodiscard]] ResolvedRole ResolveTakedownRole(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf);
 
+/// A graph number by name, false when the graph has none.
+using NumberByName = std::function<bool(const std::string&, double&)>;
+
+/// Which of a takedown's clips a node plays now, from the numbers the graph holds: `<parameters>.row` (the row's place in
+/// the set, counted from 0; may be left out when the set has one row) and `<parameters>.side` (0 the attacker, 1 the
+/// victim). The clip is the role's clip of that row and side, found by `clipOf`. 0, with the reason in `note`, when the
+/// numbers are not there or name nothing.
+[[nodiscard]] ClipGuid PickTakedownClip(const TakedownSet& set, const std::string& parameters, const ClipByName& clipOf, const NumberByName& number,
+                                        std::string& note);
+
+/// Why a node that plays one side of whichever row the graph names cannot be used (empty: it can): the number names, drift
+/// and fade as for any role, the set is known and names an animation library, and every clip of every role of every row
+/// is in that library (`clipOf` looks clips up in it).
+[[nodiscard]] std::string ValidateTakedownNode(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf);
+
 struct RoleInput final {
     bool playing = false;
     ClipGuid playingClip = 0U;
     double playingTimeSeconds = 0.0;
-    /// A graph number by name, false when the graph has none.
-    std::function<bool(const std::string&, double&)> numberParameter;
+    NumberByName numberParameter;
 };
+
+/// Chooses the clip at each step from the graph's numbers (a takedown's row and side); fills `note` when it cannot.
+using ClipPicker = std::function<ClipGuid(const NumberByName& number, std::string& note)>;
 
 class RolePlayer final {
 public:
     /// `clip` is the role's clip, already resolved.
     RolePlayer(RoleSettings settings, ClipGuid clip);
+    /// The clip follows the graph's numbers: the player asks `pick` at every step while it is on.
+    RolePlayer(RoleSettings settings, ClipPicker pick);
     /// A change to play, or none to carry on.
     [[nodiscard]] std::optional<Playback> Step(const RoleInput& input);
     /// Why the node does what it does, for tools.
@@ -88,6 +107,7 @@ public:
 private:
     RoleSettings m_settings;
     ClipGuid m_clip = 0U;
+    ClipPicker m_pick;
     bool m_active = false;
     bool m_hasTime = false;
     double m_lastTime = 0.0;

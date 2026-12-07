@@ -57,6 +57,24 @@ TEST(TakedownSetTest, AGoodSetIsValidAndRoundTripsThroughJson) {
     EXPECT_EQ(FindRow(back, "nothing"), nullptr);
 }
 
+TEST(TakedownSetTest, TheLibraryIsSavedWithTheSetAndCheckedForASafePath) {
+    TakedownSet set = MakeSet();
+    set.library = "Animations/moves.aeanimlib";
+    ASSERT_EQ(ValidateTakedownSet(set), "");
+    TakedownSet back;
+    ASSERT_TRUE(ParseTakedownSet(WriteTakedownSetJson(set), back).IsValid());
+    EXPECT_EQ(back.library, set.library);
+    EXPECT_EQ(WriteTakedownSetJson(MakeSet()).find("library"), std::string::npos) << "none is not written";
+    EXPECT_EQ(LibraryPathProblem(""), "");
+    EXPECT_NE(LibraryPathProblem("/abs/moves.aeanimlib"), "");
+    EXPECT_NE(LibraryPathProblem("a/../moves.aeanimlib"), "");
+    EXPECT_NE(LibraryPathProblem("Animations/moves.json"), "");
+    EXPECT_NE(LibraryPathProblem(std::string("a\n.aeanimlib")), "");
+    EXPECT_NE(LibraryPathProblem(std::string(300, 'a') + ".aeanimlib"), "");
+    set.library = "../x.aeanimlib";
+    EXPECT_NE(ValidateTakedownSet(set), "");
+}
+
 TEST(TakedownSetTest, OptionalPartsHaveDefaults) {
     const std::string json = R"({"schemaVersion":1,"id":"x","rows":[{"id":"r","attacker":"a","victim":"v","pair":{"roles":[
         {"id":"a","clip":"ca"},{"id":"v","clip":"cv"}]}}]})";

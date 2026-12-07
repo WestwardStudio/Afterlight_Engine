@@ -43,7 +43,7 @@ struct Rig final {
             return true;
         };
         deps.world = world;
-        commands = std::make_unique<TakedownCommands>(std::make_shared<TakedownSessions>(deps), [this](const std::string& library, const std::string&, const std::string&) {
+        commands = std::make_unique<TakedownCommands>(std::make_shared<TakedownSessions>(deps), [this](const std::string&, const std::string& library, const std::string&, const std::string&) {
             prepared = library;
             return library == refuseLibrary && !library.empty() ? std::string("no such library") : std::string();
         });
@@ -52,6 +52,13 @@ struct Rig final {
         return nlohmann::json::parse(commands->Run(command, arguments));
     }
 };
+
+TEST(TakedownCommandsTest, TheLibraryMayBeLeftToTheTakedown) {
+    Rig rig;
+    const auto started = rig.Run("start", R"({"set":"silent","attacker":10,"victim":11})");
+    ASSERT_TRUE(started["ok"].get<bool>()) << started.dump();
+    EXPECT_EQ(rig.prepared, "") << "the takedown's own library is used";
+}
 
 TEST(TakedownCommandsTest, StartStateAndInterruptWorkThroughJson) {
     Rig rig;

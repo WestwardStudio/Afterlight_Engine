@@ -354,8 +354,6 @@ private:
 TakedownRoleSettings ReadTakedownRoleSettings(const ae::GraphNode& node) {
     TakedownRoleSettings settings;
     node.Text("takedown.set", settings.set);
-    node.Text("takedown.row", settings.row);
-    node.Text("takedown.side", settings.side);
     if (std::string parameters; node.Text("takedown.parameters", parameters) && !parameters.empty()) {
         settings.parameters = std::move(parameters);
     }
@@ -364,16 +362,15 @@ TakedownRoleSettings ReadTakedownRoleSettings(const ae::GraphNode& node) {
     return settings;
 }
 
-/// The node that plays one side (attacker or victim) of a takedown row while the game says the takedown is on.
+/// The node that plays one side (attacker or victim) of a row of a takedown while the game says the takedown is on.
 class TakedownRoleNodeType final : public ae::GraphNodeType {
 public:
     [[nodiscard]] std::string Name() const override {
         return std::string(kTakedownRoleNodeType);
     }
-    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
-        return Resolve(node).problem;
-    }
-    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode& node) const override {
+    /// The only thing an author chooses is the takedown: its rows, its sides and its animation library are in it, and the
+    /// row and the side a character plays come from the game at run time (graph numbers).
+    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode&) const override {
         if (LoadedTakedowns()->Count() == 0U) {
             static_cast<void>(LoadProjectDatabases());
         }
@@ -381,37 +378,52 @@ public:
         for (const auto& set : LoadedTakedowns()->All()) {
             sets.push_back(set->id);
         }
-        const TakedownRoleSettings current = ReadTakedownRoleSettings(node);
-        std::vector<std::string> rows;
-        if (const std::shared_ptr<const TakedownSet> set = LoadedTakedowns()->Find(current.set)) {
-            for (const TakedownRow& row : set->rows) {
-                rows.push_back(row.id);
-            }
-        }
-        const TakedownRoleSettings defaults;
-        return {ChoiceField("takedown.set", "Takedown", "The takedown (an .aetakedown asset) this node plays a side of", std::move(sets)),
-                ChoiceField("takedown.row", "Row", "Which row of the takedown (the way it is done)", std::move(rows)),
-                ChoiceField("takedown.side", "Side", "Which of the two this character is", {"attacker", "victim"}),
-                ChoiceField("animation.library", "Animation library", "The library the side's clip is found in, by the name the takedown gives it", ProjectLibraryPaths()),
-                TextField("takedown.parameters", "Graph numbers", "The start of the names of the numbers the game writes (.active, .time, .rate)", defaults.parameters),
-                NumberField("takedown.drift", "Drift", "How far (seconds) the clip may be from the game's time before it is put back", 0.0, 5.0, defaults.driftSeconds),
-                NumberField("takedown.fade", "Fade", "The blend (seconds) when the clip starts", 0.0, 5.0, defaults.fadeSeconds)};
+        return {ChoiceField("takedown.set", "Takedown", "The takedown (an .aetakedown asset) this character plays a side of", std::move(sets))};
+    }
+    [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
+        const Resolved resolved = Resolve(node);
+        return resolved.problem;
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
-        const ResolvedRole resolved = Resolve(node);
+        const Resolved resolved = Resolve(node);
         if (!resolved.problem.empty()) {
             return nullptr;
         }
-        return std::make_unique<RoleInstance>(RolePlayer(resolved.settings, resolved.clip));
+        RoleSettings settings;
+        settings.set = resolved.settings.set;
+        settings.role = "takedown";
+        settings.parameters = resolved.settings.parameters;
+        settings.driftSeconds = resolved.settings.driftSeconds;
+        settings.fadeSeconds = resolved.settings.fadeSeconds;
+        const std::shared_ptr<const TakedownSet> set = resolved.set;
+        const std::vector<ClipName> names = resolved.names;
+        const std::string parameters = settings.parameters;
+        ClipPicker pick = [set, names, parameters](const NumberByName& number, std::string& note) {
+            return PickTakedownClip(*set, parameters, [&names](const std::string& id) { return ClipOfName(names, id); }, number, note);
+        };
+        return std::make_unique<RoleInstance>(RolePlayer(std::move(settings), std::move(pick)));
     }
 
 private:
-    static ResolvedRole Resolve(const ae::GraphNode& node) {
-        if (std::string id; node.Text("takedown.set", id) && !id.empty() && LoadedTakedowns()->Find(id) == nullptr) {
+    struct Resolved final {
+        std::string problem;
+        TakedownRoleSettings settings;
+        std::shared_ptr<const TakedownSet> set;
+        std::vector<ClipName> names;
+    };
+    static Resolved Resolve(const ae::GraphNode& node) {
+        Resolved resolved;
+        resolved.settings = ReadTakedownRoleSettings(node);
+        if (!resolved.settings.set.empty() && LoadedTakedowns()->Find(resolved.settings.set) == nullptr) {
             static_cast<void>(LoadProjectDatabases());
         }
-        const std::vector<ClipName> names = ReadClipNames(node);
-        return ResolveTakedownRole(ReadTakedownRoleSettings(node), *LoadedTakedowns(), [&names](const std::string& id) { return ClipOfName(names, id); });
+        resolved.set = LoadedTakedowns()->Find(resolved.settings.set);
+        if (resolved.set != nullptr && !resolved.set->library.empty()) {
+            resolved.names = ReadLibraryClipNames(resolved.set->library);
+        }
+        const std::vector<ClipName>& names = resolved.names;
+        resolved.problem = ValidateTakedownNode(resolved.settings, *LoadedTakedowns(), [&names](const std::string& id) { return ClipOfName(names, id); });
+        return resolved;
     }
 };
 

@@ -98,7 +98,82 @@ ResolvedRole ResolveTakedownRole(const TakedownRoleSettings& settings, const Tak
     return resolved;
 }
 
+namespace {
+
+[[nodiscard]] std::string RowTally(const TakedownSet& set) {
+    return std::to_string(set.rows.size()) + (set.rows.size() == 1U ? " row" : " rows");
+}
+
+} // namespace
+
+ClipGuid PickTakedownClip(const TakedownSet& set, const std::string& parameters, const ClipByName& clipOf, const NumberByName& number, std::string& note) {
+    double side = 0.0;
+    if (!number || !number(parameters + ".side", side) || !std::isfinite(side)) {
+        note = "the graph has no number " + parameters + ".side (0 the attacker, 1 the victim)";
+        return 0U;
+    }
+    const double roundedSide = std::round(side);
+    if (roundedSide != 0.0 && roundedSide != 1.0) {
+        note = parameters + ".side is " + std::to_string(side) + ", it must be 0 (attacker) or 1 (victim)";
+        return 0U;
+    }
+    double row = 0.0;
+    if (!number(parameters + ".row", row) || !std::isfinite(row)) {
+        if (set.rows.size() != 1U) {
+            note = "the graph has no number " + parameters + ".row (the row's place in the set, which has " + RowTally(set) + ")";
+            return 0U;
+        }
+        row = 0.0;
+    }
+    const double roundedRow = std::round(row);
+    if (roundedRow < 0.0 || roundedRow >= static_cast<double>(set.rows.size())) {
+        note = parameters + ".row is " + std::to_string(row) + ", but the set has " + RowTally(set);
+        return 0U;
+    }
+    const TakedownRow& chosen = set.rows[static_cast<std::size_t>(roundedRow)];
+    const std::string& roleId = roundedSide == 0.0 ? chosen.attacker : chosen.victim;
+    const InteractionRole* role = FindRole(chosen.pair, roleId);
+    const ClipGuid clip = role != nullptr && clipOf ? clipOf(role->clip) : 0U;
+    if (clip == 0U) {
+        note = "the clip of the " + std::string(roundedSide == 0.0 ? "attacker" : "victim") + " of row \"" + chosen.id + "\" is not in the animation library";
+    }
+    return clip;
+}
+
+std::string ValidateTakedownNode(const TakedownRoleSettings& settings, const TakedownLibrary& library, const ClipByName& clipOf) {
+    if (!GoodParameters(settings.parameters)) {
+        return "the number names (parameters) must be 1 to 64 characters without control characters";
+    }
+    if (!(settings.driftSeconds > 0.0F) || settings.driftSeconds > kMaximumSeconds) {
+        return "drift must be above 0 and at most 10 seconds";
+    }
+    if (!(settings.fadeSeconds >= 0.0F) || settings.fadeSeconds > kMaximumSeconds) {
+        return "fade must be from 0 to 10 seconds";
+    }
+    if (settings.set.empty()) {
+        return "no takedown is chosen";
+    }
+    const std::shared_ptr<const TakedownSet> set = library.Find(settings.set);
+    if (set == nullptr) {
+        return "the takedown \"" + settings.set + "\" is not in the project";
+    }
+    if (set->library.empty()) {
+        return "the takedown \"" + settings.set + "\" has no animation library: choose one in its editor";
+    }
+    for (const TakedownRow& row : set->rows) {
+        for (const std::string* roleId : {&row.attacker, &row.victim}) {
+            const InteractionRole* role = FindRole(row.pair, *roleId);
+            if (role != nullptr && (!clipOf || clipOf(role->clip) == 0U)) {
+                return "the clip \"" + role->clip + "\" of the row \"" + row.id + "\" is not in the animation library " + set->library;
+            }
+        }
+    }
+    return {};
+}
+
 RolePlayer::RolePlayer(RoleSettings settings, const ClipGuid clip) : m_settings(std::move(settings)), m_clip(clip) {}
+
+RolePlayer::RolePlayer(RoleSettings settings, ClipPicker pick) : m_settings(std::move(settings)), m_pick(std::move(pick)) {}
 
 std::optional<Playback> RolePlayer::Step(const RoleInput& input) {
     const auto number = [&](const char* suffix, double& value) {
@@ -116,6 +191,14 @@ std::optional<Playback> RolePlayer::Step(const RoleInput& input) {
         return std::nullopt;
     }
     m_active = true;
+    if (m_pick) {
+        std::string note;
+        m_clip = m_pick(input.numberParameter, note);
+        if (m_clip == 0U) {
+            m_note = std::move(note);
+            return std::nullopt;
+        }
+    }
     double time = 0.0;
     m_hasTime = number("time", time);
     m_lastTime = m_hasTime ? std::max(time, 0.0) : 0.0;

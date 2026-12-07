@@ -166,6 +166,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     // refuses the second without touching the rest.
     TakedownSet silent;
     silent.id = "silent";
+    silent.library = "Animations/moves.aeanimlib";
     TakedownRow row;
     row.id = "front";
     row.attacker = "actor";
@@ -344,39 +345,45 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     roleNode.externalParameters = {text("interaction.set", "greeting"), text("interaction.role", "taker")};
     EXPECT_NE(roleType->Validate(roleNode).find("not in the animation library"), std::string::npos);
 
-    // The takedown node plays one side of a row: the victim needs no animation of its own, only the node, and gets the clip
-    // the row gives its role.
+    // The takedown node has one slot, the takedown. Its animation library is in the takedown, and which row and which side a
+    // character plays come from the graph's numbers while the game runs, so a victim's graph needs only this node.
     const auto takedownType = Scene::AnimationExternalNodes().Find(std::string(kTakedownRoleNodeType));
     ASSERT_NE(takedownType, nullptr);
     Scene::AnimationGraphNode victimNode = node;
     victimNode.externalType = std::string(kTakedownRoleNodeType);
-    victimNode.externalParameters = {text("takedown.set", "silent"), text("takedown.row", "front"), text("takedown.side", "victim"),
-                                     text("animation.library", "Animations/moves.aeanimlib")};
+    victimNode.externalParameters = {text("takedown.set", "silent")};
     EXPECT_EQ(takedownType->Validate(victimNode), "");
     auto victim = takedownType->Create(victimNode);
     ASSERT_NE(victim, nullptr);
-    std::vector<Scene::AnimationParameter> takedownNumbers(2U);
-    takedownNumbers[0].name = "takedown.active";
-    takedownNumbers[0].type = Scene::AnimationParameterType::Float;
-    takedownNumbers[0].value = 1.0F;
-    takedownNumbers[1].name = "takedown.time";
-    takedownNumbers[1].type = Scene::AnimationParameterType::Float;
-    takedownNumbers[1].value = 0.3F;
+    std::vector<Scene::AnimationParameter> takedownNumbers(4U);
+    const auto setNumber = [&takedownNumbers](const std::size_t index, const char* name, const float value) {
+        takedownNumbers[index].name = name;
+        takedownNumbers[index].type = Scene::AnimationParameterType::Float;
+        takedownNumbers[index].value = value;
+    };
+    setNumber(0U, "takedown.active", 1.0F);
+    setNumber(1U, "takedown.time", 0.3F);
+    setNumber(2U, "takedown.side", 1.0F);
+    setNumber(3U, "takedown.row", 0.0F);
     Scene::AnimationExternalContext falling{victimNode, takedownNumbers, 0.1F, Asset::AssetGuid{}, 0.0, false};
     const auto fell = victim->Step(falling);
     ASSERT_TRUE(fell.has_value()) << victim->Explain();
-    EXPECT_EQ(fell->clip.value, clipGuids[1]) << "the victim plays the clip the row gives the victim role";
-    victimNode.externalParameters = {text("takedown.set", "silent"), text("takedown.row", "front"), text("takedown.side", "attacker"),
-                                     text("animation.library", "Animations/moves.aeanimlib")};
-    auto striker = takedownType->Create(victimNode);
-    ASSERT_NE(striker, nullptr);
-    const auto struck = striker->Step(falling);
-    ASSERT_TRUE(struck.has_value());
-    EXPECT_EQ(struck->clip.value, clipGuids[0]);
-    victimNode.externalParameters = {text("takedown.set", "silent"), text("takedown.row", "back"), text("takedown.side", "victim"),
-                                     text("animation.library", "Animations/moves.aeanimlib")};
-    EXPECT_NE(takedownType->Validate(victimNode).find("no row \"back\""), std::string::npos);
+    EXPECT_EQ(fell->clip.value, clipGuids[1]) << "side 1: the clip the row gives the victim role";
+    setNumber(2U, "takedown.side", 0.0F);
+    const auto struck = victim->Step(falling);
+    ASSERT_TRUE(struck.has_value()) << victim->Explain();
+    EXPECT_EQ(struck->clip.value, clipGuids[0]) << "side 0: the attacker's clip, picked again when the number changes";
+    setNumber(3U, "takedown.row", 5.0F);
+    EXPECT_FALSE(victim->Step(falling).has_value());
+    EXPECT_NE(victim->Explain().find("takedown.row is"), std::string::npos) << victim->Explain();
+    takedownNumbers.erase(takedownNumbers.begin() + 2);   // no side at all
+    EXPECT_FALSE(victim->Step(falling).has_value());
+    EXPECT_NE(victim->Explain().find("takedown.side"), std::string::npos) << victim->Explain();
+    victimNode.externalParameters = {text("takedown.set", "nothing")};
+    EXPECT_NE(takedownType->Validate(victimNode).find("not in the project"), std::string::npos);
     EXPECT_EQ(takedownType->Create(victimNode), nullptr);
+    victimNode.externalParameters.clear();
+    EXPECT_NE(takedownType->Validate(victimNode).find("no takedown is chosen"), std::string::npos);
 
     // What the editor shows for the nodes: the project's takedowns, interactions, rows and roles as choices that follow
     // what is chosen, and the library choice and numbers at their defaults.
@@ -387,22 +394,16 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     victimNode.externalParameters = {text("takedown.set", "silent")};
     const std::vector<Scene::AnimationExternalField> takedownFields = takedownType->Fields(victimNode);
     EXPECT_EQ(choicesOf(takedownFields, "takedown.set"), (std::vector<std::string>{"silent"})) << "the empty set is refused by the scan";
-    EXPECT_EQ(choicesOf(takedownFields, "takedown.row"), (std::vector<std::string>{"front", "fall"}));
-    EXPECT_EQ(choicesOf(takedownFields, "takedown.side"), (std::vector<std::string>{"attacker", "victim"}));
-    EXPECT_EQ(takedownFields.size(), 7U);
-    victimNode.externalParameters = {text("takedown.set", "nothing")};
-    EXPECT_TRUE(choicesOf(takedownType->Fields(victimNode), "takedown.row").empty()) << "no rows for a takedown that is not there";
+    EXPECT_EQ(takedownFields.size(), 1U) << "the takedown is the only thing to choose: its rows, sides and library are in it";
     roleNode.externalParameters = {text("interaction.set", "greeting")};
     const std::vector<Scene::AnimationExternalField> roleFields = roleType->Fields(roleNode);
     EXPECT_EQ(choicesOf(roleFields, "interaction.set"), (std::vector<std::string>{"greeting"}));
     EXPECT_EQ(choicesOf(roleFields, "interaction.role"), (std::vector<std::string>{"giver", "taker"}));
     Scene::AnimationGraphNode made;
     ASSERT_TRUE(Scene::InitializeAnimationExternalNode(made, std::string(kTakedownRoleNodeType)));
-    EXPECT_EQ(made.externalParameters.size(), 7U) << "every described setting is there";
-    const std::vector<Scene::AnimationExternalField> madeFields = Scene::DescribeAnimationExternalNode(made);
-    const auto parametersField = std::ranges::find(madeFields, "takedown.parameters", &Scene::AnimationExternalField::name);
-    ASSERT_NE(parametersField, madeFields.end());
-    EXPECT_EQ(Scene::AnimationExternalText(made, *parametersField), "takedown");
+    EXPECT_EQ(made.externalParameters.size(), 1U) << "every described setting is there";
+    EXPECT_EQ(Scene::AnimationExternalDisplayName(kTakedownRoleNodeType), "Takedown Role");
+    EXPECT_EQ(Scene::AnimationExternalDisplayName(kInteractionRoleNodeType), "Interaction Role");
 
     // The takedown commands: the game starts a takedown by entity ids and the two characters, which have no animation of
     // their own, play the row's clips.

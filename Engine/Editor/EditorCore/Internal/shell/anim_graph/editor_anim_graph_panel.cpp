@@ -61,6 +61,24 @@ constexpr std::array<Kind, 18> kAddableKinds{Kind::Clip,       Kind::Blend2,    
     return types;
 }
 
+/// What a plugin's node type is called in the palette and on the node: its name without the plugin's prefix. Two types
+/// that would read the same keep their full names, so each is still told apart.
+[[nodiscard]] std::string ExternalNodeLabel(const std::string& type) {
+    std::string label = Scene::AnimationExternalDisplayName(type);
+    for (const std::string& other : Scene::AnimationExternalNodes().Names()) {
+        if (other != type && Scene::AnimationExternalDisplayName(other) == label) {
+            return type;
+        }
+    }
+    // Nor may it read as one of the engine's own nodes.
+    for (const Kind candidate : kAddableKinds) {
+        if (label == AnimationGraphKindLabel(candidate)) {
+            return type;
+        }
+    }
+    return label;
+}
+
 [[nodiscard]] prism::Slot CentreSlot() {
     return prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center};
 }
@@ -377,13 +395,13 @@ std::vector<prism::BlueprintNodeSpec> EditorAnimGraphPanel::NodeLibrary() const 
     for (const std::string& type : ExternalNodeTypesWithFields()) {
         prism::BlueprintNodeSpec spec;
         spec.category = "Plugins";
-        spec.name = type;
+        spec.name = ExternalNodeLabel(type);
         spec.keywords = AnimationGraphKindHelp(Kind::External);
         spec.make = [this, type] {
             Node node;
             node.id = 1U;
             node.kind = Kind::External;
-            node.name = type;
+            node.name = ExternalNodeLabel(type);
             node.externalType = type;
             return MakeNode(node);
         };
@@ -564,9 +582,13 @@ int EditorAnimGraphPanel::Spawn(const prism::BlueprintNodeSpec& spec, const pris
     }
     // A node type a plugin supplies.
     std::string externalType;
-    if (!kind.has_value() && Scene::AnimationExternalNodes().Find(spec.name) != nullptr) {
-        kind = Kind::External;
-        externalType = spec.name;
+    if (!kind.has_value()) {
+        for (const std::string& type : ExternalNodeTypesWithFields()) {
+            if (ExternalNodeLabel(type) == spec.name) {
+                kind = Kind::External;
+                externalType = type;
+            }
+        }
     }
     if (!kind.has_value() || !m_graph) {
         return -1;
@@ -578,7 +600,7 @@ int EditorAnimGraphPanel::Spawn(const prism::BlueprintNodeSpec& spec, const pris
             if (added != 0U && !externalType.empty()) {
                 if (const auto made = std::ranges::find(g.nodes, added, &Node::id); made != g.nodes.end()) {
                     Scene::InitializeAnimationExternalNode(*made, externalType);
-                    made->name = externalType;
+                    made->name = ExternalNodeLabel(externalType);
                 }
             }
             if (added != 0U) {

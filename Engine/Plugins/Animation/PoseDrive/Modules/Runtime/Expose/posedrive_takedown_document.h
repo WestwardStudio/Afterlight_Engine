@@ -85,6 +85,8 @@ public:
 
     // Edits. Each is one undo step and returns the reason it was refused (the set is then unchanged), or empty.
     [[nodiscard]] std::string SetId(const std::string& id);
+    /// The animation library the roles' clips are in (a project path; empty for none). Refused when `LibraryPathProblem` says so.
+    [[nodiscard]] std::string SetLibrary(const std::string& path);
     /// A new row after `after` (-1: at the top), a copy of the starter row under `id`.
     [[nodiscard]] std::string AddRow(int after, const std::string& id);
     [[nodiscard]] std::string DuplicateRow(std::size_t row);

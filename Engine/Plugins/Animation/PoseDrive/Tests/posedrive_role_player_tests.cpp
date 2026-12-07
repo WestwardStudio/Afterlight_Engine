@@ -227,4 +227,54 @@ TEST(TakedownRoleTest, NamesWhatCannotWork) {
 }
 
 } // namespace
+TEST(TakedownRoleTest, TheGraphsNumbersPickTheClip) {
+    const std::unique_ptr<TakedownLibrary> library = MakeTakedowns();
+    const TakedownSet& set = *library->Find("silent");
+    Numbers numbers;
+    const auto pick = [&](std::string& note) { return PickTakedownClip(set, "takedown", ClipOf, numbers.Input().numberParameter, note); };
+    std::string note;
+    EXPECT_EQ(pick(note), 0U);
+    EXPECT_NE(note.find("takedown.side"), std::string::npos) << note;
+    numbers.values["takedown.side"] = 1.0;
+    note.clear();
+    EXPECT_EQ(pick(note), kTakeClip) << "a set of one row needs no row number";
+    numbers.values["takedown.side"] = 0.0;
+    EXPECT_EQ(pick(note), 41U);
+    numbers.values["takedown.row"] = 0.0;
+    EXPECT_EQ(pick(note), 41U);
+    numbers.values["takedown.row"] = 3.0;
+    note.clear();
+    EXPECT_EQ(pick(note), 0U);
+    EXPECT_NE(note.find("takedown.row"), std::string::npos) << note;
+    numbers.values["takedown.row"] = 0.0;
+    numbers.values["takedown.side"] = 2.0;
+    note.clear();
+    EXPECT_EQ(pick(note), 0U);
+    EXPECT_NE(note.find("takedown.side"), std::string::npos) << note;
+}
+
+TEST(TakedownRoleTest, ANodeNamesWhatCannotWork) {
+    const std::unique_ptr<TakedownLibrary> library = MakeTakedowns();
+    const auto problem = [&](const std::string& set, const ClipByName& clips) {
+        TakedownRoleSettings settings;
+        settings.set = set;
+        return ValidateTakedownNode(settings, *library, clips);
+    };
+    EXPECT_NE(problem("", ClipOf).find("no takedown is chosen"), std::string::npos);
+    EXPECT_NE(problem("other", ClipOf).find("not in the project"), std::string::npos);
+    EXPECT_NE(problem("silent", ClipOf).find("no animation library"), std::string::npos) << "the set names none";
+}
+
+TEST(TakedownRoleTest, ANodeWithALibraryChecksEveryClip) {
+    TakedownSet set = *MakeTakedowns()->Find("silent");
+    set.library = "Animations/moves.aeanimlib";
+    TakedownLibrary library;
+    ASSERT_EQ(library.Set(set), "");
+    TakedownRoleSettings settings;
+    settings.set = "silent";
+    EXPECT_EQ(ValidateTakedownNode(settings, library, ClipOf), "");
+    const ClipByName missing = [](const std::string& id) { return id == "give" ? ClipGuid{41U} : ClipGuid{0U}; };
+    EXPECT_NE(ValidateTakedownNode(settings, library, missing).find("not in the animation library"), std::string::npos);
+}
+
 } // namespace AE::PoseDrive

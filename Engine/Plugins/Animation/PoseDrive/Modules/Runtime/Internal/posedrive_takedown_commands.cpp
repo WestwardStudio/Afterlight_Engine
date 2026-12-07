@@ -102,7 +102,7 @@ std::string TakedownCommands::Run(const std::string& command, const std::string&
             return Failure("\"set\" is missing.");
         }
         if (m_prepare) {
-            if (std::string unready = m_prepare(library, request.attacker, request.victim); !unready.empty()) {
+            if (std::string unready = m_prepare(request.set, library, request.attacker, request.victim); !unready.empty()) {
                 return Failure(unready);
             }
         }

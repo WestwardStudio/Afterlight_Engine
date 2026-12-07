@@ -134,6 +134,25 @@ std::vector<AnimationExternalField> ParseAnimationExternalFields(const std::stri
     return fields;
 }
 
+std::string AnimationExternalDisplayName(const std::string_view typeName) {
+    const std::size_t dot = typeName.rfind('.');
+    std::string name{dot == std::string_view::npos ? typeName : typeName.substr(dot + 1U)};
+    if (name.empty()) {
+        return std::string{typeName};
+    }
+    bool wordStart = true;
+    for (char& c : name) {
+        if (c == '_') {
+            c = ' ';
+        }
+        if (wordStart && c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+        wordStart = c == ' ';
+    }
+    return name;
+}
+
 std::vector<AnimationExternalField> DescribeAnimationExternalNode(const AnimationGraphNode& node) {
     if (node.kind != AnimationGraphNodeKind::External) {
         return {};

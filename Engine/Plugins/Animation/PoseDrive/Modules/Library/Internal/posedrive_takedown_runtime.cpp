@@ -57,7 +57,19 @@ bool ClipLength(Runtime& runtime, const std::string& clipId, double& seconds) {
     return true;
 }
 
-std::string Prepare(Runtime& runtime, const std::string& library, const std::string& attacker, const std::string& victim) {
+std::string Prepare(Runtime& runtime, const std::string& set, const std::string& given, const std::string& attacker, const std::string& victim) {
+    std::string library = given;
+    if (library.empty()) {
+        // The library the takedown itself names.
+        const std::shared_ptr<const TakedownSet> found = LoadedTakedowns()->Find(set);
+        if (found == nullptr) {
+            return "the takedown \"" + set + "\" is not in the project";
+        }
+        library = found->library;
+        if (library.empty()) {
+            return "the takedown \"" + set + "\" has no animation library: choose one in its editor, or give \"library\"";
+        }
+    }
     std::string problem;
     std::vector<ClipName> names = ReadLibraryClipNames(library, &problem);
     if (names.empty()) {
@@ -88,8 +100,8 @@ bool RegisterTakedownRuntime() {
     deps.world = runtime->world;
     runtime->sessions = std::make_shared<TakedownSessions>(deps);
     runtime->commands = std::make_unique<TakedownCommands>(
-        runtime->sessions, [raw](const std::string& library, const std::string& attacker, const std::string& victim) {
-            return Prepare(*raw, library, attacker, victim);
+        runtime->sessions, [raw](const std::string& set, const std::string& library, const std::string& attacker, const std::string& victim) {
+            return Prepare(*raw, set, library, attacker, victim);
         });
     runtime->updateHandle = ae::RegisterUpdate([raw](const float delta) {
         raw->sessions->Update(static_cast<double>(delta));

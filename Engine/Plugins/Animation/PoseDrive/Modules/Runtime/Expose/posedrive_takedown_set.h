@@ -87,11 +87,19 @@ struct TakedownRow final {
 
 struct TakedownSet final {
     std::string id;
+    /// The animation library (a project path such as "Animations/moves.aeanimlib") whose clips the roles name; empty
+    /// when none is chosen yet. Everything that plays the set finds its clips there, so a node or a command needs
+    /// only the set.
+    std::string library;
     std::vector<TakedownRow> rows;
     [[nodiscard]] bool operator==(const TakedownSet&) const noexcept = default;
 };
 
-/// Why the set cannot be used (empty: it can): ids, 1 to 64 rows with distinct ids, a row whose pair is two roles that
+/// Why `path` cannot be a library path (empty: it can, or it is empty = none chosen): at most 260 bytes, no control
+/// characters, not absolute, no ".." part, ending in ".aeanimlib".
+[[nodiscard]] std::string LibraryPathProblem(const std::string& path);
+
+/// Why the set cannot be used (empty: it can): ids, a library path that `LibraryPathProblem` accepts, 1 to 64 rows with distinct ids, a row whose pair is two roles that
 /// are the attacker and the victim (distinct) and a valid interaction set under the row's id with the attacker leading, a
 /// tolerance above 0, a handoff with a clip exactly when it plays one, a finite push.
 [[nodiscard]] std::string ValidateTakedownSet(const TakedownSet& set);

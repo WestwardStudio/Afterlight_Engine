@@ -177,6 +177,16 @@ std::string TakedownDocument::SetId(const std::string& id) {
     });
 }
 
+std::string TakedownDocument::SetLibrary(const std::string& path) {
+    return Apply([&](TakedownSet& set) -> std::string {
+        if (std::string problem = LibraryPathProblem(path); !problem.empty()) {
+            return problem;
+        }
+        set.library = path;
+        return {};
+    });
+}
+
 std::string TakedownDocument::AddRow(const int after, const std::string& id) {
     return Apply([&](TakedownSet& set) -> std::string {
         if (after < -1 || after >= static_cast<int>(set.rows.size())) {

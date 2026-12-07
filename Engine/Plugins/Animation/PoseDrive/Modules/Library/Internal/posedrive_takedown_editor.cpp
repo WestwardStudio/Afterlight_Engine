@@ -163,8 +163,10 @@ bool TakedownEditor::Start() {
         return false;
     }
     m_libraries = ProjectLibraries();
-    if (m_libraries.size() == 1U) {
-        m_checkAgainst = m_libraries.front();   // the only one there is
+    // The library is part of the takedown (what plays it finds its clips there); this shows it.
+    m_checkAgainst = m_document.Set().library;
+    if (!m_checkAgainst.empty() && std::ranges::find(m_libraries, m_checkAgainst) == m_libraries.end()) {
+        m_libraries.push_back(m_checkAgainst);   // named by the file, not found in the project: shown so, not dropped
     }
     // The test starts with the characters one metre apart and facing each other.
     PlaceVictim();
@@ -353,6 +355,14 @@ std::vector<ae::MenuItem> TakedownEditor::Menus() {
 // ------------------------------------------------------------------------------------------------ frame
 
 void TakedownEditor::Frame() {
+    // Undo and redo bring the library back with the rest of the document.
+    if (m_checkAgainst != m_document.Set().library) {
+        m_checkAgainst = m_document.Set().library;
+        if (m_libraryCombo) {
+            const auto shown = std::ranges::find(m_libraries, m_checkAgainst);
+            m_libraryCombo.Selected(shown == m_libraries.end() ? 0 : static_cast<int>(shown - m_libraries.begin()) + 1);
+        }
+    }
     Refresh();
     TickPreview();
     if (m_document.IsDirty() != m_shownDirty) {
@@ -868,10 +878,11 @@ ae::Widget TakedownEditor::BuildPreviewPane() {
     m_libraryCombo = ae::Combo(items, chosen == m_libraries.end() ? 0 : static_cast<int>(chosen - m_libraries.begin()) + 1);
     m_libraryCombo.OnChanged(Guard(weak, [](TakedownEditor& self, const ae::Event& event) {
         const int index = event.row - 1;
-        self.m_checkAgainst = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
-        self.Changed();
+        const std::string chosen = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
+        // Kept in the takedown (saved with it), so a node or a command needs only the takedown.
+        self.Report(self.m_document.SetLibrary(chosen));
     }));
-    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from; it also checks the clip names under Problems"));
+    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from, saved with the takedown; it also checks the clip names under Problems"));
     for (std::size_t who = 0U; who < 2U; ++who) {
         m_clipCombos[who] = ae::Combo({"(choose a clip)"}, 0);
         const TakedownWho role = who == 0U ? TakedownWho::Attacker : TakedownWho::Victim;

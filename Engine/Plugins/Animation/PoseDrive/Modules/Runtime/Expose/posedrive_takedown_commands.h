@@ -14,7 +14,7 @@ namespace AE::PoseDrive {
 // "ae.posedrive.takedown.<command>" on `ae.commands.v1`). This class reads the arguments strictly and answers
 // `{"ok":true,...}` or `{"ok":false,"error":"..."}`; the sessions do the work. It knows nothing of the engine.
 //
-//   start      {"set":"id","row":"id"?,"attacker":<entity>,"victim":<entity>,"library":"path"}
+//   start      {"set":"id","row":"id"?,"attacker":<entity>,"victim":<entity>,"library":"path"?}
 //              -> {"ok":true,"id":N,"row":"id"}
 //   interrupt  {"id":N,"reason":"text"?}                -> {"ok":true}
 //   state      {"id":N}                                 -> {"ok":true,"state":"...","finished":bool,"reason":"...",...}
@@ -23,11 +23,13 @@ namespace AE::PoseDrive {
 //   explain    {"id":N}  -> {"ok":true,"lines":["..."]}    the same, as lines to read
 //
 // A character is named by its entity id (a whole number or its decimal text); `library` is the animation library, as a
-// path from the project's content root, whose clip names the set's roles use.
+// path from the project's content root, whose clip names the set's roles use. It is optional: without it the library the
+// set itself names (`TakedownSet::library`, chosen in the Takedown Editor) is used.
 
-/// Called before a start with the library path and the two characters; it makes the clips of that library playable on
-/// them. Returns the problem, or empty.
-using PrepareLibraryFn = std::function<std::string(const std::string& library, const std::string& attacker, const std::string& victim)>;
+/// Called before a start with the set, the library path the caller gave (empty: the set's own) and the two characters;
+/// it makes the clips of that library playable on them. Returns the problem, or empty.
+using PrepareLibraryFn =
+    std::function<std::string(const std::string& set, const std::string& library, const std::string& attacker, const std::string& victim)>;
 
 class TakedownCommands final {
 public:

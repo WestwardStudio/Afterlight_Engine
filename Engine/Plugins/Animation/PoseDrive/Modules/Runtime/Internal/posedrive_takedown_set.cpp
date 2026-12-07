@@ -198,9 +198,41 @@ const char* SideName(const AnchorSide side) noexcept {
 
 } // namespace
 
+std::string LibraryPathProblem(const std::string& path) {
+    constexpr std::string_view kExtension = ".aeanimlib";
+    if (path.empty()) {
+        return {};
+    }
+    if (path.size() > 260U || std::ranges::any_of(path, [](const char c) { return static_cast<unsigned char>(c) < 0x20U; })) {
+        return "the library path must be at most 260 characters without control characters";
+    }
+    if (path.front() == '/' || path.front() == '\\' || (path.size() > 1U && path[1] == ':')) {
+        return "the library path must be from the project's content root, not absolute";
+    }
+    std::size_t start = 0U;
+    while (start <= path.size()) {
+        const std::size_t end = path.find_first_of("/\\", start);
+        const std::string_view part = std::string_view{path}.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (part == "..") {
+            return "the library path must not go up with \"..\"";
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1U;
+    }
+    if (path.size() <= kExtension.size() || path.compare(path.size() - kExtension.size(), kExtension.size(), kExtension) != 0) {
+        return "the library must be an animation library (.aeanimlib)";
+    }
+    return {};
+}
+
 std::string ValidateTakedownSet(const TakedownSet& set) {
     if (!IsName(set.id)) {
         return "the id must be 1 to 64 letters, digits, '_', '-' or '.'";
+    }
+    if (std::string problem = LibraryPathProblem(set.library); !problem.empty()) {
+        return problem;
     }
     if (set.rows.empty() || set.rows.size() > kMaximumTakedownRows) {
         return "a takedown set has 1 to " + std::to_string(kMaximumTakedownRows) + " rows";
@@ -261,7 +293,7 @@ InteractionResult ParseTakedownSet(const std::string_view jsonText, TakedownSet&
     if (!root.is_object()) {
         return Fail(InteractionCode::WrongType, {}, "Expected a JSON object at the top level.");
     }
-    InteractionResult result = FromJson(Json::RejectUnknownFields(root, {}, {"schemaVersion", "id", "rows"}));
+    InteractionResult result = FromJson(Json::RejectUnknownFields(root, {}, {"schemaVersion", "id", "library", "rows"}));
     if (!result.IsValid()) {
         return result;
     }
@@ -276,6 +308,9 @@ InteractionResult ParseTakedownSet(const std::string_view jsonText, TakedownSet&
     TakedownSet set;
     const Json::Value* rows = nullptr;
     result = FromJson(Json::ReadString(root, {}, "id", true, set.id));
+    if (result.IsValid()) {
+        result = FromJson(Json::ReadString(root, {}, "library", false, set.library));
+    }
     if (result.IsValid()) {
         result = FromJson(Json::ReadArray(root, {}, "rows", true, rows));
     }
@@ -376,6 +411,9 @@ std::string WriteTakedownSetJson(const TakedownSet& set) {
     Json::Value root = Json::Value::object();
     root["schemaVersion"] = kTakedownSchemaVersion;
     root["id"] = set.id;
+    if (!set.library.empty()) {
+        root["library"] = set.library;
+    }
     Json::Value rows = Json::Value::array();
     for (const TakedownRow& row : set.rows) {
         Json::Value json = Json::Value::object();
