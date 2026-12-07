@@ -923,40 +923,51 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                 }
             }
 
+            struct ResolvedVfxMeshSurface final {
+                Asset::MeshSurface surface{};
+                Asset::AssetHandle<Asset::MaterialAsset> materialHandle;
+                bool transparent = false;
+            };
+            std::vector<ResolvedVfxMeshSurface> resolvedSurfaces;
+            resolvedSurfaces.reserve(mesh->SurfaceCount());
+            for (std::size_t surfaceIndex = 0U; surfaceIndex < mesh->SurfaceCount(); ++surfaceIndex) {
+                const Asset::AssetGuid materialGuid =
+                    materialOverrideGuid != Asset::kInvalidAssetGuid
+                        ? materialOverrideGuid : mesh->SurfaceMaterialGuid(surfaceIndex);
+                if (materialGuid == Asset::kInvalidAssetGuid) {
+                    ++queue.invalidAssetReferences;
+                    continue;
+                }
+                Asset::AssetHandle<Asset::MaterialAsset> materialHandle =
+                    m_impl->assetManager.Load<Asset::MaterialAsset>(materialGuid, m_impl->assetDatabase);
+                if (!materialHandle.IsReady()) {
+                    if (materialHandle.HasFailed()) {
+                        ++queue.failedAssetLoads;
+                    } else {
+                        ++queue.pendingAssetLoads;
+                    }
+                    continue;
+                }
+                const Asset::MaterialAsset* const material = materialHandle.TryGet();
+                if (material == nullptr || !Asset::IsMaterialAssetValid(*material)) {
+                    ++queue.failedAssetLoads;
+                    continue;
+                }
+                resolvedSurfaces.push_back(ResolvedVfxMeshSurface{
+                    mesh->GetSurface(surfaceIndex), std::move(materialHandle),
+                    Asset::ShouldBucketMaterialTransparent(*material)});
+            }
+
             for (const VfxMeshInstance& instance : meshBatch.instances) {
                 const Math::Aabb worldBounds = mesh->localBounds.Transform(instance.worldMatrix);
                 if (!frustumCullingFrozen && !frustum.Intersects(worldBounds)) {
                     continue;
                 }
-                for (std::size_t surfaceIndex = 0U; surfaceIndex < mesh->SurfaceCount(); ++surfaceIndex) {
-                    const Asset::MeshSurface surface = mesh->GetSurface(surfaceIndex);
-                    const Asset::AssetGuid materialGuid =
-                        materialOverrideGuid != Asset::kInvalidAssetGuid
-                            ? materialOverrideGuid : mesh->SurfaceMaterialGuid(surfaceIndex);
-                    if (materialGuid == Asset::kInvalidAssetGuid) {
-                        ++queue.invalidAssetReferences;
-                        continue;
-                    }
-                    Asset::AssetHandle<Asset::MaterialAsset> materialHandle =
-                        m_impl->assetManager.Load<Asset::MaterialAsset>(materialGuid, m_impl->assetDatabase);
-                    if (!materialHandle.IsReady()) {
-                        if (materialHandle.HasFailed()) {
-                            ++queue.failedAssetLoads;
-                        } else {
-                            ++queue.pendingAssetLoads;
-                        }
-                        continue;
-                    }
-                    const Asset::MaterialAsset* const material = materialHandle.TryGet();
-                    if (material == nullptr || !Asset::IsMaterialAssetValid(*material)) {
-                        ++queue.failedAssetLoads;
-                        continue;
-                    }
-
-                    RenderItem item{instance.worldMatrix, meshHandle, materialHandle, instance.sortDepth,
+                for (const ResolvedVfxMeshSurface& resolved : resolvedSurfaces) {
+                    RenderItem item{instance.worldMatrix, meshHandle, resolved.materialHandle, instance.sortDepth,
                                     1U, std::clamp(instance.opacity, 0.0F, 1.0F), false,
-                                    surface.firstIndex, surface.indexCount};
-                    if (Asset::ShouldBucketMaterialTransparent(*material) || item.opacity < 1.0F) {
+                                    resolved.surface.firstIndex, resolved.surface.indexCount};
+                    if (resolved.transparent || item.opacity < 1.0F) {
                         queue.transparentItems.push_back(std::move(item));
                     } else {
                         queue.opaqueItems.push_back(std::move(item));
