@@ -95,7 +95,7 @@ struct ExternalLayout final {
 }
 
 constexpr float kLabelWidth = 52.0F;
-constexpr float kExternalLabelWidth = 104.0F;
+constexpr float kExternalLabelWidth = 120.0F;
 
 /// One labelled row of a node's settings.
 [[nodiscard]] prism::Ref<prism::Widget> Row(const std::string& label, const prism::Ref<prism::Widget>& control, const float labelWidth = kLabelWidth) {
