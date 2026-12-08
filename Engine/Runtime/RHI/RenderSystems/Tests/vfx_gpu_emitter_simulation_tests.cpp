@@ -308,7 +308,8 @@ TEST_F(VfxGpuEmitterSimulationGlTest, SeedsDirectlyFromCpuEmitterSoaState) {
 
     std::string infoLog;
     ASSERT_TRUE(simulation->SeedFromCpuState(cpuState, &infoLog)) << infoLog;
-    const VfxGpuSimulationParams params = MakeGpuParams(0U);
+    VfxGpuSimulationParams params = MakeGpuParams(0U);
+    params.maxParticles = static_cast<std::uint32_t>(simulation->GetCapacity());
     const auto expected = SimulateCpuReference(
         std::vector<VfxGpuParticleState>{VfxGpuParticleState{
             2.0F, 3.0F, 4.0F, 0.1F,
