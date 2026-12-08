@@ -534,11 +534,21 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         hasError = true;
     }
 
-    // Build emitter name lookup for event targets.
+    // Build an unambiguous emitter name lookup for event targets. Duplicate or empty
+    // names make serialized string references nondeterministic, so reject the whole compile.
     std::unordered_map<std::string_view, std::uint32_t> emitterNameMap;
     emitterNameMap.reserve(system.emitters.size());
     for (std::uint32_t idx = 0U; idx < static_cast<std::uint32_t>(system.emitters.size()); ++idx) {
-        emitterNameMap.emplace(system.emitters[idx].name, idx);
+        const std::string& name = system.emitters[idx].name;
+        if (name.empty()) {
+            PushError(messages, 0U, "Emitter names must not be empty.");
+            hasError = true;
+            continue;
+        }
+        if (!emitterNameMap.emplace(name, idx).second) {
+            PushError(messages, 0U, "Emitter names must be unique; duplicate name \"" + name + "\".");
+            hasError = true;
+        }
     }
 
     ParticleProgram candidate;
