@@ -73,6 +73,94 @@ constexpr float kWarmUpStepDt = 1.0F / 30.0F;
     return dir * speed;
 }
 
+constexpr std::size_t kInitialParticleStorageReserve = 128U;
+
+void ReserveParticleStateStorage(const ParticleProgram& program, VfxEmitterState& state) {
+    // Reserve a small warm-start block instead of the full authored maximum. This avoids
+    // repeated early-frame reallocations without committing large amounts of memory for
+    // emitters that are configured for high particle counts but rarely reach them.
+    const std::size_t reserveCount = std::min<std::size_t>(
+        program.maxParticles, kInitialParticleStorageReserve);
+    if (reserveCount == 0U) {
+        return;
+    }
+
+    state.id.reserve(reserveCount);
+    state.seed.reserve(reserveCount);
+    state.age.reserve(reserveCount);
+    state.lifetime.reserve(reserveCount);
+    state.normalizedAge.reserve(reserveCount);
+
+    const VfxAttributeMask mask = program.attributeMask;
+    if (HasVfxAttribute(mask, VfxAttributeBit::Position)) {
+        state.posX.reserve(reserveCount);
+        state.posY.reserve(reserveCount);
+        state.posZ.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Velocity)) {
+        state.velX.reserve(reserveCount);
+        state.velY.reserve(reserveCount);
+        state.velZ.reserve(reserveCount);
+        state.accX.reserve(reserveCount);
+        state.accY.reserve(reserveCount);
+        state.accZ.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Color)) {
+        state.colR.reserve(reserveCount);
+        state.colG.reserve(reserveCount);
+        state.colB.reserve(reserveCount);
+        state.colA.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::SpawnColor)) {
+        state.spawnColR.reserve(reserveCount);
+        state.spawnColG.reserve(reserveCount);
+        state.spawnColB.reserve(reserveCount);
+        state.spawnColA.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Size)) {
+        state.sizeX.reserve(reserveCount);
+        state.sizeY.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::SpawnSize)) {
+        state.spawnSizeX.reserve(reserveCount);
+        state.spawnSizeY.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Rotation)) {
+        state.rotation.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Spin)) {
+        state.spin.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Frame)) {
+        state.frame.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Mass)) {
+        state.mass.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::PrevPosition)) {
+        state.prevX.reserve(reserveCount);
+        state.prevY.reserve(reserveCount);
+        state.prevZ.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::SpawnOrigin)) {
+        state.spawnX.reserve(reserveCount);
+        state.spawnY.reserve(reserveCount);
+        state.spawnZ.reserve(reserveCount);
+    }
+
+    const bool needsCollisionScratch = std::any_of(
+        program.particleUpdateOps.begin(), program.particleUpdateOps.end(),
+        [](const VfxParticleUpdateOp& op) {
+            return op.type == Asset::ParticleModuleType::CollisionPlane ||
+                   op.type == Asset::ParticleModuleType::CollisionDepth ||
+                   op.type == Asset::ParticleModuleType::CollisionPhysics ||
+                   op.type == Asset::ParticleModuleType::EventOnCollision;
+        });
+    if (needsCollisionScratch) {
+        state.collidedThisStep.reserve(reserveCount);
+    }
+}
+
 void ResetEmitterStateArrays(const ParticleProgram& program,
                                 VfxEmitterState& state,
                                 const VfxOwner& initialOwner) {
@@ -627,6 +715,9 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     }
 
     m_emitters = std::move(compiledEmitters);
+    for (EmitterRuntime& emitter : m_emitters) {
+        ReserveParticleStateStorage(emitter.program, emitter.state);
+    }
     m_profileSamples.clear();
     m_lastTickCpuMs = 0.0F;
     m_profileFrameActive = false;
