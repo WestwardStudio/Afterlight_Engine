@@ -113,6 +113,63 @@ bool ParticleRenderBridge::BuildGpuParticleSeed(
     return true;
 }
 
+bool IsVfxGpuEmitterProgramCompatible(
+    const VFX::ParticleProgram& program, std::string* const outError) noexcept {
+    const auto reject = [outError](const char* const message) {
+        if (outError != nullptr) {
+            *outError = message;
+        }
+        return false;
+    };
+    if (outError != nullptr) {
+        outError->clear();
+    }
+
+    // The current compute kernel has no emitter-clock scheduler or module-graph interpreter.
+    // Migrating a program with spawn modules would silently stop future emissions.
+    if (!program.enabled || program.space != Asset::ParticleSimSpace::World ||
+        !program.emitterUpdateOps.empty() || !program.particleSpawnOps.empty()) {
+        return reject("GPU VFX currently accepts only enabled world-space emitters without emitter-update or particle-spawn modules; keep this program on CPU.");
+    }
+
+    // Only constant Gravity and Drag are represented by VfxGpuSimulationParams today.
+    for (const VFX::VfxParticleUpdateOp& op : program.particleUpdateOps) {
+        if (op.type == Asset::ParticleModuleType::Gravity) {
+            if (op.vecA.kind != Asset::ParticleValueKind::Constant ||
+                op.vecA.parameterIndex != VFX::kInvalidVfxParameterIndex || op.vecA.wireNode != 0U) {
+                return reject("GPU VFX Gravity currently requires a literal constant vector; keep parameterized, wired, or random gravity on CPU.");
+            }
+            continue;
+        }
+        if (op.type == Asset::ParticleModuleType::Drag) {
+            if (op.floatA.kind != Asset::ParticleValueKind::Constant ||
+                op.floatA.parameterIndex != VFX::kInvalidVfxParameterIndex || op.floatA.wireNode != 0U ||
+                !std::isfinite(op.floatA.constant) || op.floatA.constant < 0.0F) {
+                return reject("GPU VFX Drag currently requires a finite non-negative literal constant; keep parameterized or varying drag on CPU.");
+            }
+            continue;
+        }
+        return reject("GPU VFX does not yet implement every particle-update module in this program; keep the emitter on CPU.");
+    }
+
+    constexpr VFX::VfxAttributeMask unsupportedAttributes =
+        VFX::ToMask(VFX::VfxAttributeBit::Frame) |
+        VFX::ToMask(VFX::VfxAttributeBit::Mass) |
+        VFX::ToMask(VFX::VfxAttributeBit::PrevPosition) |
+        VFX::ToMask(VFX::VfxAttributeBit::SpawnColor) |
+        VFX::ToMask(VFX::VfxAttributeBit::SpawnSize) |
+        VFX::ToMask(VFX::VfxAttributeBit::SpawnOrigin);
+    if ((program.attributeMask & unsupportedAttributes) != 0U) {
+        return reject("GPU VFX particle attributes include data not represented by the current GPU particle ABI; keep the emitter on CPU.");
+    }
+
+    if (program.renderers.size() != 1U ||
+        program.renderers.front().type != Asset::ParticleModuleType::SpriteRenderer) {
+        return reject("GPU VFX currently supports exactly one Sprite Renderer; ribbon, mesh, light, and multi-renderer programs must remain on CPU.");
+    }
+    return true;
+}
+
 bool ParticleRenderBridge::MigrateEmitterToGpu(
     VFX::VfxInstance& instance,
     const std::size_t emitterIndex,
@@ -189,6 +246,14 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
         transferSerial == 0U || FindEntry(handle, emitterIndex) != nullptr) {
         if (outError != nullptr) {
             *outError = "GPU resource ownership requires a live instance, valid emitter, non-zero serial, and no existing resource entry.";
+        }
+        return false;
+    }
+
+    std::string compatibilityError;
+    if (!IsVfxGpuEmitterProgramCompatible(instance->GetProgram(emitterIndex), &compatibilityError)) {
+        if (outError != nullptr) {
+            *outError = std::move(compatibilityError);
         }
         return false;
     }
