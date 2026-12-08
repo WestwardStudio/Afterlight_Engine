@@ -487,6 +487,11 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
     UpdateSummaryStats();
 }
 
+VfxInstance* VfxWorld::TryGetInstance(const VfxHandle handle) noexcept {
+    InstanceSlot* const slot = ResolveSlot(handle);
+    return slot != nullptr ? &slot->instance : nullptr;
+}
+
 const VfxInstance* VfxWorld::TryGetInstance(const VfxHandle handle) const noexcept {
     const InstanceSlot* const slot = ResolveSlot(handle);
     return slot != nullptr ? &slot->instance : nullptr;
