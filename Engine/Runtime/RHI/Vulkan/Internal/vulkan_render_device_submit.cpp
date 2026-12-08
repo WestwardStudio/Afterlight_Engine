@@ -1627,9 +1627,16 @@ void VulkanRenderDevice::Present() {
                 static_cast<void>(impl.vk.vkSignalSemaphore(impl.device, &release));
             }
         }
-        static_cast<void>(impl.vk.vkWaitForFences(impl.device, 1U, &slot.inFlightFence, VK_TRUE, UINT64_MAX));
+        const VkResult releasedWaitResult =
+            impl.vk.vkWaitForFences(impl.device, 1U, &slot.inFlightFence, VK_TRUE, UINT64_MAX);
         slot.inFlightWaits.clear();
-        impl.FlushFrameSlotRetirements(slot);
+        if (releasedWaitResult == VK_SUCCESS) {
+            impl.FlushFrameSlotRetirements(slot);
+        } else {
+            // The frame may still be executing (or the device may be lost). Preserve every
+            // native lease until device teardown; never flush retirements on an unknown fence.
+            impl.usable = false;
+        }
         impl.usable = false;
         return;
     }
@@ -2582,21 +2589,34 @@ namespace {
 /// instantiation point (inside VulkanRenderDevice members) has access to the private impl.
 template <typename ImplLike>
 [[nodiscard]] VkCommandBuffer BeginTransientCommands(ImplLike &impl) {
+    if (!impl.usable) {
+        return VK_NULL_HANDLE;
+    }
     VkCommandBufferAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocate.commandPool = impl.commandPool;
     allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocate.commandBufferCount = 1U;
     VkCommandBuffer commands = VK_NULL_HANDLE;
-    if (impl.vk.vkAllocateCommandBuffers(impl.device, &allocate, &commands) != VK_SUCCESS ||
-        commands == VK_NULL_HANDLE) {
+    const VkResult allocateResult =
+        impl.vk.vkAllocateCommandBuffers(impl.device, &allocate, &commands);
+    if (allocateResult != VK_SUCCESS || commands == VK_NULL_HANDLE) {
+        if (allocateResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
         return VK_NULL_HANDLE;
     }
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (impl.vk.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS) {
-        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+    const VkResult beginResult = impl.vk.vkBeginCommandBuffer(commands, &begin);
+    if (beginResult != VK_SUCCESS) {
+        if (beginResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
+        if (impl.usable) {
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+        }
         return VK_NULL_HANDLE;
     }
     return commands;
@@ -2605,19 +2625,47 @@ template <typename ImplLike>
 template <typename ImplLike>
 [[nodiscard]] RenderOperationResult SubmitTransientCommands(ImplLike &impl,
                                                                  VkCommandBuffer commands) {
-    bool ok = impl.vk.vkEndCommandBuffer(commands) == VK_SUCCESS;
-    if (ok) {
-        VkSubmitInfo submit{};
-        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submit.commandBufferCount = 1U;
-        submit.pCommandBuffers = &commands;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-        if (ok) {
-            ok = impl.vk.vkQueueWaitIdle(impl.presentQueue) == VK_SUCCESS;
+    if (!impl.usable || commands == VK_NULL_HANDLE) {
+        return RenderOperationResult::DeviceUnavailable;
+    }
+    const VkResult endResult = impl.vk.vkEndCommandBuffer(commands);
+    if (endResult != VK_SUCCESS) {
+        if (endResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
         }
+        if (impl.usable) {
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+        }
+        return impl.usable ? RenderOperationResult::SystemError
+                           : RenderOperationResult::DeviceUnavailable;
+    }
+
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1U;
+    submit.pCommandBuffers = &commands;
+    const VkResult submitResult =
+        impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE);
+    if (submitResult != VK_SUCCESS) {
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
+        if (impl.usable) {
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+        }
+        return impl.usable ? RenderOperationResult::SystemError
+                           : RenderOperationResult::DeviceUnavailable;
+    }
+
+    const VkResult waitResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    if (waitResult != VK_SUCCESS) {
+        // The queue accepted this command buffer, but completion is unknown. Keep its native
+        // allocation for device teardown rather than freeing memory the GPU may still reference.
+        impl.usable = false;
+        return RenderOperationResult::DeviceUnavailable;
     }
     impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
-    return ok ? RenderOperationResult::Success : RenderOperationResult::SystemError;
+    return RenderOperationResult::Success;
 }
 
 RenderOperationResult VulkanRenderDevice::CreateQuery(const RenderQueryKind kind,
