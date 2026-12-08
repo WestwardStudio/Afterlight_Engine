@@ -540,6 +540,17 @@ TEST_F(GlRenderDeviceTest, GetBackendName_ReturnsOpenGL) {
     EXPECT_EQ(renderDevice->GetBackendName(), "OpenGL");
 }
 
+TEST_F(GlRenderDeviceTest, ReportsUniformBufferBlockSizeForBoundedShaderVariants) {
+    const auto caps = renderDevice->GetCapabilities();
+    GLint driverLimit = 0;
+    glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &driverLimit);
+    ASSERT_GT(driverLimit, 0);
+    EXPECT_EQ(caps.maxUniformBufferSizeBytes, static_cast<std::uint32_t>(driverLimit));
+    EXPECT_GE(caps.maxUniformBufferSizeBytes, 16U * 1024U)
+        << "OpenGL 3.3 and GLES 3.0 guarantee at least a 16 KiB uniform block";
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
 TEST_F(GlRenderDeviceTest, CreateShader_UnknownStage_ReturnsInvalidBeforeAllocation) {
     ASSERT_EQ(renderDevice->GetLiveResourceCount(), 0U);
     std::string infoLog = "stale";
