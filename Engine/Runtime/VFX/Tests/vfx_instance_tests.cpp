@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,43 @@ TEST(VfxInstanceTest, SpawnRateCarriesFractions) {
     const std::size_t live = instance.GetLiveCount();
     EXPECT_GE(live, 1004U);
     EXPECT_LE(live, 1006U);
+}
+
+TEST(VfxInstanceTest, RejectsNonFiniteFrameDeltaAndSanitizesSpawnScale) {
+    auto sys = MakeTestSystem(2.0F, true);
+    auto rate = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnRate);
+    rate.floats["Rate"] = ConstFloat(60.0F);
+    sys.emitters[0].emitterUpdate.push_back(std::move(rate));
+    auto life = MakeDefaultParticleModule(2U, ParticleModuleType::InitialLifetime);
+    life.floats["Lifetime"] = ConstFloat(5.0F);
+    sys.emitters[0].particleSpawn.push_back(std::move(life));
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+    const VfxOwner owner{};
+
+    instance.Tick(std::numeric_limits<float>::quiet_NaN(), owner);
+    instance.Tick(std::numeric_limits<float>::infinity(), owner);
+    instance.Tick(-1.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    instance.Tick(1.0F / 60.0F, owner,
+                  std::numeric_limits<float>::quiet_NaN());
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    instance.Tick(1.0F / 60.0F, owner,
+                  std::numeric_limits<float>::infinity());
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    instance.Tick(1.0F / 60.0F, owner, 1.0F);
+    EXPECT_EQ(instance.GetLiveCount(), 1U);
+    const auto& state = instance.GetEmitterState(0U);
+    ASSERT_EQ(state.liveCount, 1U);
+    EXPECT_TRUE(std::isfinite(state.posX[0]));
+    EXPECT_TRUE(std::isfinite(state.posY[0]));
+    EXPECT_TRUE(std::isfinite(state.posZ[0]));
+    EXPECT_TRUE(std::isfinite(state.age[0]));
+    EXPECT_TRUE(std::isfinite(state.lifetime[0]));
 }
 
 TEST(VfxInstanceTest, BurstFiresOncePerCycle) {
