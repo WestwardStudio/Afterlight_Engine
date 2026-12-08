@@ -274,12 +274,20 @@ bool VfxGpuEmitterBuffers::UploadInitialState(
 
     std::unordered_set<std::uint32_t> uniqueIds;
     uniqueIds.reserve(particles.size());
+    std::uint32_t minimumNextParticleId = 0U;
     for (const VfxGpuParticleState& particle : particles) {
         if (!ValidateParticle(particle) || !uniqueIds.insert(particle.id).second ||
             particle.id == std::numeric_limits<std::uint32_t>::max()) {
             ++m_diagnostics.rejectedOperations;
             return false;
         }
+        minimumNextParticleId = std::max(minimumNextParticleId, particle.id + 1U);
+    }
+    // A stale cursor could let a future GPU spawn reuse an ID that is still alive.
+    if (nextParticleId < minimumNextParticleId) {
+        ++m_diagnostics.rejectedOperations;
+        AE_WARNING("VfxGpuEmitterBuffers rejected a particle snapshot with a regressing particle-ID cursor.");
+        return false;
     }
 
     const VfxGpuParticleCounters sourceCounters{

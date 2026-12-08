@@ -165,6 +165,25 @@ TEST_F(VfxGpuEmitterBuffersTest, SeedUploadPreservesExplicitCpuParticleIdCursor)
     EXPECT_EQ(counters.liveCount, particles.size());
     EXPECT_EQ(counters.nextParticleId, 99U);
 }
+
+TEST_F(VfxGpuEmitterBuffersTest, RejectsParticleIdCursorThatWouldReuseAnAliveParticleId) {
+    VfxGpuEmitterBuffers buffers(device);
+    ASSERT_TRUE(buffers.Initialize(4U));
+    const auto particles = MakeParticles(3U);
+
+    EXPECT_FALSE(buffers.UploadInitialState(particles, 3U));
+    EXPECT_FALSE(buffers.HasSeedState());
+
+    VfxGpuParticleCounters counters{99U, 99U, 99U, 99U};
+    ASSERT_TRUE(device.ReadbackBuffer(
+        buffers.GetCurrentCounterBuffer(),
+        std::span<std::byte>{reinterpret_cast<std::byte*>(&counters), sizeof(counters)}));
+    EXPECT_EQ(counters.liveCount, 0U);
+    EXPECT_EQ(counters.nextParticleId, 0U);
+
+    ASSERT_TRUE(buffers.UploadInitialState(particles, 4U));
+    EXPECT_TRUE(buffers.HasSeedState());
+}
  
 TEST_F(VfxGpuEmitterBuffersTest, RejectsInvalidOrDuplicateParticleSeedsWithoutTakingOwnership) {
     VfxGpuEmitterBuffers buffers(device);

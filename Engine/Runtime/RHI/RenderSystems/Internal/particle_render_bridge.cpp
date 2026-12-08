@@ -255,6 +255,14 @@ bool ParticleRenderBridge::MigrateEmitterToGpu(
         }
         return false;
     }
+    const VFX::ParticleProgram& program = instance.GetProgram(emitterIndex);
+    if (gpuBuffers.HasSeedState()) {
+        return reject("GPU migration requires an unseeded resource set; refusing to overwrite GPU-owned particle state.");
+    }
+    if (program.maxParticles == 0U || program.maxParticles > kVfxGpuMaximumParticleCapacity ||
+        !gpuBuffers.EnsureCapacity(static_cast<std::size_t>(program.maxParticles))) {
+        return reject("GPU migration could not reserve the emitter's full particle capacity; CPU ownership was retained.");
+    }
     if (!instance.BeginEmitterSimulationTransfer(
             emitterIndex, VFX::VfxSimulationOwner::Gpu, transferSerial)) {
         return reject("GPU migration could not acquire the emitter ownership transfer.");

@@ -88,6 +88,60 @@ TEST(ParticleRenderBridgeTest, BuildGpuParticleSeed_PacksCpuSoaAndPreservesIdent
     EXPECT_TRUE(error.empty());
 }
 
+TEST(ParticleRenderBridgeTest, GpuMigrationReservesProgramCapacityBeforeOwnershipTransfer) {
+    Asset::ParticleSystemAsset asset =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Empty);
+    asset.emitters[0].maxParticles = 257U;
+    asset.emitters[0].emitterUpdate.clear();
+    asset.emitters[0].particleSpawn.clear();
+    asset.emitters[0].particleUpdate.clear();
+
+    VFX::VfxWorld world;
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-capacity-migration", asset);
+    ASSERT_TRUE(handle.IsValid());
+    VFX::VfxInstance* const instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    ASSERT_EQ(instance->GetProgram(0U).maxParticles, 257U);
+
+    NullRenderDevice device;
+    VfxGpuEmitterBuffers buffers(device);
+    ASSERT_TRUE(buffers.Initialize(1U));
+    ASSERT_LT(buffers.GetCapacity(), instance->GetProgram(0U).maxParticles);
+
+    std::string error;
+    ASSERT_TRUE(ParticleRenderBridge::MigrateEmitterToGpu(
+        *instance, 0U, 73U, buffers, &error)) << error;
+    EXPECT_GE(buffers.GetCapacity(), instance->GetProgram(0U).maxParticles);
+    EXPECT_TRUE(instance->GetSimulationOwnership().TryGet(0U)->CanSimulateGpu());
+}
+
+TEST(ParticleRenderBridgeTest, GpuMigrationDoesNotOverwriteAnAlreadySeededResourceSet) {
+    Asset::ParticleSystemAsset asset =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Empty);
+    asset.emitters[0].emitterUpdate.clear();
+    asset.emitters[0].particleSpawn.clear();
+    asset.emitters[0].particleUpdate.clear();
+
+    VFX::VfxWorld world;
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-seeded-migration", asset);
+    ASSERT_TRUE(handle.IsValid());
+    VFX::VfxInstance* const instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+
+    NullRenderDevice device;
+    VfxGpuEmitterBuffers buffers(device);
+    ASSERT_TRUE(buffers.UploadInitialState(std::span<const VfxGpuParticleState>{}));
+    const BufferHandle seededBuffer = buffers.GetCurrentParticleBuffer();
+
+    std::string error;
+    EXPECT_FALSE(ParticleRenderBridge::MigrateEmitterToGpu(
+        *instance, 0U, 74U, buffers, &error));
+    EXPECT_NE(error.find("unseeded"), std::string::npos);
+    EXPECT_EQ(buffers.GetCurrentParticleBuffer(), seededBuffer);
+    EXPECT_TRUE(buffers.HasSeedState());
+    EXPECT_TRUE(instance->GetSimulationOwnership().TryGet(0U)->CanSimulateCpu());
+}
+
 TEST(ParticleRenderBridgeTest, BuildGpuParticleSeed_RejectsInvalidStateWithoutOverwritingOutput) {
     VFX::VfxEmitterState state;
     state.liveCount = 1U;
