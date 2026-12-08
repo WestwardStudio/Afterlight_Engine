@@ -353,13 +353,20 @@ TEST_F(VfxGpuEmitterSimulationGlTest, ResourceStoreOwnsTheBuffersUsedForComputeA
     EXPECT_EQ(counters.liveCount, world.TryGetInstance(handle)->GetEmitterState(0U).liveCount);
     EXPECT_EQ(resources.RetireInvalid(world), 0U);
 
+    std::unique_ptr<ICommandBuffer> retainedCommands = renderDevice->CreateCommandBuffer();
+    ASSERT_NE(retainedCommands, nullptr);
+    ASSERT_TRUE(buffers->RetainIn(*retainedCommands));
     ASSERT_TRUE(world.Kill(handle));
     EXPECT_EQ(resources.RetireInvalid(world), 0U)
-        << "the frame draw list still retains the emitter's GPU resource lease";
+        << "the frame draw list and recorded command buffer still retain GPU resources";
     EXPECT_EQ(resources.GetEntryCount(), 1U);
     EXPECT_EQ(resources.TryGetSimulation(handle, 0U), nullptr)
         << "retired emitters must stop accepting new dispatch requests";
+
     drawList.Clear();
+    EXPECT_EQ(resources.RetireInvalid(world), 0U)
+        << "the command-buffer lease must still keep the simulation and pipelines alive";
+    retainedCommands.reset();
     EXPECT_EQ(resources.RetireInvalid(world), 1U);
     EXPECT_EQ(resources.GetEntryCount(), 0U);
 }
