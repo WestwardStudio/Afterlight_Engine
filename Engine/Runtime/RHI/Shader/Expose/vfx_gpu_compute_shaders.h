@@ -131,16 +131,14 @@ void main() {
         }
 
         const float dt = frameAcceleration.x;
-        precise float nextVelocityX =
-            particle.velocityLifetime.x + frameAcceleration.y * dt;
-        precise float nextVelocityY =
-            particle.velocityLifetime.y + frameAcceleration.z * dt;
-        precise float nextVelocityZ =
-            particle.velocityLifetime.z + frameAcceleration.w * dt;
-        const float dragScale = max(0.0, 1.0 - spawnDynamics.x * dt);
-        nextVelocityX *= dragScale;
-        nextVelocityY *= dragScale;
-        nextVelocityZ *= dragScale;
+        // Match the CPU VfxInstance integrator exactly: Gravity and Drag both
+        // accumulate acceleration, then velocity is advanced once by a * dt.
+        precise float nextVelocityX = particle.velocityLifetime.x +
+            (frameAcceleration.y - particle.velocityLifetime.x * spawnDynamics.x) * dt;
+        precise float nextVelocityY = particle.velocityLifetime.y +
+            (frameAcceleration.z - particle.velocityLifetime.y * spawnDynamics.x) * dt;
+        precise float nextVelocityZ = particle.velocityLifetime.z +
+            (frameAcceleration.w - particle.velocityLifetime.z * spawnDynamics.x) * dt;
 
         precise float nextPositionX = particle.positionAge.x + nextVelocityX * dt;
         precise float nextPositionY = particle.positionAge.y + nextVelocityY * dt;
