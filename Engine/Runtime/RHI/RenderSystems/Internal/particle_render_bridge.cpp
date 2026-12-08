@@ -227,51 +227,76 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
 VfxGpuEmitterBuffers* VfxGpuEmitterResourceStore::TryGetBuffers(
     const VFX::VfxHandle handle, const std::size_t emitterIndex) noexcept {
     Entry* const entry = FindEntry(handle, emitterIndex);
-    return entry != nullptr ? entry->buffers.get() : nullptr;
+    return entry != nullptr && !entry->retireRequested ? entry->buffers.get() : nullptr;
 }
 
 const VfxGpuEmitterBuffers* VfxGpuEmitterResourceStore::TryGetBuffers(
     const VFX::VfxHandle handle, const std::size_t emitterIndex) const noexcept {
     const Entry* const entry = FindEntry(handle, emitterIndex);
-    return entry != nullptr ? entry->buffers.get() : nullptr;
+    return entry != nullptr && !entry->retireRequested ? entry->buffers.get() : nullptr;
 }
 
 VfxGpuEmitterSimulation* VfxGpuEmitterResourceStore::TryGetSimulation(
     const VFX::VfxHandle handle, const std::size_t emitterIndex) noexcept {
     Entry* const entry = FindEntry(handle, emitterIndex);
-    return entry != nullptr ? entry->simulation.get() : nullptr;
+    return entry != nullptr && !entry->retireRequested ? entry->simulation.get() : nullptr;
 }
 
 const VfxGpuEmitterSimulation* VfxGpuEmitterResourceStore::TryGetSimulation(
     const VFX::VfxHandle handle, const std::size_t emitterIndex) const noexcept {
     const Entry* const entry = FindEntry(handle, emitterIndex);
-    return entry != nullptr ? entry->simulation.get() : nullptr;
+    return entry != nullptr && !entry->retireRequested ? entry->simulation.get() : nullptr;
 }
 
 std::size_t VfxGpuEmitterResourceStore::RetireInstance(const VFX::VfxHandle handle) noexcept {
+    for (Entry& entry : m_entries) {
+        if (entry.handle == handle) {
+            entry.retireRequested = true;
+        }
+    }
     const std::size_t previousSize = m_entries.size();
-    std::erase_if(m_entries, [handle](const Entry& entry) { return entry.handle == handle; });
+    std::erase_if(m_entries, [](const Entry& entry) {
+        if (!entry.retireRequested) {
+            return false;
+        }
+        // One lease is owned by VfxGpuEmitterBuffers and one temporary copy is made here.
+        // Additional references belong to in-flight command buffers or frame draw lists.
+        const std::shared_ptr<void> lease = entry.buffers->GetResourceLease();
+        return !lease || lease.use_count() <= 2;
+    });
     return previousSize - m_entries.size();
 }
 
 std::size_t VfxGpuEmitterResourceStore::RetireInvalid(VFX::VfxWorld& world) noexcept {
-    const std::size_t previousSize = m_entries.size();
-    std::erase_if(m_entries, [&world](const Entry& entry) {
+    for (Entry& entry : m_entries) {
         const VFX::VfxInstance* const instance = world.TryGetInstance(entry.handle);
         if (instance == nullptr || entry.emitterIndex >= instance->GetEmitterCount()) {
-            return true;
+            entry.retireRequested = true;
+            continue;
         }
         const VFX::VfxEmitterOwnership* const ownership =
             instance->GetSimulationOwnership().TryGet(entry.emitterIndex);
         if (ownership == nullptr) {
-            return true;
+            entry.retireRequested = true;
+            continue;
         }
         // A pending transfer may still need the current resource set for rollback or
         // synchronization. Keep it until the transition reaches a stable state.
         if (ownership->phase == VFX::VfxOwnershipPhase::TransferPending) {
+            continue;
+        }
+        if (!ownership->CanSimulateGpu()) {
+            entry.retireRequested = true;
+        }
+    }
+
+    const std::size_t previousSize = m_entries.size();
+    std::erase_if(m_entries, [](const Entry& entry) {
+        if (!entry.retireRequested) {
             return false;
         }
-        return !ownership->CanSimulateGpu();
+        const std::shared_ptr<void> lease = entry.buffers->GetResourceLease();
+        return !lease || lease.use_count() <= 2;
     });
     return previousSize - m_entries.size();
 }
