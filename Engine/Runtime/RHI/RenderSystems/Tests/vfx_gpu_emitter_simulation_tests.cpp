@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -398,6 +399,17 @@ TEST_F(VfxGpuEmitterSimulationGlTest, SpawnOverflowIsBoundedAndDrawCountMatchesA
     for (const VfxGpuParticleState& particle : particles) {
         EXPECT_NE(particle.flags & kVfxGpuParticleAlive, 0U);
     }
+}
+
+TEST_F(VfxGpuEmitterSimulationGlTest, RejectsSpawnRangeThatWouldWrapParticleIds) {
+    const std::vector<VfxGpuParticleState> initial{
+        MakeGpuParticle(std::numeric_limits<std::uint32_t>::max() - 2U)};
+    ASSERT_TRUE(simulation->Seed(initial));
+
+    VfxGpuSimulationParams params = MakeGpuParams(2U);
+    EXPECT_FALSE(simulation->Step(*commandBuffer, params));
+    EXPECT_EQ(simulation->GetDiagnostics().dispatchesRecorded, 0U);
+    EXPECT_EQ(simulation->GetDiagnostics().rejectedOperations, 1U);
 }
 
 TEST_F(VfxGpuEmitterSimulationGlTest, MultipleFramesKeepTheSimulationStateOnTheGpu) {
