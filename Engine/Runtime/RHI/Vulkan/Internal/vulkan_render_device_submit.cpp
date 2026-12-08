@@ -1097,8 +1097,7 @@ void VulkanRenderDevice::ReplayRecordedCommands(const std::vector<RecordedComman
                                         skipPass = true;
                                         break;
                                     }
-                                    bool alreadyAttached =
-                                        slot.target.value == op.desc.colorAttachment.value ||
+                                    bool alreadyAttached =                                        slot.target.value == op.desc.colorAttachment.value ||
                                         slot.target.value == op.desc.depthAttachment.value;
                                     for (std::uint32_t j = 0U;
                                          j < extraCount && !alreadyAttached; ++j) {
@@ -1706,15 +1705,29 @@ void VulkanRenderDevice::Present() {
         dropSubmissions("");
         return;
     }
-    if (framebufferWidth != impl.swapchainExtent.width ||
-        framebufferHeight != impl.swapchainExtent.height) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    const auto rebuildSwapchainAfterIdle = [&impl]() -> bool {
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            AE_WARNING("VulkanRenderDevice::Present: queue idle failed before swapchain retirement "
+                       "(result {}); retaining frame resources and going inert",
+                       static_cast<int>(idleResult));
+            impl.usable = false;
+            return false;
+        }
         for (Impl::FrameSyncSlot& frameSlot : impl.frameSlots) {
             impl.FlushFrameSlotRetirements(frameSlot);
         }
         impl.DestroySwapchainResources();
         if (!impl.CreateSwapchainResources()) {
             impl.usable = false;
+            return false;
+        }
+        return true;
+    };
+
+    if (framebufferWidth != impl.swapchainExtent.width ||
+        framebufferHeight != impl.swapchainExtent.height) {
+        if (!rebuildSwapchainAfterIdle()) {
             return;
         }
     }
@@ -1723,26 +1736,31 @@ void VulkanRenderDevice::Present() {
     const VkResult acquireResult = impl.vk.vkAcquireNextImageKHR(
         impl.device, impl.swapchain, UINT64_MAX, slot.imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
     if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
-        for (Impl::FrameSyncSlot& frameSlot : impl.frameSlots) {
-            impl.FlushFrameSlotRetirements(frameSlot);
-        }
-        impl.DestroySwapchainResources();
-        if (!impl.CreateSwapchainResources()) {
-            impl.usable = false;
-        }
+        (void)rebuildSwapchainAfterIdle();
         dropSubmissions("");
         return;
     }
     if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
         AE_WARNING("VulkanRenderDevice::Present: vkAcquireNextImageKHR failed (result {})",
                     static_cast<int>(acquireResult));
+        if (acquireResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
         dropSubmissions("");
         return;
     }
 
-    (void)impl.vk.vkResetFences(impl.device, 1U, &slot.inFlightFence);
-    (void)impl.vk.vkResetCommandBuffer(slot.commandBuffer, 0U);
+    const VkResult resetFenceResult =
+        impl.vk.vkResetFences(impl.device, 1U, &slot.inFlightFence);
+    const VkResult resetCommandResult =
+        impl.vk.vkResetCommandBuffer(slot.commandBuffer, 0U);
+    if (resetFenceResult != VK_SUCCESS || resetCommandResult != VK_SUCCESS) {
+        AE_WARNING("VulkanRenderDevice::Present: frame-slot reset failed (fence {}, command {}); "
+                   "device going inert",
+                   static_cast<int>(resetFenceResult), static_cast<int>(resetCommandResult));
+        impl.usable = false;
+        return;
+    }
     impl.commandBuffer = slot.commandBuffer;
 
     VkCommandBufferBeginInfo beginInfo{};
@@ -1996,19 +2014,17 @@ void VulkanRenderDevice::Present() {
             }
         }
         if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
-            // Resize visible to the driver after acquire: rebuild now so next frame uses a valid
-            // swapchain (the just-completed present attempt was still in sync — the fence stands).
-            (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
-            for (Impl::FrameSyncSlot& frameSlot : impl.frameSlots) {
-                impl.FlushFrameSlotRetirements(frameSlot);
-            }
-            impl.DestroySwapchainResources();
-            if (!impl.CreateSwapchainResources()) {
-                impl.usable = false;
-            }
+            // The frame submission has completed its queue operation only after queue idle; do
+            // not retire frame leases or destroy swapchain objects if that wait fails.
+            (void)rebuildSwapchainAfterIdle();
         } else if (presentResult != VK_SUCCESS) {
             AE_WARNING("VulkanRenderDevice::Present: vkQueuePresentKHR failed (result {})",
                         static_cast<int>(presentResult));
+            if (presentResult == VK_ERROR_DEVICE_LOST) {
+                impl.usable = false;
+                impl.commandBuffer = VK_NULL_HANDLE;
+                return;
+            }
         }
     }
     impl.commandBuffer = VK_NULL_HANDLE;
@@ -2197,8 +2213,7 @@ bool VulkanRenderDevice::ReadbackLatestPresentedImage(std::span<std::byte> outRG
     }
     if (copyCommands != VK_NULL_HANDLE) {
         impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &copyCommands);
-    }
-    impl.vk.vkDestroyBuffer(impl.device, stagingBuffer, nullptr);
+    }    impl.vk.vkDestroyBuffer(impl.device, stagingBuffer, nullptr);
     impl.vk.vkFreeMemory(impl.device, stagingMemory, nullptr);
     if (!ok) {
         return fail("a Vulkan call in the staging/copy path failed (see device logs)");
