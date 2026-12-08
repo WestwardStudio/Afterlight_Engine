@@ -142,6 +142,44 @@ TEST(VfxProgramTest, ReportsAllRequiredCompileErrors) {
     }
 }
 
+TEST(VfxProgramTest, FailedCompilePreservesLastGoodProgram) {
+    auto validSystem = MakeCompilableBaseSystem();
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+    ASSERT_TRUE(CompileParticleEmitter(validSystem, 0U, program, messages));
+    ASSERT_EQ(program.emitterName, "Main");
+
+    const std::string previousEmitterName = program.emitterName;
+    const bool previousEnabled = program.enabled;
+    const Asset::ParticleSimSpace previousSpace = program.space;
+    const Asset::ParticleSimTarget previousTarget = program.target;
+    const std::uint32_t previousMaxParticles = program.maxParticles;
+    const std::uint32_t previousSeed = program.seed;
+    const VfxAttributeMask previousAttributeMask = program.attributeMask;
+    const std::size_t previousSpawnOpCount = program.particleSpawnOps.size();
+    const std::size_t previousUpdateOpCount = program.particleUpdateOps.size();
+    const std::size_t previousRendererCount = program.renderers.size();
+
+    auto invalidSystem = MakeCompilableBaseSystem();
+    invalidSystem.emitters[0].name = "Broken";
+    invalidSystem.emitters[0].target = Asset::ParticleSimTarget::Gpu;
+    invalidSystem.emitters[0].render.clear();
+
+    EXPECT_FALSE(CompileParticleEmitter(invalidSystem, 0U, program, messages));
+    EXPECT_FALSE(messages.empty());
+
+    EXPECT_EQ(program.emitterName, previousEmitterName);
+    EXPECT_EQ(program.enabled, previousEnabled);
+    EXPECT_EQ(program.space, previousSpace);
+    EXPECT_EQ(program.target, previousTarget);
+    EXPECT_EQ(program.maxParticles, previousMaxParticles);
+    EXPECT_EQ(program.seed, previousSeed);
+    EXPECT_EQ(program.attributeMask, previousAttributeMask);
+    EXPECT_EQ(program.particleSpawnOps.size(), previousSpawnOpCount);
+    EXPECT_EQ(program.particleUpdateOps.size(), previousUpdateOpCount);
+    EXPECT_EQ(program.renderers.size(), previousRendererCount);
+}
+
 TEST(VfxProgramTest, ReportsAllRequiredCompileWarnings) {
     ParticleProgram program;
     std::vector<ParticleCompileMessage> messages;
