@@ -1232,6 +1232,8 @@ struct Renderer3D::Impl {
     /// The AE_INSTANCED build of the same shadow source. Null-checked at use; the non-instanced
     /// program is the fallback, so a link failure costs speed rather than shadows.
     std::shared_ptr<Shader::ShaderProgram> instancedShadowProgram;
+    /// Bounded std140 shadow variant for GLES devices without SSBO support.
+    std::shared_ptr<Shader::ShaderProgram> instancedShadowUboProgram;
     /// Batch scratch for the shadow cascades, one per cascade so consecutive cascades do not
     /// thrash a single set's capacity.
     std::array<RenderBatchSet, kShadowCascadeCount> shadowBatches;
