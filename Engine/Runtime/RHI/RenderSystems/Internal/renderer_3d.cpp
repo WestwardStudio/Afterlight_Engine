@@ -366,7 +366,8 @@ Renderer3D::Renderer3D(IRenderDevice& renderDevice, IRenderSystem& renderSystem,
     defaultLitDesc.debugName = "BuiltInLit default material";
     m_impl->defaultLitStagesDesc = defaultLitDesc;
     m_impl->EnsureDefaultLitProgramsForProfile(m_impl->rendererProfileResolution.effective);
-    m_impl->defaultLitMaterialResources.supportsInstancing = false;
+    // EnsureDefaultLitProgramsForProfile enables instancing only when SSBOs are supported
+    // and both instanced variants have been created. Keep that capability decision intact.
     m_impl->defaultLitMaterialResources.albedoTexture = m_impl->fallbackWhiteTexture;
     m_impl->defaultLitMaterialResources.normalTexture = m_impl->fallbackNormalTexture;
     m_impl->defaultLitMaterialResources.aoTexture = m_impl->fallbackWhiteTexture;
