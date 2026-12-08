@@ -754,7 +754,7 @@ void VfxInstance::Tick(const float dt,
     for (std::uint32_t step = 0U; step < substeps; ++step) {
         const float startFrac = static_cast<float>(step) / static_cast<float>(substeps);
         const float endFrac = static_cast<float>(step + 1U) / static_cast<float>(substeps);
-        VfxOwner stepOwner = owner;
+        VfxOwner stepOwner = safeOwner;
         stepOwner.position = LerpVec3(frameStartPos, safeOwner.position, endFrac);
         const Math::Vector3 prevStepPos = LerpVec3(frameStartPos, safeOwner.position, startFrac);
         StepSingleSubstep(subDt, prevStepPos, stepOwner, safeExternalSpawnScale, sceneColliders);
