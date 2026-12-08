@@ -4,8 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
+#include <iterator>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -310,34 +310,32 @@ bool VfxGpuEmitterBuffers::UploadParameters(const VfxGpuSimulationParams& params
 
 bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
                                       ComputeSystem& computeSystem,
-                                      const PipelineHandle program) {
+                                      const PipelineHandle clearProgram,
+                                      const PipelineHandle simulationProgram) {
     if (!IsInitialized() || !m_seeded || !m_parametersUploaded ||
-        !computeSystem.IsProgramLive(program) || computeSystem.GetQueuedDispatchCount() != 0U) {
+        !computeSystem.IsProgramLive(clearProgram) ||
+        !computeSystem.IsProgramLive(simulationProgram) ||
+        computeSystem.GetQueuedDispatchCount() != 0U) {
         ++m_diagnostics.rejectedOperations;
         return false;
     }
 
-    ComputeDispatchDesc dispatch;
-    dispatch.program = program;
-    dispatch.groupCountX = static_cast<std::uint32_t>(
-        (m_capacity + kVfxGpuParticleWorkgroupSize - 1U) / kVfxGpuParticleWorkgroupSize);
     ComputeDispatchDesc clearDispatch;
     clearDispatch.program = clearProgram;
     clearDispatch.storageBuffers = {
         {GetNextCounterBuffer(), 0U},
         {m_drawCommand, 1U},
     };
-
     if (!computeSystem.EnqueueDispatch(clearDispatch)) {
         ++m_diagnostics.rejectedOperations;
         return false;
     }
 
-    ComputeDispatchDesc dispatch;
-    dispatch.program = simulationProgram;
-    dispatch.groupCountX = static_cast<std::uint32_t>(
+    ComputeDispatchDesc simulationDispatch;
+    simulationDispatch.program = simulationProgram;
+    simulationDispatch.groupCountX = static_cast<std::uint32_t>(
         (m_capacity + kVfxGpuParticleWorkgroupSize - 1U) / kVfxGpuParticleWorkgroupSize);
-    dispatch.storageBuffers = {
+    simulationDispatch.storageBuffers = {
         {GetCurrentParticleBuffer(), 0U},
         {GetNextParticleBuffer(), 1U},
         {GetCurrentCounterBuffer(), 2U},
@@ -345,8 +343,7 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
         {m_drawCommand, 4U},
         {m_parameters[m_parameterIndex], 5U},
     };
-
-    if (!computeSystem.EnqueueDispatch(dispatch)) {
+    if (!computeSystem.EnqueueDispatch(simulationDispatch)) {
         computeSystem.ClearQueue();
         ++m_diagnostics.rejectedOperations;
         return false;
@@ -365,6 +362,8 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
         return false;
     }
 
+    // Dispatches are recorded in order on the frame command buffer. The next frame therefore
+    // consumes this frame's destination even on retained backends whose GPU replay is deferred.
     m_currentIndex = 1U - m_currentIndex;
     m_parametersUploaded = false;
     m_parameterIndex = (m_parameterIndex + 1U) % 3U;
