@@ -1496,12 +1496,16 @@ bool VulkanRenderDevice::Impl::Initialize() {
 
 
 bool VulkanRenderDevice::Impl::AllFencesSignaled() const noexcept {
-    if (device == VK_NULL_HANDLE || vk.vkGetFenceStatus == nullptr) {
-        return true;
+    // A missing device/function or any non-success status is not proof of completion.
+    // In particular, VK_ERROR_DEVICE_LOST must never make resource retirement look safe.
+    if (!usable || device == VK_NULL_HANDLE || vk.vkGetFenceStatus == nullptr) {
+        return false;
     }
     for (const FrameSyncSlot& slot : frameSlots) {
-        if (slot.inFlightFence != VK_NULL_HANDLE &&
-            vk.vkGetFenceStatus(device, slot.inFlightFence) == VK_NOT_READY) {
+        if (slot.inFlightFence == VK_NULL_HANDLE) {
+            continue;
+        }
+        if (vk.vkGetFenceStatus(device, slot.inFlightFence) != VK_SUCCESS) {
             return false;
         }
     }
@@ -1513,7 +1517,9 @@ bool VulkanRenderDevice::Impl::AreAllFrameSlotsIdle() const noexcept {
 }
 
 void VulkanRenderDevice::Impl::FlushFrameSlotRetirements(FrameSyncSlot& slot, const bool forceDrain) {
-    if (device == VK_NULL_HANDLE) {
+    // Do not destroy native resources or release descriptor leases after device loss.
+    // Their ownership is intentionally left to vkDestroyDevice during teardown.
+    if (!usable || device == VK_NULL_HANDLE) {
         return;
     }
     slot.inFlightResources.clear();
