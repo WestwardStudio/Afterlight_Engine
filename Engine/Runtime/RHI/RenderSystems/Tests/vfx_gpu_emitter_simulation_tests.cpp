@@ -16,7 +16,6 @@
 
 #include "event_system.h"
 #include "compute_system.h"
-#include "gl_render_device.h"
 #include "null_render_device.h"
 #include "window_manager.h"
 
@@ -24,6 +23,8 @@
 #define GL_GLEXT_PROTOTYPES 1
 #endif
 #include <GL/gl.h>
+
+#include "gl_render_device.h"
 
 namespace AE::Render::Tests {
 namespace {
