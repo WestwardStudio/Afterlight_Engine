@@ -79,4 +79,53 @@ TEST(RenderResourceLifetimeTest, TransientBuffersRetireViaOwnerThreadLease) {
     EXPECT_EQ(device.CollectRetiredBuffers(), 0U);
     EXPECT_EQ(device.GetLiveResourceCount(), 0U);
 }
+
+TEST(RenderResourceLifetimeTest, SharedBufferLeaseWaitsForEveryRecording) {
+    NullRenderDevice device;
+    const auto buffer = device.CreateBuffer({64U, BufferUsage::Storage});
+    ASSERT_NE(buffer, kInvalidBufferHandle);
+    auto lease = device.AdoptTransientBuffers(std::vector<BufferHandle>{buffer});
+    ASSERT_NE(lease, nullptr);
+    auto a = device.CreateCommandBuffer(), b = device.CreateCommandBuffer();
+    a->RetainResources(lease);
+    b->RetainResources(std::move(lease));
+    a.reset();
+    EXPECT_EQ(device.CollectRetiredBuffers(), 0U);
+    EXPECT_EQ(device.GetLiveResourceCount(), 1U);
+    b.reset();
+    EXPECT_EQ(device.CollectRetiredBuffers(), 1U);
+    EXPECT_EQ(device.GetLiveResourceCount(), 0U);
+}
+
+TEST(RenderResourceLifetimeTest, BufferRecordingMayBeDiscardedAfterTheDeviceIsGone) {
+    auto device = std::make_unique<NullRenderDevice>();
+    const auto buffer = device->CreateBuffer({64U, BufferUsage::Storage});
+    ASSERT_NE(buffer, kInvalidBufferHandle);
+    auto commands = device->CreateCommandBuffer();
+    auto lease = device->AdoptTransientBuffers(std::vector<BufferHandle>{buffer});
+    ASSERT_NE(lease, nullptr);
+    std::weak_ptr<void> observer = lease;
+    commands->RetainResources(std::move(lease));
+    device.reset();
+    EXPECT_FALSE(observer.expired());
+    commands.reset(); // weak retirement state: no call through a destroyed device
+    EXPECT_TRUE(observer.expired());
+}
+
+TEST(RenderResourceLifetimeTest, InvalidBufferHandlesDoNotTransferOwnership) {
+    NullRenderDevice device;
+    const auto buffer = device.CreateBuffer({64U, BufferUsage::Storage});
+    ASSERT_NE(buffer, kInvalidBufferHandle);
+    std::vector<BufferHandle> duplicate{buffer, buffer};
+    EXPECT_EQ(device.AdoptTransientBuffers(std::move(duplicate)), nullptr);
+    EXPECT_EQ(duplicate.size(), 2U);
+    device.DestroyBuffer(buffer);
+    std::vector<BufferHandle> stale{buffer};
+    EXPECT_EQ(device.AdoptTransientBuffers(std::move(stale)), nullptr);
+    EXPECT_EQ(stale.size(), 1U);
+    std::vector<BufferHandle> invalid{{}};
+    EXPECT_EQ(device.AdoptTransientBuffers(std::move(invalid)), nullptr);
+    EXPECT_EQ(invalid.size(), 1U);
+}
+
 } // namespace AE::Render::Tests
