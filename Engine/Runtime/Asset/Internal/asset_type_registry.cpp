@@ -139,38 +139,32 @@ constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
 
 } // namespace
 
-std::optional<std::string_view> CanonicalAssetExtensionForExtension(const std::string_view extension) {
-    const std::string normalized = NormalizeAssetExtension(extension);
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 24> kCanonicalAliases{{
-        {"aescene", "ascn"},
-        {"aentity", "aent"},
-        {"aeprefab", "apfb"},
-        {"aewbp", "awbp"},
-        {"aemodel", "amdl"},
-        {"aetex", "atex"},
-        {"aeshader", "ashd"},
-        {"aemat", "amat"},
-        {"aematerial", "amat"},
-        {"aeanim", "aanm"},
-        {"aeskel", "askl"},
-        {"aeanimlib", "aanl"},
-        {"aefont", "afnt"},
-        {"aemontage", "amnt"},
-        {"aebp", "abp"},
-        {"aefx", "avfx"},
-        {"aeaudio", "aaud"},
-        {"aetable", "atbl"},
-        {"aeposedb", "apdb"},
-        {"aeposerouter", "aprtr"},
-        {"aetraversal", "atrv"},
-        {"aeenvironment", "aenv"},
-        {"aeinteraction", "aint"},
-        {"aetakedown", "atkd"},
-    }};
-    for (const auto& [legacy, canonical] : kCanonicalAliases) {
-        if (normalized == legacy || normalized == canonical) {
-            return canonical;
-        }
+std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind kind) noexcept {
+    switch (kind) {
+        case AssetKind::Scene: return "ascn";
+        case AssetKind::Prefab: return "apfb";
+        case AssetKind::Mesh: return "amdl";
+        case AssetKind::Texture: return "atex";
+        case AssetKind::Shader: return "ashd";
+        case AssetKind::Material: return "amat";
+        case AssetKind::Animation: return "aanm";
+        case AssetKind::Skeleton: return "askl";
+        case AssetKind::AnimationLibrary: return "aanl";
+        case AssetKind::Font: return "afnt";
+        case AssetKind::MotionMontage: return "amnt";
+        case AssetKind::Blueprint: return "abp";
+        case AssetKind::ParticleSystem: return "avfx";
+        case AssetKind::DataTable: return "atbl";
+        case AssetKind::Audio: return "aaud";
+        case AssetKind::PoseDatabase: return "apdb";
+        case AssetKind::PoseRouter: return "aprtr";
+        case AssetKind::PoseTraversal: return "atrv";
+        case AssetKind::PoseEnvironment: return "aenv";
+        case AssetKind::PoseInteraction: return "aint";
+        case AssetKind::PoseTakedown: return "atkd";
+        case AssetKind::Bundle:
+        case AssetKind::Save:
+            return std::nullopt;
     }
     return std::nullopt;
 }

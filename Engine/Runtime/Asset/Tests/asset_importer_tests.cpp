@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "asset_database.h"
+#include "asset_type_registry.h"
 #include "shader_asset.h"
 #include "log_sink.h"
 #include "logger.h"
@@ -640,6 +641,45 @@ TEST_F(AssetImporterTest, Import_ImporterReportsFailure_ReturnsInvalidAndLogsErr
 
     logger.Shutdown();
     std::filesystem::remove(sourcePath);
+}
+
+ 
+TEST_F(AssetImporterTest, ShortNativeExtensions_AreCanonicalAndLegacyExtensionsRemainReadable) {
+    struct ExtensionCase { std::string_view legacy; std::string_view canonical; AssetKind kind; };
+    constexpr std::array<ExtensionCase, 23> cases{{
+        {".aescene", ".ascn", AssetKind::Scene},
+        {".aentity", ".aent", AssetKind::Prefab},
+        {".aeprefab", ".apfb", AssetKind::Prefab},
+        {".aewbp", ".awbp", AssetKind::Prefab},
+        {".aemodel", ".amdl", AssetKind::Mesh},
+        {".aetex", ".atex", AssetKind::Texture},
+        {".aeshader", ".ashd", AssetKind::Shader},
+        {".aemat", ".amat", AssetKind::Material},
+        {".aeanim", ".aanm", AssetKind::Animation},
+        {".aeskel", ".askl", AssetKind::Skeleton},
+        {".aeanimlib", ".aanl", AssetKind::AnimationLibrary},
+        {".aefont", ".afnt", AssetKind::Font},
+        {".aemontage", ".amnt", AssetKind::MotionMontage},
+        {".aebp", ".abp", AssetKind::Blueprint},
+        {".aefx", ".avfx", AssetKind::ParticleSystem},
+        {".aeaudio", ".aaud", AssetKind::Audio},
+        {".aetable", ".atbl", AssetKind::DataTable},
+        {".aeposedb", ".apdb", AssetKind::PoseDatabase},
+        {".aeposerouter", ".aprtr", AssetKind::PoseRouter},
+        {".aetraversal", ".atrv", AssetKind::PoseTraversal},
+        {".aeenvironment", ".aenv", AssetKind::PoseEnvironment},
+        {".aeinteraction", ".aint", AssetKind::PoseInteraction},
+        {".aetakedown", ".atkd", AssetKind::PoseTakedown},
+    }};
+    for (const ExtensionCase& entry : cases) {
+        EXPECT_EQ(CanonicalAssetExtensionForExtension(entry.legacy), entry.canonical);
+        EXPECT_EQ(CanonicalAssetExtensionForExtension(entry.canonical), entry.canonical);
+        EXPECT_EQ(ExpectedAssetKindForExtension(entry.legacy), entry.kind);
+        EXPECT_EQ(ExpectedAssetKindForExtension(entry.canonical), entry.kind);
+        EXPECT_TRUE(IsCookableNativeEnvelopeExtension(entry.canonical));
+    }
+    EXPECT_FALSE(CanonicalAssetExtensionForExtension(".aebundle").has_value());
+    EXPECT_FALSE(CanonicalAssetExtensionForExtension(".aesave").has_value());
 }
 
 } // namespace

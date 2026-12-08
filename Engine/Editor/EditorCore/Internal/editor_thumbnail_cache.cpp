@@ -216,7 +216,7 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
         extension == ".flac") {
         return AssetTableItemType::Audio;
     }
-    if (extension == ".ttf" || extension == ".otf") {
+    if (extension == ".ttf" || extension == ".otf" || extension == ".afnt") {
         return AssetTableItemType::Font;
     }
     return AssetTableItemType::File;
