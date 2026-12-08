@@ -463,6 +463,10 @@ Renderer3D::~Renderer3D() {
         DestroyBufferIfValid(m_impl->renderDevice, slot.normalTransformBuffer);
     }
     m_impl->instancePassBuffers.clear();
+    for (const BufferHandle uboBuffer : m_impl->instanceUboBuffers) {
+        DestroyBufferIfValid(m_impl->renderDevice, uboBuffer);
+    }
+    m_impl->instanceUboBuffers.clear();
     for (const BufferHandle baseBuffer : m_impl->instanceBaseBuffers) {
         DestroyBufferIfValid(m_impl->renderDevice, baseBuffer);
     }
