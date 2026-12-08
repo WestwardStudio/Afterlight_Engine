@@ -358,5 +358,17 @@ TEST(VfxSimulationOwnershipTest, GpuDeviceLossNeverFallsBackToStaleCpuState) {
     EXPECT_FALSE(lost->CanSimulateGpu());
 }
 
+
+TEST(VfxSimulationOwnershipTest, UnsupportedRequestedBackendCanBeHeldUnavailable) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.MarkUnavailable(0U));
+    const VfxEmitterOwnership* entry = manager.TryGet(0U);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->phase, VfxOwnershipPhase::Unavailable);
+    EXPECT_FALSE(entry->CanSimulateCpu());
+    EXPECT_FALSE(entry->CanSimulateGpu());
+}
+
 } // namespace
 } // namespace AE::VFX::Tests
