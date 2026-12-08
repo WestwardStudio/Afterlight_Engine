@@ -121,7 +121,7 @@ struct VfxGpuEmitterBufferDiagnostics final {
 ///   3 destination counters (read/write Storage)
 ///   4 indexed-indirect sprite draw command (IndirectStorage)
 ///   5 simulation parameters (readonly Storage)
-/// The clear program binds destination counters at slot 0 and the indirect draw command at slot 1.
+/// The clear program binds source counters at slot 0, destination counters at slot 1, and the indirect draw command at slot 2.
 ///
 /// This class owns resource lifetime and dispatch recording, not the simulation policy or shader.
 /// The caller must compile/validate a real kernel for this ABI and must call RetainIn() on every
@@ -136,8 +136,8 @@ public:
     VfxGpuEmitterBuffers(VfxGpuEmitterBuffers&&) = delete;
     VfxGpuEmitterBuffers& operator=(VfxGpuEmitterBuffers&&) = delete;
 
-    /// Allocates both particle ping-pong buffers, both counter buffers, parameters and the
-    /// indirect draw command. Requires storage buffers and retained buffer leases.
+    /// Allocates both particle ping-pong buffers, both counter buffers, a three-slot parameter
+    /// upload ring, and the indirect draw command. Requires storage buffers and retained buffer leases.
     [[nodiscard]] bool Initialize(std::size_t initialCapacity);
     [[nodiscard]] bool EnsureCapacity(std::size_t requiredCapacity);
 
