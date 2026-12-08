@@ -714,7 +714,12 @@ void VfxInstance::Tick(const float dt,
                              const VfxOwner& owner,
                              const float externalSpawnScale,
                              const std::span<const VfxColliderVolume> sceneColliders) {
-    if (!m_initialized || m_killed || !std::isfinite(dt)) {
+    if (!m_initialized || m_killed || !std::isfinite(dt) ||
+        !Math::IsFinite(owner.position) || !Math::IsFinite(owner.velocity)) {
+        return;
+    }
+    VfxOwner safeOwner = owner;
+    if (!Math::TryNormalize(owner.rotation, safeOwner.rotation)) {
         return;
     }
     const float safeExternalSpawnScale =
@@ -750,11 +755,11 @@ void VfxInstance::Tick(const float dt,
         const float startFrac = static_cast<float>(step) / static_cast<float>(substeps);
         const float endFrac = static_cast<float>(step + 1U) / static_cast<float>(substeps);
         VfxOwner stepOwner = owner;
-        stepOwner.position = LerpVec3(frameStartPos, owner.position, endFrac);
-        const Math::Vector3 prevStepPos = LerpVec3(frameStartPos, owner.position, startFrac);
+        stepOwner.position = LerpVec3(frameStartPos, safeOwner.position, endFrac);
+        const Math::Vector3 prevStepPos = LerpVec3(frameStartPos, safeOwner.position, startFrac);
         StepSingleSubstep(subDt, prevStepPos, stepOwner, safeExternalSpawnScale, sceneColliders);
     }
-    m_lastOwnerPos = owner.position;
+    m_lastOwnerPos = safeOwner.position;
     if (m_profilingEnabled) {
         m_lastTickCpuMs = static_cast<float>(
             std::chrono::duration<double, std::milli>(
