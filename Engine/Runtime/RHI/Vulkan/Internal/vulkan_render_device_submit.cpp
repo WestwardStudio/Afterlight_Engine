@@ -1620,30 +1620,12 @@ void VulkanRenderDevice::Present() {
     VkResult fenceWait = impl.vk.vkWaitForFences(impl.device, 1U, &slot.inFlightFence, VK_TRUE,
                                                  Impl::kInFlightFenceTimeoutNs);
     if (fenceWait == VK_TIMEOUT) {
-        AE_WARNING("VulkanRenderDevice::Present: the previous frame did not complete within the "
-                    "in-flight timeout (an unsatisfied SubmitWithSync wait?); releasing its waits and "
-                    "going inert");
-        for (const auto& [stuckSemaphore, stuckValue] : slot.inFlightWaits) {
-            std::uint64_t current = 0U;
-            if (impl.vk.vkGetSemaphoreCounterValue(impl.device, stuckSemaphore, &current) == VK_SUCCESS &&
-                current < stuckValue) {
-                VkSemaphoreSignalInfo release{};
-                release.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-                release.semaphore = stuckSemaphore;
-                release.value = stuckValue;
-                static_cast<void>(impl.vk.vkSignalSemaphore(impl.device, &release));
-            }
-        }
-        const VkResult releasedWaitResult =
-            impl.vk.vkWaitForFences(impl.device, 1U, &slot.inFlightFence, VK_TRUE, UINT64_MAX);
-        slot.inFlightWaits.clear();
-        if (releasedWaitResult == VK_SUCCESS) {
-            impl.FlushFrameSlotRetirements(slot);
-        } else {
-            // The frame may still be executing (or the device may be lost). Preserve every
-            // native lease until device teardown; never flush retirements on an unknown fence.
-            impl.usable = false;
-        }
+        // A timeout does not establish that the queue stopped using its resources. Do not try
+        // to force-signal application semaphores or block forever on a second fence wait:
+        // either action can hide a real dependency failure or hang the render thread.
+        // Preserve frame leases and deferred retirements; device teardown owns their release.
+        AE_WARNING("VulkanRenderDevice::Present: frame fence timed out; preserving GPU leases "
+                    "and disabling further submissions");
         impl.usable = false;
         return;
     }
