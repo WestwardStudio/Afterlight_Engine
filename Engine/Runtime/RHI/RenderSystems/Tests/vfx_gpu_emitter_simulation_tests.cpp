@@ -65,6 +65,106 @@ namespace {
     return particles;
 }
 
+[[nodiscard]] std::uint32_t HashGpuParticleSeed(std::uint32_t value) noexcept {
+    value ^= value >> 16U;
+    value *= 0x7feb352dU;
+    value ^= value >> 15U;
+    value *= 0x846ca68bU;
+    value ^= value >> 16U;
+    return value;
+}
+
+[[nodiscard]] std::vector<VfxGpuParticleState> SimulateCpuReference(
+    const std::vector<VfxGpuParticleState>& source,
+    const VfxGpuSimulationParams& params) {
+    std::vector<VfxGpuParticleState> result;
+    result.reserve(std::min<std::size_t>(params.maxParticles, source.size() + params.spawnCount));
+    const float dt = params.deltaSeconds;
+    const float dragScale = std::max(0.0F, 1.0F - params.dragCoefficient * dt);
+    std::uint32_t nextParticleId = 0U;
+
+    for (VfxGpuParticleState particle : source) {
+        nextParticleId = std::max(nextParticleId, particle.id + 1U);
+        if ((particle.flags & kVfxGpuParticleAlive) == 0U) {
+            continue;
+        }
+        particle.velocityX = (particle.velocityX + params.accelerationX * dt) * dragScale;
+        particle.velocityY = (particle.velocityY + params.accelerationY * dt) * dragScale;
+        particle.velocityZ = (particle.velocityZ + params.accelerationZ * dt) * dragScale;
+        particle.positionX += particle.velocityX * dt;
+        particle.positionY += particle.velocityY * dt;
+        particle.positionZ += particle.velocityZ * dt;
+        particle.ageSeconds += dt;
+        particle.lifetimeSeconds -= dt;
+        particle.rotationRadians += particle.spinRadiansPerSecond * dt;
+        if (particle.lifetimeSeconds > 0.0F) {
+            result.push_back(particle);
+        }
+    }
+
+    for (std::uint32_t index = 0U; index < params.spawnCount; ++index) {
+        VfxGpuParticleState particle;
+        particle.positionX = params.spawnPositionX;
+        particle.positionY = params.spawnPositionY;
+        particle.positionZ = params.spawnPositionZ;
+        particle.velocityX = params.spawnVelocityX;
+        particle.velocityY = params.spawnVelocityY;
+        particle.velocityZ = params.spawnVelocityZ;
+        particle.lifetimeSeconds = params.spawnLifetimeSeconds;
+        particle.colorR = params.spawnColorR;
+        particle.colorG = params.spawnColorG;
+        particle.colorB = params.spawnColorB;
+        particle.colorA = params.spawnColorA;
+        particle.sizeX = params.spawnSizeX;
+        particle.sizeY = params.spawnSizeY;
+        particle.rotationRadians = params.spawnRotationRadians;
+        particle.spinRadiansPerSecond = params.spawnSpinRadiansPerSecond;
+        particle.id = nextParticleId++;
+        particle.seed = HashGpuParticleSeed(particle.id ^ params.randomSeed);
+        particle.flags = kVfxGpuParticleAlive;
+        result.push_back(particle);
+    }
+
+    std::sort(result.begin(), result.end(),
+              [](const VfxGpuParticleState& lhs, const VfxGpuParticleState& rhs) {
+                  return lhs.id < rhs.id;
+              });
+    if (result.size() > params.maxParticles) {
+        result.resize(params.maxParticles);
+    }
+    return result;
+}
+
+void ExpectGpuParticlesMatchCpuReference(
+    const std::vector<VfxGpuParticleState>& actual,
+    const std::vector<VfxGpuParticleState>& expected) {
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t index = 0U; index < expected.size(); ++index) {
+        const VfxGpuParticleState& a = actual[index];
+        const VfxGpuParticleState& e = expected[index];
+        SCOPED_TRACE("particle id " + std::to_string(e.id));
+        EXPECT_EQ(a.id, e.id);
+        EXPECT_EQ(a.seed, e.seed);
+        EXPECT_EQ(a.flags, e.flags);
+        EXPECT_NEAR(a.positionX, e.positionX, 2.0e-5F);
+        EXPECT_NEAR(a.positionY, e.positionY, 2.0e-5F);
+        EXPECT_NEAR(a.positionZ, e.positionZ, 2.0e-5F);
+        EXPECT_NEAR(a.velocityX, e.velocityX, 2.0e-5F);
+        EXPECT_NEAR(a.velocityY, e.velocityY, 2.0e-5F);
+        EXPECT_NEAR(a.velocityZ, e.velocityZ, 2.0e-5F);
+        EXPECT_NEAR(a.ageSeconds, e.ageSeconds, 2.0e-5F);
+        EXPECT_NEAR(a.lifetimeSeconds, e.lifetimeSeconds, 2.0e-5F);
+        EXPECT_NEAR(a.colorR, e.colorR, 2.0e-5F);
+        EXPECT_NEAR(a.colorG, e.colorG, 2.0e-5F);
+        EXPECT_NEAR(a.colorB, e.colorB, 2.0e-5F);
+        EXPECT_NEAR(a.colorA, e.colorA, 2.0e-5F);
+        EXPECT_NEAR(a.sizeX, e.sizeX, 2.0e-5F);
+        EXPECT_NEAR(a.sizeY, e.sizeY, 2.0e-5F);
+        EXPECT_NEAR(a.rotationRadians, e.rotationRadians, 2.0e-5F);
+        EXPECT_NEAR(a.spinRadiansPerSecond, e.spinRadiansPerSecond, 2.0e-5F);
+    }
+}
+
 [[nodiscard]] VfxGpuSimulationParams MakeGpuParams(const std::uint32_t spawnCount) {
     VfxGpuSimulationParams params;
     params.deltaSeconds = 1.0F / 60.0F;
@@ -189,6 +289,7 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
     ASSERT_TRUE(simulation->Seed(initial));
 
     const VfxGpuSimulationParams params = MakeGpuParams(2U);
+    const auto expectedParticles = SimulateCpuReference(initial, params);
     RunStep(params);
 
     const VfxGpuParticleCounters counters = ReadCounters();
@@ -231,6 +332,7 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
 
     const auto particles = ReadParticles(counters.liveCount);
     ASSERT_EQ(particles.size(), 4U);
+    ExpectGpuParticlesMatchCpuReference(particles, expectedParticles);
     EXPECT_EQ(particles[0].id, 2U);
     EXPECT_EQ(particles[1].id, 3U);
     EXPECT_EQ(particles[2].id, 4U);
