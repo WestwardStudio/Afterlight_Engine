@@ -435,6 +435,7 @@ void VfxSpriteRenderer::Destroy(IRenderDevice& renderDevice) noexcept {
     m_additiveFallbackProgram.reset();
 
     m_preparedBatches.clear();
+    m_preparedGpuBatches.clear();
     m_preparedRibbons.clear();
     m_opaqueRanges.clear();
     m_translucentRanges.clear();
@@ -578,6 +579,7 @@ void VfxSpriteRenderer::PrepareFrameBatches(IRenderDevice& renderDevice,
                                                   const VfxDrawList& drawList,
                                                   const VfxSpriteFrameContext& frameContext) {
     m_preparedBatches.clear();
+    m_preparedGpuBatches.clear();
     m_preparedRibbons.clear();
     m_opaqueRanges.clear();
     m_translucentRanges.clear();
@@ -742,9 +744,18 @@ std::size_t VfxSpriteRenderer::RecordOpaqueBatches(ICommandBuffer& commandBuffer
                                                          const AppearanceResolver& resolver,
                                                          std::size_t* const outInstancesDrawn,
                                                          std::size_t* const outGpuIndirectDrawCalls) {
-    return RecordBatchList(
+    std::size_t drawCalls = RecordBatchList(
         m_opaqueRanges, false, commandBuffer, frameContext, resolver, outInstancesDrawn,
         outGpuIndirectDrawCalls);
+    for (const VfxGpuSpriteBatch& batch : m_preparedGpuBatches) {
+        if (batch.appearance.blend == 2 &&
+            RecordGpuEmitterBatch(commandBuffer, frameContext, batch.appearance,
+                                  batch.spriteInstanceBuffer, batch.indirectDrawCommandBuffer,
+                                  resolver, outGpuIndirectDrawCalls)) {
+            ++drawCalls;
+        }
+    }
+    return drawCalls;
 }
 
 std::size_t VfxSpriteRenderer::RecordTranslucentBatches(ICommandBuffer& commandBuffer,
@@ -756,6 +767,14 @@ std::size_t VfxSpriteRenderer::RecordTranslucentBatches(ICommandBuffer& commandB
     std::size_t drawCalls = RecordBatchList(
         m_translucentRanges, true, commandBuffer, frameContext, resolver, outInstancesDrawn,
         outGpuIndirectDrawCalls);
+    for (const VfxGpuSpriteBatch& batch : m_preparedGpuBatches) {
+        if (batch.appearance.blend != 2 &&
+            RecordGpuEmitterBatch(commandBuffer, frameContext, batch.appearance,
+                                  batch.spriteInstanceBuffer, batch.indirectDrawCommandBuffer,
+                                  resolver, outGpuIndirectDrawCalls)) {
+            ++drawCalls;
+        }
+    }
     if (m_ribbonUploadReady && m_ribbonVertexBuffer != kInvalidBufferHandle &&
         !m_ribbonRanges.empty()) {
         const Math::Vector2 invViewport{
