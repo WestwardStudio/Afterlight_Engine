@@ -225,6 +225,8 @@ bool VfxGpuEmitterBuffers::EnsureCapacity(const std::size_t requiredCapacity) {
     m_currentIndex = 0U;
     m_seeded = false;
     m_parametersUploaded = false;
+    m_nextParticleId = 0U;
+    m_pendingSpawnCount = 0U;
     ++m_diagnostics.bufferSetAllocations;
     return true;
 }
@@ -287,6 +289,8 @@ bool VfxGpuEmitterBuffers::UploadInitialState(
 
     m_seeded = true;
     m_parametersUploaded = false;
+    m_nextParticleId = nextParticleId;
+    m_pendingSpawnCount = 0U;
     ++m_diagnostics.seedUploads;
     return true;
 }
@@ -297,6 +301,7 @@ bool VfxGpuEmitterBuffers::UploadParameters(const VfxGpuSimulationParams& params
         params.dragCoefficient < 0.0F || params.spawnLifetimeSeconds <= 0.0F ||
         params.spawnSizeX < 0.0F || params.spawnSizeY < 0.0F ||
         params.spawnCount > m_capacity ||
+        params.spawnCount > std::numeric_limits<std::uint32_t>::max() - m_nextParticleId ||
         (params.maxParticles != 0U && params.maxParticles > m_capacity)) {
         m_parametersUploaded = false;
         ++m_diagnostics.rejectedOperations;
@@ -319,6 +324,7 @@ bool VfxGpuEmitterBuffers::UploadParameters(const VfxGpuSimulationParams& params
         return false;
     }
     m_parametersUploaded = true;
+    m_pendingSpawnCount = safeParams.spawnCount;
     ++m_diagnostics.parameterUploads;
     return true;
 }
@@ -382,6 +388,8 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
     // Dispatches are recorded in order on the frame command buffer. The next frame therefore
     // consumes this frame's destination even on retained backends whose GPU replay is deferred.
     m_currentIndex = 1U - m_currentIndex;
+    m_nextParticleId += m_pendingSpawnCount;
+    m_pendingSpawnCount = 0U;
     m_parametersUploaded = false;
     m_parameterIndex = (m_parameterIndex + 1U) % 3U;
     ++m_diagnostics.dispatchesRecorded;
