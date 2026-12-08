@@ -105,13 +105,17 @@ layout(std430, binding = 5) readonly buffer VfxSimulationParams {
     uvec4 countsAndSeed;           // spawnCount, maxParticles, randomSeed, flags
 } params;
 
-uint HashSeed(uint value) {
-    value ^= value >> 16u;
-    value *= 0x7feb352du;
-    value ^= value >> 15u;
-    value *= 0x846ca68bu;
-    value ^= value >> 16u;
-    return value;
+// Must stay bit-identical to VFX::HashVfxSeed(emitterSeed, particleId).
+// GLSL uint arithmetic wraps modulo 2^32, matching the CPU unsigned implementation.
+uint HashVfxSeed(uint emitterSeed, uint particleId) {
+    uint h = emitterSeed * 0x9e3779b1u + 0x85ebca77u;
+    h ^= particleId + 0xc2b2ae3du + (h << 6u) + (h >> 2u);
+    h ^= h >> 16u;
+    h *= 0x7feb352du;
+    h ^= h >> 15u;
+    h *= 0x846ca68bu;
+    h ^= h >> 16u;
+    return h;
 }
 
 void main() {
@@ -155,7 +159,7 @@ void main() {
         particle.sizeRotationSpin.z += particle.sizeRotationSpin.w * dt;
     } else {
         const uint particleId = atomicAdd(destinationCounters.nextParticleId, 1u);
-        const uint particleSeed = HashSeed(particleId ^ params.countsAndSeed.z);
+        const uint particleSeed = HashVfxSeed(params.countsAndSeed.z, particleId);
         particle.positionAge = vec4(params.spawnPositionRotation.xyz, 0.0);
         particle.velocityLifetime = vec4(params.spawnVelocitySpin.xyz, spawnDynamics.y);
         particle.color = params.spawnColor;
