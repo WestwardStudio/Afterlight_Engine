@@ -115,6 +115,36 @@ TEST(VfxProgramTest, EveryStarterTemplateIsValidAndCompilesAllEmitters) {
     }
 }
 
+TEST(VfxProgramTest, EveryStarterTemplateSurvivesAefxSaveLoadAndCompiles) {
+    const auto dir = ::AE::Tests::MakeTestCaseDirectory("starter-template-roundtrip");
+
+    for (const ParticleTemplateInfo& info : GetParticleTemplates()) {
+        SCOPED_TRACE(std::string(info.name));
+        const ParticleSystemAsset original = CreateParticleTemplate(info.kind);
+        const std::filesystem::path assetPath =
+            dir / (std::string(info.name) + ".aefx");
+
+        ASSERT_TRUE(IsParticleSystemAssetValid(original));
+        ASSERT_TRUE(SaveParticleSystemAsset(original, assetPath));
+
+        ParticleSystemAsset loaded;
+        ASSERT_TRUE(LoadParticleSystemAsset(assetPath, loaded));
+        EXPECT_EQ(loaded, original);
+
+        for (std::size_t emitterIndex = 0U; emitterIndex < loaded.emitters.size(); ++emitterIndex) {
+            ParticleProgram program;
+            std::vector<ParticleCompileMessage> messages;
+            ASSERT_TRUE(CompileParticleEmitter(loaded, emitterIndex, program, messages));
+            EXPECT_FALSE(program.renderers.empty());
+            EXPECT_TRUE(std::none_of(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+                return message.severity == ParticleCompileMessage::Severity::Error;
+            }));
+        }
+    }
+
+    std::filesystem::remove_all(dir);
+}
+
 TEST(VfxProgramTest, ReportsAllRequiredCompileErrors) {
     ParticleProgram program;
     std::vector<ParticleCompileMessage> messages;
