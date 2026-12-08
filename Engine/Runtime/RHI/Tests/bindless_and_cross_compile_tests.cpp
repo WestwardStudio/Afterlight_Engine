@@ -16,6 +16,7 @@ TEST(BindlessTextureTableTest, RegistersRecyclesAndAutoUnregistersOnDestroy) {
     EXPECT_TRUE(device.SupportsBindlessTextures());
     EXPECT_EQ(device.GetCapabilities().bindlessTextures, RenderFeatureSupport::Model);
     EXPECT_EQ(device.GetCapabilities().maxBindlessTextures, kDefaultMaxBindlessTextures);
+    EXPECT_EQ(device.GetCapabilities().maxUniformBufferSizeBytes, 16U * 1024U);
 
     TextureDesc desc{};
     desc.width = 4U;
