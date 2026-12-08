@@ -5219,7 +5219,11 @@ struct Renderer3D::Impl {
             const RenderItem& representative = items[batch.firstItem];
             const MaterialGpuResources* const materialResources =
                 ResolveMaterialGpuResources(representative.materialHandle);
-            if (materialResources == nullptr || !materialResources->supportsInstancing) {
+            if (materialResources == nullptr || !materialResources->supportsInstancing ||
+                materialResources == &defaultLitMaterialResources) {
+                // The built-in direct-instancing shader intentionally does not consume the
+                // indirect visible-index buffer. Keep it on the direct instanced path until its
+                // dedicated AE_INDIRECT_INSTANCED variant is available.
                 continue;
             }
             const MeshGpuResources& meshResources = ResolveMeshGpuResources(representative);
@@ -5308,7 +5312,9 @@ struct Renderer3D::Impl {
             // MeshColorProgram returns, so folding it in here would swap an additive material for
             // the straight-alpha fade variant at full opacity.
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
-            Shader::ShaderProgram* const program = MeshColorInstancedProgram(*materialResources, blendedVariant);
+            Shader::ShaderProgram* const program = materialResources->supportsInstancing
+                ? MeshColorInstancedProgram(*materialResources, blendedVariant)
+                : MeshColorProgram(*materialResources, blendedVariant);
             if (material == nullptr || program == nullptr) {
                 continue; // Still compiling or invalid: never bind a stale raw material pipeline.
             }
