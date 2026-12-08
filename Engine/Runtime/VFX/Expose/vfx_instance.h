@@ -171,7 +171,10 @@ public:
     [[nodiscard]] std::size_t GetLiveCount() const noexcept;
     [[nodiscard]] std::size_t GetEmitterCount() const noexcept { return m_emitters.size(); }
     [[nodiscard]] const ParticleProgram& GetProgram(std::size_t emitterIndex) const;
-    [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;\n    [[nodiscard]] const VfxSimulationOwnershipManager& GetSimulationOwnership() const noexcept {\n        return m_simulationOwnership;\n    }
+    [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;
+    [[nodiscard]] const VfxSimulationOwnershipManager& GetSimulationOwnership() const noexcept {
+        return m_simulationOwnership;
+    }
     /// Begins a backend handoff. The emitter is paused on both simulators until completion.
     [[nodiscard]] bool BeginEmitterSimulationTransfer(std::size_t emitterIndex,
                                                        VfxSimulationOwner target,
