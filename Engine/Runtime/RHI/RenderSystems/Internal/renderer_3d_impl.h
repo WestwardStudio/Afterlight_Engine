@@ -3756,6 +3756,7 @@ struct Renderer3D::Impl {
             bool meshItemsDrawnInstanced = false;
             const RenderDeviceCapabilities shadowCaps = renderDevice.GetCapabilities();
             const bool useUboShadowInstancing =
+                renderDevice.GetBackendName() == "OpenGL" &&
                 shadowCaps.storageBuffers == RenderFeatureSupport::Unsupported &&
                 shadowCaps.maxUniformBufferSizeBytes >=
                     32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
@@ -5459,6 +5460,7 @@ struct Renderer3D::Impl {
         constexpr std::uint32_t kLitInstanceUboBytes =
             64U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
         const bool useUboInstancing =
+            renderDevice.GetBackendName() == "OpenGL" &&
             instancingCaps.storageBuffers == RenderFeatureSupport::Unsupported &&
             instancingCaps.maxUniformBufferSizeBytes >= kLitInstanceUboBytes;
         InstancePassBuffers* const passBuffers =
@@ -6214,8 +6216,13 @@ struct Renderer3D::Impl {
         };
 
         BuildPrimitiveBatches(items);
+        const bool primitiveSsboInstancingAvailable =
+            renderDevice.GetCapabilities().storageBuffers != RenderFeatureSupport::Unsupported;
         bool anyBatchableInstanced = false;
         for (const RenderBatch& batch : primitiveBatches.batches) {
+            if (!primitiveSsboInstancingAvailable) {
+                break;
+            }
             if (batch.itemCount < 2U) {
                 continue;
             }
