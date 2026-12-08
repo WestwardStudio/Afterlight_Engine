@@ -197,6 +197,8 @@ private:
     std::uint32_t m_nextAutoSeed = 1U;
     std::unordered_map<std::string, CachedAssetEntry> m_assetCache;
     std::vector<InstanceSlot> m_slots;
+    // Compact active slots once per tick so the simulation pass does not rescan sparse free slots.
+    std::vector<std::uint32_t> m_activeSlotIndicesScratch;
     std::vector<std::uint32_t> m_freeSlotIndices;
     std::vector<VfxColliderVolume> m_sceneColliders;
     float m_hotReloadPollAccumulator = 0.0F;
