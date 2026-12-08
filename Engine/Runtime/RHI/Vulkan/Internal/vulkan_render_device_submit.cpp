@@ -2415,19 +2415,39 @@ RenderOperationResult VulkanRenderDevice::FlushPendingWork() {
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1U;
         submitInfo.pCommandBuffers = &flushCmd;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, fence) == VK_SUCCESS;
+        const VkResult submitResult =
+            impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, fence);
+        ok = submitResult == VK_SUCCESS;
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
     }
     if (ok) {
-        ok = impl.vk.vkWaitForFences(impl.device, 1U, &fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+        const VkResult waitResult =
+            impl.vk.vkWaitForFences(impl.device, 1U, &fence, VK_TRUE, UINT64_MAX);
+        ok = waitResult == VK_SUCCESS;
+        if (waitResult != VK_SUCCESS) {
+            // A failed wait after a successful submit leaves GPU completion unknown. Retire
+            // leases through the lost-device path; never free resources the queue may still use.
+            impl.usable = false;
+        }
     }
-    if (fence != VK_NULL_HANDLE) {
-        impl.vk.vkDestroyFence(impl.device, fence, nullptr);
+    if (impl.usable) {
+        if (fence != VK_NULL_HANDLE) {
+            impl.vk.vkDestroyFence(impl.device, fence, nullptr);
+        }
+        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &flushCmd);
+    } else {
+        // Native fence/command-buffer teardown is delegated to device destruction after loss.
+        fence = VK_NULL_HANDLE;
+        flushCmd = VK_NULL_HANDLE;
     }
-    impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &flushCmd);
     pendingSubmissions.clear();
     CollectRetiredTextures();
     CollectRetiredBuffers();
-    return ok ? RenderOperationResult::Success : RenderOperationResult::SystemError;
+    return ok ? RenderOperationResult::Success
+              : (impl.usable ? RenderOperationResult::SystemError
+                             : RenderOperationResult::DeviceUnavailable);
 }
 RenderOperationResult VulkanRenderDevice::WaitIdle() {
     if (!IsUsable())
