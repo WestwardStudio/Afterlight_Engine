@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <string>
+#include <unordered_set>
 
 namespace AE::Render {
 
@@ -24,6 +27,82 @@ bool ValidateParticleRenderSnapshot(const ParticleRenderSnapshot& snapshot,
             return false;
         }
     }
+    return true;
+}
+
+bool ParticleRenderBridge::BuildGpuParticleSeed(
+    const VFX::VfxEmitterState& state,
+    std::vector<VfxGpuParticleState>& outParticles,
+    std::string* const outError) {
+    const auto reject = [outError](const char* const message) {
+        if (outError != nullptr) {
+            *outError = message;
+        }
+        return false;
+    };
+    if (outError != nullptr) {
+        outError->clear();
+    }
+    if (state.liveCount > kVfxGpuMaximumParticleCapacity) {
+        return reject("CPU VFX emitter exceeds the GPU particle capacity limit.");
+    }
+
+    const std::size_t count = state.liveCount;
+    const auto hasCount = [count](const auto& lane) { return lane.size() >= count; };
+    if (!hasCount(state.posX) || !hasCount(state.posY) || !hasCount(state.posZ) ||
+        !hasCount(state.velX) || !hasCount(state.velY) || !hasCount(state.velZ) ||
+        !hasCount(state.age) || !hasCount(state.lifetime) ||
+        !hasCount(state.colR) || !hasCount(state.colG) || !hasCount(state.colB) ||
+        !hasCount(state.colA) || !hasCount(state.sizeX) || !hasCount(state.sizeY) ||
+        !hasCount(state.rotation) || !hasCount(state.spin) ||
+        !hasCount(state.id) || !hasCount(state.seed)) {
+        return reject("CPU VFX emitter has an incomplete SoA lane; GPU ownership was not transferred.");
+    }
+
+    std::vector<VfxGpuParticleState> candidate;
+    candidate.reserve(count);
+    std::unordered_set<std::uint32_t> uniqueIds;
+    uniqueIds.reserve(count);
+    for (std::size_t index = 0U; index < count; ++index) {
+        VfxGpuParticleState particle;
+        particle.positionX = state.posX[index];
+        particle.positionY = state.posY[index];
+        particle.positionZ = state.posZ[index];
+        particle.ageSeconds = state.age[index];
+        particle.velocityX = state.velX[index];
+        particle.velocityY = state.velY[index];
+        particle.velocityZ = state.velZ[index];
+        particle.lifetimeSeconds = state.lifetime[index];
+        particle.colorR = state.colR[index];
+        particle.colorG = state.colG[index];
+        particle.colorB = state.colB[index];
+        particle.colorA = state.colA[index];
+        particle.sizeX = state.sizeX[index];
+        particle.sizeY = state.sizeY[index];
+        particle.rotationRadians = state.rotation[index];
+        particle.spinRadiansPerSecond = state.spin[index];
+        particle.id = state.id[index];
+        particle.seed = state.seed[index];
+        particle.flags = kVfxGpuParticleAlive;
+
+        const float values[] = {
+            particle.positionX, particle.positionY, particle.positionZ, particle.ageSeconds,
+            particle.velocityX, particle.velocityY, particle.velocityZ, particle.lifetimeSeconds,
+            particle.colorR, particle.colorG, particle.colorB, particle.colorA,
+            particle.sizeX, particle.sizeY, particle.rotationRadians, particle.spinRadiansPerSecond,
+        };
+        const bool finite = std::all_of(std::begin(values), std::end(values),
+                                        [](const float value) { return std::isfinite(value); });
+        if (!finite || particle.ageSeconds < 0.0F || particle.lifetimeSeconds <= 0.0F ||
+            particle.sizeX < 0.0F || particle.sizeY < 0.0F ||
+            particle.id == std::numeric_limits<std::uint32_t>::max() ||
+            !uniqueIds.insert(particle.id).second) {
+            return reject("CPU VFX emitter contains invalid particle attributes or duplicate IDs.");
+        }
+        candidate.push_back(particle);
+    }
+
+    outParticles = std::move(candidate);
     return true;
 }
 
