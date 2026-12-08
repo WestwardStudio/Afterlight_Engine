@@ -446,6 +446,10 @@ struct MaterialGpuResources {
     Asset::AssetGuid assignedGraphGuid = Asset::kInvalidAssetGuid;
     Asset::AssetGuid shaderGraphGuid = Asset::kInvalidAssetGuid;
     bool graphCompileFailed = false;
+    /// Built-in lit instanced variants. Kept separate from the regular programs so the
+    /// renderer never submits multiple instances to a shader that only reads uModel.
+    std::shared_ptr<Shader::ShaderProgram> instancedProgram{};
+    std::shared_ptr<Shader::ShaderProgram> instancedBlendedProgram{};
 };
 
 /// Picks the program a material draws with. `blended` is true for anything that must not write
@@ -467,6 +471,14 @@ struct MaterialGpuResources {
         return nullptr;
     }
     return resources.program.get();
+}
+
+/// Selects the built-in instanced variant. Never falls back to the non-instanced program:
+/// doing so would draw every instance with the same uModel and silently overlap the meshes.
+[[nodiscard]] inline Shader::ShaderProgram* MeshColorInstancedProgram(
+    const MaterialGpuResources& resources, bool blended) noexcept {
+    const auto& candidate = blended ? resources.instancedBlendedProgram : resources.instancedProgram;
+    return candidate != nullptr && candidate->IsValid() ? candidate.get() : nullptr;
 }
 
 /// Fixed texture-unit slots used by the built-in lit path: three core material maps, shadow cascades
@@ -1857,6 +1869,8 @@ struct Renderer3D::Impl {
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitBlendedProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitEarlyZProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedBlendedProgramsByProfile{};
     RendererProfileResolution rendererProfileResolution{};
     /// Programs that already received this render pass's frame-wide lighting & shadow uniforms.
     std::vector<const Shader::ShaderProgram*> frameUniformUploadedPrograms;
@@ -2320,6 +2334,33 @@ struct Renderer3D::Impl {
         }
         defaultLitMaterialResources.program = defaultLitProgramsByProfile[idx];
         defaultLitMaterialResources.blendedProgram = defaultLitBlendedProgramsByProfile[idx];
+        if (renderDevice.GetCapabilities().storageBuffers != RenderFeatureSupport::Unsupported) {
+            if (defaultLitInstancedProgramsByProfile[idx] == nullptr) {
+                Shader::ShaderProgramStagesDesc instancedDesc = MakeLitStagesDescForProfile(profile);
+                instancedDesc.vertexSource.extraDefines.emplace_back("AE_INSTANCED", "1");
+                instancedDesc.debugName = "BuiltInLit instanced (" +
+                    std::string(Platform::GetRendererProfileName(profile)) + ")";
+                defaultLitInstancedProgramsByProfile[idx] = shaderManager.CreateProgramFromStages(instancedDesc);
+
+                Shader::ShaderProgramStagesDesc instancedBlendedDesc = instancedDesc;
+                instancedBlendedDesc.depthWriteEnabled = false;
+                instancedBlendedDesc.blendMode = PipelineBlendMode::SourceAlphaOver;
+                instancedBlendedDesc.depthCompare = DepthCompare::LessOrEqual;
+                instancedBlendedDesc.debugName = instancedDesc.debugName + " blended";
+                defaultLitInstancedBlendedProgramsByProfile[idx] =
+                    shaderManager.CreateProgramFromStages(instancedBlendedDesc);
+            }
+            defaultLitMaterialResources.instancedProgram = defaultLitInstancedProgramsByProfile[idx];
+            defaultLitMaterialResources.instancedBlendedProgram =
+                defaultLitInstancedBlendedProgramsByProfile[idx];
+            defaultLitMaterialResources.supportsInstancing =
+                defaultLitMaterialResources.instancedProgram != nullptr &&
+                defaultLitMaterialResources.instancedBlendedProgram != nullptr;
+        } else {
+            defaultLitMaterialResources.instancedProgram.reset();
+            defaultLitMaterialResources.instancedBlendedProgram.reset();
+            defaultLitMaterialResources.supportsInstancing = false;
+        }
         if (defaultLitEarlyZProgramsByProfile[idx] == nullptr) {
             Shader::ShaderProgramStagesDesc earlyZDesc = MakeLitStagesDescForProfile(profile);
             earlyZDesc.fragmentSource.extraDefines.emplace_back("AE_EARLY_Z", "1");
@@ -5187,7 +5228,7 @@ struct Renderer3D::Impl {
             }
             const Asset::MaterialAsset* const material = representative.materialHandle.TryGet();
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
-            if (material == nullptr || MeshColorProgram(*materialResources, blendedVariant) == nullptr) {
+            if (material == nullptr || MeshColorInstancedProgram(*materialResources, blendedVariant) == nullptr) {
                 continue;
             }
             FrustumCullIndirect* const cullIndirect = AcquireIndirectCull();
@@ -5267,7 +5308,7 @@ struct Renderer3D::Impl {
             // MeshColorProgram returns, so folding it in here would swap an additive material for
             // the straight-alpha fade variant at full opacity.
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
-            Shader::ShaderProgram* const program = MeshColorProgram(*materialResources, blendedVariant);
+            Shader::ShaderProgram* const program = MeshColorInstancedProgram(*materialResources, blendedVariant);
             if (material == nullptr || program == nullptr) {
                 continue; // Still compiling or invalid: never bind a stale raw material pipeline.
             }
@@ -6022,7 +6063,7 @@ struct Renderer3D::Impl {
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
             Shader::ShaderProgram* program =
                 material != nullptr && materialResources != nullptr
-                    ? MeshColorProgram(*materialResources, blendedVariant)
+                    ? MeshColorInstancedProgram(*materialResources, blendedVariant)
                     : nullptr;
             if (program == nullptr || !materialResources->supportsInstancing) {
                 recordRange(batch.firstItem, batch.itemCount);
