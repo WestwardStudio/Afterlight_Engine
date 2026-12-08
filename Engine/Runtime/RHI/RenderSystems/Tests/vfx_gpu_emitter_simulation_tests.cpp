@@ -1,0 +1,260 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "vfx_gpu_emitter_simulation.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "event_system.h"
+#include "compute_system.h"
+#include "gl_render_device.h"
+#include "null_render_device.h"
+#include "window_manager.h"
+
+#ifndef GL_GLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES 1
+#endif
+#include <GL/gl.h>
+
+namespace AE::Render::Tests {
+namespace {
+
+[[nodiscard]] VfxGpuParticleState MakeGpuParticle(const std::uint32_t id,
+                                                   const float lifetime = 5.0F) {
+    VfxGpuParticleState particle;
+    particle.positionX = 0.125F + static_cast<float>(id) * 0.3F;
+    particle.positionY = -2.75F + static_cast<float>(id) * 0.17F;
+    particle.positionZ = 13.375F - static_cast<float>(id) * 0.9F;
+    particle.ageSeconds = 0.015F;
+    particle.velocityX = 1.125F - static_cast<float>(id) * 0.23F;
+    particle.velocityY = 0.775F + static_cast<float>(id) * 0.31F;
+    particle.velocityZ = -4.25F + static_cast<float>(id) * 0.13F;
+    particle.lifetimeSeconds = lifetime;
+    particle.colorR = 0.25F;
+    particle.colorG = 0.5F;
+    particle.colorB = 0.75F;
+    particle.colorA = 1.0F;
+    particle.sizeX = 0.8F;
+    particle.sizeY = 1.2F;
+    particle.rotationRadians = 0.3F;
+    particle.spinRadiansPerSecond = 0.7F;
+    particle.id = id;
+    particle.seed = id * 17U + 3U;
+    particle.flags = kVfxGpuParticleAlive;
+    return particle;
+}
+
+[[nodiscard]] std::vector<VfxGpuParticleState> MakeGpuParticles(
+    const std::size_t count, const float lifetime = 5.0F) {
+    std::vector<VfxGpuParticleState> particles;
+    particles.reserve(count);
+    for (std::size_t index = 0U; index < count; ++index) {
+        particles.push_back(MakeGpuParticle(static_cast<std::uint32_t>(index + 1U), lifetime));
+    }
+    return particles;
+}
+
+[[nodiscard]] VfxGpuSimulationParams MakeGpuParams(const std::uint32_t spawnCount) {
+    VfxGpuSimulationParams params;
+    params.deltaSeconds = 1.0F / 60.0F;
+    params.accelerationY = -9.81F;
+    params.dragCoefficient = 0.15F;
+    params.spawnLifetimeSeconds = 1.25F;
+    params.spawnSizeX = 0.75F;
+    params.spawnSizeY = 1.1F;
+    params.spawnPositionX = 1.25F;
+    params.spawnPositionY = -0.5F;
+    params.spawnPositionZ = 2.0F;
+    params.spawnVelocityX = 0.25F;
+    params.spawnVelocityY = 2.5F;
+    params.spawnVelocityZ = -0.75F;
+    params.spawnColorR = 1.5F;
+    params.spawnColorG = 0.4F;
+    params.spawnColorB = 0.2F;
+    params.spawnColorA = 0.9F;
+    params.spawnCount = spawnCount;
+    params.randomSeed = 0x12345678U;
+    return params;
+}
+
+[[nodiscard]] Window::WindowDesc MakeVfxGpuTestWindowDesc() {
+    Window::WindowDesc desc;
+    desc.title = "ae_vfx_gpu_emitter_simulation_ae_tests";
+    desc.width = 64;
+    desc.height = 64;
+    desc.glVersionMajor = 4;
+    desc.glVersionMinor = 5;
+    return desc;
+}
+
+class VfxGpuEmitterSimulationGlTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        windowManager =
+            std::make_unique<Window::WindowManager>(eventSystem, MakeVfxGpuTestWindowDesc());
+        if (!windowManager->IsValid()) {
+            GTEST_SKIP() << "No display available for OpenGL compute tests (run under xvfb-run).";
+        }
+
+        renderDevice = std::make_unique<GlRenderDevice>(*windowManager);
+        if (!renderDevice->IsUsable()) {
+            GTEST_SKIP() << "GlRenderDevice is unusable on this display.";
+        }
+        if (renderDevice->GetCapabilities().storageBuffers != RenderFeatureSupport::Native) {
+            GTEST_SKIP() << "This OpenGL context does not expose native compute/storage buffers.";
+        }
+
+        computeSystem = std::make_unique<ComputeSystem>(*renderDevice);
+        simulation =
+            std::make_unique<VfxGpuEmitterSimulation>(*renderDevice, *computeSystem);
+        std::string infoLog;
+        ASSERT_TRUE(simulation->Initialize(16U, &infoLog)) << infoLog;
+    }
+
+    void RunStep(const VfxGpuSimulationParams& params) {
+        std::unique_ptr<ICommandBuffer> commands = renderDevice->CreateCommandBuffer();
+        ASSERT_NE(commands, nullptr);
+        ASSERT_TRUE(simulation->Step(*commands, params));
+        renderDevice->Submit(std::move(commands));
+    }
+
+    [[nodiscard]] VfxGpuParticleCounters ReadCounters() {
+        VfxGpuParticleCounters counters{};
+        EXPECT_TRUE(renderDevice->ReadbackBuffer(
+            simulation->GetCounterBuffer(),
+            std::span<std::byte>{reinterpret_cast<std::byte*>(&counters), sizeof(counters)}));
+        return counters;
+    }
+
+    [[nodiscard]] DrawIndexedIndirectCommand ReadDrawCommand() {
+        DrawIndexedIndirectCommand command{};
+        EXPECT_TRUE(renderDevice->ReadbackBuffer(
+            simulation->GetIndirectDrawCommandBuffer(),
+            std::span<std::byte>{reinterpret_cast<std::byte*>(&command), sizeof(command)}));
+        return command;
+    }
+
+    [[nodiscard]] std::vector<VfxGpuParticleState> ReadParticles(const std::size_t count) {
+        std::vector<VfxGpuParticleState> particles(count);
+        if (count != 0U) {
+            EXPECT_TRUE(renderDevice->ReadbackBuffer(
+                simulation->GetParticleBuffer(),
+                std::span<std::byte>{reinterpret_cast<std::byte*>(particles.data()),
+                                     particles.size() * sizeof(VfxGpuParticleState)}));
+        }
+        std::sort(particles.begin(), particles.end(),
+                  [](const VfxGpuParticleState& lhs, const VfxGpuParticleState& rhs) {
+                      return lhs.id < rhs.id;
+                  });
+        return particles;
+    }
+
+    Events::EventSystem eventSystem;
+    std::unique_ptr<Window::WindowManager> windowManager;
+    std::unique_ptr<GlRenderDevice> renderDevice;
+    std::unique_ptr<ComputeSystem> computeSystem;
+    std::unique_ptr<VfxGpuEmitterSimulation> simulation;
+};
+
+TEST(VfxGpuEmitterSimulationContractTest, NullBackendNeverClaimsNativeGpuExecution) {
+    NullRenderDevice device;
+    ComputeSystem computeSystem(device);
+    VfxGpuEmitterSimulation simulation(device, computeSystem);
+    std::string infoLog;
+
+    EXPECT_FALSE(simulation.Initialize(32U, &infoLog));
+    EXPECT_FALSE(simulation.IsReady());
+    EXPECT_NE(infoLog.find("CPU fallback"), std::string::npos);
+}
+
+TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStepParticleReadback) {
+    auto initial = MakeGpuParticles(3U);
+    initial[0].lifetimeSeconds = 0.004F;
+    ASSERT_TRUE(simulation->Seed(initial));
+
+    const VfxGpuSimulationParams params = MakeGpuParams(2U);
+    RunStep(params);
+
+    const VfxGpuParticleCounters counters = ReadCounters();
+    EXPECT_EQ(counters.liveCount, 4U);
+    EXPECT_EQ(counters.nextParticleId, 6U);
+    EXPECT_EQ(counters.spawnOverflowCount, 0U);
+
+    const DrawIndexedIndirectCommand draw = ReadDrawCommand();
+    EXPECT_EQ(draw.indexCount, 6U);
+    EXPECT_EQ(draw.instanceCount, counters.liveCount);
+
+    const auto particles = ReadParticles(counters.liveCount);
+    ASSERT_EQ(particles.size(), 4U);
+    EXPECT_EQ(particles[0].id, 2U);
+    EXPECT_EQ(particles[1].id, 3U);
+    EXPECT_EQ(particles[2].id, 4U);
+    EXPECT_EQ(particles[3].id, 5U);
+
+    const VfxGpuParticleState original = initial[1];
+    const float dt = params.deltaSeconds;
+    const float dragScale = 1.0F - params.dragCoefficient * dt;
+    const float expectedVelocityY = (original.velocityY + params.accelerationY * dt) * dragScale;
+    const float expectedPositionY = original.positionY + expectedVelocityY * dt;
+    EXPECT_NEAR(particles[0].velocityY, expectedVelocityY, 2.0e-5F);
+    EXPECT_NEAR(particles[0].positionY, expectedPositionY, 2.0e-5F);
+    EXPECT_NEAR(particles[0].ageSeconds, original.ageSeconds + dt, 2.0e-5F);
+    EXPECT_NEAR(particles[0].lifetimeSeconds, original.lifetimeSeconds - dt, 2.0e-5F);
+
+    for (const VfxGpuParticleState& particle : particles) {
+        EXPECT_TRUE(std::isfinite(particle.positionX));
+        EXPECT_TRUE(std::isfinite(particle.positionY));
+        EXPECT_TRUE(std::isfinite(particle.positionZ));
+        EXPECT_TRUE(std::isfinite(particle.lifetimeSeconds));
+        EXPECT_GT(particle.lifetimeSeconds, 0.0F);
+    }
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
+TEST_F(VfxGpuEmitterSimulationGlTest, SpawnOverflowIsBoundedAndDrawCountMatchesAcceptedParticles) {
+    ASSERT_TRUE(simulation->EnsureCapacity(4U));
+    const auto initial = MakeGpuParticles(3U);
+    ASSERT_TRUE(simulation->Seed(initial));
+
+    RunStep(MakeGpuParams(4U));
+
+    const VfxGpuParticleCounters counters = ReadCounters();
+    EXPECT_EQ(counters.liveCount, 4U);
+    EXPECT_EQ(counters.spawnOverflowCount, 3U);
+    EXPECT_EQ(counters.nextParticleId, 8U);
+
+    const DrawIndexedIndirectCommand draw = ReadDrawCommand();
+    EXPECT_EQ(draw.instanceCount, 4U);
+    EXPECT_LE(draw.instanceCount, 4U);
+
+    const auto particles = ReadParticles(counters.liveCount);
+    ASSERT_EQ(particles.size(), 4U);
+    for (const VfxGpuParticleState& particle : particles) {
+        EXPECT_NE(particle.flags & kVfxGpuParticleAlive, 0U);
+    }
+}
+
+TEST_F(VfxGpuEmitterSimulationGlTest, MultipleFramesKeepTheSimulationStateOnTheGpu) {
+    ASSERT_TRUE(simulation->Seed(MakeGpuParticles(2U)));
+
+    RunStep(MakeGpuParams(1U));
+    RunStep(MakeGpuParams(1U));
+
+    const VfxGpuParticleCounters counters = ReadCounters();
+    EXPECT_EQ(counters.liveCount, 4U);
+    EXPECT_EQ(counters.nextParticleId, 5U);
+    EXPECT_EQ(ReadDrawCommand().instanceCount, 4U);
+    EXPECT_EQ(simulation->GetDiagnostics().dispatchesRecorded, 2U);
+    EXPECT_EQ(simulation->GetDiagnostics().seedUploads, 1U);
+    EXPECT_EQ(simulation->GetDiagnostics().parameterUploads, 2U);
+}
+
+} // namespace
+} // namespace AE::Render::Tests
