@@ -344,11 +344,19 @@ TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreRetainsGpuBuffersUntilInstanceReti
     ASSERT_NE(buffers, nullptr);
     EXPECT_TRUE(buffers->HasSeedState());
     EXPECT_EQ(device.GetLiveResourceCount(), 9U);
+    std::unique_ptr<ICommandBuffer> inFlightCommands = device.CreateCommandBuffer();
+    ASSERT_NE(inFlightCommands, nullptr);
+    ASSERT_TRUE(buffers->RetainIn(*inFlightCommands));
     EXPECT_EQ(resources.RetireInvalid(world), 0U);
 
     ASSERT_TRUE(world.Kill(handle));
     EXPECT_EQ(resources.RetireInvalid(world), 1U);
     EXPECT_EQ(resources.GetEntryCount(), 0U);
+    EXPECT_EQ(device.CollectRetiredBuffers(), 0U)
+        << "the submitted-work lease must keep retired emitter buffers alive";
+    EXPECT_EQ(device.GetLiveResourceCount(), 9U);
+
+    inFlightCommands.reset();
     EXPECT_EQ(device.CollectRetiredBuffers(), 9U);
     EXPECT_EQ(device.GetLiveResourceCount(), 0U);
 }
