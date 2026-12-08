@@ -2384,7 +2384,8 @@ struct Renderer3D::Impl {
             // 32-instance variant only when the actual device limit can hold its 4 KiB std140 block.
             constexpr std::uint32_t kUboInstanceBlockBytes =
                 2U * 32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
-            if (renderDevice.GetCapabilities().maxUniformBufferSizeBytes >= kUboInstanceBlockBytes) {
+            if (renderDevice.GetBackendName() == "OpenGL" &&
+                renderDevice.GetCapabilities().maxUniformBufferSizeBytes >= kUboInstanceBlockBytes) {
                 if (defaultLitUboInstancedProgramsByProfile[idx] == nullptr) {
                     Shader::ShaderProgramStagesDesc uboDesc = MakeLitStagesDescForProfile(profile);
                     uboDesc.vertexSource.extraDefines.emplace_back("AE_INSTANCED_UBO", "1");
