@@ -151,6 +151,19 @@ public:
                                                           std::size_t* outRibbonDrawCalls = nullptr,
                                                           std::size_t* outGpuIndirectDrawCalls = nullptr);
 
+    /// Records one GPU-owned emitter directly from its resident sprite-instance SSBO and
+    /// compute-generated indexed-indirect command. No particle count or instance data is read
+    /// back to the CPU. Call inside the appropriate opaque or VfxParticles render pass, after
+    /// the emitter's compute dispatch has been recorded earlier in the same command buffer.
+    [[nodiscard]] bool RecordGpuEmitterBatch(
+        ICommandBuffer& commandBuffer,
+        const VfxSpriteFrameContext& frameContext,
+        const VfxSpriteBatch& batch,
+        BufferHandle spriteInstanceBuffer,
+        BufferHandle indirectDrawCommandBuffer,
+        const AppearanceResolver& resolver,
+        std::size_t* outGpuIndirectDrawCalls = nullptr);
+
 private:
     struct PreparedBatchRange final {
         std::size_t batchIndex = 0U;
