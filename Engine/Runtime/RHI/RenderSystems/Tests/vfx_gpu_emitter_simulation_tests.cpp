@@ -288,7 +288,8 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
     initial[0].lifetimeSeconds = 0.004F;
     ASSERT_TRUE(simulation->Seed(initial));
 
-    const VfxGpuSimulationParams params = MakeGpuParams(2U);
+    VfxGpuSimulationParams params = MakeGpuParams(2U);
+    params.maxParticles = static_cast<std::uint32_t>(simulation->GetCapacity());
     const auto expectedParticles = SimulateCpuReference(initial, params);
     RunStep(params);
 
