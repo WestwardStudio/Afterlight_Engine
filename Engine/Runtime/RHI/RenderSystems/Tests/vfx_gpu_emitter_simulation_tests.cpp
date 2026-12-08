@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "vfx_gpu_emitter_simulation.h"
+#include "particle_render_bridge.h"
 
 #include <algorithm>
 #include <bit>
