@@ -111,6 +111,47 @@ bool ParticleRenderBridge::BuildGpuParticleSeed(
     return true;
 }
 
+bool ParticleRenderBridge::MigrateEmitterToGpu(
+    VFX::VfxInstance& instance,
+    const std::size_t emitterIndex,
+    const std::uint64_t transferSerial,
+    VfxGpuEmitterBuffers& gpuBuffers,
+    std::string* const outError) {
+    const auto reject = [outError](const char* const message) {
+        if (outError != nullptr) {
+            *outError = message;
+        }
+        return false;
+    };
+    if (outError != nullptr) {
+        outError->clear();
+    }
+    if (transferSerial == 0U || !instance.IsInitialized() ||
+        emitterIndex >= instance.GetEmitterCount()) {
+        return reject("GPU migration requires an initialized instance, valid emitter, and non-zero transfer serial.");
+    }
+    if (!instance.BeginEmitterSimulationTransfer(
+            emitterIndex, VFX::VfxSimulationOwner::Gpu, transferSerial)) {
+        return reject("GPU migration could not acquire the emitter ownership transfer.");
+    }
+
+    const VFX::VfxEmitterState& cpuState = instance.GetEmitterState(emitterIndex);
+    std::vector<VfxGpuParticleState> seed;
+    if (!BuildGpuParticleSeed(cpuState, seed, outError)) {
+        (void)instance.AbortEmitterSimulationTransfer(emitterIndex, transferSerial);
+        return false;
+    }
+    if (!gpuBuffers.UploadInitialState(seed, cpuState.nextId)) {
+        (void)instance.AbortEmitterSimulationTransfer(emitterIndex, transferSerial);
+        return reject("GPU particle buffer allocation or initial-state upload failed; CPU ownership was retained.");
+    }
+    if (!instance.CompleteEmitterSimulationTransfer(emitterIndex, transferSerial, true)) {
+        (void)instance.AbortEmitterSimulationTransfer(emitterIndex, transferSerial);
+        return reject("GPU upload completed, but ownership commit failed; the emitter was not switched to GPU simulation.");
+    }
+    return true;
+}
+
 ParticleRenderSnapshot ParticleRenderBridge::Extract(
     const Scene::ParticleRuntime& runtime, const std::size_t maximumItems) {
     ParticleRenderSnapshot snapshot;
