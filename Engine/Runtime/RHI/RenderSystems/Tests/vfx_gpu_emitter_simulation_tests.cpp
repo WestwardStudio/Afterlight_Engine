@@ -309,12 +309,15 @@ TEST(VfxGpuEmitterSimulationContractTest, CanBindExternallyOwnedGpuBuffersWithou
 
 TEST_F(VfxGpuEmitterSimulationGlTest, ResourceStoreOwnsTheBuffersUsedForComputeAndDrawHandoff) {
     VFX::VfxWorld world;
-    const Asset::ParticleSystemAsset sparks =
+    Asset::ParticleSystemAsset gpuCompatible =
         VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
-    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-resource-store-dispatch", sparks);
+    // This test covers resource/dispatch ownership, not module-graph translation. Keep the
+    // fixture inside the currently supported constant-kernel subset; richer programs must stay CPU-owned.
+    gpuCompatible.emitters[0].emitterUpdate.clear();
+    gpuCompatible.emitters[0].particleSpawn.clear();
+    gpuCompatible.emitters[0].particleUpdate.clear();
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-resource-store-dispatch", gpuCompatible);
     ASSERT_TRUE(handle.IsValid());
-    world.Tick(1.0F / 30.0F);
-    ASSERT_GT(world.TryGetInstance(handle)->GetEmitterState(0U).liveCount, 0U);
 
     VfxGpuEmitterResourceStore resources(*renderDevice, *computeSystem);
     std::string infoLog;
