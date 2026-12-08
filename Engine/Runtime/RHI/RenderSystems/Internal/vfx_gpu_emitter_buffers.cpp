@@ -312,7 +312,7 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
                                       ComputeSystem& computeSystem,
                                       const PipelineHandle clearProgram,
                                       const PipelineHandle simulationProgram) {
-    if (!IsInitialized() || !m_seeded || !m_parametersUploaded ||
+    if (!IsInitialized() || !m_seeded || !m_parametersUploaded || clearProgram == simulationProgram ||
         !computeSystem.IsProgramLive(clearProgram) ||
         !computeSystem.IsProgramLive(simulationProgram) ||
         computeSystem.GetQueuedDispatchCount() != 0U) {
@@ -323,8 +323,9 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
     ComputeDispatchDesc clearDispatch;
     clearDispatch.program = clearProgram;
     clearDispatch.storageBuffers = {
-        {GetNextCounterBuffer(), 0U},
-        {m_drawCommand, 1U},
+        {GetCurrentCounterBuffer(), 0U},
+        {GetNextCounterBuffer(), 1U},
+        {m_drawCommand, 2U},
     };
     if (!computeSystem.EnqueueDispatch(clearDispatch)) {
         ++m_diagnostics.rejectedOperations;
@@ -334,7 +335,7 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
     ComputeDispatchDesc simulationDispatch;
     simulationDispatch.program = simulationProgram;
     simulationDispatch.groupCountX = static_cast<std::uint32_t>(
-        (m_capacity + kVfxGpuParticleWorkgroupSize - 1U) / kVfxGpuParticleWorkgroupSize);
+        (m_capacity * 2U + kVfxGpuParticleWorkgroupSize - 1U) / kVfxGpuParticleWorkgroupSize);
     simulationDispatch.storageBuffers = {
         {GetCurrentParticleBuffer(), 0U},
         {GetNextParticleBuffer(), 1U},
