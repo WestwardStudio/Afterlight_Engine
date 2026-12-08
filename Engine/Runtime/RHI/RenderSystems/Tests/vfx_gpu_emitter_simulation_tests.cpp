@@ -10,6 +10,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -252,6 +253,23 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
         EXPECT_TRUE(std::isfinite(particle.lifetimeSeconds));
         EXPECT_GT(particle.lifetimeSeconds, 0.0F);
     }
+    VfxDrawList drawList;
+    VfxSpriteBatch appearance;
+    appearance.blend = 1;
+    appearance.texturePath = "textures/vfx/spark.aetex";
+    appearance.rows = 2;
+    appearance.cols = 4;
+    ASSERT_TRUE(simulation->AppendDrawBatch(drawList, std::move(appearance)));
+    ASSERT_EQ(drawList.gpuSpriteBatches.size(), 1U);
+    EXPECT_TRUE(drawList.HasTranslucentBatches());
+    EXPECT_EQ(drawList.gpuSpriteBatches[0].spriteInstanceBuffer,
+              simulation->GetSpriteInstanceBuffer());
+    EXPECT_EQ(drawList.gpuSpriteBatches[0].indirectDrawCommandBuffer,
+              simulation->GetIndirectDrawCommandBuffer());
+    EXPECT_TRUE(drawList.gpuSpriteBatches[0].appearance.instances.empty());
+    drawList.Clear();
+    EXPECT_TRUE(drawList.gpuSpriteBatches.empty());
+
     EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
 }
 
