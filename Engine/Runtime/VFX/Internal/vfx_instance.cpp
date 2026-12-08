@@ -567,6 +567,8 @@ void RunKillPass(const ParticleProgram& program,
                     VfxEmitterState& state,
                     const VfxOwner& owner,
                     const std::vector<VfxParameterValue>& parameters,
+                    const std::span<const VfxParticleUpdateOp* const> killBoundsOps,
+                    const std::span<const VfxParticleUpdateOp* const> deathEventOps,
                     std::vector<VfxSubEmitEvent>& outSubEmits) {
     if (state.liveCount == 0U) {
         return;
@@ -574,17 +576,6 @@ void RunKillPass(const ParticleProgram& program,
 
     const bool hasPosition = HasVfxAttribute(program.attributeMask, VfxAttributeBit::Position);
     const bool isLocalSpace = program.space == Asset::ParticleSimSpace::Local;
-    std::vector<const VfxParticleUpdateOp*> killBoundsOps;
-    std::vector<const VfxParticleUpdateOp*> deathEventOps;
-    for (const VfxParticleUpdateOp& op : program.particleUpdateOps) {
-        if (op.type == Asset::ParticleModuleType::KillByBounds && hasPosition) {
-            killBoundsOps.push_back(&op);
-        } else if (op.type == Asset::ParticleModuleType::EventOnDeath && op.intA > 0 &&
-                   op.targetEmitterIndex != std::numeric_limits<std::uint32_t>::max()) {
-            deathEventOps.push_back(&op);
-        }
-    }
-
     for (std::size_t reverseIdx = state.liveCount; reverseIdx > 0U; --reverseIdx) {
         const std::size_t i = reverseIdx - 1U;
         bool shouldKill = !(state.age[i] < state.lifetime[i]);
@@ -717,6 +708,15 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     m_emitters = std::move(compiledEmitters);
     for (EmitterRuntime& emitter : m_emitters) {
         ReserveParticleStateStorage(emitter.program, emitter.state);
+        const bool hasPosition = HasVfxAttribute(emitter.program.attributeMask, VfxAttributeBit::Position);
+        for (const VfxParticleUpdateOp& op : emitter.program.particleUpdateOps) {
+            if (op.type == Asset::ParticleModuleType::KillByBounds && hasPosition) {
+                emitter.killBoundsOps.push_back(&op);
+            } else if (op.type == Asset::ParticleModuleType::EventOnDeath && op.intA > 0 &&
+                       op.targetEmitterIndex != std::numeric_limits<std::uint32_t>::max()) {
+                emitter.deathEventOps.push_back(&op);
+            }
+        }
     }
     m_profileSamples.clear();
     m_lastTickCpuMs = 0.0F;
@@ -1210,7 +1210,8 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
     }
 
     // ---- 3. Pre-spawn Kill (expired / zero-lifetime safety pass) ----
-    RunKillPass(program, state, owner, m_parameters, outSubEmits);
+    RunKillPass(program, state, owner, m_parameters,
+                 runtime.killBoundsOps, runtime.deathEventOps, outSubEmits);
 
     // ---- 4. Particle Spawn (clamped to emitter capacity) ----
     const std::size_t headroom =
@@ -1706,7 +1707,8 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
     }
 
     // ---- Post-step Kill & Bounds ----
-    RunKillPass(program, state, owner, m_parameters, outSubEmits);
+    RunKillPass(program, state, owner, m_parameters,
+                 runtime.killBoundsOps, runtime.deathEventOps, outSubEmits);
     if (!m_looping && state.emitterAge >= safeDuration && state.liveCount == 0U) {
         state.completed = true;
     }
