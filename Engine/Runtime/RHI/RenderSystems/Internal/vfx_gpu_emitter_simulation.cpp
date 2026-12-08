@@ -33,7 +33,6 @@ bool VfxGpuEmitterSimulation::Initialize(const std::size_t initialCapacity,
         if (outInfoLog != nullptr) {
             *outInfoLog = message;
         }
-        ++m_buffers.GetDiagnostics().rejectedOperations;
         AE_WARNING("VfxGpuEmitterSimulation: {}", message);
         return false;
     }
