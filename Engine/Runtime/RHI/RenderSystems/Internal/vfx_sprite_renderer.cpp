@@ -749,6 +749,7 @@ std::size_t VfxSpriteRenderer::RecordOpaqueBatches(ICommandBuffer& commandBuffer
         outGpuIndirectDrawCalls);
     for (const VfxGpuSpriteBatch& batch : m_preparedGpuBatches) {
         if (batch.appearance.blend == 2 &&
+            (batch.resourceLease ? (commandBuffer.RetainResources(batch.resourceLease), true) : false) &&
             RecordGpuEmitterBatch(commandBuffer, frameContext, batch.appearance,
                                   batch.spriteInstanceBuffer, batch.indirectDrawCommandBuffer,
                                   resolver, outGpuIndirectDrawCalls)) {
@@ -769,6 +770,7 @@ std::size_t VfxSpriteRenderer::RecordTranslucentBatches(ICommandBuffer& commandB
         outGpuIndirectDrawCalls);
     for (const VfxGpuSpriteBatch& batch : m_preparedGpuBatches) {
         if (batch.appearance.blend != 2 &&
+            (batch.resourceLease ? (commandBuffer.RetainResources(batch.resourceLease), true) : false) &&
             RecordGpuEmitterBatch(commandBuffer, frameContext, batch.appearance,
                                   batch.spriteInstanceBuffer, batch.indirectDrawCommandBuffer,
                                   resolver, outGpuIndirectDrawCalls)) {
@@ -849,7 +851,8 @@ bool VfxSpriteRenderer::RecordGpuEmitterBatch(
     const BufferHandle indirectDrawCommandBuffer,
     const AppearanceResolver& resolver,
     std::size_t* const outGpuIndirectDrawCalls) {
-    if (spriteInstanceBuffer == kInvalidBufferHandle ||
+    if (batch.blend < 0 || batch.blend > 2 ||
+        spriteInstanceBuffer == kInvalidBufferHandle ||
         indirectDrawCommandBuffer == kInvalidBufferHandle ||
         m_dummyVertexBuffer == kInvalidBufferHandle || m_quadIndexBuffer == kInvalidBufferHandle) {
         return false;
