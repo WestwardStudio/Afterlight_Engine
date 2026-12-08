@@ -450,6 +450,9 @@ struct MaterialGpuResources {
     /// renderer never submits multiple instances to a shader that only reads uModel.
     std::shared_ptr<Shader::ShaderProgram> instancedProgram{};
     std::shared_ptr<Shader::ShaderProgram> instancedBlendedProgram{};
+    /// GLES 3.0 bounded UBO variants; kept separate until the renderer's batch-local UBO pool is ready.
+    std::shared_ptr<Shader::ShaderProgram> instancedUboProgram{};
+    std::shared_ptr<Shader::ShaderProgram> instancedUboBlendedProgram{};
 };
 
 /// Picks the program a material draws with. `blended` is true for anything that must not write
@@ -478,6 +481,12 @@ struct MaterialGpuResources {
 [[nodiscard]] inline Shader::ShaderProgram* MeshColorInstancedProgram(
     const MaterialGpuResources& resources, bool blended) noexcept {
     const auto& candidate = blended ? resources.instancedBlendedProgram : resources.instancedProgram;
+    return candidate != nullptr && candidate->IsValid() ? candidate.get() : nullptr;
+}
+
+[[nodiscard]] inline Shader::ShaderProgram* MeshColorInstancedUboProgram(
+    const MaterialGpuResources& resources, bool blended) noexcept {
+    const auto& candidate = blended ? resources.instancedUboBlendedProgram : resources.instancedUboProgram;
     return candidate != nullptr && candidate->IsValid() ? candidate.get() : nullptr;
 }
 
@@ -1871,6 +1880,8 @@ struct Renderer3D::Impl {
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitEarlyZProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedBlendedProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitUboInstancedProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitUboInstancedBlendedProgramsByProfile{};
     RendererProfileResolution rendererProfileResolution{};
     /// Programs that already received this render pass's frame-wide lighting & shadow uniforms.
     std::vector<const Shader::ShaderProgram*> frameUniformUploadedPrograms;
