@@ -178,6 +178,49 @@ TEST(VfxSpriteRendererTest, BudgetCap_TruncatesBeyondOneMillionAndReportsCount) 
     EXPECT_EQ(drawList.batches[1].instances.size(), 400'000U);
 }
 
+TEST(VfxSpriteRendererTest, BuildGpuParticleSeedConvertsCpuDegreeAnglesToGpuRadians) {
+    VFX::VfxEmitterState state;
+    state.liveCount = 1U;
+    state.posX = {1.0F};
+    state.posY = {2.0F};
+    state.posZ = {3.0F};
+    state.velX = {4.0F};
+    state.velY = {5.0F};
+    state.velZ = {6.0F};
+    state.age = {0.25F};
+    state.lifetime = {2.0F};
+    state.colR = {0.1F};
+    state.colG = {0.2F};
+    state.colB = {0.3F};
+    state.colA = {0.4F};
+    state.sizeX = {0.5F};
+    state.sizeY = {0.75F};
+    state.rotation = {180.0F};
+    state.spin = {90.0F};
+    state.id = {7U};
+    state.seed = {0x12345678U};
+
+    std::vector<VfxGpuParticleState> particles;
+    std::string error;
+    ASSERT_TRUE(ParticleRenderBridge::BuildGpuParticleSeed(state, particles, &error)) << error;
+    ASSERT_EQ(particles.size(), 1U);
+    EXPECT_NEAR(particles[0].rotationRadians, 3.14159265358979323846F, kEpsilon);
+    EXPECT_NEAR(particles[0].spinRadiansPerSecond, 1.57079632679489661923F, kEpsilon);
+    EXPECT_EQ(particles[0].id, 7U);
+    EXPECT_EQ(particles[0].seed, 0x12345678U);
+}
+
+TEST(VfxSpriteRendererTest, BuildGpuParticleSeedRejectsIncompleteStateWithoutChangingOutput) {
+    VFX::VfxEmitterState state;
+    state.liveCount = 1U;
+    std::vector<VfxGpuParticleState> particles{VfxGpuParticleState{}};
+    std::string error;
+
+    EXPECT_FALSE(ParticleRenderBridge::BuildGpuParticleSeed(state, particles, &error));
+    ASSERT_EQ(particles.size(), 1U);
+    EXPECT_NE(error.find("incomplete SoA lane"), std::string::npos);
+}
+
 TEST(VfxSpriteRendererTest, ExtractVfx_ExtractsLiveParticlesFromWorldIntoBatches) {
     VFX::VfxWorld world;
     const Asset::ParticleSystemAsset sparks =
