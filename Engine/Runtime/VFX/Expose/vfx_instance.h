@@ -243,7 +243,8 @@ private:
     std::vector<VfxParameterValue> m_defaultParameters;
     std::vector<VfxParameterValue> m_parameters;
     std::unordered_map<std::string, std::uint32_t> m_parameterIndices;
-    std::vector<EmitterRuntime> m_emitters;\n    VfxSimulationOwnershipManager m_simulationOwnership;
+    std::vector<EmitterRuntime> m_emitters;
+    VfxSimulationOwnershipManager m_simulationOwnership;
     // Reused sequentially by StepSingleSubstep/StepEmitter to avoid per-tick scratch allocations.
     std::vector<VfxSubEmitEvent> m_subEmitScratch;
     std::vector<AgeSlice> m_activeAgeSlicesScratch;
