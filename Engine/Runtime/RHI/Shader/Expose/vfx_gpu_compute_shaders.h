@@ -184,7 +184,7 @@ void main() {
     const float hdrScale = max(max(max(safeRgb.r, safeRgb.g), safeRgb.b), 1.0);
     const vec4 normalizedColor =
         vec4(safeRgb / hdrScale, clamp(particle.color.a, 0.0, 1.0));
-    const uvec4 rgba8 = uvec4(round(clamp(normalizedColor, 0.0, 1.0) * 255.0));
+    const uvec4 rgba8 = uvec4(floor(clamp(normalizedColor, 0.0, 1.0) * 255.0 + 0.5));
     const uint packedColor = rgba8.r | (rgba8.g << 8u) | (rgba8.b << 16u) | (rgba8.a << 24u);
     sprite.sizeAndColor = vec4(particle.sizeRotationSpin.xy, uintBitsToFloat(packedColor), hdrScale);
     spriteInstances[outputSlot] = sprite;
