@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "buffer_handle.h"
 #include "matrix4x4.h"
 #include "vector2.h"
 #include "vector3.h"
@@ -198,8 +199,17 @@ struct VfxDrawStats final {
 };
 
 /// Per-frame collection of sprite and ribbon batches extracted from `VfxWorld`.
+/// GPU-owned sprite emitter draw item. The particle state and compacted sprite records remain
+/// in the emitter's resident SSBOs; only material/facing metadata travels through the draw list.
+struct VfxGpuSpriteBatch final {
+    VfxSpriteBatch appearance;
+    BufferHandle spriteInstanceBuffer = kInvalidBufferHandle;
+    BufferHandle indirectDrawCommandBuffer = kInvalidBufferHandle;
+};
+
 struct VfxDrawList final {
     std::vector<VfxSpriteBatch> batches;
+    std::vector<VfxGpuSpriteBatch> gpuSpriteBatches;
     std::vector<VfxRibbonBatch> ribbonBatches;
     std::vector<VfxMeshBatch> meshBatches;
     std::vector<VfxLightInstance> lightCandidates;
@@ -207,15 +217,22 @@ struct VfxDrawList final {
 
     void Clear() noexcept {
         batches.clear();
+        gpuSpriteBatches.clear();
         ribbonBatches.clear();
         meshBatches.clear();
         lightCandidates.clear();
         stats = VfxDrawStats{};
     }
 
-    [[nodiscard]] bool HasOpaqueBatches() const noexcept { return stats.opaqueBatchesExtracted > 0U; }
+    [[nodiscard]] bool HasOpaqueBatches() const noexcept {
+        return stats.opaqueBatchesExtracted > 0U ||
+               std::any_of(gpuSpriteBatches.begin(), gpuSpriteBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend == 2; });
+    }
     [[nodiscard]] bool HasTranslucentBatches() const noexcept {
-        return stats.translucentBatchesExtracted > 0U || stats.ribbonBatchesExtracted > 0U;
+        return stats.translucentBatchesExtracted > 0U || stats.ribbonBatchesExtracted > 0U ||
+               std::any_of(gpuSpriteBatches.begin(), gpuSpriteBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend != 2; });
     }
 };
 
