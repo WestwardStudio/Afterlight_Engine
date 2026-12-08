@@ -13,6 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include "particle_render_bridge.h"
+#include "vfx_templates.h"
+#include "vfx_world.h"
 #include "null_render_device.h"
 #include "recorded_command.h"
 
@@ -289,6 +292,39 @@ TEST_F(VfxGpuEmitterBuffersTest, RefusesGrowthAfterSeedingWithoutLosingGpuOwnedP
                              readback.size() * sizeof(VfxGpuParticleState)}));
     EXPECT_EQ(readback, particles);
     EXPECT_EQ(buffers.GetDiagnostics().rejectedOperations, 1U);
+}
+
+TEST_F(VfxGpuEmitterBuffersTest, CpuToGpuMigrationUploadsSnapshotBeforeCommittingOwnership) {
+    VFX::VfxWorld world;
+    const Asset::ParticleSystemAsset sparks =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-migration-test", sparks);
+    ASSERT_TRUE(handle.IsValid());
+    world.Tick(1.0F / 30.0F);
+
+    VFX::VfxInstance* const instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    ASSERT_GT(instance->GetEmitterCount(), 0U);
+    ASSERT_GT(instance->GetEmitterState(0U).liveCount, 0U);
+    ASSERT_TRUE(instance->GetSimulationOwnership().TryGet(0U)->CanSimulateCpu());
+
+    VfxGpuEmitterBuffers buffers(device);
+    std::string error;
+    ASSERT_TRUE(ParticleRenderBridge::MigrateEmitterToGpu(
+        *instance, 0U, 17U, buffers, &error)) << error;
+
+    const VFX::VfxEmitterOwnership* const ownership =
+        instance->GetSimulationOwnership().TryGet(0U);
+    ASSERT_NE(ownership, nullptr);
+    EXPECT_TRUE(ownership->CanSimulateGpu());
+    EXPECT_TRUE(buffers.HasSeedState());
+
+    VfxGpuParticleCounters counters;
+    ASSERT_TRUE(device.ReadbackBuffer(
+        buffers.GetCurrentCounterBuffer(),
+        std::span<std::byte>{reinterpret_cast<std::byte*>(&counters), sizeof(counters)}));
+    EXPECT_EQ(counters.liveCount, instance->GetEmitterState(0U).liveCount);
+    EXPECT_EQ(counters.nextParticleId, instance->GetEmitterState(0U).nextId);
 }
 
 TEST_F(VfxGpuEmitterBuffersTest, RejectsZeroAndExcessiveCapacity) {
