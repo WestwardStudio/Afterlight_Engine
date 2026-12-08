@@ -85,6 +85,14 @@ public:
 [[nodiscard]] bool IsVfxGpuEmitterProgramCompatible(
     const VFX::ParticleProgram& program, std::string* outError = nullptr);
 
+/// Converts the currently supported literal Gravity/Drag modules into the GPU frame ABI.
+/// Output is unchanged on failure; spawning remains disabled until emitter scheduling is implemented.
+[[nodiscard]] bool BuildVfxGpuSimulationParams(
+    const VFX::ParticleProgram& program,
+    float deltaSeconds,
+    VfxGpuSimulationParams& outParams,
+    std::string* outError = nullptr);
+
 /// Owns one persistent GPU resource set for each generational VFX instance/emitter pair.
 /// Retiring an entry releases the manager's lease; command buffers and draw batches that
 /// retained the same lease keep the underlying RHI buffers alive until their work is discarded.
