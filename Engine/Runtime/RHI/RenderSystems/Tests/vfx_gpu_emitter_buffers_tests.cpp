@@ -257,6 +257,26 @@ TEST_F(VfxGpuEmitterBuffersTest, GrownGenerationStaysAliveWhileAnOlderCommandBuf
     EXPECT_EQ(device.GetLiveResourceCount(), 8U);
 }
 
+TEST_F(VfxGpuEmitterBuffersTest, RefusesGrowthAfterSeedingWithoutLosingGpuOwnedParticles) {
+    VfxGpuEmitterBuffers buffers(device);
+    const auto particles = MakeParticles(2U);
+    ASSERT_TRUE(buffers.UploadInitialState(particles));
+    const BufferHandle originalBuffer = buffers.GetCurrentParticleBuffer();
+
+    EXPECT_FALSE(buffers.EnsureCapacity(9U));
+    EXPECT_EQ(buffers.GetCapacity(), 2U);
+    EXPECT_EQ(buffers.GetCurrentParticleBuffer(), originalBuffer);
+    EXPECT_TRUE(buffers.HasSeedState());
+
+    std::vector<VfxGpuParticleState> readback(particles.size());
+    ASSERT_TRUE(device.ReadbackBuffer(
+        originalBuffer,
+        std::span<std::byte>{reinterpret_cast<std::byte*>(readback.data()),
+                             readback.size() * sizeof(VfxGpuParticleState)}));
+    EXPECT_EQ(readback, particles);
+    EXPECT_EQ(buffers.GetDiagnostics().rejectedOperations, 1U);
+}
+
 TEST_F(VfxGpuEmitterBuffersTest, RejectsZeroAndExcessiveCapacity) {
     VfxGpuEmitterBuffers buffers(device);
     EXPECT_FALSE(buffers.Initialize(0U));
