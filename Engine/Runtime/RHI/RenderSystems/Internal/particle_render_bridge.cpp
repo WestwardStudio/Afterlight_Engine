@@ -114,7 +114,7 @@ bool ParticleRenderBridge::BuildGpuParticleSeed(
 }
 
 bool IsVfxGpuEmitterProgramCompatible(
-    const VFX::ParticleProgram& program, std::string* const outError) noexcept {
+    const VFX::ParticleProgram& program, std::string* const outError) {
     const auto reject = [outError](const char* const message) {
         if (outError != nullptr) {
             *outError = message;
@@ -136,7 +136,8 @@ bool IsVfxGpuEmitterProgramCompatible(
     for (const VFX::VfxParticleUpdateOp& op : program.particleUpdateOps) {
         if (op.type == Asset::ParticleModuleType::Gravity) {
             if (op.vecA.kind != Asset::ParticleValueKind::Constant ||
-                op.vecA.parameterIndex != VFX::kInvalidVfxParameterIndex || op.vecA.wireNode != 0U) {
+                op.vecA.parameterIndex != VFX::kInvalidVfxParameterIndex || op.vecA.wireNode != 0U ||
+                !Math::IsFinite(op.vecA.constant)) {
                 return reject("GPU VFX Gravity currently requires a literal constant vector; keep parameterized, wired, or random gravity on CPU.");
             }
             continue;
@@ -188,6 +189,13 @@ bool ParticleRenderBridge::MigrateEmitterToGpu(
     if (transferSerial == 0U || !instance.IsInitialized() ||
         emitterIndex >= instance.GetEmitterCount()) {
         return reject("GPU migration requires an initialized instance, valid emitter, and non-zero transfer serial.");
+    }
+    std::string compatibilityError;
+    if (!IsVfxGpuEmitterProgramCompatible(instance.GetProgram(emitterIndex), &compatibilityError)) {
+        if (outError != nullptr) {
+            *outError = std::move(compatibilityError);
+        }
+        return false;
     }
     if (!instance.BeginEmitterSimulationTransfer(
             emitterIndex, VFX::VfxSimulationOwner::Gpu, transferSerial)) {
@@ -246,14 +254,6 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
         transferSerial == 0U || FindEntry(handle, emitterIndex) != nullptr) {
         if (outError != nullptr) {
             *outError = "GPU resource ownership requires a live instance, valid emitter, non-zero serial, and no existing resource entry.";
-        }
-        return false;
-    }
-
-    std::string compatibilityError;
-    if (!IsVfxGpuEmitterProgramCompatible(instance->GetProgram(emitterIndex), &compatibilityError)) {
-        if (outError != nullptr) {
-            *outError = std::move(compatibilityError);
         }
         return false;
     }
