@@ -1297,9 +1297,12 @@ void VulkanRenderDevice::DestroyShader(const ShaderHandle shader) {
     if (found == impl.shaders.end()) {
         return; // safe no-op for invalid/already-destroyed handles, per interface contract
     }
-    // Vulkan pipelines no longer depend on their shader modules after pipeline creation.
-    // Destroying the module is host-side lifetime management, not queue work; avoid
-    // a global queue stall for every shader unload.
+    // Shader-module destruction is normally independent of submitted queue work, but
+    // Vulkan calls must stop once the logical device is lost. Keep the record intact so
+    // device teardown remains the sole owner of the native module in that failure path.
+    if (!impl.usable || impl.device == VK_NULL_HANDLE) {
+        return;
+    }
     impl.vk.vkDestroyShaderModule(impl.device, found->second.module, nullptr);
     impl.shaders.erase(found);
 }
