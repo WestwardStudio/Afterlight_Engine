@@ -119,6 +119,7 @@ struct VfxGpuEmitterBufferDiagnostics final {
 ///   3 destination counters (read/write Storage)
 ///   4 indexed-indirect sprite draw command (IndirectStorage)
 ///   5 simulation parameters (readonly Storage)
+/// The clear program binds destination counters at slot 0 and the indirect draw command at slot 1.
 ///
 /// This class owns resource lifetime and dispatch recording, not the simulation policy or shader.
 /// The caller must compile/validate a real kernel for this ABI and must call RetainIn() on every
@@ -148,7 +149,7 @@ public:
     /// The ping-pong roles advance only after the dispatch was successfully recorded.
     [[nodiscard]] bool RecordStep(ICommandBuffer& commands,
                                   ComputeSystem& computeSystem,
-                                  PipelineHandle program);
+                                  PipelineHandle clearProgram, PipelineHandle simulationProgram);
 
     /// Keeps the current resource generation alive until this command buffer is completed/discarded.
     [[nodiscard]] bool RetainIn(ICommandBuffer& commands) const;
@@ -171,7 +172,7 @@ private:
         BufferHandle particles[2]{kInvalidBufferHandle, kInvalidBufferHandle};
         BufferHandle counters[2]{kInvalidBufferHandle, kInvalidBufferHandle};
         BufferHandle drawCommand = kInvalidBufferHandle;
-        BufferHandle parameters = kInvalidBufferHandle;
+        BufferHandle parameters[3]{kInvalidBufferHandle, kInvalidBufferHandle, kInvalidBufferHandle};
         std::shared_ptr<void> lease;
     };
 
@@ -183,7 +184,8 @@ private:
     BufferHandle m_particles[2]{kInvalidBufferHandle, kInvalidBufferHandle};
     BufferHandle m_counters[2]{kInvalidBufferHandle, kInvalidBufferHandle};
     BufferHandle m_drawCommand = kInvalidBufferHandle;
-    BufferHandle m_parameters = kInvalidBufferHandle;
+    BufferHandle m_parameters[3]{kInvalidBufferHandle, kInvalidBufferHandle, kInvalidBufferHandle};
+    std::uint32_t m_parameterIndex = 0U;
     std::shared_ptr<void> m_resourceLease;
     std::size_t m_capacity = 0U;
     std::uint32_t m_currentIndex = 0U;
