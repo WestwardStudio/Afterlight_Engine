@@ -175,7 +175,8 @@ bool BuildVfxGpuSimulationParams(
     const VFX::ParticleProgram& program,
     const float deltaSeconds,
     VfxGpuSimulationParams& outParams,
-    std::string* const outError) {
+    std::string* const outError,
+    const std::uint32_t instanceSeed) {
     const auto reject = [outError](const char* const message) {
         if (outError != nullptr) {
             *outError = message;
@@ -200,7 +201,7 @@ bool BuildVfxGpuSimulationParams(
     VfxGpuSimulationParams candidate{};
     candidate.deltaSeconds = deltaSeconds;
     candidate.maxParticles = program.maxParticles;
-    candidate.randomSeed = program.seed != 0U ? program.seed : 1U;
+    candidate.randomSeed = program.seed != 0U ? program.seed : (instanceSeed != 0U ? instanceSeed : 1U);
     for (const VFX::VfxParticleUpdateOp& op : program.particleUpdateOps) {
         if (op.type == Asset::ParticleModuleType::Gravity) {
             candidate.accelerationX += op.vecA.constant.x;
