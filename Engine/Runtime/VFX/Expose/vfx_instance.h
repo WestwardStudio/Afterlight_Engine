@@ -139,6 +139,7 @@ public:
     void Kill() noexcept;
 
     /// Advances all enabled emitters by `dt` seconds (clamped to [0, 0.1] and split into <= 1/30s steps).
+    /// Non-finite deltas or invalid owner transforms are ignored; non-finite spawn scales become zero.
     void Tick(float dt,
                  const VfxOwner& owner,
                  float externalSpawnScale = 1.0F,
