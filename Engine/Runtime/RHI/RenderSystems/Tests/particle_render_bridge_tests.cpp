@@ -293,5 +293,27 @@ TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsNonLiteralGravityA
     EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
 }
 
+TEST(ParticleRenderBridgeTest, ResourceStoreKeepsUnsupportedProgramsOnCpuWithoutAllocatingGpuOwnership) {
+    VFX::VfxWorld world;
+    const Asset::ParticleSystemAsset sparks =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    const VFX::VfxHandle handle = world.SpawnFromAsset("unsupported-gpu-program", sparks);
+    ASSERT_TRUE(handle.IsValid());
+
+    NullRenderDevice device;
+    ComputeSystem computeSystem(device);
+    VfxGpuEmitterResourceStore resources(device, computeSystem);
+    std::string error;
+    EXPECT_FALSE(resources.MigrateEmitter(world, handle, 0U, 91U, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(resources.GetEntryCount(), 0U);
+    const VFX::VfxInstance* const instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    const VFX::VfxEmitterOwnership* const ownership =
+        instance->GetSimulationOwnership().TryGet(0U);
+    ASSERT_NE(ownership, nullptr);
+    EXPECT_TRUE(ownership->CanSimulateCpu());
+}
+
 } // namespace AE::Render::Tests
 
