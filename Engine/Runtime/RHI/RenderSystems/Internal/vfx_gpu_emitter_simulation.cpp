@@ -80,7 +80,7 @@ bool VfxGpuEmitterSimulation::Seed(
 }
 
 bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
-                                                    VfxSpriteBatch appearance) const {
+                                                    VfxSpriteBatch appearance) {
     if (!IsReady() || !m_buffers.HasSeedState() || !m_stepRecordedThisFrame ||
         appearance.blend < 0 || appearance.blend > 2) {
         return false;
@@ -101,6 +101,7 @@ bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
         return false;
     }
     drawList.gpuSpriteBatches.push_back(std::move(batch));
+    m_stepRecordedThisFrame = false;
     return true;
 }
 
