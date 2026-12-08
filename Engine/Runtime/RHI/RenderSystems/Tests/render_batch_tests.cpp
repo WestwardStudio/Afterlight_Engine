@@ -272,6 +272,45 @@ TEST_F(RenderBatchTest, BuildRenderBatches_EveryItemUnique_EmitsSingleInstanceBa
     }
 }
 
+TEST_F(RenderBatchTest, BuildRenderBatches_ReusedAcrossFrames_RetainsBatchCapacity) {
+    std::vector<RenderItem> items;
+    items.push_back(MakeItem("cube", "stone", 1.0F));
+    items.push_back(MakeItem("sphere", "metal", 2.0F));
+    items.push_back(MakeItem("tree", "bark", 3.0F));
+
+    RenderBatchSet batches;
+    BuildRenderBatches(items, batches);
+    const std::size_t batchCapacity = batches.batches.capacity();
+    const std::size_t matrixCapacity = batches.instanceMatrices.capacity();
+
+    for (int frame = 0; frame < 4; ++frame) {
+        BuildRenderBatches(items, batches);
+        EXPECT_EQ(batches.batches.capacity(), batchCapacity);
+        EXPECT_EQ(batches.instanceMatrices.capacity(), matrixCapacity);
+        EXPECT_EQ(batches.batches.size(), 3U);
+        EXPECT_EQ(batches.instanceMatrices.size(), items.size());
+    }
+}
+
+TEST_F(RenderBatchTest, BuildShadowBatches_ReusedAcrossFrames_RetainsBatchCapacity) {
+    std::vector<RenderItem> items;
+    items.push_back(MakeItem("cube", "stone", 1.0F));
+    items.push_back(MakeItem("sphere", "metal", 2.0F));
+    items.push_back(MakeItem("tree", "bark", 3.0F));
+
+    RenderBatchSet batches;
+    BuildShadowBatches(items, batches);
+    const std::size_t batchCapacity = batches.batches.capacity();
+    const std::size_t matrixCapacity = batches.instanceMatrices.capacity();
+
+    for (int frame = 0; frame < 4; ++frame) {
+        BuildShadowBatches(items, batches);
+        EXPECT_EQ(batches.batches.capacity(), batchCapacity);
+        EXPECT_EQ(batches.instanceMatrices.capacity(), matrixCapacity);
+        EXPECT_EQ(batches.instanceMatrices.size(), items.size());
+    }
+}
+
 TEST_F(RenderBatchTest, BuildRenderBatches_ReusedAcrossFrames_DoesNotAccumulate) {
     std::vector<RenderItem> items;
     items.push_back(MakeItem("cube", "stone", 1.0F));
