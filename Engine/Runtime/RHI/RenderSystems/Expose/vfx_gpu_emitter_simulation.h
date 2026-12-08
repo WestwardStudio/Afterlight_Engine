@@ -30,6 +30,10 @@ public:
     /// particle arrays or read particle state back to the CPU.
     [[nodiscard]] bool Seed(std::span<const VfxGpuParticleState> particles);
 
+    /// Appends a GPU-owned sprite batch to the frame draw list. Record Step() earlier in the same
+    /// command buffer before the renderer consumes this draw list.
+    [[nodiscard]] bool AppendDrawBatch(VfxDrawList& drawList, VfxSpriteBatch appearance) const;
+
     /// Uploads only the small per-frame parameter block, then records counter reset + simulation
     /// dispatches into the caller's existing frame command buffer.
     [[nodiscard]] bool Step(ICommandBuffer& commands, const VfxGpuSimulationParams& params);
