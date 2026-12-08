@@ -189,6 +189,7 @@ private:
         // Cached pointers remain valid for the lifetime of the immutable compiled program.
         std::vector<const VfxParticleUpdateOp*> killBoundsOps;
         std::vector<const VfxParticleUpdateOp*> deathEventOps;
+        bool tracksCollisionEvents = false;
     };
 
     void StepSingleSubstep(float dt,
