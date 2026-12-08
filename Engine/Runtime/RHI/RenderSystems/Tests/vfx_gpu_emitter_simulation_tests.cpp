@@ -401,10 +401,16 @@ TEST_F(VfxGpuEmitterSimulationGlTest, SpawnOverflowIsBoundedAndDrawCountMatchesA
 }
 
 TEST_F(VfxGpuEmitterSimulationGlTest, MultipleFramesKeepTheSimulationStateOnTheGpu) {
-    ASSERT_TRUE(simulation->Seed(MakeGpuParticles(2U)));
+    const auto initial = MakeGpuParticles(2U);
+    ASSERT_TRUE(simulation->Seed(initial));
 
-    RunStep(MakeGpuParams(1U));
-    RunStep(MakeGpuParams(1U));
+    const VfxGpuSimulationParams firstStep = MakeGpuParams(1U);
+    const VfxGpuSimulationParams secondStep = MakeGpuParams(1U);
+    const auto afterFirstStep = SimulateCpuReference(initial, firstStep);
+    const auto afterSecondStep = SimulateCpuReference(afterFirstStep, secondStep);
+
+    RunStep(firstStep);
+    RunStep(secondStep);
 
     const VfxGpuParticleCounters counters = ReadCounters();
     EXPECT_EQ(counters.liveCount, 4U);
@@ -413,6 +419,10 @@ TEST_F(VfxGpuEmitterSimulationGlTest, MultipleFramesKeepTheSimulationStateOnTheG
     EXPECT_EQ(simulation->GetDiagnostics().dispatchesRecorded, 2U);
     EXPECT_EQ(simulation->GetDiagnostics().seedUploads, 1U);
     EXPECT_EQ(simulation->GetDiagnostics().parameterUploads, 2U);
+
+    // Compare by stable particle identity after the second ping-pong transition. The GPU's
+    // atomic compaction order is intentionally unspecified and must not affect parity.
+    ExpectGpuParticlesMatchCpuReference(ReadParticles(counters.liveCount), afterSecondStep);
 }
 
 } // namespace
