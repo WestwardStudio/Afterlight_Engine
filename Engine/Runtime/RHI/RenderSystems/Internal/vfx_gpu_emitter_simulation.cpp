@@ -100,6 +100,10 @@ BufferHandle VfxGpuEmitterSimulation::GetIndirectDrawCommandBuffer() const noexc
     return m_buffers.GetIndirectDrawCommandBuffer();
 }
 
+BufferHandle VfxGpuEmitterSimulation::GetSpriteInstanceBuffer() const noexcept {
+    return m_buffers.GetSpriteInstanceBuffer();
+}
+
 BufferHandle VfxGpuEmitterSimulation::GetCounterBuffer() const noexcept {
     return m_buffers.GetCurrentCounterBuffer();
 }
