@@ -30,18 +30,17 @@ namespace {
 /// slot budget. Ranking uses the same radiometric estimate as LightSystem, so a particle light
 /// can only displace a scene light when it contributes more at this view.
 [[nodiscard]] LightList MergeVfxLightCandidates(const LightList& sceneLights,
-                                                const VfxDrawList& drawList,
+                                                const std::vector<LightData>& particleLights,
                                                 const Math::Vector3& viewPosition) {
-    if (drawList.lightCandidates.empty()) {
+    if (particleLights.empty()) {
         return sceneLights;
     }
 
     std::vector<LightData> candidates;
-    candidates.reserve(sceneLights.Size() + drawList.lightCandidates.size());
+    candidates.reserve(sceneLights.Size() + particleLights.size());
     for (const LightData& light : sceneLights) {
         candidates.push_back(light);
     }
-    const std::vector<LightData> particleLights = BuildVfxLightData(drawList);
     candidates.insert(candidates.end(), particleLights.begin(), particleLights.end());
 
     const auto contribution = [&](const LightData& light) noexcept {
@@ -286,7 +285,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     std::vector<LightData> vfxLightData;
     if (!capturingProbe && m_impl->vfxDrawListForFrame != nullptr) {
         vfxLightData = BuildVfxLightData(*m_impl->vfxDrawListForFrame);
-        lights = MergeVfxLightCandidates(lights, *m_impl->vfxDrawListForFrame, viewPosition);
+        lights = MergeVfxLightCandidates(lights, vfxLightData, viewPosition);
     }
     m_impl->environmentCameraPosition = viewPosition;
     m_impl->sunEnergy = 0.0F;
