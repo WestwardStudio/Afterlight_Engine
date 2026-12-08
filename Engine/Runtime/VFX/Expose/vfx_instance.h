@@ -19,6 +19,7 @@
 #include "quaternion.h"
 #include "vector3.h"
 #include "vfx_program.h"
+#include "vfx_simulation_ownership.h"
 #include "vfx_values.h"
 
 namespace AE::VFX {
@@ -170,7 +171,7 @@ public:
     [[nodiscard]] std::size_t GetLiveCount() const noexcept;
     [[nodiscard]] std::size_t GetEmitterCount() const noexcept { return m_emitters.size(); }
     [[nodiscard]] const ParticleProgram& GetProgram(std::size_t emitterIndex) const;
-    [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;
+    [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;\n    [[nodiscard]] const VfxSimulationOwnershipManager& GetSimulationOwnership() const noexcept {\n        return m_simulationOwnership;\n    }
     [[nodiscard]] std::uint32_t GetInstanceSeed() const noexcept { return m_instanceSeed; }
     [[nodiscard]] const std::vector<VfxParameterValue>& GetParameters() const noexcept { return m_parameters; }
     [[nodiscard]] float GetDuration() const noexcept { return m_duration; }
@@ -224,7 +225,7 @@ private:
     std::vector<VfxParameterValue> m_defaultParameters;
     std::vector<VfxParameterValue> m_parameters;
     std::unordered_map<std::string, std::uint32_t> m_parameterIndices;
-    std::vector<EmitterRuntime> m_emitters;
+    std::vector<EmitterRuntime> m_emitters;\n    VfxSimulationOwnershipManager m_simulationOwnership;
     // Reused sequentially by StepSingleSubstep/StepEmitter to avoid per-tick scratch allocations.
     std::vector<VfxSubEmitEvent> m_subEmitScratch;
     std::vector<AgeSlice> m_activeAgeSlicesScratch;
