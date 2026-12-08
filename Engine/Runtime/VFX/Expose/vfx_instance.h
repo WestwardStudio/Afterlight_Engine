@@ -183,6 +183,11 @@ public:
     }
 
 private:
+    struct AgeSlice final {
+        float start = 0.0F;
+        float end = 0.0F;
+    };
+
     struct EmitterRuntime final {
         ParticleProgram program;
         VfxEmitterState state;
@@ -220,6 +225,9 @@ private:
     std::vector<VfxParameterValue> m_parameters;
     std::unordered_map<std::string, std::uint32_t> m_parameterIndices;
     std::vector<EmitterRuntime> m_emitters;
+    // Reused sequentially by StepSingleSubstep/StepEmitter to avoid per-tick scratch allocations.
+    std::vector<VfxSubEmitEvent> m_subEmitScratch;
+    std::vector<AgeSlice> m_activeAgeSlicesScratch;
     bool m_profilingEnabled = false;
     bool m_profileFrameActive = false;
     float m_lastTickCpuMs = 0.0F;
