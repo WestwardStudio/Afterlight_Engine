@@ -258,6 +258,14 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
         return false;
     }
 
+    std::string compatibilityError;
+    if (!IsVfxGpuEmitterProgramCompatible(instance->GetProgram(emitterIndex), &compatibilityError)) {
+        if (outError != nullptr) {
+            *outError = std::move(compatibilityError);
+        }
+        return false;
+    }
+
     Entry provisional;
     provisional.handle = handle;
     provisional.emitterIndex = emitterIndex;
