@@ -75,12 +75,14 @@ bool VfxGpuEmitterSimulation::IsReady() const noexcept {
 
 bool VfxGpuEmitterSimulation::Seed(
     const std::span<const VfxGpuParticleState> particles) {
+    m_stepRecordedThisFrame = false;
     return IsReady() && m_buffers.UploadInitialState(particles);
 }
 
 bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
                                                     VfxSpriteBatch appearance) const {
-    if (!IsReady() || !m_buffers.HasSeedState() || appearance.blend < 0 || appearance.blend > 2) {
+    if (!IsReady() || !m_buffers.HasSeedState() || !m_stepRecordedThisFrame ||
+        appearance.blend < 0 || appearance.blend > 2) {
         return false;
     }
 
@@ -104,10 +106,13 @@ bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
 
 bool VfxGpuEmitterSimulation::Step(ICommandBuffer& commands,
                                    const VfxGpuSimulationParams& params) {
+    m_stepRecordedThisFrame = false;
     if (!IsReady() || !m_buffers.UploadParameters(params)) {
         return false;
     }
-    return m_buffers.RecordStep(commands, m_computeSystem, m_clearProgram, m_simulationProgram);
+    m_stepRecordedThisFrame =
+        m_buffers.RecordStep(commands, m_computeSystem, m_clearProgram, m_simulationProgram);
+    return m_stepRecordedThisFrame;
 }
 
 bool VfxGpuEmitterSimulation::EnsureCapacity(const std::size_t capacity) {
