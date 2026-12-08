@@ -284,6 +284,45 @@ TEST(VfxGpuEmitterSimulationContractTest, NullBackendNeverClaimsNativeGpuExecuti
     EXPECT_NE(infoLog.find("CPU fallback"), std::string::npos);
 }
 
+TEST_F(VfxGpuEmitterSimulationGlTest, SeedsDirectlyFromCpuEmitterSoaState) {
+    VFX::VfxEmitterState cpuState;
+    cpuState.liveCount = 1U;
+    cpuState.posX = {2.0F};
+    cpuState.posY = {3.0F};
+    cpuState.posZ = {4.0F};
+    cpuState.velX = {0.5F};
+    cpuState.velY = {0.25F};
+    cpuState.velZ = {-0.5F};
+    cpuState.age = {0.1F};
+    cpuState.lifetime = {2.0F};
+    cpuState.colR = {0.2F};
+    cpuState.colG = {0.4F};
+    cpuState.colB = {0.6F};
+    cpuState.colA = {0.8F};
+    cpuState.sizeX = {1.25F};
+    cpuState.sizeY = {0.75F};
+    cpuState.rotation = {0.3F};
+    cpuState.spin = {0.2F};
+    cpuState.id = {41U};
+    cpuState.seed = {73U};
+
+    std::string infoLog;
+    ASSERT_TRUE(simulation->SeedFromCpuState(cpuState, &infoLog)) << infoLog;
+    const VfxGpuSimulationParams params = MakeGpuParams(0U);
+    const auto expected = SimulateCpuReference(
+        std::vector<VfxGpuParticleState>{VfxGpuParticleState{
+            2.0F, 3.0F, 4.0F, 0.1F,
+            0.5F, 0.25F, -0.5F, 2.0F,
+            0.2F, 0.4F, 0.6F, 0.8F,
+            1.25F, 0.75F, 0.3F, 0.2F,
+            41U, 73U, kVfxGpuParticleAlive, 0U}},
+        params);
+    RunStep(params);
+    const auto counters = ReadCounters();
+    ASSERT_EQ(counters.liveCount, 1U);
+    ExpectGpuParticlesMatchCpuReference(ReadParticles(counters.liveCount), expected);
+}
+
 TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStepParticleReadback) {
     auto initial = MakeGpuParticles(3U);
     initial[0].lifetimeSeconds = 0.004F;
