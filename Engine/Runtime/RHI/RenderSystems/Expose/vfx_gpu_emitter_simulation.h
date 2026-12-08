@@ -39,6 +39,7 @@ public:
     [[nodiscard]] bool EnsureCapacity(std::size_t capacity);
     [[nodiscard]] BufferHandle GetParticleBuffer() const noexcept;
     [[nodiscard]] BufferHandle GetIndirectDrawCommandBuffer() const noexcept;
+    [[nodiscard]] BufferHandle GetSpriteInstanceBuffer() const noexcept;
     [[nodiscard]] BufferHandle GetCounterBuffer() const noexcept;
     [[nodiscard]] std::size_t GetCapacity() const noexcept;
     [[nodiscard]] const VfxGpuEmitterBufferDiagnostics& GetDiagnostics() const noexcept;
