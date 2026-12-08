@@ -9,6 +9,7 @@
 #include "vector3.h"
 #include "particle_runtime.h"
 #include "vfx_draw_list.h"
+#include "vfx_gpu_emitter_buffers.h"
 #include "vfx_world.h"
 
 namespace AE::Render {
@@ -46,6 +47,13 @@ public:
     [[nodiscard]] static ParticleRenderSnapshot Extract(
         const Scene::ParticleRuntime& runtime,
         std::size_t maximumItems = kMaximumParticleRenderItems);
+
+    /// Builds a validated one-time CPU->GPU particle snapshot from an emitter's SoA state.
+    /// Returns false without modifying outParticles when any required lane is incomplete or invalid.
+    [[nodiscard]] static bool BuildGpuParticleSeed(
+        const VFX::VfxEmitterState& state,
+        std::vector<VfxGpuParticleState>& outParticles,
+        std::string* outError = nullptr);
 
     /// Extracts active VFX sprite, ribbon, and mesh batches from `world` into `outDrawList`, transforming local-space
     /// emitters by their owner transform, computing signed view-space depth along `cameraForward`
