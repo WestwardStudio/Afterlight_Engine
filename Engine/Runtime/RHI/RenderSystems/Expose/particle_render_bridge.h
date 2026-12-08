@@ -91,7 +91,8 @@ public:
     const VFX::ParticleProgram& program,
     float deltaSeconds,
     VfxGpuSimulationParams& outParams,
-    std::string* outError = nullptr);
+    std::string* outError = nullptr,
+    std::uint32_t instanceSeed = 1U);
 
 /// Owns one persistent GPU resource set for each generational VFX instance/emitter pair.
 /// Retiring an entry releases the manager's lease; command buffers and draw batches that
