@@ -1800,6 +1800,11 @@ struct Renderer3D::Impl {
         std::size_t capacity = 0U;
     };
     std::vector<InstancePassBuffers> instancePassBuffers;
+    /// Per-draw UBO slots: every recorded draw owns a distinct buffer until the present epoch
+    /// advances, so deferred command replay cannot observe a later batch's upload.
+    std::vector<BufferHandle> instanceUboBuffers;
+    std::size_t nextInstanceUboBufferIndex = 0U;
+    std::vector<Math::Matrix4x4> instanceUboStaging;
     std::uint64_t lastPoolResetPresentEpoch = ~std::uint64_t{0U};
     std::size_t nextInstancePassBufferIndex = 0U;
     std::vector<BufferHandle> instanceBaseBuffers;
@@ -4802,6 +4807,67 @@ struct Renderer3D::Impl {
             return Math::Transpose(inverseUpper);
         }
         return Math::ToMatrix3x3(worldMatrix);
+    }
+
+    /// Acquires a unique per-draw uniform buffer slot for the current present epoch.
+    /// The fixed 4 KiB allocation covers the GLES 3.0 lit block (32 model + 32 normal matrices).
+    [[nodiscard]] BufferHandle AcquireInstanceUboBuffer() {
+        constexpr std::uint64_t kInstanceUboBytes =
+            64U * static_cast<std::uint64_t>(sizeof(Math::Matrix4x4));
+        const std::size_t slotIndex = nextInstanceUboBufferIndex++;
+        if (slotIndex >= instanceUboBuffers.size()) {
+            instanceUboBuffers.resize(slotIndex + 1U, kInvalidBufferHandle);
+        }
+        BufferHandle& handle = instanceUboBuffers[slotIndex];
+        if (handle == kInvalidBufferHandle) {
+            handle = renderDevice.CreateBuffer(
+                BufferDesc{kInstanceUboBytes, BufferUsage::Uniform, BufferMemory::Auto,
+                           BufferUpdateFrequency::Dynamic});
+        }
+        return handle;
+    }
+
+    /// Packs one batch into the fixed std140 layout: model[32], then normal[32].
+    /// The per-draw pool slot makes this upload safe for deferred command-buffer replay.
+    [[nodiscard]] bool UploadLitInstanceUbo(const BufferHandle buffer,
+                                            const std::vector<Math::Matrix4x4>& modelMatrices,
+                                            const std::size_t firstInstance,
+                                            const std::size_t instanceCount) {
+        constexpr std::size_t kUboInstanceCapacity = 32U;
+        if (buffer == kInvalidBufferHandle || instanceCount == 0U ||
+            instanceCount > kUboInstanceCapacity ||
+            firstInstance > modelMatrices.size() ||
+            instanceCount > modelMatrices.size() - firstInstance) {
+            return false;
+        }
+        instanceUboStaging.resize(kUboInstanceCapacity * 2U);
+        for (std::size_t i = 0U; i < instanceCount; ++i) {
+            const Math::Matrix4x4& model = modelMatrices[firstInstance + i];
+            instanceUboStaging[i] = Math::Transpose(model);
+            instanceUboStaging[kUboInstanceCapacity + i] =
+                Math::Transpose(Math::ToMatrix4x4(ComputeNormalMatrix(model)));
+        }
+        return renderDevice.UpdateBuffer(buffer, std::as_bytes(std::span(instanceUboStaging)));
+    }
+
+    /// Packs only model matrices for the depth-only std140 shadow block.
+    [[nodiscard]] bool UploadShadowInstanceUbo(const BufferHandle buffer,
+                                               const std::vector<Math::Matrix4x4>& modelMatrices,
+                                               const std::size_t firstInstance,
+                                               const std::size_t instanceCount) {
+        constexpr std::size_t kUboInstanceCapacity = 32U;
+        if (buffer == kInvalidBufferHandle || instanceCount == 0U ||
+            instanceCount > kUboInstanceCapacity ||
+            firstInstance > modelMatrices.size() ||
+            instanceCount > modelMatrices.size() - firstInstance) {
+            return false;
+        }
+        instanceTransposeStaging.clear();
+        instanceTransposeStaging.reserve(instanceCount);
+        for (std::size_t i = 0U; i < instanceCount; ++i) {
+            instanceTransposeStaging.push_back(Math::Transpose(modelMatrices[firstInstance + i]));
+        }
+        return renderDevice.UpdateBuffer(buffer, std::as_bytes(std::span(instanceTransposeStaging)));
     }
 
     /// Acquires the next per-pass instance transform buffer slot for this frame, growing it to hold
