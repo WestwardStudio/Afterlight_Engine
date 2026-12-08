@@ -130,8 +130,8 @@ public:
 
     VfxGpuEmitterBuffers(const VfxGpuEmitterBuffers&) = delete;
     VfxGpuEmitterBuffers& operator=(const VfxGpuEmitterBuffers&) = delete;
-    VfxGpuEmitterBuffers(VfxGpuEmitterBuffers&&) noexcept = default;
-    VfxGpuEmitterBuffers& operator=(VfxGpuEmitterBuffers&&) noexcept = default;
+    VfxGpuEmitterBuffers(VfxGpuEmitterBuffers&&) = delete;
+    VfxGpuEmitterBuffers& operator=(VfxGpuEmitterBuffers&&) = delete;
 
     /// Allocates both particle ping-pong buffers, both counter buffers, parameters and the
     /// indirect draw command. Requires storage buffers and retained buffer leases.
