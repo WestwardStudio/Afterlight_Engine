@@ -99,7 +99,7 @@ TEST_F(VfxGpuEmitterBuffersTest, InitializeAllocatesPersistentPingPongAndIndirec
     EXPECT_NE(buffers.GetNextCounterBuffer(), kInvalidBufferHandle);
     EXPECT_NE(buffers.GetIndirectDrawCommandBuffer(), kInvalidBufferHandle);
     EXPECT_NE(buffers.GetParameterBuffer(), kInvalidBufferHandle);
-    EXPECT_EQ(device.GetLiveResourceCount(), 8U);
+    EXPECT_EQ(device.GetLiveResourceCount(), 9U);
 
     BufferDesc particleDesc;
     ASSERT_EQ(device.GetBufferDesc(buffers.GetCurrentParticleBuffer(), particleDesc),
@@ -231,7 +231,7 @@ TEST_F(VfxGpuEmitterBuffersTest, RecordsCounterClearThenSimulationAndSwapsOnlyAf
         }
     }
     EXPECT_EQ(dispatchCount, 2U);
-    EXPECT_EQ(storageBindCount, 9U);
+    EXPECT_EQ(storageBindCount, 10U);
 
     EXPECT_FALSE(buffers.RecordStep(*device.CreateCommandBuffer(), computeSystem,
                                    clearProgram, simulationProgram))
@@ -250,11 +250,11 @@ TEST_F(VfxGpuEmitterBuffersTest, GrownGenerationStaysAliveWhileAnOlderCommandBuf
     ASSERT_TRUE(buffers.EnsureCapacity(65U));
     EXPECT_EQ(buffers.GetCapacity(), 128U);
     EXPECT_NE(buffers.GetCurrentParticleBuffer(), oldParticleBuffer);
-    EXPECT_EQ(device.GetLiveResourceCount(), 16U);
+    EXPECT_EQ(device.GetLiveResourceCount(), 18U);
 
     oldCommands.reset();
-    EXPECT_EQ(device.CollectRetiredBuffers(), 8U);
-    EXPECT_EQ(device.GetLiveResourceCount(), 8U);
+    EXPECT_EQ(device.CollectRetiredBuffers(), 9U);
+    EXPECT_EQ(device.GetLiveResourceCount(), 9U);
 }
 
 TEST_F(VfxGpuEmitterBuffersTest, RefusesGrowthAfterSeedingWithoutLosingGpuOwnedParticles) {
