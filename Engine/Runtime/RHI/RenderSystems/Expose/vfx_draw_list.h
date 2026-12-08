@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -198,13 +199,14 @@ struct VfxDrawStats final {
     std::size_t lightCandidatesTruncated = 0U;
 };
 
-/// Per-frame collection of sprite and ribbon batches extracted from `VfxWorld`.
+/// Per-frame collection of CPU- and GPU-owned VFX sprite, ribbon, mesh, and light batches.
 /// GPU-owned sprite emitter draw item. The particle state and compacted sprite records remain
 /// in the emitter's resident SSBOs; only material/facing metadata travels through the draw list.
 struct VfxGpuSpriteBatch final {
     VfxSpriteBatch appearance;
     BufferHandle spriteInstanceBuffer = kInvalidBufferHandle;
     BufferHandle indirectDrawCommandBuffer = kInvalidBufferHandle;
+    std::shared_ptr<void> resourceLease;
 };
 
 struct VfxDrawList final {
