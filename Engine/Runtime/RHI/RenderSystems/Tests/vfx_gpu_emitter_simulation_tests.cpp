@@ -3,6 +3,7 @@
 #include "vfx_gpu_emitter_simulation.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -142,7 +143,7 @@ protected:
         return command;
     }
 
-    [[nodiscard]] std::vector<VfxGpuParticleState> ReadParticles(const std::size_t count) {
+    [[nodiscard]] std::vector<VfxGpuParticleState> ReadRawParticles(const std::size_t count) {
         std::vector<VfxGpuParticleState> particles(count);
         if (count != 0U) {
             EXPECT_TRUE(renderDevice->ReadbackBuffer(
@@ -150,6 +151,11 @@ protected:
                 std::span<std::byte>{reinterpret_cast<std::byte*>(particles.data()),
                                      particles.size() * sizeof(VfxGpuParticleState)}));
         }
+        return particles;
+    }
+
+    [[nodiscard]] std::vector<VfxGpuParticleState> ReadParticles(const std::size_t count) {
+        auto particles = ReadRawParticles(count);
         std::sort(particles.begin(), particles.end(),
                   [](const VfxGpuParticleState& lhs, const VfxGpuParticleState& rhs) {
                       return lhs.id < rhs.id;
@@ -191,6 +197,35 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
     const DrawIndexedIndirectCommand draw = ReadDrawCommand();
     EXPECT_EQ(draw.indexCount, 6U);
     EXPECT_EQ(draw.instanceCount, counters.liveCount);
+
+    const auto rawParticles = ReadRawParticles(counters.liveCount);
+    std::vector<VfxSpriteGpuInstance> spriteInstances(counters.liveCount);
+    ASSERT_TRUE(renderDevice->ReadbackBuffer(
+        simulation->GetSpriteInstanceBuffer(),
+        std::span<std::byte>{reinterpret_cast<std::byte*>(spriteInstances.data()),
+                             spriteInstances.size() * sizeof(VfxSpriteGpuInstance)}));
+    ASSERT_EQ(rawParticles.size(), spriteInstances.size());
+    for (std::size_t index = 0U; index < rawParticles.size(); ++index) {
+        const VfxGpuParticleState& state = rawParticles[index];
+        const VfxSpriteGpuInstance& sprite = spriteInstances[index];
+        EXPECT_FLOAT_EQ(sprite.posX, state.positionX);
+        EXPECT_FLOAT_EQ(sprite.posY, state.positionY);
+        EXPECT_FLOAT_EQ(sprite.posZ, state.positionZ);
+        EXPECT_FLOAT_EQ(sprite.rotationRad, state.rotationRadians);
+        EXPECT_FLOAT_EQ(sprite.velX, state.velocityX);
+        EXPECT_FLOAT_EQ(sprite.velY, state.velocityY);
+        EXPECT_FLOAT_EQ(sprite.velZ, state.velocityZ);
+        EXPECT_FLOAT_EQ(sprite.sizeX, state.sizeX);
+        EXPECT_FLOAT_EQ(sprite.sizeY, state.sizeY);
+        EXPECT_FLOAT_EQ(sprite.frame, 0.0F);
+        float decodedR = 0.0F, decodedG = 0.0F, decodedB = 0.0F, decodedA = 0.0F;
+        UnpackVfxRgba8Unorm(std::bit_cast<std::uint32_t>(sprite.packedColorBits),
+                            sprite.colorHdrScale, decodedR, decodedG, decodedB, decodedA);
+        EXPECT_NEAR(decodedR, state.colorR, 0.01F);
+        EXPECT_NEAR(decodedG, state.colorG, 0.01F);
+        EXPECT_NEAR(decodedB, state.colorB, 0.01F);
+        EXPECT_NEAR(decodedA, state.colorA, 0.01F);
+    }
 
     const auto particles = ReadParticles(counters.liveCount);
     ASSERT_EQ(particles.size(), 4U);
