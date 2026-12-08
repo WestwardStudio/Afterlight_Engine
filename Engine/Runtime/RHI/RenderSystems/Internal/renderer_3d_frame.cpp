@@ -72,6 +72,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         if (presentEpoch != m_impl->lastPoolResetPresentEpoch) {
             m_impl->lastPoolResetPresentEpoch = presentEpoch;
             m_impl->nextInstancePassBufferIndex = 0U;
+            m_impl->nextInstanceUboBufferIndex = 0U;
             m_impl->nextInstanceBaseBufferIndex = 0U;
             m_impl->nextUiVertexBufferIndex = 0U;
         }
