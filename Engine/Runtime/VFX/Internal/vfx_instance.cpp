@@ -714,9 +714,11 @@ void VfxInstance::Tick(const float dt,
                              const VfxOwner& owner,
                              const float externalSpawnScale,
                              const std::span<const VfxColliderVolume> sceneColliders) {
-    if (!m_initialized || m_killed) {
+    if (!m_initialized || m_killed || !std::isfinite(dt)) {
         return;
     }
+    const float safeExternalSpawnScale =
+        std::isfinite(externalSpawnScale) ? std::max(0.0F, externalSpawnScale) : 0.0F;
     const bool ownsProfileFrame = m_profilingEnabled && !m_profileFrameActive;
     if (ownsProfileFrame) {
         BeginProfilingFrame();
@@ -750,7 +752,7 @@ void VfxInstance::Tick(const float dt,
         VfxOwner stepOwner = owner;
         stepOwner.position = LerpVec3(frameStartPos, owner.position, endFrac);
         const Math::Vector3 prevStepPos = LerpVec3(frameStartPos, owner.position, startFrac);
-        StepSingleSubstep(subDt, prevStepPos, stepOwner, externalSpawnScale, sceneColliders);
+        StepSingleSubstep(subDt, prevStepPos, stepOwner, safeExternalSpawnScale, sceneColliders);
     }
     m_lastOwnerPos = owner.position;
     if (m_profilingEnabled) {
