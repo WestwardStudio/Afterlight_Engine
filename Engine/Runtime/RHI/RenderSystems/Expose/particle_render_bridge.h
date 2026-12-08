@@ -67,6 +67,12 @@ public:
         VfxGpuEmitterBuffers& gpuBuffers,
         std::string* outError = nullptr);
 
+    /// Builds renderer metadata for a compatible GPU-owned sprite emitter. Renderer curves
+    /// are sampled at normalized age zero until GPU-side curve evaluation is available.
+    [[nodiscard]] static bool BuildGpuSpriteAppearance(
+        const VFX::VfxInstance& instance, std::size_t emitterIndex,
+        std::uint64_t attachEntityKey, VfxSpriteBatch& outAppearance);
+
     /// Extracts active VFX sprite, ribbon, and mesh batches from `world` into `outDrawList`, transforming local-space
     /// emitters by their owner transform, computing signed view-space depth along `cameraForward`
     /// (or distance to `cameraPosition` when `cameraForward` is zero), and capping total extracted

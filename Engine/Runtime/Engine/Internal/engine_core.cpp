@@ -12,6 +12,7 @@
 
 
 #include "engine_core.h"
+#include "particle_render_bridge.h"
 #include "plugin_services_runtime.h"
 
 #include "blueprint_asset.h"
@@ -878,6 +879,8 @@ void EngineCore::Init() {
     // the frame's own command buffer, before any render pass opens — the outside-pass-markers
     // contract IComputeSystem documents.
     m_computeSystem = std::make_unique<Render::ComputeSystem>(*m_renderDevice);
+    m_vfxGpuEmitterResources = std::make_unique<Render::VfxGpuEmitterResourceStore>(
+        *m_renderDevice, *m_computeSystem);
 
     // CameraSystem twenty-first: stateless, no dependencies of its own —
     // grouped with the rest of engine/render.
@@ -1838,6 +1841,9 @@ void EngineCore::Shutdown() {
     m_effectAttachments.Clear();
     m_montageNotifyEffects.Clear();
     m_vfxDrawList.Clear();
+    // GPU VFX simulations own compute programs and persistent buffers; release them while
+    // both ComputeSystem and RenderDevice (and the graphics context) are still alive.
+    m_vfxGpuEmitterResources.reset();
     m_services.reset();
     m_checkpointManager.reset();
     m_saveGameSystem.reset();
@@ -1949,6 +1955,37 @@ const VFX::VfxWorld& EngineCore::GetVfxWorld() const noexcept {
     AE_ASSERT(m_vfxWorld != nullptr);
     return *m_vfxWorld;
 }
+
+bool EngineCore::MigrateVfxEmitterToGpu(
+    const VFX::VfxHandle handle,
+    const std::size_t emitterIndex,
+    std::string* const outError) {
+    if (outError != nullptr) {
+        outError->clear();
+    }
+    if (m_state != EngineState::Running || m_vfxWorld == nullptr ||
+        m_vfxGpuEmitterResources == nullptr || m_renderDevice == nullptr ||
+        !m_renderDevice->IsUsable()) {
+        if (outError != nullptr) {
+            *outError = "GPU VFX migration requires a running engine and a usable render device.";
+        }
+        return false;
+    }
+    const VFX::VfxInstance* const instance = m_vfxWorld->TryGetInstance(handle);
+    if (instance == nullptr || !instance->IsInitialized() || instance->IsStopped()) {
+        if (outError != nullptr) {
+            *outError = "GPU VFX migration requires a live, initialized, emitting instance.";
+        }
+        return false;
+    }
+    std::uint64_t transferSerial = m_vfxGpuTransferSerial++;
+    if (transferSerial == 0U) {
+        transferSerial = m_vfxGpuTransferSerial++;
+    }
+    return m_vfxGpuEmitterResources->MigrateEmitter(
+        *m_vfxWorld, handle, emitterIndex, transferSerial, outError);
+}
+
 
 bool EngineCore::SetSimulationExecutionMode(const SimulationExecutionMode mode) noexcept {
     if (m_state != EngineState::Running) {

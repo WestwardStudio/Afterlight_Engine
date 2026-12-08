@@ -14,6 +14,7 @@
 #include "plugin_manager.h"
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <unordered_map>
@@ -104,6 +105,8 @@
 #include "ui_runtime.h"
 #include "i_timer.h"
 #include "i_window_manager.h"
+
+namespace AE::Render { class VfxGpuEmitterResourceStore; }
 
 namespace AE::Core {
 
@@ -368,6 +371,10 @@ public:
     [[nodiscard]] Scene::ParticleRuntimeSnapshot GetParticleRuntimeSnapshot() const;
     [[nodiscard]] VFX::VfxWorld& GetVfxWorld() noexcept;
     [[nodiscard]] const VFX::VfxWorld& GetVfxWorld() const noexcept;
+    /// Explicitly migrates one compatible emitter to resident GPU simulation. Unsupported
+    /// programs remain CPU-owned; callers should kill GPU-owned instances explicitly on stop.
+    [[nodiscard]] bool MigrateVfxEmitterToGpu(
+        VFX::VfxHandle handle, std::size_t emitterIndex, std::string* outError = nullptr);
 
     /// Requests normal fixed simulation or a held simulation state. Frame maintenance and rendering
     /// continue in both modes. Returns false outside EngineState::Running.
@@ -1000,6 +1007,8 @@ private:
     std::unique_ptr<Render::Shader::IShaderManager> m_shaderManager;
     std::unique_ptr<Render::IRenderSystem> m_renderSystem;
     std::unique_ptr<Render::ComputeSystem> m_computeSystem;
+    std::unique_ptr<Render::VfxGpuEmitterResourceStore> m_vfxGpuEmitterResources;
+    std::uint64_t m_vfxGpuTransferSerial = 1U;
     std::unique_ptr<Render::ICameraSystem> m_cameraSystem;
     std::unique_ptr<Render::IMeshRenderer> m_meshRenderer;
     std::unique_ptr<Render::ILightSystem> m_lightSystem;

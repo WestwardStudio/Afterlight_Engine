@@ -11,6 +11,7 @@
 
 
 #include "engine_core.h"
+#include "particle_render_bridge.h"
 
 #include "blueprint_asset.h"
 #include "blueprint_graph_lowering.h"
@@ -964,6 +965,11 @@ EngineCore::FrameRenderPacket EngineCore::PrepareFrameRenderPacket() {
                     cameraForward = Math::RotateVector(rot, Math::Vector3{0.0F, 0.0F, -1.0F});
                 }
             }
+            // Retire stale GPU resources after world lifecycle updates. GPU migration is an
+            // explicit EngineCore operation so ordinary CPU emitters keep their exact stop semantics.
+            if (m_vfxGpuEmitterResources != nullptr) {
+                static_cast<void>(m_vfxGpuEmitterResources->RetireInvalid(*m_vfxWorld));
+            }
             Render::ParticleRenderBridge::ExtractVfx(*m_vfxWorld, m_vfxDrawList, cameraPos, cameraForward);
             packet.hasVfx = true;
         } else {
@@ -1005,24 +1011,82 @@ void EngineCore::ExecuteFrameRenderPacket(const FrameRenderPacket& packet) {
     if (!packet.usableDevice || (packet.windowedRenderingActive && !packet.presentationSurfaceReady)) {
         return;
     }
-    // Compute first, graphics after: any dispatch enqueued on ComputeSystem this frame is
-    // recorded into its OWN command buffer and submitted before the renderer opens a single
-    // render pass.
+    // Drain any previously queued compute work first. VFX RecordStep() requires an empty
+    // ComputeSystem queue and records its own dispatch pair directly into this same command buffer.
+    std::unique_ptr<Render::ICommandBuffer> computeCommands;
+    bool hasRecordedComputeWork = false;
     if (m_computeSystem->GetQueuedDispatchCount() > 0U) {
-        std::unique_ptr<Render::ICommandBuffer> computeCommands = m_renderDevice->CreateCommandBuffer();
+        computeCommands = m_renderDevice->CreateCommandBuffer();
         if (computeCommands != nullptr) {
-            const std::size_t recordedDispatches = m_computeSystem->ExecuteQueuedDispatches(*computeCommands);
-            if (recordedDispatches > 0U) {
-                m_renderDevice->Submit(std::move(computeCommands));
-            }
+            hasRecordedComputeWork =
+                m_computeSystem->ExecuteQueuedDispatches(*computeCommands) > 0U;
         } else {
-            // No buffer, no honest way to record: drop the queue loudly rather than carrying
-            // stale work into a later frame where its resources may already be gone.
             AE_WARNING("EngineCore: render device returned no command buffer for {} queued "
                        "compute dispatch(es) - dropping them",
                        m_computeSystem->GetQueuedDispatchCount());
             m_computeSystem->ClearQueue();
         }
+    }
+
+    if (m_vfxGpuEmitterResources != nullptr && m_vfxWorld != nullptr &&
+        m_vfxGpuEmitterResources->GetEntryCount() > 0U) {
+        if (computeCommands == nullptr) {
+            computeCommands = m_renderDevice->CreateCommandBuffer();
+        }
+        if (computeCommands != nullptr) {
+            std::vector<VFX::VfxActiveInstanceRef> activeVfx;
+            m_vfxWorld->CollectActiveInstances(activeVfx);
+            const float deltaSeconds = static_cast<float>(
+                std::clamp(std::isfinite(m_frameStats.deltaTimeSeconds)
+                               ? m_frameStats.deltaTimeSeconds : 0.0,
+                           0.0, 0.1));
+            const float spawnScale = std::clamp(m_vfxWorld->GetStats().lastBudgetScale, 0.0F, 1.0F);
+            if (deltaSeconds > 0.0F) {
+                for (const VFX::VfxActiveInstanceRef& active : activeVfx) {
+                    if (active.instance == nullptr || !active.instance->IsInitialized()) {
+                        continue;
+                    }
+                    for (std::size_t emitterIndex = 0U;
+                         emitterIndex < active.instance->GetEmitterCount(); ++emitterIndex) {
+                        const VFX::VfxEmitterOwnership* const ownership =
+                            active.instance->GetSimulationOwnership().TryGet(emitterIndex);
+                        if (ownership == nullptr || !ownership->CanSimulateGpu()) {
+                            continue;
+                        }
+                        Render::VfxGpuEmitterSimulation* const simulation =
+                            m_vfxGpuEmitterResources->TryGetSimulation(active.handle, emitterIndex);
+                        if (simulation == nullptr) {
+                            continue;
+                        }
+                        std::string stepError;
+                        if (!simulation->StepScheduled(*computeCommands, *active.instance,
+                                                       emitterIndex, deltaSeconds, spawnScale,
+                                                       &stepError)) {
+                            if (!stepError.empty()) {
+                                AE_WARNING("VFX GPU step skipped for emitter {}: {}",
+                                           emitterIndex, stepError);
+                            }
+                            continue;
+                        }
+                        hasRecordedComputeWork = true;
+                        Render::VfxSpriteBatch appearance;
+                        if (Render::ParticleRenderBridge::BuildGpuSpriteAppearance(
+                                *active.instance, emitterIndex, active.attachEntityKey, appearance)) {
+                            static_cast<void>(simulation->AppendDrawBatch(m_vfxDrawList,
+                                                                          std::move(appearance)));
+                        }
+                    }
+                }
+            }
+        } else {
+            AE_WARNING("EngineCore: render device returned no command buffer for GPU VFX simulation.");
+        }
+    }
+
+    // VFX RecordStep() already drains its dispatch pair into computeCommands. Submit based on
+    // recorded work, not the now-empty ComputeSystem queue, or the GPU command buffer is lost.
+    if (hasRecordedComputeWork && computeCommands != nullptr) {
+        m_renderDevice->Submit(std::move(computeCommands));
     }
 
     m_renderer3D->SetUIRuntime(&m_uiRuntime);

@@ -658,6 +658,58 @@ std::size_t VfxGpuEmitterResourceStore::RetireInvalid(VFX::VfxWorld& world) noex
     return previousSize - m_entries.size();
 }
 
+bool ParticleRenderBridge::BuildGpuSpriteAppearance(
+    const VFX::VfxInstance& instance,
+    const std::size_t emitterIndex,
+    const std::uint64_t attachEntityKey,
+    VfxSpriteBatch& outAppearance) {
+    if (!instance.IsInitialized() || emitterIndex >= instance.GetEmitterCount()) {
+        return false;
+    }
+    const VFX::ParticleProgram& program = instance.GetProgram(emitterIndex);
+    const auto renderer = std::find_if(program.renderers.begin(), program.renderers.end(),
+        [](const VFX::VfxRendererDesc& desc) {
+            return desc.type == Asset::ParticleModuleType::SpriteRenderer;
+        });
+    if (renderer == program.renderers.end()) {
+        return false;
+    }
+
+    const VFX::VfxRendererDesc& desc = *renderer;
+    const auto& parameters = instance.GetParameters();
+    constexpr float sampleAge = 0.0F;
+    VfxSpriteBatch candidate;
+    candidate.facing = std::clamp(desc.facing, 0, 3);
+    candidate.blend = std::clamp(desc.blend, 0, 2);
+    candidate.rows = std::max(desc.rows, 1);
+    candidate.cols = std::max(desc.cols, 1);
+    candidate.frameBlend = desc.frameBlend != 0 ? 1 : 0;
+    candidate.stretchScale = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        desc.stretchScale, sampleAge, nullptr, program.curveTables, parameters));
+    candidate.alphaCutoff = std::clamp(VFX::EvaluateCompiledFloatInput(
+        desc.alphaCutoff, sampleAge, nullptr, program.curveTables, parameters), 0.0F, 1.0F);
+    candidate.softDistance = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        desc.softDistance, sampleAge, nullptr, program.curveTables, parameters));
+    candidate.cameraFadeNear = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        desc.cameraFadeNear, sampleAge, nullptr, program.curveTables, parameters));
+    candidate.cameraFadeFar = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        desc.cameraFadeFar, sampleAge, nullptr, program.curveTables, parameters));
+    candidate.emissive = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        desc.emissive, sampleAge, nullptr, program.curveTables, parameters));
+    Math::Vector3 axis = VFX::EvaluateCompiledVectorInput(desc.axis, nullptr, parameters);
+    if (!Math::IsFinite(axis) || Math::LengthSquared(axis) < 1.0e-8F) {
+        axis = Math::Vector3{0.0F, 1.0F, 0.0F};
+    } else {
+        axis = Math::Normalize(axis);
+    }
+    candidate.axis = axis;
+    candidate.texturePath = desc.texturePath;
+    candidate.materialPath = desc.materialPath;
+    candidate.attachEntityKey = attachEntityKey;
+    outAppearance = std::move(candidate);
+    return true;
+}
+
 ParticleRenderSnapshot ParticleRenderBridge::Extract(
     const Scene::ParticleRuntime& runtime, const std::size_t maximumItems) {
     ParticleRenderSnapshot snapshot;
