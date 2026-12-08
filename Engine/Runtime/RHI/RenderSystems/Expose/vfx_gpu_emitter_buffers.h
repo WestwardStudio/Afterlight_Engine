@@ -9,6 +9,7 @@
 #include <string>
 
 #include "compute_system.h"
+#include "vfx_draw_list.h"
 #include "i_render_device.h"
 
 namespace AE::Render {
@@ -121,6 +122,7 @@ struct VfxGpuEmitterBufferDiagnostics final {
 ///   3 destination counters (read/write Storage)
 ///   4 indexed-indirect sprite draw command (IndirectStorage)
 ///   5 simulation parameters (readonly Storage)
+///   6 compacted VfxSpriteGpuInstance output (writeonly Storage)
 /// The clear program binds source counters at slot 0, destination counters at slot 1, and the indirect draw command at slot 2.
 ///
 /// This class owns resource lifetime and dispatch recording, not the simulation policy or shader.
@@ -176,6 +178,7 @@ private:
         BufferHandle particles[2]{kInvalidBufferHandle, kInvalidBufferHandle};
         BufferHandle counters[2]{kInvalidBufferHandle, kInvalidBufferHandle};
         BufferHandle drawCommand = kInvalidBufferHandle;
+        BufferHandle spriteInstances = kInvalidBufferHandle;
         BufferHandle parameters[3]{kInvalidBufferHandle, kInvalidBufferHandle, kInvalidBufferHandle};
         std::shared_ptr<void> lease;
     };
@@ -188,6 +191,7 @@ private:
     BufferHandle m_particles[2]{kInvalidBufferHandle, kInvalidBufferHandle};
     BufferHandle m_counters[2]{kInvalidBufferHandle, kInvalidBufferHandle};
     BufferHandle m_drawCommand = kInvalidBufferHandle;
+    BufferHandle m_spriteInstances = kInvalidBufferHandle;
     BufferHandle m_parameters[3]{kInvalidBufferHandle, kInvalidBufferHandle, kInvalidBufferHandle};
     std::uint32_t m_parameterIndex = 0U;
     std::shared_ptr<void> m_resourceLease;
