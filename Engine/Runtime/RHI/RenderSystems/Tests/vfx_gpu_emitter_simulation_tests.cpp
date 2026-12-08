@@ -352,6 +352,16 @@ TEST_F(VfxGpuEmitterSimulationGlTest, ResourceStoreOwnsTheBuffersUsedForComputeA
     const VfxGpuParticleCounters counters = ReadCounters();
     EXPECT_EQ(counters.liveCount, world.TryGetInstance(handle)->GetEmitterState(0U).liveCount);
     EXPECT_EQ(resources.RetireInvalid(world), 0U);
+
+    ASSERT_TRUE(world.Kill(handle));
+    EXPECT_EQ(resources.RetireInvalid(world), 0U)
+        << "the frame draw list still retains the emitter's GPU resource lease";
+    EXPECT_EQ(resources.GetEntryCount(), 1U);
+    EXPECT_EQ(resources.TryGetSimulation(handle, 0U), nullptr)
+        << "retired emitters must stop accepting new dispatch requests";
+    drawList.Clear();
+    EXPECT_EQ(resources.RetireInvalid(world), 1U);
+    EXPECT_EQ(resources.GetEntryCount(), 0U);
 }
 
 TEST_F(VfxGpuEmitterSimulationGlTest, SeedsDirectlyFromCpuEmitterSoaState) {
