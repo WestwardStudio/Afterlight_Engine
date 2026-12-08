@@ -325,6 +325,8 @@ TEST_F(VfxGpuEmitterSimulationGlTest, ResourceStoreOwnsTheBuffersUsedForComputeA
     ASSERT_TRUE(emitterSimulation->IsReady());
     EXPECT_EQ(&emitterSimulation->GetBuffers(), buffers);
     EXPECT_TRUE(buffers->HasSeedState());
+    EXPECT_EQ(buffers->GetCapacity(),
+              world.TryGetInstance(handle)->GetProgram(0U).maxParticles);
     EXPECT_TRUE(world.TryGetInstance(handle)->GetSimulationOwnership()
                     .TryGet(0U)->CanSimulateGpu());
 
