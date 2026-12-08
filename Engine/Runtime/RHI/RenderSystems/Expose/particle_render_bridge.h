@@ -83,7 +83,7 @@ public:
 /// Returns true only for the deliberately narrow GPU kernel subset. Unsupported module graphs
 /// must remain CPU-owned until their exact GPU semantics are implemented.
 [[nodiscard]] bool IsVfxGpuEmitterProgramCompatible(
-    const VFX::ParticleProgram& program, std::string* outError = nullptr) noexcept;
+    const VFX::ParticleProgram& program, std::string* outError = nullptr);
 
 /// Owns one persistent GPU resource set for each generational VFX instance/emitter pair.
 /// Retiring an entry releases the manager's lease; command buffers and draw batches that
