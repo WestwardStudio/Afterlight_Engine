@@ -96,6 +96,42 @@ TEST(VfxInstanceTest, RejectsNonFiniteFrameDeltaAndSanitizesSpawnScale) {
     EXPECT_TRUE(std::isfinite(state.lifetime[0]));
 }
 
+TEST(VfxInstanceTest, RejectsInvalidOwnerTransformWithoutPoisoningParticles) {
+    auto sys = MakeTestSystem(2.0F, true);
+    auto rate = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnRate);
+    rate.floats["Rate"] = ConstFloat(60.0F);
+    sys.emitters[0].emitterUpdate.push_back(std::move(rate));
+    auto life = MakeDefaultParticleModule(2U, ParticleModuleType::InitialLifetime);
+    life.floats["Lifetime"] = ConstFloat(5.0F);
+    sys.emitters[0].particleSpawn.push_back(std::move(life));
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+
+    VfxOwner owner{};
+    owner.position.x = std::numeric_limits<float>::quiet_NaN();
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    owner = VfxOwner{};
+    owner.velocity.y = std::numeric_limits<float>::infinity();
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    owner = VfxOwner{};
+    owner.rotation = {0.0F, 0.0F, 0.0F, 0.0F};
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    owner = VfxOwner{};
+    instance.Tick(1.0F / 60.0F, owner);
+    ASSERT_EQ(instance.GetLiveCount(), 1U);
+    const auto& state = instance.GetEmitterState(0U);
+    EXPECT_TRUE(std::isfinite(state.posX[0]));
+    EXPECT_TRUE(std::isfinite(state.posY[0]));
+    EXPECT_TRUE(std::isfinite(state.posZ[0]));
+}
+
 TEST(VfxInstanceTest, BurstFiresOncePerCycle) {
     auto sys = MakeTestSystem(2.0F, true);
     auto burst = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnBurst);
