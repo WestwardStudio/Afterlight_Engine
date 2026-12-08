@@ -2851,8 +2851,15 @@ RenderOperationResult VulkanRenderDevice::GetSemaphoreCounter(const SemaphoreHan
     if (found == m_impl->userSemaphores.end())
         return RenderOperationResult::InvalidHandle;
     std::uint64_t value = 0U;
-    if (m_impl->vk.vkGetSemaphoreCounterValue(m_impl->device, found->second, &value) != VK_SUCCESS)
+    const VkResult counterResult =
+        m_impl->vk.vkGetSemaphoreCounterValue(m_impl->device, found->second, &value);
+    if (counterResult != VK_SUCCESS) {
+        if (counterResult == VK_ERROR_DEVICE_LOST) {
+            m_impl->usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     output = value;
     return RenderOperationResult::Success;
 }
@@ -2868,8 +2875,15 @@ RenderOperationResult VulkanRenderDevice::SignalSemaphore(const SemaphoreHandle 
     if (found == impl.userSemaphores.end())
         return RenderOperationResult::InvalidHandle;
     std::uint64_t current = 0U;
-    if (impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current) != VK_SUCCESS)
+    const VkResult counterResult =
+        impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current);
+    if (counterResult != VK_SUCCESS) {
+        if (counterResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     if (!IsSemaphoreSignalValueValid(current, value)) {
         // The driver would reject this as a validation error; refusing first keeps the contract
         // and the log identical on every backend.
@@ -2880,8 +2894,14 @@ RenderOperationResult VulkanRenderDevice::SignalSemaphore(const SemaphoreHandle 
     info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
     info.semaphore = found->second;
     info.value = value;
-    if (impl.vk.vkSignalSemaphore(impl.device, &info) != VK_SUCCESS)
+    const VkResult signalResult = impl.vk.vkSignalSemaphore(impl.device, &info);
+    if (signalResult != VK_SUCCESS) {
+        if (signalResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     return RenderOperationResult::Success;
 }
 
@@ -2903,6 +2923,10 @@ RenderOperationResult VulkanRenderDevice::WaitSemaphore(const SemaphoreHandle se
         return RenderOperationResult::Success;
     if (waited == VK_TIMEOUT)
         return RenderOperationResult::TimedOut;
+    if (waited == VK_ERROR_DEVICE_LOST) {
+        m_impl->usable = false;
+        return RenderOperationResult::DeviceUnavailable;
+    }
     return RenderOperationResult::SystemError;
 }
 
@@ -2913,6 +2937,10 @@ RenderOperationResult VulkanRenderDevice::DestroySemaphore(const SemaphoreHandle
     const auto found = impl.userSemaphores.find(semaphore.value);
     if (found == impl.userSemaphores.end())
         return RenderOperationResult::InvalidHandle;
+    // Timeline semaphores may still be referenced by queued waits/signals until their frame
+    // fences complete. Refuse destruction rather than invalidating an in-flight submission.
+    if (!impl.AreAllFrameSlotsIdle())
+        return RenderOperationResult::NotReady;
     impl.vk.vkDestroySemaphore(impl.device, found->second, nullptr);
     impl.userSemaphores.erase(found);
     return RenderOperationResult::Success;
