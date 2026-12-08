@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#pragma once
+
+#include <span>
+#include <string>
+
+#include "vfx_gpu_emitter_buffers.h"
+
+namespace AE::Render {
+
+/// First executable GPU-resident VFX emitter slice.
+///
+/// This backend currently targets desktop OpenGL 4.3+ only. Other backends (including Vulkan
+/// until baked SPIR-V for these exact kernels is available) must keep using the CPU VFX path.
+/// The compute path supports basic integration, drag, lifetime culling, compaction and GPU spawn
+/// from one constant spawn record. It is not yet the full ParticleProgram/module-graph backend.
+class VfxGpuEmitterSimulation final {
+public:
+    VfxGpuEmitterSimulation(IRenderDevice& device, ComputeSystem& computeSystem) noexcept;
+    ~VfxGpuEmitterSimulation();
+
+    VfxGpuEmitterSimulation(const VfxGpuEmitterSimulation&) = delete;
+    VfxGpuEmitterSimulation& operator=(const VfxGpuEmitterSimulation&) = delete;
+
+    [[nodiscard]] bool Initialize(std::size_t initialCapacity, std::string* outInfoLog = nullptr);
+    [[nodiscard]] bool IsReady() const noexcept;
+
+    /// One-time ownership handoff from the CPU VFX state. Subsequent Step() calls never upload
+    /// particle arrays or read particle state back to the CPU.
+    [[nodiscard]] bool Seed(std::span<const VfxGpuParticleState> particles);
+
+    /// Uploads only the small per-frame parameter block, then records counter reset + simulation
+    /// dispatches into the caller's existing frame command buffer.
+    [[nodiscard]] bool Step(ICommandBuffer& commands, const VfxGpuSimulationParams& params);
+
+    [[nodiscard]] bool EnsureCapacity(std::size_t capacity);
+    [[nodiscard]] BufferHandle GetParticleBuffer() const noexcept;
+    [[nodiscard]] BufferHandle GetIndirectDrawCommandBuffer() const noexcept;
+    [[nodiscard]] BufferHandle GetCounterBuffer() const noexcept;
+    [[nodiscard]] std::size_t GetCapacity() const noexcept;
+    [[nodiscard]] const VfxGpuEmitterBufferDiagnostics& GetDiagnostics() const noexcept;
+
+private:
+    void DestroyPrograms() noexcept;
+
+    IRenderDevice& m_device;
+    ComputeSystem& m_computeSystem;
+    VfxGpuEmitterBuffers m_buffers;
+    PipelineHandle m_clearProgram = kInvalidPipelineHandle;
+    PipelineHandle m_simulationProgram = kInvalidPipelineHandle;
+};
+
+} // namespace AE::Render
