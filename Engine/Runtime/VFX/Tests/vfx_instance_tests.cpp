@@ -643,5 +643,36 @@ TEST(VfxInstanceTest, CpuOwnedEmittersExposeStableCpuOwnershipAndContinueTicking
     EXPECT_GT(instance.GetLiveCount(), 0U);
 }
 
+
+TEST(VfxInstanceTest, CpuSimulationPausesDuringGpuOwnershipAndResumesAfterHandoff) {
+    const ParticleSystemAsset asset = CreateParticleTemplate(ParticleTemplateKind::Fountain);
+    VfxInstance instance;
+    const VfxOwner owner{};
+    ASSERT_TRUE(instance.Initialize(asset, owner));
+    for (int frame = 0; frame < 8; ++frame) {
+        instance.Tick(1.0F / 60.0F, owner);
+    }
+    ASSERT_GT(instance.GetEmitterCount(), 0U);
+    ASSERT_GT(instance.GetEmitterState(0U).liveCount, 0U);
+
+    ASSERT_TRUE(instance.BeginEmitterSimulationTransfer(0U, VfxSimulationOwner::Gpu, 77U));
+    ASSERT_TRUE(instance.CompleteEmitterSimulationTransfer(0U, 77U, true));
+    const VfxEmitterState& gpuOwnedBefore = instance.GetEmitterState(0U);
+    ASSERT_GT(gpuOwnedBefore.liveCount, 0U);
+    const float frozenAge = gpuOwnedBefore.age[0U];
+    const std::size_t frozenCount = gpuOwnedBefore.liveCount;
+
+    for (int frame = 0; frame < 8; ++frame) {
+        instance.Tick(1.0F / 60.0F, owner);
+    }
+    EXPECT_EQ(instance.GetEmitterState(0U).liveCount, frozenCount);
+    EXPECT_FLOAT_EQ(instance.GetEmitterState(0U).age[0U], frozenAge);
+
+    ASSERT_TRUE(instance.BeginEmitterSimulationTransfer(0U, VfxSimulationOwner::Cpu, 78U));
+    ASSERT_TRUE(instance.CompleteEmitterSimulationTransfer(0U, 78U, true));
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_GT(instance.GetEmitterState(0U).age[0U], frozenAge);
+}
+
 } // namespace
 } // namespace AE::VFX::Tests
