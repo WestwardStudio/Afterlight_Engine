@@ -148,6 +148,9 @@ public:
     /// One-time CPU->GPU ownership handoff. Uploads the initial particle snapshot and counters;
     /// subsequent simulation frames must use RecordStep(), not upload particle arrays again.
     [[nodiscard]] bool UploadInitialState(std::span<const VfxGpuParticleState> particles);
+    /// Variant used by CPU migration to preserve the emitter's monotonic particle-ID cursor.
+    [[nodiscard]] bool UploadInitialState(std::span<const VfxGpuParticleState> particles,
+                                          std::uint32_t nextParticleId);
     [[nodiscard]] bool UploadParameters(const VfxGpuSimulationParams& params);
 
     /// Records one compute step into the caller's existing command buffer. The compute program
