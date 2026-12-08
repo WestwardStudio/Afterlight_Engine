@@ -645,6 +645,16 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         m_sceneColorTexture != 0U && m_msaaFbo != 0U &&
         m_msaaColorRb != 0U && m_msaaDepthRb != 0U && m_sceneDepthRb == 0U;
     if (targetSamples == m_allocatedMsaaSamples && (reusableSingleSample || reusableMsaa)) {
+        // Resizing attachments is an internal operation: preserve the caller's GL bindings.
+        // Some mobile drivers are especially sensitive to leaving a different FBO/texture bound
+        // between editor panels that share the context.
+        GLint previousFramebuffer = 0;
+        GLint previousTexture2D = 0;
+        GLint previousRenderbuffer = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture2D);
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
+
         glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFbo);
         glBindTexture(GL_TEXTURE_2D, m_sceneColorTexture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -674,15 +684,18 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
             msaaComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
 
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glBindRenderbuffer(GL_RENDERBUFFER, 0);
         if (!sceneComplete || !resolveComplete || !msaaComplete) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
             AE_ERROR("ae_editor_app: resized viewport framebuffer incomplete (scene={}, resolve={}, msaa={})",
                      sceneComplete, resolveComplete, msaaComplete);
             DestroyFramebuffers();
             return false;
         }
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture2D));
+        glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
         m_framebufferWidth = width;
         m_framebufferHeight = height;
         return true;
