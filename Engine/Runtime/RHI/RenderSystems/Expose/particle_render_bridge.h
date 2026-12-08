@@ -87,15 +87,6 @@ public:
 
 /// Persistent CPU-side clock/carry state for the supported GPU Spawn Rate/Burst subset.
 /// Scratch arrays retain capacity between frames and are not particle state.
-struct VfxGpuEmitterScheduleState final {
-    struct AgeSlice final { float start = 0.0F; float end = 0.0F; };
-    float emitterAgeSeconds = 0.0F;
-    std::vector<double> spawnCarry;
-    std::vector<double> pendingSpawnCarry;
-    std::vector<AgeSlice> activeAgeSlices;
-    bool initialized = false;
-};
-
 /// Advances emitter clock, looping age slices, and fractional carries using CPU VFX semantics.
 /// Supports SpawnRate and SpawnBurst with default point-spawn attributes only. Per Distance and
 /// particle-spawn modules remain CPU-only. State/output are unchanged on failure.
@@ -119,7 +110,8 @@ struct VfxGpuEmitterScheduleState final {
     float deltaSeconds,
     VfxGpuSimulationParams& outParams,
     std::string* outError = nullptr,
-    std::uint32_t instanceSeed = 1U);
+    std::uint32_t instanceSeed = 1U,
+    std::uint32_t spawnCount = 0U);
 
 /// Owns one persistent GPU resource set for each generational VFX instance/emitter pair.
 /// Retiring an entry releases the manager's lease; command buffers and draw batches that

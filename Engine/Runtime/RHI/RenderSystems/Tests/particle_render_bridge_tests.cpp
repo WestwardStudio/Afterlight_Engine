@@ -505,6 +505,9 @@ TEST(ParticleRenderBridgeTest, BuildGpuSimulationParamsSumsLiteralGravityAndDrag
     EXPECT_EQ(params.maxParticles, 512U);
     EXPECT_EQ(params.randomSeed, 0x1234U);
     EXPECT_EQ(params.spawnCount, 0U);
+    ASSERT_TRUE(BuildVfxGpuSimulationParams(
+        program, 1.0F / 60.0F, params, &error, 1U, 7U)) << error;
+    EXPECT_EQ(params.spawnCount, 7U);
     EXPECT_TRUE(error.empty());
 }
 

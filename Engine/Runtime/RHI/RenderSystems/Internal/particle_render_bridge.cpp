@@ -392,7 +392,8 @@ bool BuildVfxGpuSimulationParams(
     const float deltaSeconds,
     VfxGpuSimulationParams& outParams,
     std::string* const outError,
-    const std::uint32_t instanceSeed) {
+    const std::uint32_t instanceSeed,
+    const std::uint32_t spawnCount) {
     const auto reject = [outError](const char* const message) {
         if (outError != nullptr) {
             *outError = message;
@@ -435,9 +436,10 @@ bool BuildVfxGpuSimulationParams(
         return reject("Combined GPU VFX Gravity/Drag values overflow the finite simulation parameter range.");
     }
 
-    // The current GPU kernel has no emitter clock or spawn-module interpreter. Never
-    // synthesize spawn counts here: doing so would create particles that CPU semantics do not request.
-    candidate.spawnCount = 0U;
+    if (spawnCount > program.maxParticles) {
+        return reject("GPU VFX scheduled spawn count exceeds the emitter's configured capacity.");
+    }
+    candidate.spawnCount = spawnCount;
     outParams = candidate;
     if (outError != nullptr) {
         outError->clear();

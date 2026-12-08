@@ -84,7 +84,12 @@ bool VfxGpuEmitterSimulation::IsReady() const noexcept {
 bool VfxGpuEmitterSimulation::Seed(
     const std::span<const VfxGpuParticleState> particles) {
     m_stepRecordedThisFrame = false;
-    return IsReady() && m_buffers->UploadInitialState(particles);
+    if (!IsReady() || !m_buffers->UploadInitialState(particles)) {
+        return false;
+    }
+    m_scheduleState = {};
+    m_pendingScheduleState = {};
+    return true;
 }
 
 bool VfxGpuEmitterSimulation::SeedFromCpuState(
@@ -144,6 +149,51 @@ bool VfxGpuEmitterSimulation::Step(ICommandBuffer& commands,
     m_stepRecordedThisFrame =
         m_buffers->RecordStep(commands, m_computeSystem, m_clearProgram, m_simulationProgram);
     return m_stepRecordedThisFrame;
+}
+
+bool VfxGpuEmitterSimulation::StepScheduled(
+    ICommandBuffer& commands,
+    const VFX::VfxInstance& instance,
+    const std::size_t emitterIndex,
+    const float deltaSeconds,
+    const float effectiveSpawnScale,
+    std::string* const outInfoLog) {
+    if (outInfoLog != nullptr) outInfoLog->clear();
+    if (!IsReady() || !m_buffers->HasSeedState() || !instance.IsInitialized() ||
+        emitterIndex >= instance.GetEmitterCount()) {
+        if (outInfoLog != nullptr) {
+            *outInfoLog = "Scheduled GPU VFX step requires ready seeded resources and a valid initialized emitter.";
+        }
+        return false;
+    }
+
+    const VFX::ParticleProgram& program = instance.GetProgram(emitterIndex);
+    const VFX::VfxEmitterState& cpuState = instance.GetEmitterState(emitterIndex);
+    m_pendingScheduleState = m_scheduleState;
+
+    std::uint32_t spawnCount = 0U;
+    if (!BuildVfxGpuSpawnSchedule(
+            program, cpuState, deltaSeconds, instance.GetDuration(), instance.IsLooping(),
+            instance.IsStopped() || cpuState.completed, effectiveSpawnScale,
+            instance.GetParameters(), m_pendingScheduleState, spawnCount, outInfoLog)) {
+        return false;
+    }
+
+    VfxGpuSimulationParams params{};
+    if (!BuildVfxGpuSimulationParams(
+            program, deltaSeconds, params, outInfoLog, instance.GetInstanceSeed(), spawnCount)) {
+        return false;
+    }
+    if (!Step(commands, params)) {
+        if (outInfoLog != nullptr) {
+            *outInfoLog = "GPU VFX scheduled step could not upload parameters or record compute dispatches.";
+        }
+        return false;
+    }
+
+    std::swap(m_scheduleState, m_pendingScheduleState);
+    if (outInfoLog != nullptr) outInfoLog->clear();
+    return true;
 }
 
 bool VfxGpuEmitterSimulation::EnsureCapacity(const std::size_t capacity) {

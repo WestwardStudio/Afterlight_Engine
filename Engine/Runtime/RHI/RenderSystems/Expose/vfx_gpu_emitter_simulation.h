@@ -2,13 +2,26 @@
 
 #pragma once
 
+#include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "vfx_gpu_emitter_buffers.h"
 #include "vfx_instance.h"
 
 namespace AE::Render {
+
+/// Persistent emitter clock and fractional Spawn Rate carry for GPU-owned emitters.
+struct VfxGpuEmitterScheduleState final {
+    struct AgeSlice final { float start = 0.0F; float end = 0.0F; };
+    float emitterAgeSeconds = 0.0F;
+    std::vector<double> spawnCarry;
+    std::vector<double> pendingSpawnCarry;
+    std::vector<AgeSlice> activeAgeSlices;
+    bool initialized = false;
+};
+
 
 /// First executable GPU-resident VFX emitter slice.
 ///
@@ -48,6 +61,16 @@ public:
     /// dispatches into the caller's existing frame command buffer.
     [[nodiscard]] bool Step(ICommandBuffer& commands, const VfxGpuSimulationParams& params);
 
+    /// Schedules Spawn Rate/Burst from the emitter program and records its GPU simulation step.
+    /// Scheduler state commits only when parameter upload and command recording succeed.
+    [[nodiscard]] bool StepScheduled(
+        ICommandBuffer& commands,
+        const VFX::VfxInstance& instance,
+        std::size_t emitterIndex,
+        float deltaSeconds,
+        float effectiveSpawnScale = 1.0F,
+        std::string* outInfoLog = nullptr);
+
     /// Capacity may be increased only before Seed(); after GPU ownership transfer, use an
     /// explicit state migration rather than discarding the live buffer contents.
     [[nodiscard]] bool EnsureCapacity(std::size_t capacity);
@@ -70,6 +93,8 @@ private:
     PipelineHandle m_clearProgram = kInvalidPipelineHandle;
     PipelineHandle m_simulationProgram = kInvalidPipelineHandle;
     bool m_stepRecordedThisFrame = false;
+    VfxGpuEmitterScheduleState m_scheduleState;
+    VfxGpuEmitterScheduleState m_pendingScheduleState;
 };
 
 } // namespace AE::Render
