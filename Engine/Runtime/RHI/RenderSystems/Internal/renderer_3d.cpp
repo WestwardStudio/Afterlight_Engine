@@ -133,7 +133,7 @@ Renderer3D::Renderer3D(IRenderDevice& renderDevice, IRenderSystem& renderSystem,
         instancedShadowProgramDesc.extraDefines.emplace_back("AE_INSTANCED", "1");
         instancedShadowProgramDesc.debugName = "ShadowDepthInstanced";
         m_impl->instancedShadowProgram = shaderManager.CreateProgram(instancedShadowProgramDesc);
-    } else {
+    } else if (renderDevice.GetBackendName() == "OpenGL") {
         constexpr std::uint32_t kShadowUboBlockBytes =
             32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
         if (instancingCaps.maxUniformBufferSizeBytes >= kShadowUboBlockBytes) {
