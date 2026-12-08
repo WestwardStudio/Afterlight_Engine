@@ -171,6 +171,63 @@ bool IsVfxGpuEmitterProgramCompatible(
     return true;
 }
 
+bool BuildVfxGpuSimulationParams(
+    const VFX::ParticleProgram& program,
+    const float deltaSeconds,
+    VfxGpuSimulationParams& outParams,
+    std::string* const outError) {
+    const auto reject = [outError](const char* const message) {
+        if (outError != nullptr) {
+            *outError = message;
+        }
+        return false;
+    };
+    if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0F) {
+        return reject("GPU VFX frame delta must be finite and non-negative.");
+    }
+    if (program.maxParticles == 0U ||
+        program.maxParticles > kVfxGpuMaximumParticleCapacity) {
+        return reject("GPU VFX emitter capacity is outside the supported particle buffer limit.");
+    }
+    std::string compatibilityError;
+    if (!IsVfxGpuEmitterProgramCompatible(program, &compatibilityError)) {
+        if (outError != nullptr) {
+            *outError = std::move(compatibilityError);
+        }
+        return false;
+    }
+
+    VfxGpuSimulationParams candidate{};
+    candidate.deltaSeconds = deltaSeconds;
+    candidate.maxParticles = program.maxParticles;
+    candidate.randomSeed = program.seed != 0U ? program.seed : 1U;
+    for (const VFX::VfxParticleUpdateOp& op : program.particleUpdateOps) {
+        if (op.type == Asset::ParticleModuleType::Gravity) {
+            candidate.accelerationX += op.vecA.constant.x;
+            candidate.accelerationY += op.vecA.constant.y;
+            candidate.accelerationZ += op.vecA.constant.z;
+        } else if (op.type == Asset::ParticleModuleType::Drag) {
+            candidate.dragCoefficient += op.floatA.constant;
+        }
+    }
+    if (!std::isfinite(candidate.accelerationX) ||
+        !std::isfinite(candidate.accelerationY) ||
+        !std::isfinite(candidate.accelerationZ) ||
+        !std::isfinite(candidate.dragCoefficient) ||
+        candidate.dragCoefficient < 0.0F) {
+        return reject("Combined GPU VFX Gravity/Drag values overflow the finite simulation parameter range.");
+    }
+
+    // The current GPU kernel has no emitter clock or spawn-module interpreter. Never
+    // synthesize spawn counts here: doing so would create particles that CPU semantics do not request.
+    candidate.spawnCount = 0U;
+    outParams = candidate;
+    if (outError != nullptr) {
+        outError->clear();
+    }
+    return true;
+}
+
 bool ParticleRenderBridge::MigrateEmitterToGpu(
     VFX::VfxInstance& instance,
     const std::size_t emitterIndex,
