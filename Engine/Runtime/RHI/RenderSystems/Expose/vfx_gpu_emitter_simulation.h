@@ -18,7 +18,12 @@ namespace AE::Render {
 /// from one constant spawn record. It is not yet the full ParticleProgram/module-graph backend.
 class VfxGpuEmitterSimulation final {
 public:
+    /// Owns a private buffer set. Use for standalone GPU simulations and tests.
     VfxGpuEmitterSimulation(IRenderDevice& device, ComputeSystem& computeSystem) noexcept;
+    /// Binds dispatch to a resource set retained by VfxGpuEmitterResourceStore.
+    /// The referenced buffers must outlive this simulation object.
+    VfxGpuEmitterSimulation(IRenderDevice& device, ComputeSystem& computeSystem,
+                            VfxGpuEmitterBuffers& buffers) noexcept;
     ~VfxGpuEmitterSimulation();
 
     VfxGpuEmitterSimulation(const VfxGpuEmitterSimulation&) = delete;
@@ -52,13 +57,16 @@ public:
     [[nodiscard]] BufferHandle GetCounterBuffer() const noexcept;
     [[nodiscard]] std::size_t GetCapacity() const noexcept;
     [[nodiscard]] const VfxGpuEmitterBufferDiagnostics& GetDiagnostics() const noexcept;
+    [[nodiscard]] VfxGpuEmitterBuffers& GetBuffers() noexcept { return *m_buffers; }
+    [[nodiscard]] const VfxGpuEmitterBuffers& GetBuffers() const noexcept { return *m_buffers; }
 
 private:
     void DestroyPrograms() noexcept;
 
     IRenderDevice& m_device;
     ComputeSystem& m_computeSystem;
-    VfxGpuEmitterBuffers m_buffers;
+    VfxGpuEmitterBuffers m_ownedBuffers;
+    VfxGpuEmitterBuffers* m_buffers = nullptr;
     PipelineHandle m_clearProgram = kInvalidPipelineHandle;
     PipelineHandle m_simulationProgram = kInvalidPipelineHandle;
     bool m_stepRecordedThisFrame = false;
