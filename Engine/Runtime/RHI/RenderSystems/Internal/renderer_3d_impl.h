@@ -1799,6 +1799,7 @@ struct Renderer3D::Impl {
         BufferHandle normalTransformBuffer = kInvalidBufferHandle;
         std::size_t capacity = 0U;
     };
+    static constexpr std::size_t kMaxInstanceUboBufferSlots = 512U;
     std::vector<InstancePassBuffers> instancePassBuffers;
     /// Per-draw UBO slots: every recorded draw owns a distinct buffer until the present epoch
     /// advances, so deferred command replay cannot observe a later batch's upload.
@@ -4890,6 +4891,9 @@ struct Renderer3D::Impl {
         constexpr std::uint64_t kInstanceUboBytes =
             64U * static_cast<std::uint64_t>(sizeof(Math::Matrix4x4));
         const std::size_t slotIndex = nextInstanceUboBufferIndex++;
+        if (slotIndex >= kMaxInstanceUboBufferSlots) {
+            return kInvalidBufferHandle;
+        }
         if (slotIndex >= instanceUboBuffers.size()) {
             instanceUboBuffers.resize(slotIndex + 1U, kInvalidBufferHandle);
         }
@@ -5537,7 +5541,7 @@ struct Renderer3D::Impl {
                 }
                 instanceUboBatchScratch.clear();
                 const std::size_t chunkCount = (batch.itemCount + 31U) / 32U;
-                instanceUboBatchScratch.reserve(chunkCount);
+                instanceUboBatchScratch.reserve(std::min(chunkCount, kMaxInstanceUboBufferSlots));
                 bool uploadsReady = true;
                 for (std::size_t offset = 0U; offset < batch.itemCount; offset += 32U) {
                     uboBuffer = AcquireInstanceUboBuffer();
