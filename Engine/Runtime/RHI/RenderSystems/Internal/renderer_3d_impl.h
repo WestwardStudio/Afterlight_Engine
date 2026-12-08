@@ -5312,20 +5312,25 @@ struct Renderer3D::Impl {
             // MeshColorProgram returns, so folding it in here would swap an additive material for
             // the straight-alpha fade variant at full opacity.
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
-            Shader::ShaderProgram* const program = materialResources->supportsInstancing
-                ? MeshColorInstancedProgram(*materialResources, blendedVariant)
-                : MeshColorProgram(*materialResources, blendedVariant);
-            if (material == nullptr || program == nullptr) {
-                continue; // Still compiling or invalid: never bind a stale raw material pipeline.
+            Shader::ShaderProgram* const instancedProgram =
+                materialResources->supportsInstancing
+                    ? MeshColorInstancedProgram(*materialResources, blendedVariant)
+                    : nullptr;
+            if (material == nullptr) {
+                continue;
             }
-
-            if (!instancingUsable || !materialResources->supportsInstancing) {
-                // Correct, just not batched. Every item in the run still gets its own uModel.
+            if (!instancingUsable || !materialResources->supportsInstancing || instancedProgram == nullptr) {
+                // A variant that is still compiling is not a reason to hide geometry. The ordinary
+                // per-object program remains the safe path until the instanced pipeline is ready.
+                if (MeshColorProgram(*materialResources, blendedVariant) == nullptr) {
+                    continue;
+                }
                 drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
                                                          frameUniforms, commandBuffer,
                                                          outTrianglesRecorded);
                 continue;
             }
+            Shader::ShaderProgram* const program = instancedProgram;
 
             const BufferHandle baseBuffer =
                 AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
