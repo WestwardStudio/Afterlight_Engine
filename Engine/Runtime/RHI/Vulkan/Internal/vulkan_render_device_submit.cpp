@@ -2231,6 +2231,9 @@ RenderDeviceCapabilities VulkanRenderDevice::GetCapabilities() const noexcept {
         return caps;
     caps.fences = caps.bufferCopy = caps.surface = caps.retainedTextures =
         caps.storageBuffers = caps.halfFloatColorTargets = RenderFeatureSupport::Native;
+    VkPhysicalDeviceProperties physicalProperties{};
+    m_impl->vk.vkGetPhysicalDeviceProperties(m_impl->physicalDevice, &physicalProperties);
+    caps.maxUniformBufferSizeBytes = physicalProperties.limits.maxUniformBufferRange;
     if (m_impl->timelineSemaphoresEnabled) {
         caps.timelineSemaphores = RenderFeatureSupport::Native;
     }
