@@ -194,6 +194,31 @@ TEST(VfxSpriteRendererTest, ExtractVfx_ExtractsLiveParticlesFromWorldIntoBatches
     EXPECT_GT(drawList.stats.instancesExtracted, 0U);
     EXPECT_EQ(drawList.stats.instancesTruncated, 0U);
     EXPECT_TRUE(drawList.HasTranslucentBatches());
+
+    VFX::VfxInstance* instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    ASSERT_TRUE(instance->BeginEmitterSimulationTransfer(0U, VFX::VfxSimulationOwner::Gpu, 901U));
+
+    // A pending transfer has no authoritative CPU or GPU simulator; CPU extraction must be empty.
+    ParticleRenderBridge::ExtractVfx(world, drawList);
+    EXPECT_EQ(drawList.stats.instancesExtracted, 0U);
+    EXPECT_TRUE(drawList.batches.empty());
+    EXPECT_TRUE(drawList.ribbonBatches.empty());
+    EXPECT_TRUE(drawList.meshBatches.empty());
+    EXPECT_TRUE(drawList.lightCandidates.empty());
+
+    ASSERT_TRUE(instance->AbortEmitterSimulationTransfer(0U, 901U));
+    ParticleRenderBridge::ExtractVfx(world, drawList);
+    EXPECT_GT(drawList.stats.instancesExtracted, 0U);
+
+    ASSERT_TRUE(instance->BeginEmitterSimulationTransfer(0U, VFX::VfxSimulationOwner::Gpu, 902U));
+    ASSERT_TRUE(instance->CompleteEmitterSimulationTransfer(0U, 902U, true));
+    ParticleRenderBridge::ExtractVfx(world, drawList);
+    EXPECT_EQ(drawList.stats.instancesExtracted, 0U);
+    EXPECT_TRUE(drawList.batches.empty());
+    EXPECT_TRUE(drawList.ribbonBatches.empty());
+    EXPECT_TRUE(drawList.meshBatches.empty());
+    EXPECT_TRUE(drawList.lightCandidates.empty());
 }
 
 TEST(VfxSpriteRendererTest, ExtractVfx_ExtractsMeshParticleTransformsFromWorld) {
