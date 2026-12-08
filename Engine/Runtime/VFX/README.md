@@ -128,10 +128,13 @@ Rules that hold for all of them:
 
 - VFX simulation for `.aefx` is CPU-based. Explicit `Gpu` targets fail compilation;
   `Auto` selects CPU with a warning.
-- Enabled Mesh and Light renderer modules fail compilation with actionable diagnostics
-  until their draw and lighting paths are connected end-to-end.
+- Mesh particles currently support static meshes only. Skinned mesh assets are rejected;
+  particle RGB tint is not forwarded into mesh materials, and VFX mesh particles do not
+  cast shadow-cascade shadows.
+- Particle Light Renderer candidates enter the standard clustered-light path, but share
+  the existing fixed 16-light shader budget with authored lights and do not cast shadows.
 - Events currently provide same-system emitter sub-emission with count and world position;
   they are not a general-purpose event payload system.
-- A general reusable custom-module/Scratch Pad authoring and data-interface system is
-  not established by the current asset/runtime model.
+- A general reusable custom-module/Scratch Pad authoring and data-interface system
+  is not established by the current asset/runtime model.
 - No sample `.aefx` ships besides the starter templates.
