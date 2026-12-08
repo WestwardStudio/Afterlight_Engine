@@ -359,4 +359,25 @@ std::string MakeHumanoidBoneName(const std::string_view key) {
     return name;
 }
 
+std::string MakeAfterlightBoneName(const std::string_view key, const AfterlightBoneRole role) {
+    std::string humanoidName = MakeHumanoidBoneName(key);
+    std::string sideSuffix = "CE";
+    if (humanoidName.ends_with("_L")) {
+        humanoidName.resize(humanoidName.size() - 2U);
+        sideSuffix = "LE";
+    } else if (humanoidName.ends_with("_R")) {
+        humanoidName.resize(humanoidName.size() - 2U);
+        sideSuffix = "RE";
+    }
+
+    std::string_view prefix = "AE";
+    switch (role) {
+        case AfterlightBoneRole::Normal: prefix = "AE"; break;
+        case AfterlightBoneRole::Socket: prefix = "AES"; break;
+        case AfterlightBoneRole::IK: prefix = "AEI"; break;
+        case AfterlightBoneRole::Helper: prefix = "AEH"; break;
+    }
+    return std::string{prefix} + "_" + humanoidName + "_" + sideSuffix;
+}
+
 } // namespace AE::Retarget

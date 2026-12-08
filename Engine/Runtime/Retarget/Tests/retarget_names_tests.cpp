@@ -246,5 +246,13 @@ TEST(RetargetNamesTest, EveryReferenceNameKeysBackToItself) {
     }
 }
 
+TEST(RetargetNamesTest, MakeAfterlightBoneName_UsesRolePrefixAndBodySideSuffix) {
+    EXPECT_EQ(MakeAfterlightBoneName("C|hips", AfterlightBoneRole::Normal), "AE_Hips_CE");
+    EXPECT_EQ(MakeAfterlightBoneName("L|upperarm", AfterlightBoneRole::Normal), "AE_UpperArm_LE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|hand", AfterlightBoneRole::Socket), "AES_Hand_RE");
+    EXPECT_EQ(MakeAfterlightBoneName("L|foot", AfterlightBoneRole::IK), "AEI_Foot_LE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|knee helper", AfterlightBoneRole::Helper), "AEH_KneeHelper_RE");
+}
+
 } // namespace
 } // namespace AE::Retarget

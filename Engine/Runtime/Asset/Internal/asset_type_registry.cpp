@@ -15,7 +15,7 @@ struct EnvelopeExtensionEntry final {
     bool cookableContent;
 };
 
-constexpr std::array<EnvelopeExtensionEntry, 27> kEnvelopeExtensionTable{{
+constexpr std::array<EnvelopeExtensionEntry, 50> kEnvelopeExtensionTable{{
     {"aescene", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
     {"aeprefab", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
     {"aentity", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
@@ -43,9 +43,32 @@ constexpr std::array<EnvelopeExtensionEntry, 27> kEnvelopeExtensionTable{{
     {"aeenvironment", AssetKind::PoseEnvironment, AssetImportSourceKind::PoseEnvironmentEnvelope, true},
     {"aeinteraction", AssetKind::PoseInteraction, AssetImportSourceKind::PoseInteractionEnvelope, true},
     {"aetakedown", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
+    {"ascn", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
+    {"aent", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
+    {"apfb", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
+    {"awbp", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
+    {"amdl", AssetKind::Mesh, AssetImportSourceKind::MeshEnvelope, true},
+    {"atex", AssetKind::Texture, AssetImportSourceKind::TextureEnvelope, true},
+    {"ashd", AssetKind::Shader, AssetImportSourceKind::ShaderEnvelope, true},
+    {"amat", AssetKind::Material, AssetImportSourceKind::MaterialEnvelope, true},
+    {"aanm", AssetKind::Animation, AssetImportSourceKind::AnimationEnvelope, true},
+    {"askl", AssetKind::Skeleton, AssetImportSourceKind::SkeletonEnvelope, true},
+    {"aanl", AssetKind::AnimationLibrary, AssetImportSourceKind::AnimationLibraryEnvelope, true},
+    {"afnt", AssetKind::Font, AssetImportSourceKind::FontEnvelope, true},
+    {"amnt", AssetKind::MotionMontage, AssetImportSourceKind::MotionMontageEnvelope, true},
+    {"abp", AssetKind::Blueprint, AssetImportSourceKind::BlueprintEnvelope, true},
+    {"avfx", AssetKind::ParticleSystem, AssetImportSourceKind::ParticleSystemEnvelope, true},
+    {"aaud", AssetKind::Audio, AssetImportSourceKind::AudioEnvelope, true},
+    {"atbl", AssetKind::DataTable, AssetImportSourceKind::DataTableEnvelope, true},
+    {"apdb", AssetKind::PoseDatabase, AssetImportSourceKind::PoseDatabaseEnvelope, true},
+    {"aprtr", AssetKind::PoseRouter, AssetImportSourceKind::PoseRouterEnvelope, true},
+    {"atrv", AssetKind::PoseTraversal, AssetImportSourceKind::PoseTraversalEnvelope, true},
+    {"aenv", AssetKind::PoseEnvironment, AssetImportSourceKind::PoseEnvironmentEnvelope, true},
+    {"aint", AssetKind::PoseInteraction, AssetImportSourceKind::PoseInteractionEnvelope, true},
+    {"atkd", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
 }};
 
-constexpr std::array<std::string_view, 25> kBuiltInGenericEnvelopeExtensions{{
+constexpr std::array<std::string_view, 48> kBuiltInGenericEnvelopeExtensions{{
     "aescene",
     "aeprefab",
     "aentity",
@@ -71,6 +94,29 @@ constexpr std::array<std::string_view, 25> kBuiltInGenericEnvelopeExtensions{{
     "aeenvironment",
     "aeinteraction",
     "aetakedown",
+    "ascn",
+    "aent",
+    "apfb",
+    "awbp",
+    "amdl",
+    "atex",
+    "ashd",
+    "amat",
+    "aanm",
+    "askl",
+    "aanl",
+    "afnt",
+    "amnt",
+    "abp",
+    "avfx",
+    "aaud",
+    "atbl",
+    "apdb",
+    "aprtr",
+    "atrv",
+    "aenv",
+    "aint",
+    "atkd",
 }};
 
 constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
@@ -92,6 +138,36 @@ constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
 }
 
 } // namespace
+
+std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind kind) noexcept {
+    switch (kind) {
+        case AssetKind::Scene: return "ascn";
+        case AssetKind::Prefab: return "apfb";
+        case AssetKind::Mesh: return "amdl";
+        case AssetKind::Texture: return "atex";
+        case AssetKind::Shader: return "ashd";
+        case AssetKind::Material: return "amat";
+        case AssetKind::Animation: return "aanm";
+        case AssetKind::Skeleton: return "askl";
+        case AssetKind::AnimationLibrary: return "aanl";
+        case AssetKind::Font: return "afnt";
+        case AssetKind::MotionMontage: return "amnt";
+        case AssetKind::Blueprint: return "abp";
+        case AssetKind::ParticleSystem: return "avfx";
+        case AssetKind::DataTable: return "atbl";
+        case AssetKind::Audio: return "aaud";
+        case AssetKind::PoseDatabase: return "apdb";
+        case AssetKind::PoseRouter: return "aprtr";
+        case AssetKind::PoseTraversal: return "atrv";
+        case AssetKind::PoseEnvironment: return "aenv";
+        case AssetKind::PoseInteraction: return "aint";
+        case AssetKind::PoseTakedown: return "atkd";
+        case AssetKind::Bundle:
+        case AssetKind::Save:
+            return std::nullopt;
+    }
+    return std::nullopt;
+}
 
 std::string NormalizeAssetExtension(const std::string_view extension) {
     std::string_view trimmed = extension;
