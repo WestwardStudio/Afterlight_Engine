@@ -708,6 +708,14 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     m_emitters = std::move(compiledEmitters);
     for (EmitterRuntime& emitter : m_emitters) {
         ReserveParticleStateStorage(emitter.program, emitter.state);
+        emitter.tracksCollisionEvents = std::any_of(
+            emitter.program.particleUpdateOps.begin(), emitter.program.particleUpdateOps.end(),
+            [](const VfxParticleUpdateOp& op) {
+                return op.type == Asset::ParticleModuleType::CollisionPlane ||
+                       op.type == Asset::ParticleModuleType::CollisionDepth ||
+                       op.type == Asset::ParticleModuleType::CollisionPhysics ||
+                       op.type == Asset::ParticleModuleType::EventOnCollision;
+            });
         const bool hasPosition = HasVfxAttribute(emitter.program.attributeMask, VfxAttributeBit::Position);
         for (const VfxParticleUpdateOp& op : emitter.program.particleUpdateOps) {
             if (op.type == Asset::ParticleModuleType::KillByBounds && hasPosition) {
@@ -1275,7 +1283,12 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
 
         const std::uint32_t stepIdx = state.stepCounter++;
         bool wroteSizeThisStep = false;
-        state.collidedThisStep.assign(count, 0U);
+        if (runtime.tracksCollisionEvents) {
+            state.collidedThisStep.assign(count, 0U);
+        } else {
+            // Most effects do not use collision events; keep this scratch lane unallocated.
+            state.collidedThisStep.clear();
+        }
 
         for (const VfxParticleUpdateOp& op : program.particleUpdateOps) {
             switch (op.type) {
