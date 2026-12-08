@@ -13,6 +13,7 @@
 #include "particle_system_asset.h"
 #include "vfx_templates.h"
 #include "vfx_world.h"
+#include "vfx_simulation_ownership.h"
 
 namespace AE::VFX::Tests {
 namespace {
@@ -286,6 +287,75 @@ TEST(VfxWorldTest, HotReloadRecompilesAndPreservesOverridesSafely) {
     }
     EXPECT_EQ(world.PollHotReload(), 0U);
     EXPECT_TRUE(world.IsAlive(handle));
+}
+
+
+TEST(VfxSimulationOwnershipTest, DefaultsEveryEmitterToCpuOwner) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(3U);
+    ASSERT_EQ(manager.GetEmitterCount(), 3U);
+    for (std::size_t i = 0U; i < manager.GetEmitterCount(); ++i) {
+        const VfxEmitterOwnership* entry = manager.TryGet(i);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_TRUE(entry->CanSimulateCpu());
+        EXPECT_FALSE(entry->CanSimulateGpu());
+    }
+    EXPECT_EQ(manager.TryGet(3U), nullptr);
+}
+
+TEST(VfxSimulationOwnershipTest, TransferBlocksBothSimulatorsUntilCommitted) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 17U));
+    const VfxEmitterOwnership* pending = manager.TryGet(0U);
+    ASSERT_NE(pending, nullptr);
+    EXPECT_EQ(pending->phase, VfxOwnershipPhase::TransferPending);
+    EXPECT_FALSE(pending->CanSimulateCpu());
+    EXPECT_FALSE(pending->CanSimulateGpu());
+
+    EXPECT_FALSE(manager.CompleteTransfer(0U, 16U, true));
+    EXPECT_TRUE(manager.CompleteTransfer(0U, 17U, true));
+    const VfxEmitterOwnership* committed = manager.TryGet(0U);
+    ASSERT_NE(committed, nullptr);
+    EXPECT_TRUE(committed->CanSimulateGpu());
+    EXPECT_FALSE(committed->CanSimulateCpu());
+}
+
+TEST(VfxSimulationOwnershipTest, FailedMigrationDoesNotResumeStaleCpuOrGpuState) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 21U));
+    ASSERT_TRUE(manager.CompleteTransfer(0U, 21U, false));
+    const VfxEmitterOwnership* failed = manager.TryGet(0U);
+    ASSERT_NE(failed, nullptr);
+    EXPECT_EQ(failed->phase, VfxOwnershipPhase::Unavailable);
+    EXPECT_FALSE(failed->CanSimulateCpu());
+    EXPECT_FALSE(failed->CanSimulateGpu());
+}
+
+TEST(VfxSimulationOwnershipTest, AbortedTransferRestoresPreviousOwner) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 31U));
+    EXPECT_FALSE(manager.AbortTransfer(0U, 30U));
+    ASSERT_TRUE(manager.AbortTransfer(0U, 31U));
+    const VfxEmitterOwnership* restored = manager.TryGet(0U);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_TRUE(restored->CanSimulateCpu());
+    EXPECT_FALSE(restored->CanSimulateGpu());
+}
+
+TEST(VfxSimulationOwnershipTest, GpuDeviceLossNeverFallsBackToStaleCpuState) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 41U));
+    ASSERT_TRUE(manager.CompleteTransfer(0U, 41U, true));
+    ASSERT_TRUE(manager.MarkGpuUnavailable(0U));
+    const VfxEmitterOwnership* lost = manager.TryGet(0U);
+    ASSERT_NE(lost, nullptr);
+    EXPECT_EQ(lost->phase, VfxOwnershipPhase::Unavailable);
+    EXPECT_FALSE(lost->CanSimulateCpu());
+    EXPECT_FALSE(lost->CanSimulateGpu());
 }
 
 } // namespace
