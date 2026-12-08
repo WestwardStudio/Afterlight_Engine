@@ -305,6 +305,53 @@ TEST(VfxGpuEmitterSimulationContractTest, CanBindExternallyOwnedGpuBuffersWithou
     EXPECT_EQ(device.GetLiveResourceCount(), resourceCount);
 }
 
+
+TEST_F(VfxGpuEmitterSimulationGlTest, ResourceStoreOwnsTheBuffersUsedForComputeAndDrawHandoff) {
+    VFX::VfxWorld world;
+    const Asset::ParticleSystemAsset sparks =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-resource-store-dispatch", sparks);
+    ASSERT_TRUE(handle.IsValid());
+    world.Tick(1.0F / 30.0F);
+    ASSERT_GT(world.TryGetInstance(handle)->GetEmitterState(0U).liveCount, 0U);
+
+    VfxGpuEmitterResourceStore resources(*renderDevice, *computeSystem);
+    std::string infoLog;
+    ASSERT_TRUE(resources.MigrateEmitter(world, handle, 0U, 71U, &infoLog)) << infoLog;
+    VfxGpuEmitterBuffers* const buffers = resources.TryGetBuffers(handle, 0U);
+    VfxGpuEmitterSimulation* const emitterSimulation = resources.TryGetSimulation(handle, 0U);
+    ASSERT_NE(buffers, nullptr);
+    ASSERT_NE(emitterSimulation, nullptr);
+    ASSERT_TRUE(emitterSimulation->IsReady());
+    EXPECT_EQ(&emitterSimulation->GetBuffers(), buffers);
+    EXPECT_TRUE(buffers->HasSeedState());
+    EXPECT_TRUE(world.TryGetInstance(handle)->GetSimulationOwnership()
+                    .TryGet(0U)->CanSimulateGpu());
+
+    VfxGpuSimulationParams params = MakeGpuParams(0U);
+    params.maxParticles = static_cast<std::uint32_t>(buffers->GetCapacity());
+    std::unique_ptr<ICommandBuffer> commands = renderDevice->CreateCommandBuffer();
+    ASSERT_NE(commands, nullptr);
+    ASSERT_TRUE(emitterSimulation->Step(*commands, params));
+    VfxDrawList drawList;
+    VfxSpriteBatch appearance;
+    appearance.blend = 1;
+    appearance.texturePath = "textures/vfx/spark.aetex";
+    ASSERT_TRUE(emitterSimulation->AppendDrawBatch(drawList, std::move(appearance)));
+    ASSERT_EQ(drawList.gpuSpriteBatches.size(), 1U);
+    EXPECT_EQ(drawList.gpuSpriteBatches[0].spriteInstanceBuffer,
+              buffers->GetSpriteInstanceBuffer());
+    EXPECT_EQ(drawList.gpuSpriteBatches[0].indirectDrawCommandBuffer,
+              buffers->GetIndirectDrawCommandBuffer());
+    EXPECT_EQ(drawList.gpuSpriteBatches[0].resourceLease, buffers->GetResourceLease());
+
+    renderDevice->Submit(std::move(commands));
+    EXPECT_EQ(emitterSimulation->GetDiagnostics().dispatchesRecorded, 1U);
+    const VfxGpuParticleCounters counters = ReadCounters();
+    EXPECT_EQ(counters.liveCount, world.TryGetInstance(handle)->GetEmitterState(0U).liveCount);
+    EXPECT_EQ(resources.RetireInvalid(world), 0U);
+}
+
 TEST_F(VfxGpuEmitterSimulationGlTest, SeedsDirectlyFromCpuEmitterSoaState) {
     VFX::VfxEmitterState cpuState;
     cpuState.liveCount = 1U;
