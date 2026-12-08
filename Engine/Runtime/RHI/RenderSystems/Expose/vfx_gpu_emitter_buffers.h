@@ -45,6 +45,8 @@ struct alignas(16) VfxGpuParticleState final {
     std::uint32_t seed = 0U;
     std::uint32_t flags = kVfxGpuParticleAlive;
     std::uint32_t reserved = 0U;
+
+    [[nodiscard]] bool operator==(const VfxGpuParticleState&) const = default;
 };
 
 static_assert(sizeof(VfxGpuParticleState) == 80U);
