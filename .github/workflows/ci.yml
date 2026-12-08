@@ -568,6 +568,7 @@ jobs:
             mkdir -p "${stage}"
             cp "${bin}/${editor_lib}" "${bin}/${runtime_lib}" "${stage}/"
             cp -r "${bin}/prism_assets" "${stage}/"
+            if [ -d "${bin}/Plugins" ]; then cp -r "${bin}/Plugins" "${stage}/"; fi
             "${ndk_bin}/llvm-strip" --strip-unneeded "${stage}/${editor_lib}" "${stage}/${runtime_lib}"
             # Verify ELF symbol isolation: only entry points are exported dynamically.
             exported=$("${ndk_bin}/llvm-nm" -D --defined-only "${stage}/${editor_lib}" | awk '{print $3}')

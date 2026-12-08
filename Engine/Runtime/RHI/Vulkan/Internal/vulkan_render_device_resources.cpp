@@ -2646,9 +2646,9 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
         layoutInfo.pPushConstantRanges = &pushRange;
     }
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    if (noteDeviceLoss(impl.vk.vkCreatePipelineLayout(impl.device, &layoutInfo, nullptr, &pipelineLayout) !=
-            VK_SUCCESS ||
-        pipelineLayout == VK_NULL_HANDLE) {
+    const VkResult layoutResult = noteDeviceLoss(
+        impl.vk.vkCreatePipelineLayout(impl.device, &layoutInfo, nullptr, &pipelineLayout));
+    if (layoutResult != VK_SUCCESS || pipelineLayout == VK_NULL_HANDLE) {
         destroyCreatedSetLayouts();
         return fail("vkCreatePipelineLayout failed");
     }

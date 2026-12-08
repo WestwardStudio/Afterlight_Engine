@@ -20,6 +20,13 @@ def make_build(root: Path) -> Path:
     for directory in package_engine.DATA_DIRECTORIES:
         (bin_dir / directory / "nested").mkdir(parents=True)
         (bin_dir / directory / "nested" / "file.txt").write_text("data")
+    plugin = bin_dir / package_engine.PLUGINS_DIRECTORY / "PoseDrive"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.json").write_text(json.dumps({
+        "id": "ae.posedrive", "version": "0.1.0",
+        "libraries": {"linux": "libPoseDriveLibrary.so"}
+    }))
+    (plugin / "libPoseDriveLibrary.so").write_text("plugin")
     return bin_dir
 
 
@@ -46,6 +53,8 @@ class PackageEngineTest(unittest.TestCase):
             self.assertTrue(members["ae_editor"].mode & 0o111)
             self.assertFalse(members["prism_assets/nested/file.txt"].mode & 0o111)
             self.assertTrue(any(name.startswith("shaders/") for name in members))
+            self.assertIn("Plugins/PoseDrive/plugin.json", members)
+            self.assertIn("Plugins/PoseDrive/libPoseDriveLibrary.so", members)
             self.assertNotIn("project_templates", {name.split("/")[0] for name in members})
             self.assertTrue(all(m.isfile() or m.isdir() for m in members.values()))
             checksum = archive.with_name(archive.name + ".sha256").read_text().split()[0]
@@ -57,6 +66,13 @@ class PackageEngineTest(unittest.TestCase):
             bin_dir = root / "bin"
             bin_dir.mkdir()
             (bin_dir / package_engine.ANDROID_EDITOR_LIBRARY).write_bytes(b"\x7fELF")
+            plugin = bin_dir / package_engine.PLUGINS_DIRECTORY / "PoseDrive"
+            plugin.mkdir(parents=True)
+            (plugin / "plugin.json").write_text(json.dumps({
+                "id": "ae.posedrive", "version": "0.1.0",
+                "libraries": {"android": "libPoseDriveLibrary.so"}
+            }))
+            (plugin / "libPoseDriveLibrary.so").write_bytes(b"\x7fELF")
             for directory in package_engine.DATA_DIRECTORIES:
                 (bin_dir / directory).mkdir()
                 (bin_dir / directory / "file.txt").write_text("data")
@@ -72,6 +88,10 @@ class PackageEngineTest(unittest.TestCase):
             self.assertIn("ae_editor", members)
             self.assertEqual(members["ae_editor"].mode, package_engine.ANDROID_LIBRARY_MODE)
             self.assertIn("prism_assets/file.txt", members)
+            self.assertIn("Plugins/PoseDrive/plugin.json", members)
+            self.assertIn("Plugins/PoseDrive/libPoseDriveLibrary.so", members)
+            self.assertEqual(members["Plugins/PoseDrive/libPoseDriveLibrary.so"].mode,
+                             package_engine.ANDROID_LIBRARY_MODE)
             self.assertTrue(any(name.startswith("shaders/") for name in members))
             self.assertNotIn("ae_runtime", members)
             self.assertNotIn(package_engine.ANDROID_EDITOR_LIBRARY, members)
