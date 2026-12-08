@@ -2371,6 +2371,36 @@ struct Renderer3D::Impl {
             defaultLitMaterialResources.instancedProgram.reset();
             defaultLitMaterialResources.instancedBlendedProgram.reset();
             defaultLitMaterialResources.supportsInstancing = false;
+
+            // GLES 3.0 exposes uniform blocks even when SSBOs are unavailable. Compile a bounded
+            // 32-instance variant only when the actual device limit can hold its 4 KiB std140 block.
+            constexpr std::uint32_t kUboInstanceBlockBytes =
+                2U * 32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
+            if (renderDevice.GetCapabilities().maxUniformBufferSizeBytes >= kUboInstanceBlockBytes) {
+                if (defaultLitUboInstancedProgramsByProfile[idx] == nullptr) {
+                    Shader::ShaderProgramStagesDesc uboDesc = MakeLitStagesDescForProfile(profile);
+                    uboDesc.vertexSource.extraDefines.emplace_back("AE_INSTANCED_UBO", "1");
+                    uboDesc.debugName = "BuiltInLit UBO instanced (" +
+                        std::string(Platform::GetRendererProfileName(profile)) + ")";
+                    defaultLitUboInstancedProgramsByProfile[idx] =
+                        shaderManager.CreateProgramFromStages(uboDesc);
+
+                    Shader::ShaderProgramStagesDesc uboBlendedDesc = uboDesc;
+                    uboBlendedDesc.depthWriteEnabled = false;
+                    uboBlendedDesc.blendMode = PipelineBlendMode::SourceAlphaOver;
+                    uboBlendedDesc.depthCompare = DepthCompare::LessOrEqual;
+                    uboBlendedDesc.debugName = uboDesc.debugName + " blended";
+                    defaultLitUboInstancedBlendedProgramsByProfile[idx] =
+                        shaderManager.CreateProgramFromStages(uboBlendedDesc);
+                }
+                defaultLitMaterialResources.instancedUboProgram =
+                    defaultLitUboInstancedProgramsByProfile[idx];
+                defaultLitMaterialResources.instancedUboBlendedProgram =
+                    defaultLitUboInstancedBlendedProgramsByProfile[idx];
+            } else {
+                defaultLitMaterialResources.instancedUboProgram.reset();
+                defaultLitMaterialResources.instancedUboBlendedProgram.reset();
+            }
         }
         if (defaultLitEarlyZProgramsByProfile[idx] == nullptr) {
             Shader::ShaderProgramStagesDesc earlyZDesc = MakeLitStagesDescForProfile(profile);
