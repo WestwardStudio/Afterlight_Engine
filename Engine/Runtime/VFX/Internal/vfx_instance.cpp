@@ -997,6 +997,16 @@ bool VfxInstance::IsAlive() const noexcept {
         if (!emitter.program.enabled) {
             continue;
         }
+        const std::size_t emitterIndex = static_cast<std::size_t>(&emitter - m_emitters.data());
+        const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(emitterIndex);
+        if (ownership != nullptr && ownership->CanSimulateGpu()) {
+            // CPU liveCount is stale after GPU ownership. A stopped emitter remains alive until
+            // a synchronized backend counter readback explicitly reports zero particles.
+            if (emitter.state.liveCount > 0U || !emitter.state.completed) {
+                return true;
+            }
+            continue;
+        }
         if (emitter.state.liveCount > 0U) {
             return true;
         }
@@ -1013,6 +1023,23 @@ std::size_t VfxInstance::GetLiveCount() const noexcept {
         total += emitter.state.liveCount;
     }
     return total;
+}
+
+bool VfxInstance::UpdateGpuEmitterLiveCount(const std::size_t emitterIndex,
+                                            const std::uint32_t liveCount,
+                                            const bool spawningComplete) noexcept {
+    if (emitterIndex >= m_emitters.size()) {
+        return false;
+    }
+    const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(emitterIndex);
+    if (ownership == nullptr || !ownership->CanSimulateGpu() ||
+        liveCount > m_emitters[emitterIndex].program.maxParticles) {
+        return false;
+    }
+    EmitterRuntime& emitter = m_emitters[emitterIndex];
+    emitter.state.liveCount = liveCount;
+    emitter.state.completed = spawningComplete && liveCount == 0U;
+    return true;
 }
 
 const ParticleProgram& VfxInstance::GetProgram(const std::size_t emitterIndex) const {

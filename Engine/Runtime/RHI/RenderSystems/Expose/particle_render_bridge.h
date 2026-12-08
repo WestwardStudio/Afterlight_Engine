@@ -157,6 +157,11 @@ public:
     /// Call after world stop/kill/hot-reload processing on the render-owner thread.
     std::size_t RetireInvalid(VFX::VfxWorld& world) noexcept;
 
+    /// Cold-path counter synchronization after spawning ends, throttled to one readback per eight frames.
+    /// Must run after this frame's GPU compute submission; never reads active emitters every frame.
+    std::size_t SynchronizeCompletedEmitters(VFX::VfxWorld& world,
+                                             std::uint64_t frameNumber) noexcept;
+
     [[nodiscard]] std::size_t GetEntryCount() const noexcept { return m_entries.size(); }
 
 private:
@@ -165,6 +170,8 @@ private:
         std::size_t emitterIndex = 0U;
         std::unique_ptr<VfxGpuEmitterBuffers> buffers;
         std::unique_ptr<VfxGpuEmitterSimulation> simulation;
+        std::uint64_t lastCompletionReadbackFrame = 0U;
+        bool hasCompletionReadbackFrame = false;
         bool retireRequested = false;
     };
 

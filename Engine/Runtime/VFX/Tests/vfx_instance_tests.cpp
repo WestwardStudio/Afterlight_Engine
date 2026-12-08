@@ -674,5 +674,25 @@ TEST(VfxInstanceTest, CpuSimulationPausesDuringGpuOwnershipAndResumesAfterHandof
     EXPECT_GT(instance.GetEmitterState(0U).age[0U], frozenAge);
 }
 
+TEST(VfxInstanceTest, GpuOwnedEmitterWaitsForBackendCompletionAfterStop) {
+    const auto asset = CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(asset));
+    ASSERT_GT(instance.GetEmitterCount(), 0U);
+    ASSERT_TRUE(instance.BeginEmitterSimulationTransfer(0U, VfxSimulationOwner::Gpu, 901U));
+    ASSERT_TRUE(instance.CompleteEmitterSimulationTransfer(0U, 901U, true));
+
+    instance.Stop();
+    EXPECT_TRUE(instance.IsAlive())
+        << "CPU-side zero particles cannot prove that the GPU buffer is empty";
+    EXPECT_TRUE(instance.UpdateGpuEmitterLiveCount(0U, 3U, true));
+    EXPECT_TRUE(instance.IsAlive());
+    EXPECT_EQ(instance.GetLiveCount(), 3U);
+
+    EXPECT_TRUE(instance.UpdateGpuEmitterLiveCount(0U, 0U, true));
+    EXPECT_FALSE(instance.IsAlive());
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+}
+
 } // namespace
 } // namespace AE::VFX::Tests

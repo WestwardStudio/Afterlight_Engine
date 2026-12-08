@@ -80,6 +80,9 @@ public:
     [[nodiscard]] BufferHandle GetCounterBuffer() const noexcept;
     [[nodiscard]] std::size_t GetCapacity() const noexcept;
     [[nodiscard]] const VfxGpuEmitterBufferDiagnostics& GetDiagnostics() const noexcept;
+    /// True when spawning has ended and a cold counter readback can determine final completion.
+    [[nodiscard]] bool NeedsCompletionReadback(const VFX::VfxInstance& instance,
+                                               std::size_t emitterIndex) const noexcept;
     [[nodiscard]] VfxGpuEmitterBuffers& GetBuffers() noexcept { return *m_buffers; }
     [[nodiscard]] const VfxGpuEmitterBuffers& GetBuffers() const noexcept { return *m_buffers; }
 

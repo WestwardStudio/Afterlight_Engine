@@ -624,6 +624,42 @@ std::size_t VfxGpuEmitterResourceStore::RetireInstance(const VFX::VfxHandle hand
     return previousSize - m_entries.size();
 }
 
+std::size_t VfxGpuEmitterResourceStore::SynchronizeCompletedEmitters(
+    VFX::VfxWorld& world, const std::uint64_t frameNumber) noexcept {
+    constexpr std::uint64_t kCompletionReadbackIntervalFrames = 8U;
+    std::size_t synchronized = 0U;
+    for (Entry& entry : m_entries) {
+        if (entry.retireRequested || entry.simulation == nullptr || entry.buffers == nullptr) {
+            continue;
+        }
+        VFX::VfxInstance* const instance = world.TryGetInstance(entry.handle);
+        if (instance == nullptr || entry.emitterIndex >= instance->GetEmitterCount() ||
+            !entry.simulation->NeedsCompletionReadback(*instance, entry.emitterIndex)) {
+            continue;
+        }
+        if (entry.hasCompletionReadbackFrame && frameNumber >= entry.lastCompletionReadbackFrame &&
+            frameNumber - entry.lastCompletionReadbackFrame < kCompletionReadbackIntervalFrames) {
+            continue;
+        }
+
+        VfxGpuParticleCounters counters{};
+        const BufferHandle counterBuffer = entry.simulation->GetCounterBuffer();
+        if (counterBuffer == kInvalidBufferHandle ||
+            !m_device.ReadbackBuffer(counterBuffer,
+                std::span<std::byte>{reinterpret_cast<std::byte*>(&counters), sizeof(counters)}) ||
+            counters.liveCount > entry.simulation->GetCapacity()) {
+            continue;
+        }
+        if (instance->UpdateGpuEmitterLiveCount(
+                entry.emitterIndex, counters.liveCount, true)) {
+            entry.lastCompletionReadbackFrame = frameNumber;
+            entry.hasCompletionReadbackFrame = true;
+            ++synchronized;
+        }
+    }
+    return synchronized;
+}
+
 std::size_t VfxGpuEmitterResourceStore::RetireInvalid(VFX::VfxWorld& world) noexcept {
     for (Entry& entry : m_entries) {
         const VFX::VfxInstance* const instance = world.TryGetInstance(entry.handle);

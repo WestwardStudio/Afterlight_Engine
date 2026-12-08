@@ -169,6 +169,10 @@ public:
     [[nodiscard]] bool IsStopped() const noexcept { return m_stopped; }
     [[nodiscard]] bool IsAlive() const noexcept;
     [[nodiscard]] std::size_t GetLiveCount() const noexcept;
+    /// Applies a synchronized GPU counter readback to lifecycle metadata; particle arrays stay GPU-resident.
+    [[nodiscard]] bool UpdateGpuEmitterLiveCount(std::size_t emitterIndex,
+                                                 std::uint32_t liveCount,
+                                                 bool spawningComplete) noexcept;
     [[nodiscard]] std::size_t GetEmitterCount() const noexcept { return m_emitters.size(); }
     [[nodiscard]] const ParticleProgram& GetProgram(std::size_t emitterIndex) const;
     [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;
@@ -185,8 +189,17 @@ public:
     [[nodiscard]] bool CompleteEmitterSimulationTransfer(std::size_t emitterIndex,
                                                           std::uint64_t transferSerial,
                                                           bool migrationSucceeded) noexcept {
-        return m_simulationOwnership.CompleteTransfer(
-            emitterIndex, transferSerial, migrationSucceeded);
+        if (!m_simulationOwnership.CompleteTransfer(
+                emitterIndex, transferSerial, migrationSucceeded)) {
+            return false;
+        }
+        const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(emitterIndex);
+        if (ownership != nullptr && ownership->CanSimulateGpu()) {
+            // CPU completion state cannot describe a newly seeded GPU emitter, especially when
+            // the initial CPU snapshot contains no particles but GPU spawning starts next frame.
+            m_emitters[emitterIndex].state.completed = false;
+        }
+        return true;
     }
     [[nodiscard]] bool AbortEmitterSimulationTransfer(std::size_t emitterIndex,
                                                        std::uint64_t transferSerial) noexcept {

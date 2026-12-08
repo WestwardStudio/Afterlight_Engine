@@ -2,6 +2,8 @@
 
 #include "vfx_gpu_emitter_simulation.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -225,6 +227,19 @@ std::size_t VfxGpuEmitterSimulation::GetCapacity() const noexcept {
 
 const VfxGpuEmitterBufferDiagnostics& VfxGpuEmitterSimulation::GetDiagnostics() const noexcept {
     return m_buffers->GetDiagnostics();
+}
+
+bool VfxGpuEmitterSimulation::NeedsCompletionReadback(
+    const VFX::VfxInstance& instance, const std::size_t emitterIndex) const noexcept {
+    if (emitterIndex >= instance.GetEmitterCount()) {
+        return false;
+    }
+    if (instance.IsStopped()) {
+        return true;
+    }
+    return !instance.IsLooping() && m_scheduleState.initialized &&
+           std::isfinite(instance.GetDuration()) &&
+           m_scheduleState.emitterAgeSeconds >= std::max(0.0F, instance.GetDuration());
 }
 
 void VfxGpuEmitterSimulation::DestroyPrograms() noexcept {

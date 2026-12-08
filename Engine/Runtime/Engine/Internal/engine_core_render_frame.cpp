@@ -1088,7 +1088,6 @@ void EngineCore::ExecuteFrameRenderPacket(const FrameRenderPacket& packet) {
     if (hasRecordedComputeWork && computeCommands != nullptr) {
         m_renderDevice->Submit(std::move(computeCommands));
     }
-
     m_renderer3D->SetUIRuntime(&m_uiRuntime);
     m_renderer3D->SetPhysicsInterpolationAlpha(packet.physicsInterpolationAlpha);
     if (packet.activeCamera != Scene::kInvalidEntity) {
@@ -1162,6 +1161,13 @@ void EngineCore::Render() {
         renderCounter.WaitAndHelp(*m_threadPool);
     } else {
         ExecuteFrameRenderPacket(packet);
+    }
+
+    // Read back stopped GPU emitters on the render-owner thread, after frame submission has
+    // completed. ReadbackBuffer synchronizes the device, so active emitters never enter this path.
+    if (m_vfxGpuEmitterResources != nullptr && m_vfxWorld != nullptr) {
+        static_cast<void>(m_vfxGpuEmitterResources->SynchronizeCompletedEmitters(
+            *m_vfxWorld, m_frameStats.frameNumber));
     }
 
     if (packet.windowedRenderingActive && packet.presentationSurfaceReady) {
