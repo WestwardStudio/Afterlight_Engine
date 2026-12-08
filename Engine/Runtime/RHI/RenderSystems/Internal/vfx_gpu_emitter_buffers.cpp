@@ -292,6 +292,7 @@ bool VfxGpuEmitterBuffers::UploadParameters(const VfxGpuSimulationParams& params
         params.spawnSizeX < 0.0F || params.spawnSizeY < 0.0F ||
         params.spawnCount > m_capacity ||
         (params.maxParticles != 0U && params.maxParticles > m_capacity)) {
+        m_parametersUploaded = false;
         ++m_diagnostics.rejectedOperations;
         return false;
     }
@@ -301,11 +302,13 @@ bool VfxGpuEmitterBuffers::UploadParameters(const VfxGpuSimulationParams& params
         safeParams.maxParticles = static_cast<std::uint32_t>(m_capacity);
     }
     if (safeParams.spawnCount > safeParams.maxParticles) {
+        m_parametersUploaded = false;
         ++m_diagnostics.rejectedOperations;
         return false;
     }
 
     if (!m_device.UpdateBuffer(m_parameters[m_parameterIndex], AsBytes(safeParams))) {
+        m_parametersUploaded = false;
         ++m_diagnostics.rejectedOperations;
         return false;
     }
