@@ -1805,6 +1805,7 @@ struct Renderer3D::Impl {
     std::vector<BufferHandle> instanceUboBuffers;
     std::size_t nextInstanceUboBufferIndex = 0U;
     std::vector<Math::Matrix4x4> instanceUboStaging;
+    std::vector<BufferHandle> instanceUboBatchScratch;
     std::uint64_t lastPoolResetPresentEpoch = ~std::uint64_t{0U};
     std::size_t nextInstancePassBufferIndex = 0U;
     std::vector<BufferHandle> instanceBaseBuffers;
@@ -5515,15 +5516,22 @@ struct Renderer3D::Impl {
             BufferHandle uboBuffer = kInvalidBufferHandle;
             BufferHandle baseBuffer = kInvalidBufferHandle;
             if (useUboInstancing) {
-                if (batch.itemCount > 32U) {
-                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
-                                                             frameUniforms, commandBuffer,
-                                                             outTrianglesRecorded);
-                    continue;
+                instanceUboBatchScratch.clear();
+                const std::size_t chunkCount = (batch.itemCount + 31U) / 32U;
+                instanceUboBatchScratch.reserve(chunkCount);
+                bool uploadsReady = true;
+                for (std::size_t offset = 0U; offset < batch.itemCount; offset += 32U) {
+                    uboBuffer = AcquireInstanceUboBuffer();
+                    const std::size_t count = std::min<std::size_t>(32U, batch.itemCount - offset);
+                    if (!UploadLitInstanceUbo(uboBuffer, batchSet.instanceMatrices,
+                                              batch.firstItem + offset, count)) {
+                        uploadsReady = false;
+                        break;
+                    }
+                    instanceUboBatchScratch.push_back(uboBuffer);
                 }
-                uboBuffer = AcquireInstanceUboBuffer();
-                if (!UploadLitInstanceUbo(uboBuffer, batchSet.instanceMatrices,
-                                          batch.firstItem, batch.itemCount)) {
+                if (!uploadsReady || instanceUboBatchScratch.size() != chunkCount) {
+                    instanceUboBatchScratch.clear();
                     drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
                                                              frameUniforms, commandBuffer,
                                                              outTrianglesRecorded);
@@ -5546,16 +5554,28 @@ struct Renderer3D::Impl {
             program->SetFloat("uSurfaceOpacity", representative.opacity);
             program->ApplyTo(commandBuffer);
             BindMaterialTextures(*materialResources, frameUniforms, commandBuffer);
-            if (useUboInstancing) {
-                commandBuffer.BindUniformBuffer(uboBuffer, 0U);
-            } else {
-                commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
-                commandBuffer.BindStorageBuffer(passBuffers->normalTransformBuffer, kInstanceNormalTransformSlot);
-                commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
-            }
             commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
             commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
             const std::uint32_t indexCount = ResolveItemIndexCount(representative, meshResources);
+            if (useUboInstancing) {
+                for (std::size_t chunk = 0U; chunk < instanceUboBatchScratch.size(); ++chunk) {
+                    const std::size_t offset = chunk * 32U;
+                    const std::size_t count = std::min<std::size_t>(32U, batch.itemCount - offset);
+                    commandBuffer.BindUniformBuffer(instanceUboBatchScratch[chunk], 0U);
+                    commandBuffer.DrawIndexed(indexCount, static_cast<std::uint32_t>(count),
+                                              ResolveItemFirstIndex(representative));
+                    ++drawCalls;
+                    ++instancedDrawCallsThisFrame;
+                    instancedObjectsThisFrame += count;
+                    if (outTrianglesRecorded != nullptr) {
+                        *outTrianglesRecorded += static_cast<std::size_t>(indexCount / 3U) * count;
+                    }
+                }
+                continue;
+            }
+            commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
+            commandBuffer.BindStorageBuffer(passBuffers->normalTransformBuffer, kInstanceNormalTransformSlot);
+            commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
             FrustumCullIndirect* const cullIndirect =
                 batchIndex < preparedIndirectCulls.size() ? preparedIndirectCulls[batchIndex] : nullptr;
             if (cullIndirect != nullptr) {
