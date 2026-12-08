@@ -751,24 +751,34 @@ TextureHandle VulkanRenderDevice::CreateTexture(const TextureDesc& desc,
                                  uploadBytes != 0U ? VK_PIPELINE_STAGE_TRANSFER_BIT
                                                    : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                                  finalStage, 0U, 0U, nullptr, 0U, nullptr, 1U, &toFinal);
-    bool uploadSubmitted = true;
     if (impl.vk.vkEndCommandBuffer(transferCommands) != VK_SUCCESS) {
-        uploadSubmitted = false;
-    } else {
-        VkSubmitInfo transferSubmit{};
-        transferSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        transferSubmit.commandBufferCount = 1U;
-        transferSubmit.pCommandBuffers = &transferCommands;
-        if (impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &transferSubmit, VK_NULL_HANDLE) != VK_SUCCESS ||
-            impl.vk.vkQueueWaitIdle(impl.presentQueue) != VK_SUCCESS) {
-            uploadSubmitted = false;
-        }
+        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
+        destroyImageResources();
+        return fail("vkEndCommandBuffer failed for the one-shot upload");
     }
-    impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
-    if (!uploadSubmitted) {
+    VkSubmitInfo transferSubmit{};
+    transferSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    transferSubmit.commandBufferCount = 1U;
+    transferSubmit.pCommandBuffers = &transferCommands;
+    const VkResult uploadSubmitResult =
+        impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &transferSubmit, VK_NULL_HANDLE);
+    if (uploadSubmitResult != VK_SUCCESS) {
+        if (uploadSubmitResult == VK_ERROR_DEVICE_LOST) {
+            // Keep the image, staging allocation, and command buffer for device teardown.
+            impl.usable = false;
+            return fail("device lost during texture upload submission; GPU resources retained");
+        }
+        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
         destroyImageResources();
         return fail("the one-shot upload submission failed");
     }
+    const VkResult uploadWaitResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    if (uploadWaitResult != VK_SUCCESS) {
+        // Submission was accepted, so none of its referenced objects may be freed yet.
+        impl.usable = false;
+        return fail("texture upload completion is unknown; GPU resources retained for device teardown");
+    }
+    impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
     destroyStagingResources();
 
     VkImageViewCreateInfo viewInfo{};
@@ -1267,8 +1277,9 @@ void VulkanRenderDevice::DestroyShader(const ShaderHandle shader) {
     if (found == impl.shaders.end()) {
         return; // safe no-op for invalid/already-destroyed handles, per interface contract
     }
-    // A pipeline referencing this module may still be mid-replay: drain before destroying.
-    (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    // Vulkan pipelines no longer depend on their shader modules after pipeline creation.
+    // Destroying the module is host-side lifetime management, not queue work; avoid
+    // a global queue stall for every shader unload.
     impl.vk.vkDestroyShaderModule(impl.device, found->second.module, nullptr);
     impl.shaders.erase(found);
 }
