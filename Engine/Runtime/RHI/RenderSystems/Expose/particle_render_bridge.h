@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -75,6 +76,56 @@ public:
         const Math::Vector3& cameraPosition = {},
         const Math::Vector3& cameraForward = {0.0F, 0.0F, -1.0F},
         std::size_t maxInstances = kMaximumVfxSpriteInstancesPerFrame);
+
+};
+
+/// Owns one persistent GPU resource set for each generational VFX instance/emitter pair.
+/// Retiring an entry releases the manager's lease; command buffers and draw batches that
+/// retained the same lease keep the underlying RHI buffers alive until their work is discarded.
+class VfxGpuEmitterResourceStore final {
+public:
+    explicit VfxGpuEmitterResourceStore(IRenderDevice& device) noexcept : m_device(device) {}
+
+    VfxGpuEmitterResourceStore(const VfxGpuEmitterResourceStore&) = delete;
+    VfxGpuEmitterResourceStore& operator=(const VfxGpuEmitterResourceStore&) = delete;
+
+    /// Creates and retains resources before committing GPU ownership. Failed migration removes
+    /// the provisional entry and releases any partially allocated resource set.
+    [[nodiscard]] bool MigrateEmitter(
+        VFX::VfxWorld& world,
+        VFX::VfxHandle handle,
+        std::size_t emitterIndex,
+        std::uint64_t transferSerial,
+        std::string* outError = nullptr);
+
+    [[nodiscard]] VfxGpuEmitterBuffers* TryGetBuffers(
+        VFX::VfxHandle handle, std::size_t emitterIndex) noexcept;
+    [[nodiscard]] const VfxGpuEmitterBuffers* TryGetBuffers(
+        VFX::VfxHandle handle, std::size_t emitterIndex) const noexcept;
+
+    /// Removes resources for one exact generational instance handle.
+    std::size_t RetireInstance(VFX::VfxHandle handle) noexcept;
+
+    /// Removes entries whose instance was retired/recycled, emitter disappeared, or GPU
+    /// ownership is no longer stable. Pending transfers are retained conservatively.
+    /// Call after world stop/kill/hot-reload processing on the render-owner thread.
+    std::size_t RetireInvalid(VFX::VfxWorld& world) noexcept;
+
+    [[nodiscard]] std::size_t GetEntryCount() const noexcept { return m_entries.size(); }
+
+private:
+    struct Entry final {
+        VFX::VfxHandle handle{};
+        std::size_t emitterIndex = 0U;
+        std::unique_ptr<VfxGpuEmitterBuffers> buffers;
+    };
+
+    [[nodiscard]] Entry* FindEntry(VFX::VfxHandle handle, std::size_t emitterIndex) noexcept;
+    [[nodiscard]] const Entry* FindEntry(
+        VFX::VfxHandle handle, std::size_t emitterIndex) const noexcept;
+
+    IRenderDevice& m_device;
+    std::vector<Entry> m_entries;
 };
 
 } // namespace AE::Render
