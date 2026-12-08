@@ -111,6 +111,21 @@ public:
         return true;
     }
 
+    /// Marks an emitter unavailable when its requested simulation backend is not ready.
+    /// This is used for GPU-target assets until a real GPU owner is attached.
+    [[nodiscard]] bool MarkUnavailable(const std::size_t emitterIndex) noexcept {
+        if (emitterIndex >= m_emitters.size()) {
+            return false;
+        }
+        VfxEmitterOwnership& entry = m_emitters[emitterIndex];
+        if (entry.phase == VfxOwnershipPhase::TransferPending) {
+            return false;
+        }
+        entry.phase = VfxOwnershipPhase::Unavailable;
+        entry.transferSerial = 0U;
+        return true;
+    }
+
     /// A device loss after GPU ownership cannot safely resume from stale CPU arrays.
     /// Mark the emitter unavailable until an explicit recovery/migration is implemented.
     [[nodiscard]] bool MarkGpuUnavailable(const std::size_t emitterIndex) noexcept {
