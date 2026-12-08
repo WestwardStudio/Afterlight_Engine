@@ -32,7 +32,7 @@ public:
 
     /// Appends a GPU-owned sprite batch to the frame draw list. Record Step() earlier in the same
     /// command buffer before the renderer consumes this draw list.
-    [[nodiscard]] bool AppendDrawBatch(VfxDrawList& drawList, VfxSpriteBatch appearance) const;
+    [[nodiscard]] bool AppendDrawBatch(VfxDrawList& drawList, VfxSpriteBatch appearance);
 
     /// Uploads only the small per-frame parameter block, then records counter reset + simulation
     /// dispatches into the caller's existing frame command buffer.
