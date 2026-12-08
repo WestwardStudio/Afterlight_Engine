@@ -235,5 +235,63 @@ TEST(ParticleRenderBridgeTest, RenderQueue_AppendsCopiesAndSortsParticleItemsDet
     EXPECT_EQ(queue.particleItems[2].entity, (Scene::Entity{9U, 1U}));
 }
 
+TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsEmitterSchedulingAndSpawnModules) {
+    VFX::ParticleProgram program;
+    program.enabled = true;
+    program.space = Asset::ParticleSimSpace::World;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    std::string error;
+
+    EXPECT_TRUE(IsVfxGpuEmitterProgramCompatible(program, &error)) << error;
+    EXPECT_TRUE(error.empty());
+
+    program.emitterUpdateOps.push_back(VFX::VfxEmitterUpdateOp{});
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+    EXPECT_NE(error.find("emitter-update"), std::string::npos);
+    program.emitterUpdateOps.clear();
+
+    program.particleSpawnOps.push_back(VFX::VfxParticleSpawnOp{});
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+    EXPECT_NE(error.find("particle-spawn"), std::string::npos);
+}
+
+TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsUnsupportedSpaceModulesAndRenderers) {
+    VFX::ParticleProgram program;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    std::string error;
+
+    program.space = Asset::ParticleSimSpace::Local;
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+    program.space = Asset::ParticleSimSpace::World;
+
+    VFX::VfxParticleUpdateOp unsupported;
+    unsupported.type = Asset::ParticleModuleType::CurlNoise;
+    program.particleUpdateOps.push_back(unsupported);
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+    program.particleUpdateOps.clear();
+
+    program.renderers.front().type = Asset::ParticleModuleType::RibbonRenderer;
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+}
+
+TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsNonLiteralGravityAndInvalidDrag) {
+    VFX::ParticleProgram program;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    std::string error;
+
+    VFX::VfxParticleUpdateOp gravity;
+    gravity.type = Asset::ParticleModuleType::Gravity;
+    gravity.vecA.kind = Asset::ParticleValueKind::RandomRange;
+    program.particleUpdateOps.push_back(gravity);
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+    program.particleUpdateOps.clear();
+
+    VFX::VfxParticleUpdateOp drag;
+    drag.type = Asset::ParticleModuleType::Drag;
+    drag.floatA.constant = -1.0F;
+    program.particleUpdateOps.push_back(drag);
+    EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
+}
+
 } // namespace AE::Render::Tests
 
