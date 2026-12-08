@@ -379,6 +379,31 @@ TEST(VfxInstanceTest, EachTemplateCompilesAndRunsTenSeconds) {
                 instance.Tick(1.0F / 60.0F, owner);
             }
             EXPECT_GT(instance.GetLiveCount(), 0U) << info.name << " at s=" << second;
+            for (std::size_t emitterIndex = 0U; emitterIndex < asset.emitters.size(); ++emitterIndex) {
+                const auto& state = instance.GetEmitterState(emitterIndex);
+                EXPECT_LE(state.liveCount, asset.emitters[emitterIndex].maxParticles)
+                    << info.name << " emitter=" << asset.emitters[emitterIndex].name << " at s=" << second;
+                ASSERT_GE(state.posX.size(), state.liveCount);
+                ASSERT_GE(state.posY.size(), state.liveCount);
+                ASSERT_GE(state.posZ.size(), state.liveCount);
+                ASSERT_GE(state.velX.size(), state.liveCount);
+                ASSERT_GE(state.velY.size(), state.liveCount);
+                ASSERT_GE(state.velZ.size(), state.liveCount);
+                ASSERT_GE(state.age.size(), state.liveCount);
+                ASSERT_GE(state.lifetime.size(), state.liveCount);
+                for (std::size_t particleIndex = 0U; particleIndex < state.liveCount; ++particleIndex) {
+                    EXPECT_TRUE(std::isfinite(state.posX[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.posY[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.posZ[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.velX[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.velY[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.velZ[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.age[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.lifetime[particleIndex]));
+                    EXPECT_GT(state.lifetime[particleIndex], 0.0F);
+                    EXPECT_GE(state.age[particleIndex], 0.0F);
+                }
+            }
             if (info.kind == ParticleTemplateKind::Fountain) {
                 std::cout << "  t=" << second << "s live=" << instance.GetLiveCount() << "\n";
             }
