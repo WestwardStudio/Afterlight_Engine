@@ -169,6 +169,7 @@ public:
     [[nodiscard]] BufferHandle GetNextCounterBuffer() const noexcept;
     [[nodiscard]] BufferHandle GetIndirectDrawCommandBuffer() const noexcept { return m_drawCommand; }
     [[nodiscard]] BufferHandle GetSpriteInstanceBuffer() const noexcept { return m_spriteInstances; }
+    [[nodiscard]] std::shared_ptr<void> GetResourceLease() const noexcept { return m_resourceLease; }
     [[nodiscard]] BufferHandle GetParameterBuffer() const noexcept { return m_parameters[m_parameterIndex]; }
     [[nodiscard]] const VfxGpuEmitterBufferDiagnostics& GetDiagnostics() const noexcept {
         return m_diagnostics;
