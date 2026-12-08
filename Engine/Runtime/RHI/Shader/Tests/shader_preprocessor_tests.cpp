@@ -52,6 +52,37 @@ public:
     std::unordered_map<std::string, std::string> files;
 };
 
+TEST(ShaderPreprocessorTest, GLESInstancedLitVariantUsesBoundedUniformBlockInsteadOfStorageBuffers) {
+    FakeFileSystem files;
+    const std::string source{BuiltIn::kLitShadowed3DSource};
+    const auto result = PreprocessShaderSource(
+        files, "", source, {{"VERTEX_SHADER", "1"}, {"AE_INSTANCED_UBO", "1"}, {"AE_MOBILE", "1"}});
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    EXPECT_NE(result.resolvedSource.find("layout(std140) uniform InstanceTransformBlock"),
+              std::string::npos);
+    EXPECT_NE(result.resolvedSource.find("mat4 instanceModels[32];"), std::string::npos);
+    EXPECT_NE(result.resolvedSource.find("mat4 instanceNormalModels[32];"), std::string::npos);
+    EXPECT_NE(result.resolvedSource.find("uniform int uInstanceBaseIndex;"), std::string::npos);
+    EXPECT_EQ(result.resolvedSource.find("layout(std430, binding = 0) readonly buffer InstanceTransformBlock"),
+              std::string::npos);
+    EXPECT_EQ(result.resolvedSource.find("InstanceBaseBlock"), std::string::npos);
+}
+
+TEST(ShaderPreprocessorTest, GLESInstancedShadowVariantUsesBoundedUniformBlock) {
+    FakeFileSystem files;
+    const std::string source{BuiltIn::kShadowDepthSource};
+    const auto result = PreprocessShaderSource(
+        files, "", source, {{"VERTEX_SHADER", "1"}, {"AE_INSTANCED_UBO", "1"}});
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    EXPECT_NE(result.resolvedSource.find("layout(std140) uniform InstanceTransformBlock"),
+              std::string::npos);
+    EXPECT_NE(result.resolvedSource.find("mat4 instanceModels[32];"), std::string::npos);
+    EXPECT_NE(result.resolvedSource.find("uniform int uInstanceBaseIndex;"), std::string::npos);
+    EXPECT_EQ(result.resolvedSource.find("layout(std430, binding = 0) readonly buffer InstanceTransformBlock"),
+              std::string::npos);
+    EXPECT_EQ(result.resolvedSource.find("InstanceBaseBlock"), std::string::npos);
+}
+
 TEST(ShaderPreprocessorTest, MobileLitMaterialUsesCpuUniformDefaultsAndDesktopKeepsInitializers) {
     FakeFileSystem files;
     const std::string source{BuiltIn::kLitShadowed3DSource};
