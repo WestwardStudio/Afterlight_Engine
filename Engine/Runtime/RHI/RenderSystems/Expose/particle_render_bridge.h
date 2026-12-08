@@ -153,8 +153,9 @@ public:
     std::size_t RetireInstance(VFX::VfxHandle handle) noexcept;
 
     /// Requests retirement for entries whose instance was retired/recycled or GPU ownership
-    /// is no longer stable. Entries remain alive while command buffers/draw batches hold leases.
-    /// Call after world stop/kill/hot-reload processing on the render-owner thread.
+    /// is no longer stable. If the device is unavailable, GPU-owned emitters are failed closed:
+    /// their live count is cleared because this ABI cannot recover a complete CPU particle snapshot.
+    /// Entries remain alive while command buffers/draw batches hold leases. Call on the render-owner thread.
     std::size_t RetireInvalid(VFX::VfxWorld& world) noexcept;
 
     /// Cold-path counter synchronization after spawning ends, throttled to one readback per eight frames.

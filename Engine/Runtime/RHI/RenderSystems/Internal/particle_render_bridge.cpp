@@ -533,6 +533,12 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
     if (outError != nullptr) {
         outError->clear();
     }
+    if (!m_device.IsUsable()) {
+        if (outError != nullptr) {
+            *outError = "GPU VFX migration was rejected because the render device is unavailable; the emitter remains CPU-owned.";
+        }
+        return false;
+    }
     VFX::VfxInstance* const instance = world.TryGetInstance(handle);
     if (!handle.IsValid() || instance == nullptr || emitterIndex >= instance->GetEmitterCount() ||
         transferSerial == 0U || FindEntry(handle, emitterIndex) != nullptr) {
@@ -626,6 +632,11 @@ std::size_t VfxGpuEmitterResourceStore::RetireInstance(const VFX::VfxHandle hand
 
 std::size_t VfxGpuEmitterResourceStore::SynchronizeCompletedEmitters(
     VFX::VfxWorld& world, const std::uint64_t frameNumber) noexcept {
+    // A lost/unusable device cannot provide trustworthy counters. Never attempt a cold
+    // readback against invalid backend state; RetireInvalid applies the explicit loss policy.
+    if (!m_device.IsUsable()) {
+        return 0U;
+    }
     constexpr std::uint64_t kCompletionReadbackIntervalFrames = 8U;
     std::size_t synchronized = 0U;
     for (Entry& entry : m_entries) {
@@ -661,14 +672,27 @@ std::size_t VfxGpuEmitterResourceStore::SynchronizeCompletedEmitters(
 }
 
 std::size_t VfxGpuEmitterResourceStore::RetireInvalid(VFX::VfxWorld& world) noexcept {
+    const bool deviceAvailable = m_device.IsUsable();
     for (Entry& entry : m_entries) {
-        const VFX::VfxInstance* const instance = world.TryGetInstance(entry.handle);
+        VFX::VfxInstance* const instance = world.TryGetInstance(entry.handle);
         if (instance == nullptr || entry.emitterIndex >= instance->GetEmitterCount()) {
             entry.retireRequested = true;
             continue;
         }
         const VFX::VfxEmitterOwnership* const ownership =
             instance->GetSimulationOwnership().TryGet(entry.emitterIndex);
+        if (!deviceAvailable) {
+            // The current GPU ABI has no complete GPU->CPU snapshot path. Continuing to expose
+            // stale CPU arrays would be incorrect, while retaining GPU ownership would keep the
+            // instance alive forever. Fail closed: retire this emitter's particles and resources.
+            if (ownership != nullptr && ownership->CanSimulateGpu()) {
+                static_cast<void>(instance->UpdateGpuEmitterLiveCount(entry.emitterIndex, 0U, true));
+                AE_WARNING("VFX GPU emitter {} on instance {} was retired after render-device loss; live GPU particles could not be recovered.",
+                           entry.emitterIndex, entry.handle.index);
+            }
+            entry.retireRequested = true;
+            continue;
+        }
         if (ownership == nullptr) {
             entry.retireRequested = true;
             continue;

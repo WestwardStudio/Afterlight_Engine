@@ -76,7 +76,7 @@ bool VfxGpuEmitterSimulation::Initialize(const std::size_t initialCapacity,
 }
 
 bool VfxGpuEmitterSimulation::IsReady() const noexcept {
-    return m_clearProgram != kInvalidPipelineHandle &&
+    return m_device.IsUsable() && m_clearProgram != kInvalidPipelineHandle &&
            m_simulationProgram != kInvalidPipelineHandle &&
            m_computeSystem.IsProgramLive(m_clearProgram) &&
            m_computeSystem.IsProgramLive(m_simulationProgram) &&
