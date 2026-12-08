@@ -7,6 +7,7 @@
 
 #include "logging_macros.h"
 #include "vfx_gpu_compute_shaders.h"
+#include "particle_render_bridge.h"
 
 namespace AE::Render {
 
@@ -77,6 +78,28 @@ bool VfxGpuEmitterSimulation::Seed(
     const std::span<const VfxGpuParticleState> particles) {
     m_stepRecordedThisFrame = false;
     return IsReady() && m_buffers.UploadInitialState(particles);
+}
+
+bool VfxGpuEmitterSimulation::SeedFromCpuState(
+    const VFX::VfxEmitterState& state, std::string* const outInfoLog) {
+    std::vector<VfxGpuParticleState> particles;
+    std::string validationError;
+    if (!ParticleRenderBridge::BuildGpuParticleSeed(state, particles, &validationError)) {
+        if (outInfoLog != nullptr) {
+            *outInfoLog = std::move(validationError);
+        }
+        return false;
+    }
+    if (!Seed(particles)) {
+        if (outInfoLog != nullptr) {
+            *outInfoLog = "GPU emitter rejected the validated CPU particle snapshot.";
+        }
+        return false;
+    }
+    if (outInfoLog != nullptr) {
+        outInfoLog->clear();
+    }
+    return true;
 }
 
 bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
