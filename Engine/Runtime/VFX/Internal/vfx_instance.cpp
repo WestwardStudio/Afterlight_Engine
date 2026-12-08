@@ -1050,6 +1050,10 @@ void VfxInstance::StepSingleSubstep(const float dt,
     m_subEmitScratch.clear();
     std::vector<VfxSubEmitEvent>& subEmits = m_subEmitScratch;
     for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {
+        const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(idx);
+        if (ownership == nullptr || !ownership->CanSimulateCpu()) {
+            continue;
+        }
         if (m_profilingEnabled) {
             const auto begin = std::chrono::steady_clock::now();
             StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
@@ -1073,7 +1077,10 @@ void VfxInstance::StepSingleSubstep(const float dt,
             continue;
         }
         EmitterRuntime& target = m_emitters[ev.targetEmitterIndex];
-        if (!target.program.enabled) {
+        const VfxEmitterOwnership* const targetOwnership =
+            m_simulationOwnership.TryGet(ev.targetEmitterIndex);
+        if (!target.program.enabled || targetOwnership == nullptr ||
+            !targetOwnership->CanSimulateCpu()) {
             continue;
         }
         const std::uint8_t quality = std::min<std::uint8_t>(owner.qualityLevel, 2U);
