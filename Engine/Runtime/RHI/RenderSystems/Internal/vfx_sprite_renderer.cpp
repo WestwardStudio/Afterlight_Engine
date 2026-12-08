@@ -579,7 +579,7 @@ void VfxSpriteRenderer::PrepareFrameBatches(IRenderDevice& renderDevice,
                                                   const VfxDrawList& drawList,
                                                   const VfxSpriteFrameContext& frameContext) {
     m_preparedBatches.clear();
-    m_preparedGpuBatches.clear();
+    m_preparedGpuBatches = drawList.gpuSpriteBatches;
     m_preparedRibbons.clear();
     m_opaqueRanges.clear();
     m_translucentRanges.clear();
