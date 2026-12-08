@@ -66,6 +66,31 @@ TEST(VfxProgramTest, RejectsEmptyAndDuplicateEmitterNames) {
     }
 }
 
+TEST(VfxProgramTest, RejectsDuplicateModuleIdsAcrossStagesAndDetachedNodes) {
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].particleUpdate.push_back(
+            MakeDefaultParticleModule(2U, ParticleModuleType::Gravity));
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("module IDs must be unique") != std::string::npos;
+        }), messages.end());
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].detached.push_back(
+            MakeDefaultParticleModule(3U, ParticleModuleType::SpriteRenderer));
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("module IDs must be unique") != std::string::npos;
+        }), messages.end());
+    }
+}
+
 TEST(VfxProgramTest, ReportsAllRequiredCompileErrors) {
     ParticleProgram program;
     std::vector<ParticleCompileMessage> messages;
