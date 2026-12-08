@@ -282,6 +282,8 @@ TEST_F(RenderBatchTest, BuildRenderBatches_ReusedAcrossFrames_RetainsBatchCapaci
     BuildRenderBatches(items, batches);
     const std::size_t batchCapacity = batches.batches.capacity();
     const std::size_t matrixCapacity = batches.instanceMatrices.capacity();
+    EXPECT_GE(batchCapacity, items.size());
+    EXPECT_GE(matrixCapacity, items.size());
 
     for (int frame = 0; frame < 4; ++frame) {
         BuildRenderBatches(items, batches);
@@ -302,6 +304,8 @@ TEST_F(RenderBatchTest, BuildShadowBatches_ReusedAcrossFrames_RetainsBatchCapaci
     BuildShadowBatches(items, batches);
     const std::size_t batchCapacity = batches.batches.capacity();
     const std::size_t matrixCapacity = batches.instanceMatrices.capacity();
+    EXPECT_GE(batchCapacity, items.size());
+    EXPECT_GE(matrixCapacity, items.size());
 
     for (int frame = 0; frame < 4; ++frame) {
         BuildShadowBatches(items, batches);
