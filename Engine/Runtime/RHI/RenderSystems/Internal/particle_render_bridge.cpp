@@ -81,8 +81,11 @@ bool ParticleRenderBridge::BuildGpuParticleSeed(
         particle.colorA = state.colA[index];
         particle.sizeX = state.sizeX[index];
         particle.sizeY = state.sizeY[index];
-        particle.rotationRadians = state.rotation[index];
-        particle.spinRadiansPerSecond = state.spin[index];
+        // The CPU VFX ABI stores rotation and spin in degrees (see VfxAttributeBit),
+        // while the GPU particle ABI stores both values in radians.
+        constexpr float kDegreesToRadians = 0.01745329251994329577F;
+        particle.rotationRadians = state.rotation[index] * kDegreesToRadians;
+        particle.spinRadiansPerSecond = state.spin[index] * kDegreesToRadians;
         particle.id = state.id[index];
         particle.seed = state.seed[index];
         particle.flags = kVfxGpuParticleAlive;
