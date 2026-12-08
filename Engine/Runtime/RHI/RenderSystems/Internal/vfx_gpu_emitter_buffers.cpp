@@ -247,6 +247,20 @@ bool VfxGpuEmitterBuffers::ValidateParticle(const VfxGpuParticleState& particle)
 
 bool VfxGpuEmitterBuffers::UploadInitialState(
     const std::span<const VfxGpuParticleState> particles) {
+    std::uint32_t nextParticleId = 0U;
+    for (const VfxGpuParticleState& particle : particles) {
+        if (particle.id == std::numeric_limits<std::uint32_t>::max()) {
+            ++m_diagnostics.rejectedOperations;
+            return false;
+        }
+        nextParticleId = std::max(nextParticleId, particle.id + 1U);
+    }
+    return UploadInitialState(particles, nextParticleId);
+}
+
+bool VfxGpuEmitterBuffers::UploadInitialState(
+    const std::span<const VfxGpuParticleState> particles,
+    const std::uint32_t nextParticleId) {
     if (particles.size() > kVfxGpuMaximumParticleCapacity) {
         ++m_diagnostics.rejectedOperations;
         return false;
@@ -260,14 +274,12 @@ bool VfxGpuEmitterBuffers::UploadInitialState(
 
     std::unordered_set<std::uint32_t> uniqueIds;
     uniqueIds.reserve(particles.size());
-    std::uint32_t nextParticleId = 0U;
     for (const VfxGpuParticleState& particle : particles) {
         if (!ValidateParticle(particle) || !uniqueIds.insert(particle.id).second ||
             particle.id == std::numeric_limits<std::uint32_t>::max()) {
             ++m_diagnostics.rejectedOperations;
             return false;
         }
-        nextParticleId = std::max(nextParticleId, particle.id + 1U);
     }
 
     const VfxGpuParticleCounters sourceCounters{
