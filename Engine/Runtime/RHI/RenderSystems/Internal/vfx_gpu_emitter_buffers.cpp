@@ -20,8 +20,8 @@ template <typename T>
     return {reinterpret_cast<const std::byte*>(&value), sizeof(T)};
 }
 
-template <typename T>
-[[nodiscard]] std::span<const std::byte> AsBytes(const std::span<const T> values) noexcept {
+[[nodiscard]] std::span<const std::byte> AsBytes(
+    const std::span<const VfxGpuParticleState> values) noexcept {
     return {reinterpret_cast<const std::byte*>(values.data()), values.size_bytes()};
 }
 
@@ -368,8 +368,5 @@ BufferHandle VfxGpuEmitterBuffers::GetNextCounterBuffer() const noexcept {
     return m_counters[1U - m_currentIndex];
 }
 
-const VfxGpuEmitterBufferDiagnostics& VfxGpuEmitterBuffers::GetDiagnostics() const noexcept {
-    return m_diagnostics;
-}
 
 } // namespace AE::Render
