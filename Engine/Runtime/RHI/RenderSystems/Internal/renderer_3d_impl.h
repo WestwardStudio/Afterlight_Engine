@@ -2404,9 +2404,13 @@ struct Renderer3D::Impl {
                     defaultLitUboInstancedProgramsByProfile[idx];
                 defaultLitMaterialResources.instancedUboBlendedProgram =
                     defaultLitUboInstancedBlendedProgramsByProfile[idx];
+                defaultLitMaterialResources.supportsInstancing =
+                    defaultLitMaterialResources.instancedUboProgram != nullptr &&
+                    defaultLitMaterialResources.instancedUboBlendedProgram != nullptr;
             } else {
                 defaultLitMaterialResources.instancedUboProgram.reset();
                 defaultLitMaterialResources.instancedUboBlendedProgram.reset();
+                defaultLitMaterialResources.supportsInstancing = false;
             }
         }
         if (defaultLitEarlyZProgramsByProfile[idx] == nullptr) {
@@ -5395,13 +5399,21 @@ struct Renderer3D::Impl {
             }
         }
 
+        const RenderDeviceCapabilities instancingCaps = renderDevice.GetCapabilities();
+        constexpr std::uint32_t kLitInstanceUboBytes =
+            64U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
+        const bool useUboInstancing =
+            instancingCaps.storageBuffers == RenderFeatureSupport::Unsupported &&
+            instancingCaps.maxUniformBufferSizeBytes >= kLitInstanceUboBytes;
         InstancePassBuffers* const passBuffers =
-            (anyInstancedBatch && batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
+            (!useUboInstancing && anyInstancedBatch &&
+             batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
                 ? AcquireInstancePassBuffers(batchSet.instanceMatrices.size(), true)
                 : nullptr;
         const bool instancingUsable =
-            passBuffers != nullptr &&
-            UploadInstanceTransforms(*passBuffers, batchSet.instanceMatrices);
+            useUboInstancing ||
+            (passBuffers != nullptr &&
+             UploadInstanceTransforms(*passBuffers, batchSet.instanceMatrices));
 
         std::size_t drawCalls = 0U;
         for (std::size_t batchIndex = 0U; batchIndex < batchSet.batches.size(); ++batchIndex) {
@@ -5423,7 +5435,9 @@ struct Renderer3D::Impl {
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
             Shader::ShaderProgram* const instancedProgram =
                 materialResources->supportsInstancing
-                    ? MeshColorInstancedProgram(*materialResources, blendedVariant)
+                    ? (useUboInstancing
+                           ? MeshColorInstancedUboProgram(*materialResources, blendedVariant)
+                           : MeshColorInstancedProgram(*materialResources, blendedVariant))
                     : nullptr;
             if (material == nullptr) {
                 continue;
@@ -5440,14 +5454,32 @@ struct Renderer3D::Impl {
                 continue;
             }
             Shader::ShaderProgram* const program = instancedProgram;
-
-            const BufferHandle baseBuffer =
-                AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
-            if (baseBuffer == kInvalidBufferHandle) {
-                drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
-                                                         frameUniforms, commandBuffer,
-                                                         outTrianglesRecorded);
-                continue;
+            BufferHandle uboBuffer = kInvalidBufferHandle;
+            BufferHandle baseBuffer = kInvalidBufferHandle;
+            if (useUboInstancing) {
+                if (batch.itemCount > 32U) {
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
+                uboBuffer = AcquireInstanceUboBuffer();
+                if (!UploadLitInstanceUbo(uboBuffer, batchSet.instanceMatrices,
+                                          batch.firstItem, batch.itemCount)) {
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
+                program->SetInt("uInstanceBaseIndex", 0);
+            } else {
+                baseBuffer = AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
+                if (baseBuffer == kInvalidBufferHandle) {
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
             }
 
             ApplyFrameAndMaterialUniforms(*program, *material, frameUniforms, blendedVariant);
@@ -5456,9 +5488,13 @@ struct Renderer3D::Impl {
             program->SetFloat("uSurfaceOpacity", representative.opacity);
             program->ApplyTo(commandBuffer);
             BindMaterialTextures(*materialResources, frameUniforms, commandBuffer);
-            commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
-            commandBuffer.BindStorageBuffer(passBuffers->normalTransformBuffer, kInstanceNormalTransformSlot);
-            commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
+            if (useUboInstancing) {
+                commandBuffer.BindUniformBuffer(uboBuffer, 0U);
+            } else {
+                commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
+                commandBuffer.BindStorageBuffer(passBuffers->normalTransformBuffer, kInstanceNormalTransformSlot);
+                commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
+            }
             commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
             commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
             const std::uint32_t indexCount = ResolveItemIndexCount(representative, meshResources);
