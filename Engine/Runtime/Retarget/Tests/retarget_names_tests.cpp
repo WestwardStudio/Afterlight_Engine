@@ -252,6 +252,8 @@ TEST(RetargetNamesTest, MakeAfterlightBoneName_UsesRolePrefixAndBodySideSuffix) 
     EXPECT_EQ(MakeAfterlightBoneName("R|hand", AfterlightBoneRole::Socket), "AES_Hand_RE");
     EXPECT_EQ(MakeAfterlightBoneName("L|foot", AfterlightBoneRole::IK), "AEI_Foot_LE");
     EXPECT_EQ(MakeAfterlightBoneName("R|knee helper", AfterlightBoneRole::Helper), "AEH_KneeHelper_RE");
+    EXPECT_EQ(MakeAfterlightBoneName("L|ik foot"), "AEI_IKFoot_LE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|forearm twist 1"), "AEH_ForeArmTwist1_RE");
 }
 
 } // namespace

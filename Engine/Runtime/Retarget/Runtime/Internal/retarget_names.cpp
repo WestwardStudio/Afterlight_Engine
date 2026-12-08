@@ -380,4 +380,22 @@ std::string MakeAfterlightBoneName(const std::string_view key, const AfterlightB
     return std::string{prefix} + "_" + humanoidName + "_" + sideSuffix;
 }
 
+std::string MakeAfterlightBoneName(const std::string_view key) {
+    const std::size_t separator = key.find('|');
+    const std::string_view words = separator == std::string_view::npos ? key : key.substr(separator + 1U);
+    AfterlightBoneRole role = AfterlightBoneRole::Normal;
+    if (words.find("prop") != std::string_view::npos || words.find("mount") != std::string_view::npos) {
+        role = AfterlightBoneRole::Socket;
+    } else if (words.find("ik") != std::string_view::npos) {
+        role = AfterlightBoneRole::IK;
+    } else if (words.find("twist") != std::string_view::npos ||
+               words.find("corrective") != std::string_view::npos ||
+               words.find("helper") != std::string_view::npos ||
+               words.find("inner") != std::string_view::npos ||
+               words.find("outer") != std::string_view::npos) {
+        role = AfterlightBoneRole::Helper;
+    }
+    return MakeAfterlightBoneName(key, role);
+}
+
 } // namespace AE::Retarget
