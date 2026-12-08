@@ -12,6 +12,7 @@
 #include "particle_runtime.h"
 #include "vfx_draw_list.h"
 #include "vfx_gpu_emitter_buffers.h"
+#include "vfx_gpu_emitter_simulation.h"
 #include "vfx_world.h"
 
 namespace AE::Render {
@@ -84,7 +85,9 @@ public:
 /// retained the same lease keep the underlying RHI buffers alive until their work is discarded.
 class VfxGpuEmitterResourceStore final {
 public:
-    explicit VfxGpuEmitterResourceStore(IRenderDevice& device) noexcept : m_device(device) {}
+    VfxGpuEmitterResourceStore(IRenderDevice& device, ComputeSystem& computeSystem) noexcept
+        : m_device(device), m_computeSystem(computeSystem) {}
+    ~VfxGpuEmitterResourceStore();
 
     VfxGpuEmitterResourceStore(const VfxGpuEmitterResourceStore&) = delete;
     VfxGpuEmitterResourceStore& operator=(const VfxGpuEmitterResourceStore&) = delete;
@@ -102,6 +105,10 @@ public:
         VFX::VfxHandle handle, std::size_t emitterIndex) noexcept;
     [[nodiscard]] const VfxGpuEmitterBuffers* TryGetBuffers(
         VFX::VfxHandle handle, std::size_t emitterIndex) const noexcept;
+    [[nodiscard]] VfxGpuEmitterSimulation* TryGetSimulation(
+        VFX::VfxHandle handle, std::size_t emitterIndex) noexcept;
+    [[nodiscard]] const VfxGpuEmitterSimulation* TryGetSimulation(
+        VFX::VfxHandle handle, std::size_t emitterIndex) const noexcept;
 
     /// Removes resources for one exact generational instance handle.
     std::size_t RetireInstance(VFX::VfxHandle handle) noexcept;
@@ -118,6 +125,7 @@ private:
         VFX::VfxHandle handle{};
         std::size_t emitterIndex = 0U;
         std::unique_ptr<VfxGpuEmitterBuffers> buffers;
+        std::unique_ptr<VfxGpuEmitterSimulation> simulation;
     };
 
     [[nodiscard]] Entry* FindEntry(VFX::VfxHandle handle, std::size_t emitterIndex) noexcept;
@@ -125,6 +133,7 @@ private:
         VFX::VfxHandle handle, std::size_t emitterIndex) const noexcept;
 
     IRenderDevice& m_device;
+    ComputeSystem& m_computeSystem;
     std::vector<Entry> m_entries;
 };
 
