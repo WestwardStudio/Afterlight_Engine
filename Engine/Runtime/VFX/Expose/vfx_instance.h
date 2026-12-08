@@ -186,6 +186,9 @@ private:
     struct EmitterRuntime final {
         ParticleProgram program;
         VfxEmitterState state;
+        // Cached pointers remain valid for the lifetime of the immutable compiled program.
+        std::vector<const VfxParticleUpdateOp*> killBoundsOps;
+        std::vector<const VfxParticleUpdateOp*> deathEventOps;
     };
 
     void StepSingleSubstep(float dt,
