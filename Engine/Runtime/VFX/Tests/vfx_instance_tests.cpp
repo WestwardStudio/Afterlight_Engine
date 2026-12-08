@@ -36,6 +36,34 @@ using namespace Asset;
     return sys;
 }
 
+TEST(VfxInstanceTest, ReservesBoundedWarmStartStorageOnlyForRequiredAttributes) {
+    auto sys = MakeTestSystem(2.0F, true);
+    sys.emitters[0].maxParticles = 1000000U;
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+
+    const auto& state = instance.GetEmitterState(0U);
+    EXPECT_GE(state.id.capacity(), 128U);
+    EXPECT_GE(state.seed.capacity(), 128U);
+    EXPECT_GE(state.age.capacity(), 128U);
+    EXPECT_GE(state.lifetime.capacity(), 128U);
+    EXPECT_GE(state.posX.capacity(), 128U);
+    EXPECT_GE(state.normalizedAge.capacity(), 128U);
+
+    // The basic sprite emitter does not need velocity integration or collision bookkeeping.
+    EXPECT_EQ(state.velX.capacity(), 0U);
+    EXPECT_EQ(state.accX.capacity(), 0U);
+    EXPECT_EQ(state.collidedThisStep.capacity(), 0U);
+
+    // Reset must preserve the warm-start allocation rather than forcing another allocation burst.
+    instance.Reset();
+    const auto& resetState = instance.GetEmitterState(0U);
+    EXPECT_GE(resetState.id.capacity(), 128U);
+    EXPECT_GE(resetState.posX.capacity(), 128U);
+    EXPECT_EQ(resetState.collidedThisStep.capacity(), 0U);
+}
+
 TEST(VfxInstanceTest, SpawnRateCarriesFractions) {
     auto sys = MakeTestSystem(2.0F, true);
     auto rate = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnRate);
