@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "vfx_program.h"
+#include "vfx_templates.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -88,6 +89,29 @@ TEST(VfxProgramTest, RejectsDuplicateModuleIdsAcrossStagesAndDetachedNodes) {
         EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
             return message.text.find("module IDs must be unique") != std::string::npos;
         }), messages.end());
+    }
+}
+
+TEST(VfxProgramTest, EveryStarterTemplateIsValidAndCompilesAllEmitters) {
+    const auto& templates = GetParticleTemplates();
+    ASSERT_FALSE(templates.empty());
+
+    for (const ParticleTemplateInfo& info : templates) {
+        SCOPED_TRACE(std::string(info.name));
+        const ParticleSystemAsset system = CreateParticleTemplate(info.kind);
+
+        ASSERT_TRUE(IsParticleSystemAssetValid(system));
+        ASSERT_FALSE(system.emitters.empty());
+
+        for (std::size_t emitterIndex = 0U; emitterIndex < system.emitters.size(); ++emitterIndex) {
+            ParticleProgram program;
+            std::vector<ParticleCompileMessage> messages;
+            ASSERT_TRUE(CompileParticleEmitter(system, emitterIndex, program, messages));
+            EXPECT_FALSE(program.renderers.empty());
+            EXPECT_TRUE(std::none_of(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+                return message.severity == ParticleCompileMessage::Severity::Error;
+            }));
+        }
     }
 }
 
