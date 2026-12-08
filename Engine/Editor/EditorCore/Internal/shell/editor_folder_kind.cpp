@@ -69,7 +69,7 @@ FolderKind FolderKindForExtension(const std::string_view extension) noexcept {
         const char* extension;
         FolderKind kind;
     };
-    static constexpr std::array<Entry, 44> kExtensions{{
+    static constexpr std::array<Entry, 56> kExtensions{{
         {".aebp", FolderKind::Blueprints},    {".aewbp", FolderKind::Widgets},
         {".cpp", FolderKind::Code},           {".cc", FolderKind::Code},
         {".cxx", FolderKind::Code},           {".h", FolderKind::Code},
@@ -92,6 +92,12 @@ FolderKind FolderKindForExtension(const std::string_view extension) noexcept {
         {".frag", FolderKind::Shaders},       {".ttf", FolderKind::Fonts},
         {".otf", FolderKind::Fonts},          {".aeplugin", FolderKind::Plugins},
         {".aeprefab", FolderKind::Plain},     {".aentity", FolderKind::Plain},
+        {".ascn", FolderKind::Levels},       {".aent", FolderKind::Plain},
+        {".apfb", FolderKind::Plain},        {".awbp", FolderKind::Widgets},
+        {".amdl", FolderKind::Models},       {".atex", FolderKind::Textures},
+        {".amat", FolderKind::Materials},    {".ashd", FolderKind::Shaders},
+        {".aanm", FolderKind::Animation},    {".aanl", FolderKind::Animation},
+        {".amnt", FolderKind::Animation},    {".avfx", FolderKind::Effects},
     }};
     for (const Entry& entry : kExtensions) {
         if (ext == entry.extension) {

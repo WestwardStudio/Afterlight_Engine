@@ -14,7 +14,7 @@
 namespace AE::Asset {
 
 /// Returns the short canonical extension for an asset kind where one exists; legacy aliases remain readable.
-[[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForKind(AssetKind kind) noexcept;
+[[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForExtension(std::string_view extension);
 
 /// Strips an optional leading '.' and lowercases ASCII characters ("AEMaterial" / ".AEMaterial" -> "aematerial").
 [[nodiscard]] std::string NormalizeAssetExtension(std::string_view extension);
