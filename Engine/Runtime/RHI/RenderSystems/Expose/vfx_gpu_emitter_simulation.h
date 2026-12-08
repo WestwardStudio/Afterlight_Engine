@@ -34,6 +34,8 @@ public:
     /// dispatches into the caller's existing frame command buffer.
     [[nodiscard]] bool Step(ICommandBuffer& commands, const VfxGpuSimulationParams& params);
 
+    /// Capacity may be increased only before Seed(); after GPU ownership transfer, use an
+    /// explicit state migration rather than discarding the live buffer contents.
     [[nodiscard]] bool EnsureCapacity(std::size_t capacity);
     [[nodiscard]] BufferHandle GetParticleBuffer() const noexcept;
     [[nodiscard]] BufferHandle GetIndirectDrawCommandBuffer() const noexcept;
