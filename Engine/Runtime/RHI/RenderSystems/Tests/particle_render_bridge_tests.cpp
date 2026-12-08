@@ -295,6 +295,68 @@ TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsNonLiteralGravityA
     EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
 }
 
+TEST(ParticleRenderBridgeTest, BuildGpuSimulationParamsSumsLiteralGravityAndDrag) {
+    VFX::ParticleProgram program;
+    program.maxParticles = 512U;
+    program.seed = 0x1234U;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+
+    VFX::VfxParticleUpdateOp gravityA;
+    gravityA.type = Asset::ParticleModuleType::Gravity;
+    gravityA.vecA.constant = Math::Vector3{0.0F, -9.8F, 1.0F};
+    program.particleUpdateOps.push_back(gravityA);
+
+    VFX::VfxParticleUpdateOp gravityB;
+    gravityB.type = Asset::ParticleModuleType::Gravity;
+    gravityB.vecA.constant = Math::Vector3{2.0F, 1.8F, -0.25F};
+    program.particleUpdateOps.push_back(gravityB);
+
+    VFX::VfxParticleUpdateOp dragA;
+    dragA.type = Asset::ParticleModuleType::Drag;
+    dragA.floatA.constant = 0.15F;
+    program.particleUpdateOps.push_back(dragA);
+
+    VFX::VfxParticleUpdateOp dragB;
+    dragB.type = Asset::ParticleModuleType::Drag;
+    dragB.floatA.constant = 0.35F;
+    program.particleUpdateOps.push_back(dragB);
+
+    VfxGpuSimulationParams params;
+    params.spawnCount = 7U;
+    std::string error;
+    ASSERT_TRUE(BuildVfxGpuSimulationParams(program, 1.0F / 60.0F, params, &error)) << error;
+    EXPECT_FLOAT_EQ(params.deltaSeconds, 1.0F / 60.0F);
+    EXPECT_FLOAT_EQ(params.accelerationX, 2.0F);
+    EXPECT_FLOAT_EQ(params.accelerationY, -8.0F);
+    EXPECT_FLOAT_EQ(params.accelerationZ, 0.75F);
+    EXPECT_FLOAT_EQ(params.dragCoefficient, 0.5F);
+    EXPECT_EQ(params.maxParticles, 512U);
+    EXPECT_EQ(params.randomSeed, 0x1234U);
+    EXPECT_EQ(params.spawnCount, 0U);
+    EXPECT_TRUE(error.empty());
+}
+
+TEST(ParticleRenderBridgeTest, BuildGpuSimulationParamsRejectsInvalidInputWithoutOverwritingOutput) {
+    VFX::ParticleProgram program;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    VfxGpuSimulationParams params;
+    params.deltaSeconds = 0.25F;
+    params.accelerationY = 17.0F;
+    params.maxParticles = 99U;
+    std::string error;
+
+    EXPECT_FALSE(BuildVfxGpuSimulationParams(
+        program, std::numeric_limits<float>::quiet_NaN(), params, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FLOAT_EQ(params.deltaSeconds, 0.25F);
+    EXPECT_FLOAT_EQ(params.accelerationY, 17.0F);
+    EXPECT_EQ(params.maxParticles, 99U);
+
+    program.maxParticles = 0U;
+    EXPECT_FALSE(BuildVfxGpuSimulationParams(program, 1.0F / 60.0F, params, &error));
+    EXPECT_FLOAT_EQ(params.deltaSeconds, 0.25F);
+}
+
 TEST(ParticleRenderBridgeTest, ResourceStoreKeepsUnsupportedProgramsOnCpuWithoutAllocatingGpuOwnership) {
     VFX::VfxWorld world;
     const Asset::ParticleSystemAsset sparks =
