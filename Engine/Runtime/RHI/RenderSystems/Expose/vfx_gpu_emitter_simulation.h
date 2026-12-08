@@ -6,6 +6,7 @@
 #include <string>
 
 #include "vfx_gpu_emitter_buffers.h"
+#include "vfx_instance.h"
 
 namespace AE::Render {
 
@@ -29,6 +30,10 @@ public:
     /// One-time ownership handoff from the CPU VFX state. Subsequent Step() calls never upload
     /// particle arrays or read particle state back to the CPU.
     [[nodiscard]] bool Seed(std::span<const VfxGpuParticleState> particles);
+
+    /// Validates and transfers the CPU VFX emitter's live SoA state into the GPU ABI once.
+    [[nodiscard]] bool SeedFromCpuState(const VFX::VfxEmitterState& state,
+                                        std::string* outInfoLog = nullptr);
 
     /// Appends a GPU-owned sprite batch to the frame draw list. Record Step() earlier in the same
     /// command buffer before the renderer consumes this draw list.
