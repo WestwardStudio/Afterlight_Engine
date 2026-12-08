@@ -144,6 +144,7 @@ public:
     /// quarter-rate accumulation.
     void Tick(float dt, const VfxFrameView& frameView = {});
 
+    [[nodiscard]] VfxInstance* TryGetInstance(VfxHandle handle) noexcept;
     [[nodiscard]] const VfxInstance* TryGetInstance(VfxHandle handle) const noexcept;
     [[nodiscard]] const VfxOwner* TryGetOwner(VfxHandle handle) const noexcept;
 
