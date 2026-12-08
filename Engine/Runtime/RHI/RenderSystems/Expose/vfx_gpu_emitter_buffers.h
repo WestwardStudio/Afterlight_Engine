@@ -139,6 +139,8 @@ public:
     /// Allocates both particle ping-pong buffers, both counter buffers, a three-slot parameter
     /// upload ring, and the indirect draw command. Requires storage buffers and retained buffer leases.
     [[nodiscard]] bool Initialize(std::size_t initialCapacity);
+    /// Grows only before initial GPU ownership transfer. Growth after seeding is refused rather
+    /// than silently dropping GPU-owned particles; callers must perform an explicit migration.
     [[nodiscard]] bool EnsureCapacity(std::size_t requiredCapacity);
 
     /// One-time CPU->GPU ownership handoff. Uploads the initial particle snapshot and counters;
