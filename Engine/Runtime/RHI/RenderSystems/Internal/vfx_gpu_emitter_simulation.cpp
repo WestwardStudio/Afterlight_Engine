@@ -93,8 +93,9 @@ bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
     batch.appearance = std::move(appearance);
     batch.spriteInstanceBuffer = m_buffers.GetSpriteInstanceBuffer();
     batch.indirectDrawCommandBuffer = m_buffers.GetIndirectDrawCommandBuffer();
+    batch.resourceLease = m_buffers.GetResourceLease();
     if (batch.spriteInstanceBuffer == kInvalidBufferHandle ||
-        batch.indirectDrawCommandBuffer == kInvalidBufferHandle) {
+        batch.indirectDrawCommandBuffer == kInvalidBufferHandle || !batch.resourceLease) {
         return false;
     }
     drawList.gpuSpriteBatches.push_back(std::move(batch));
