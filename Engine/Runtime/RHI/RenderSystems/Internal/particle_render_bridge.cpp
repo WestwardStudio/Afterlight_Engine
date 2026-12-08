@@ -152,6 +152,99 @@ bool ParticleRenderBridge::MigrateEmitterToGpu(
     return true;
 }
 
+
+VfxGpuEmitterResourceStore::Entry* VfxGpuEmitterResourceStore::FindEntry(
+    const VFX::VfxHandle handle, const std::size_t emitterIndex) noexcept {
+    const auto it = std::find_if(m_entries.begin(), m_entries.end(),
+        [handle, emitterIndex](const Entry& entry) {
+            return entry.handle == handle && entry.emitterIndex == emitterIndex;
+        });
+    return it != m_entries.end() ? &*it : nullptr;
+}
+
+const VfxGpuEmitterResourceStore::Entry* VfxGpuEmitterResourceStore::FindEntry(
+    const VFX::VfxHandle handle, const std::size_t emitterIndex) const noexcept {
+    const auto it = std::find_if(m_entries.begin(), m_entries.end(),
+        [handle, emitterIndex](const Entry& entry) {
+            return entry.handle == handle && entry.emitterIndex == emitterIndex;
+        });
+    return it != m_entries.end() ? &*it : nullptr;
+}
+
+bool VfxGpuEmitterResourceStore::MigrateEmitter(
+    VFX::VfxWorld& world,
+    const VFX::VfxHandle handle,
+    const std::size_t emitterIndex,
+    const std::uint64_t transferSerial,
+    std::string* const outError) {
+    if (outError != nullptr) {
+        outError->clear();
+    }
+    VFX::VfxInstance* const instance = world.TryGetInstance(handle);
+    if (!handle.IsValid() || instance == nullptr || emitterIndex >= instance->GetEmitterCount() ||
+        transferSerial == 0U || FindEntry(handle, emitterIndex) != nullptr) {
+        if (outError != nullptr) {
+            *outError = "GPU resource ownership requires a live instance, valid emitter, non-zero serial, and no existing resource entry.";
+        }
+        return false;
+    }
+
+    Entry provisional;
+    provisional.handle = handle;
+    provisional.emitterIndex = emitterIndex;
+    provisional.buffers = std::make_unique<VfxGpuEmitterBuffers>(m_device);
+    // Insert before the ownership commit. If allocation/upload fails, pop_back releases the
+    // provisional buffers while CPU ownership remains authoritative.
+    m_entries.push_back(std::move(provisional));
+    Entry& retained = m_entries.back();
+    if (!ParticleRenderBridge::MigrateEmitterToGpu(
+            *instance, emitterIndex, transferSerial, *retained.buffers, outError)) {
+        m_entries.pop_back();
+        return false;
+    }
+    return true;
+}
+
+VfxGpuEmitterBuffers* VfxGpuEmitterResourceStore::TryGetBuffers(
+    const VFX::VfxHandle handle, const std::size_t emitterIndex) noexcept {
+    Entry* const entry = FindEntry(handle, emitterIndex);
+    return entry != nullptr ? entry->buffers.get() : nullptr;
+}
+
+const VfxGpuEmitterBuffers* VfxGpuEmitterResourceStore::TryGetBuffers(
+    const VFX::VfxHandle handle, const std::size_t emitterIndex) const noexcept {
+    const Entry* const entry = FindEntry(handle, emitterIndex);
+    return entry != nullptr ? entry->buffers.get() : nullptr;
+}
+
+std::size_t VfxGpuEmitterResourceStore::RetireInstance(const VFX::VfxHandle handle) noexcept {
+    const std::size_t previousSize = m_entries.size();
+    std::erase_if(m_entries, [handle](const Entry& entry) { return entry.handle == handle; });
+    return previousSize - m_entries.size();
+}
+
+std::size_t VfxGpuEmitterResourceStore::RetireInvalid(VFX::VfxWorld& world) noexcept {
+    const std::size_t previousSize = m_entries.size();
+    std::erase_if(m_entries, [&world](const Entry& entry) {
+        const VFX::VfxInstance* const instance = world.TryGetInstance(entry.handle);
+        if (instance == nullptr || entry.emitterIndex >= instance->GetEmitterCount()) {
+            return true;
+        }
+        const VFX::VfxEmitterOwnership* const ownership =
+            instance->GetSimulationOwnership().TryGet(entry.emitterIndex);
+        if (ownership == nullptr) {
+            return true;
+        }
+        // A pending transfer may still need the current resource set for rollback or
+        // synchronization. Keep it until the transition reaches a stable state.
+        if (ownership->phase == VFX::VfxOwnershipPhase::TransferPending) {
+            return false;
+        }
+        return !ownership->CanSimulateGpu();
+    });
+    return previousSize - m_entries.size();
+}
+
 ParticleRenderSnapshot ParticleRenderBridge::Extract(
     const Scene::ParticleRuntime& runtime, const std::size_t maximumItems) {
     ParticleRenderSnapshot snapshot;
