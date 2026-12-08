@@ -18,14 +18,23 @@ ComputeSystem::~ComputeSystem() {
     // Own every program to the end: release the still-live ones through the device rather than
     // leaking GPU-side pipelines when the system dies first (the device outliving its systems is
     // the engine's standard teardown ordering).
-    for (const auto& [handle, record] : m_programs) {
-        m_device.DestroyPipeline(handle);
+    if (m_device.IsUsable()) {
+        for (const auto& [handle, record] : m_programs) {
+            m_device.DestroyPipeline(handle);
+        }
     }
     m_programs.clear();
 }
 
 PipelineHandle ComputeSystem::CreateProgram(const ComputeProgramDesc& desc,
                                                      std::string* outInfoLog) {
+    if (!m_device.IsUsable()) {
+        ++m_diagnostics.programCreationsFailed;
+        if (outInfoLog != nullptr) {
+            *outInfoLog = "render device is unavailable; compute program creation was rejected";
+        }
+        return kInvalidPipelineHandle;
+    }
     if (desc.sourceCode.empty()) {
         ++m_diagnostics.programCreationsFailed;
         AE_WARNING("ComputeSystem: CreateProgram rejected \"{}\" - empty compute source",
@@ -85,7 +94,11 @@ void ComputeSystem::DestroyProgram(PipelineHandle program) {
                     program.value);
         return;
     }
-    m_device.DestroyPipeline(program);
+    // A lost device cannot safely receive backend destruction calls. Drop the engine-side
+    // ownership record; backend teardown owns the invalidated native objects.
+    if (m_device.IsUsable()) {
+        m_device.DestroyPipeline(program);
+    }
     m_programs.erase(found);
     m_diagnostics.livePrograms = m_programs.size();
 }
@@ -102,6 +115,9 @@ bool ComputeSystem::EnqueueDispatch(const ComputeDispatchDesc& desc) {
         return false;
     };
 
+    if (!m_device.IsUsable()) {
+        return reject("render device is unavailable");
+    }
     const auto program = m_programs.find(desc.program);
     if (program == m_programs.end()) {
         return reject("program is not live in this system (never created here, or already destroyed)");
@@ -131,6 +147,11 @@ bool ComputeSystem::EnqueueDispatch(const ComputeDispatchDesc& desc) {
 }
 
 std::size_t ComputeSystem::ExecuteQueuedDispatches(ICommandBuffer& commands) {
+    if (!m_device.IsUsable()) {
+        m_diagnostics.dispatchesSkipped += m_queue.size();
+        m_queue.clear();
+        return 0U;
+    }
     std::size_t recorded = 0U;
     for (const ComputeDispatchDesc& dispatch : m_queue) {
         if (!m_programs.contains(dispatch.program)) {

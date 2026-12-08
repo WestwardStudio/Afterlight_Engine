@@ -6,6 +6,7 @@
 
 #include "matrix4x4.h"
 #include "quaternion.h"
+#include "logging_macros.h"
 
 #include <algorithm>
 #include <cmath>
