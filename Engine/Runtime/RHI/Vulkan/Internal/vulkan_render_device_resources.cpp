@@ -290,6 +290,10 @@ bool VulkanRenderDevice::ReadbackBuffer(const BufferHandle buffer,
 TextureHandle VulkanRenderDevice::CreateTexture(const TextureDesc& desc,
                                                          std::span<const std::byte> initialData) {
     Impl& impl = *m_impl;
+    if (!impl.usable || impl.device == VK_NULL_HANDLE) {
+        AE_WARNING("VulkanRenderDevice::CreateTexture: device is unavailable");
+        return kInvalidTextureHandle;
+    }
     const auto fail = [](std::string reason) {
         AE_WARNING("VulkanRenderDevice::CreateTexture: {}", reason);
         return kInvalidTextureHandle;
