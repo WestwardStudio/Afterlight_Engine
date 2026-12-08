@@ -585,6 +585,9 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
                                    const std::uint32_t instanceSeed,
                                    const VfxCompileContext& compileContext,
                                    std::vector<ParticleCompileMessage>* const outMessages) {
+    if (outMessages != nullptr) {
+        outMessages->clear();
+    }
     Math::Quaternion normalizedInitialRotation;
     if (!Math::IsFinite(initialOwner.position) || !Math::IsFinite(initialOwner.velocity) ||
         !Math::TryNormalize(initialOwner.rotation, normalizedInitialRotation)) {
@@ -611,10 +614,6 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 
     std::vector<EmitterRuntime> compiledEmitters;
     compiledEmitters.resize(system.emitters.size());
-    if (outMessages != nullptr) {
-        outMessages->clear();
-    }
-
     for (std::size_t idx = 0U; idx < system.emitters.size(); ++idx) {
         std::vector<ParticleCompileMessage> emitterMessages;
         const bool ok = CompileParticleEmitter(system, idx, compileContext, compiledEmitters[idx].program,
@@ -741,9 +740,11 @@ void VfxInstance::Tick(const float dt,
         return;
     }
     VfxOwner safeOwner = owner;
-    if (!Math::TryNormalize(owner.rotation, safeOwner.rotation)) {
+    Math::Quaternion normalizedRotation;
+    if (!Math::TryNormalize(owner.rotation, normalizedRotation)) {
         return;
     }
+    safeOwner.rotation = normalizedRotation;
     const float safeExternalSpawnScale =
         std::isfinite(externalSpawnScale) ? std::max(0.0F, externalSpawnScale) : 0.0F;
     const bool ownsProfileFrame = m_profilingEnabled && !m_profileFrameActive;
