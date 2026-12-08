@@ -201,6 +201,8 @@ private:
     std::uint32_t m_currentIndex = 0U;
     bool m_seeded = false;
     bool m_parametersUploaded = false;
+    std::uint32_t m_nextParticleId = 0U;
+    std::uint32_t m_pendingSpawnCount = 0U;
     VfxGpuEmitterBufferDiagnostics m_diagnostics{};
 };
 
