@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -124,9 +125,15 @@ public:
 
     [[nodiscard]] bool AreOpaqueProgramsReady() const noexcept;
     [[nodiscard]] bool AreTranslucentProgramsReady() const noexcept;
-    [[nodiscard]] bool HasOpaqueBatches() const noexcept { return !m_opaqueRanges.empty(); }
+    [[nodiscard]] bool HasOpaqueBatches() const noexcept {
+        return !m_opaqueRanges.empty() ||
+               std::any_of(m_preparedGpuBatches.begin(), m_preparedGpuBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend == 2; });
+    }
     [[nodiscard]] bool HasTranslucentBatches() const noexcept {
-        return !m_translucentRanges.empty() || !m_ribbonRanges.empty();
+        return !m_translucentRanges.empty() || !m_ribbonRanges.empty() ||
+               std::any_of(m_preparedGpuBatches.begin(), m_preparedGpuBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend != 2; });
     }
 
     /// Sorts translucent `Blend == 1` batches back-to-front and uploads all visible batches for the frame.
