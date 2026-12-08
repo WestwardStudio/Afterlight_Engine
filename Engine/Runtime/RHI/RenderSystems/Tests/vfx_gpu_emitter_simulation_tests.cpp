@@ -3,6 +3,7 @@
 #include "vfx_gpu_emitter_simulation.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -219,11 +220,12 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
 }
 
 TEST_F(VfxGpuEmitterSimulationGlTest, SpawnOverflowIsBoundedAndDrawCountMatchesAcceptedParticles) {
-    ASSERT_TRUE(simulation->EnsureCapacity(4U));
     const auto initial = MakeGpuParticles(3U);
     ASSERT_TRUE(simulation->Seed(initial));
 
-    RunStep(MakeGpuParams(4U));
+    VfxGpuSimulationParams overflowParams = MakeGpuParams(4U);
+    overflowParams.maxParticles = 4U;
+    RunStep(overflowParams);
 
     const VfxGpuParticleCounters counters = ReadCounters();
     EXPECT_EQ(counters.liveCount, 4U);
