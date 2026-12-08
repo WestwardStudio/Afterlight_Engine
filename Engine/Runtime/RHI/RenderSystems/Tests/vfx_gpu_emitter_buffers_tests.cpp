@@ -98,6 +98,7 @@ TEST_F(VfxGpuEmitterBuffersTest, InitializeAllocatesPersistentPingPongAndIndirec
     EXPECT_NE(buffers.GetCurrentCounterBuffer(), kInvalidBufferHandle);
     EXPECT_NE(buffers.GetNextCounterBuffer(), kInvalidBufferHandle);
     EXPECT_NE(buffers.GetIndirectDrawCommandBuffer(), kInvalidBufferHandle);
+    EXPECT_NE(buffers.GetSpriteInstanceBuffer(), kInvalidBufferHandle);
     EXPECT_NE(buffers.GetParameterBuffer(), kInvalidBufferHandle);
     EXPECT_EQ(device.GetLiveResourceCount(), 9U);
 
@@ -219,7 +220,7 @@ TEST_F(VfxGpuEmitterBuffersTest, RecordsCounterClearThenSimulationAndSwapsOnlyAf
 
     device.Submit(std::move(commands));
     const auto& recorded = device.GetLastSubmittedCommands();
-    ASSERT_EQ(recorded.size(), 13U);
+    ASSERT_EQ(recorded.size(), 14U);
 
     std::size_t dispatchCount = 0U;
     std::size_t storageBindCount = 0U;
