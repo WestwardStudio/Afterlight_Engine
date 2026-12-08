@@ -484,6 +484,27 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
     const Asset::ParticleEmitterAsset& emitter = system.emitters[emitterIndex];
     bool hasError = false;
 
+    // Module IDs are graph identities and are referenced by wires and editor selection.
+    // Reject duplicate non-zero IDs across every stage and detached nodes before lowering.
+    std::unordered_map<std::uint32_t, const ParticleModule*> moduleIds;
+    const auto validateModuleIds = [&](const std::vector<ParticleModule>& modules) {
+        for (const ParticleModule& module : modules) {
+            if (module.id == 0U) {
+                continue;
+            }
+            if (!moduleIds.emplace(module.id, &module).second) {
+                PushError(messages, module.id,
+                          "Particle module IDs must be unique across all emitter stages and detached modules.");
+                hasError = true;
+            }
+        }
+    };
+    validateModuleIds(emitter.emitterUpdate);
+    validateModuleIds(emitter.particleSpawn);
+    validateModuleIds(emitter.particleUpdate);
+    validateModuleIds(emitter.render);
+    validateModuleIds(emitter.detached);
+
     if (!std::isfinite(system.duration) || system.duration <= 0.0F) {
         PushError(messages, 0U, "System duration must be finite and greater than zero.");
         hasError = true;
