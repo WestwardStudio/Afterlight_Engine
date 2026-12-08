@@ -3754,8 +3754,15 @@ struct Renderer3D::Impl {
                 break;
             }
             bool meshItemsDrawnInstanced = false;
+            const RenderDeviceCapabilities shadowCaps = renderDevice.GetCapabilities();
+            const bool useUboShadowInstancing =
+                shadowCaps.storageBuffers == RenderFeatureSupport::Unsupported &&
+                shadowCaps.maxUniformBufferSizeBytes >=
+                    32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
             const bool instancedShadows =
-                instancedShadowProgram != nullptr && instancedShadowProgram->IsValid();
+                useUboShadowInstancing
+                    ? instancedShadowUboProgram != nullptr && instancedShadowUboProgram->IsValid()
+                    : instancedShadowProgram != nullptr && instancedShadowProgram->IsValid();
             if (instancedShadows) {
                 BuildShadowBatches(*plainItems, batchSet);
                 // Counted here rather than at the draw loop below, because what is being reported
@@ -3763,39 +3770,88 @@ struct Renderer3D::Impl {
                 // mesh still tells the truth about the merge.
                 *counters.batchesRecorded += batchSet.batches.size();
                 *counters.batchedItems += plainItems->size();
-                InstancePassBuffers* const passBuffers =
-                    (!batchSet.batches.empty() &&
-                     batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
-                        ? AcquireInstancePassBuffers(batchSet.instanceMatrices.size(), false)
-                        : nullptr;
-                if (passBuffers != nullptr &&
-                    UploadShadowInstanceTransforms(passBuffers->transformBuffer,
-                                                   batchSet.instanceMatrices)) {
-                    instancedShadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                if (useUboShadowInstancing) {
+                    instancedShadowUboProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
                     for (const RenderBatch& batch : batchSet.batches) {
                         const MeshGpuResources& meshResources =
                             ResolveMeshGpuResources((*plainItems)[batch.firstItem]);
                         if (!IsValidMeshGpuResources(meshResources)) {
                             continue;
                         }
-                        const BufferHandle baseBuffer =
-                            AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
-                        if (baseBuffer == kInvalidBufferHandle) {
-                            continue;
+                        // The GLES block is deliberately bounded to 32 matrices. Split larger
+                        // compatible batches without changing their mesh/index/material state.
+                        for (std::size_t offset = 0U; offset < batch.itemCount; offset += 32U) {
+                            const std::size_t chunkCount = std::min<std::size_t>(32U, batch.itemCount - offset);
+                            const BufferHandle uboBuffer = AcquireInstanceUboBuffer();
+                            if (uboBuffer == kInvalidBufferHandle ||
+                                !UploadShadowInstanceUbo(uboBuffer, batchSet.instanceMatrices,
+                                                         batch.firstItem + offset, chunkCount)) {
+                                for (std::size_t i = 0U; i < chunkCount; ++i) {
+                                    const RenderItem& item = (*plainItems)[batch.firstItem + offset + i];
+                                    const MeshGpuResources& fallbackMesh = ResolveMeshGpuResources(item);
+                                    if (!IsValidMeshGpuResources(fallbackMesh)) {
+                                        continue;
+                                    }
+                                    shadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                                    shadowProgram->SetMatrix4x4("uModel", item.worldMatrix);
+                                    shadowProgram->ApplyTo(commandBuffer);
+                                    commandBuffer.BindVertexBuffer(fallbackMesh.vertexBuffer);
+                                    commandBuffer.BindIndexBuffer(fallbackMesh.indexBuffer);
+                                    commandBuffer.DrawIndexed(ResolveItemIndexCount(item, fallbackMesh), 1U,
+                                                              ResolveItemFirstIndex(item));
+                                    ++drawCalls;
+                                }
+                                continue;
+                            }
+                            instancedShadowUboProgram->SetInt("uInstanceBaseIndex", 0);
+                            instancedShadowUboProgram->ApplyTo(commandBuffer);
+                            commandBuffer.BindUniformBuffer(uboBuffer, 0U);
+                            commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
+                            commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
+                            commandBuffer.DrawIndexed(
+                                ResolveItemIndexCount((*plainItems)[batch.firstItem], meshResources),
+                                static_cast<std::uint32_t>(chunkCount),
+                                ResolveItemFirstIndex((*plainItems)[batch.firstItem]));
+                            ++*counters.instancedDrawCalls;
+                            ++drawCalls;
                         }
-                        instancedShadowProgram->ApplyTo(commandBuffer);
-                        commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
-                        commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
-                        commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
-                        commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
-                        commandBuffer.DrawIndexed(
-                            ResolveItemIndexCount((*plainItems)[batch.firstItem], meshResources),
-                            static_cast<std::uint32_t>(batch.itemCount),
-                            ResolveItemFirstIndex((*plainItems)[batch.firstItem]));
-                        ++*counters.instancedDrawCalls;
-                        ++drawCalls;
                     }
                     meshItemsDrawnInstanced = true;
+                } else {
+                    InstancePassBuffers* const passBuffers =
+                        (!batchSet.batches.empty() &&
+                         batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
+                            ? AcquireInstancePassBuffers(batchSet.instanceMatrices.size(), false)
+                            : nullptr;
+                    if (passBuffers != nullptr &&
+                        UploadShadowInstanceTransforms(passBuffers->transformBuffer,
+                                                       batchSet.instanceMatrices)) {
+                        instancedShadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                        for (const RenderBatch& batch : batchSet.batches) {
+                            const MeshGpuResources& meshResources =
+                                ResolveMeshGpuResources((*plainItems)[batch.firstItem]);
+                            if (!IsValidMeshGpuResources(meshResources)) {
+                                continue;
+                            }
+                            const BufferHandle baseBuffer =
+                                AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
+                            if (baseBuffer == kInvalidBufferHandle) {
+                                continue;
+                            }
+                            instancedShadowProgram->ApplyTo(commandBuffer);
+                            commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
+                            commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
+                            commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
+                            commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
+                            commandBuffer.DrawIndexed(
+                                ResolveItemIndexCount((*plainItems)[batch.firstItem], meshResources),
+                                static_cast<std::uint32_t>(batch.itemCount),
+                                ResolveItemFirstIndex((*plainItems)[batch.firstItem]));
+                            ++*counters.instancedDrawCalls;
+                            ++drawCalls;
+                        }
+                        meshItemsDrawnInstanced = true;
+                    }
                 }
             }
 
