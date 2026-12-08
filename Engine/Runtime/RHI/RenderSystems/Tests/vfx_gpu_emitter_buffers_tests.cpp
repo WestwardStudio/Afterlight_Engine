@@ -219,7 +219,7 @@ TEST_F(VfxGpuEmitterBuffersTest, RecordsCounterClearThenSimulationAndSwapsOnlyAf
 
     device.Submit(std::move(commands));
     const auto& recorded = device.GetLastSubmittedCommands();
-    ASSERT_EQ(recorded.size(), 12U);
+    ASSERT_EQ(recorded.size(), 13U);
 
     std::size_t dispatchCount = 0U;
     std::size_t storageBindCount = 0U;
@@ -231,7 +231,7 @@ TEST_F(VfxGpuEmitterBuffersTest, RecordsCounterClearThenSimulationAndSwapsOnlyAf
         }
     }
     EXPECT_EQ(dispatchCount, 2U);
-    EXPECT_EQ(storageBindCount, 8U);
+    EXPECT_EQ(storageBindCount, 9U);
 
     EXPECT_FALSE(buffers.RecordStep(*device.CreateCommandBuffer(), computeSystem,
                                    clearProgram, simulationProgram))
