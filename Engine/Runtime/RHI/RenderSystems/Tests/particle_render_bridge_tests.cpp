@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "particle_render_bridge.h"
+#include "compute_system.h"
+#include "null_render_device.h"
 #include "render_queue.h"
 #include "particle_system_asset.h"
 #include "vfx_templates.h"
