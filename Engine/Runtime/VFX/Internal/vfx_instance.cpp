@@ -1047,7 +1047,8 @@ void VfxInstance::StepSingleSubstep(const float dt,
                                           const VfxOwner& owner,
                                           const float externalSpawnScale,
                                           const std::span<const VfxColliderVolume> sceneColliders) {
-    std::vector<VfxSubEmitEvent> subEmits;
+    m_subEmitScratch.clear();
+    std::vector<VfxSubEmitEvent>& subEmits = m_subEmitScratch;
     for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {
         if (m_profilingEnabled) {
             const auto begin = std::chrono::steady_clock::now();
@@ -1130,11 +1131,8 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
     std::uint64_t regularSpawnCount = 0ULL;
     std::uint64_t distanceSpawnCount = 0ULL;
 
-    struct AgeSlice final {
-        float start = 0.0F;
-        float end = 0.0F;
-    };
-    std::vector<AgeSlice> activeSlices;
+    m_activeAgeSlicesScratch.clear();
+    std::vector<AgeSlice>& activeSlices = m_activeAgeSlicesScratch;
 
     const float safeDuration = std::max(1e-4F, m_duration);
     if (!m_stopped) {
