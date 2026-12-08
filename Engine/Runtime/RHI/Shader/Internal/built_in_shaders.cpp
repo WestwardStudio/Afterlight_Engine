@@ -1981,7 +1981,13 @@ out vec2 vTexCoord;
 layout(location = 1) in vec3 aNormal;
 #endif
 
-#if defined(AE_INSTANCED) || defined(AE_INDIRECT_INSTANCED)
+#if defined(AE_INSTANCED_UBO)
+ // GLES 3.0 depth-only fallback uses the same bounded 32-instance batch size.
+ layout(std140) uniform InstanceTransformBlock {
+     mat4 instanceModels[32];
+ };
+ uniform int uInstanceBaseIndex;
+#elif defined(AE_INSTANCED) || defined(AE_INDIRECT_INSTANCED)
 // The instanced shadow variant, mirroring lit_shadowed_3d.glsl's arrangement: same define name,
 // same binding 0, same transposed upload convention, same uInstanceBaseIndex + gl_InstanceID
 // indexing. One rule across both shaders rather than two.
@@ -2027,7 +2033,7 @@ vec3 AeVertexSafeNormalize(vec3 value) {
 void main() {
 #if defined(AE_INDIRECT_INSTANCED)
     mat4 model = instanceModels[uInstanceBaseIndex + int(visibleIndices[gl_InstanceID])];
-#elif defined(AE_INSTANCED)
+#elif defined(AE_INSTANCED_UBO) || defined(AE_INSTANCED)
     mat4 model = instanceModels[uInstanceBaseIndex + gl_InstanceID];
 #else
     mat4 model = uModel;
@@ -2129,7 +2135,15 @@ out vec4 vLightSpacePosition;
 out vec4 vLightSpacePositions[3];
 #endif
 
-#if defined(AE_INSTANCED) || defined(AE_INDIRECT_INSTANCED)
+#if defined(AE_INSTANCED_UBO)
+ // GLES 3.0 fallback: 32 model + 32 normal matrices occupy 4 KiB in std140.
+ // The renderer uploads a batch-local slice and uses a zero base index.
+ layout(std140) uniform InstanceTransformBlock {
+     mat4 instanceModels[32];
+     mat4 instanceNormalModels[32];
+ };
+ uniform int uInstanceBaseIndex;
+#elif defined(AE_INSTANCED) || defined(AE_INDIRECT_INSTANCED)
 // The instanced variant reads its per-object transforms from a storage buffer indexed by
 // gl_InstanceID instead of from a uniform set once per draw. That is the entire difference
 // between the two variants, and it is why this is a #define rather than a second shader file:
@@ -2192,7 +2206,7 @@ void main() {
     int instanceSlot = uInstanceBaseIndex + int(visibleIndices[gl_InstanceID]);
     mat4 model = instanceModels[instanceSlot];
     mat4 normalMatrix = instanceNormalModels[instanceSlot];
-#elif defined(AE_INSTANCED)
+#elif defined(AE_INSTANCED_UBO) || defined(AE_INSTANCED)
     int instanceSlot = uInstanceBaseIndex + gl_InstanceID;
     mat4 model = instanceModels[instanceSlot];
     mat4 normalMatrix = instanceNormalModels[instanceSlot];
