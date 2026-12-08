@@ -64,5 +64,6 @@ differs from the recorded run, so a fix can be proved against the run that faile
 
 Linux x86-64 is built and tested on every change. The Windows library is declared in `plugin.json` and the code uses
 no platform-specific calls, but it has not been built from here. The AArch64 (NEON) path compiles, tests included
-(`cargo check --tests --target aarch64-unknown-linux-gnu`) but has never run on hardware. There is no Android entry in
-`plugin.json` yet: on Android the plugin is reported as having no library for the platform. See `Documentation/Audit.md` 21.13.
+(`cargo check --tests --target aarch64-unknown-linux-gnu`) but has never run on hardware. Android builds are declared
+in `plugin.json` for `arm64-v8a` and `x86_64`; the packaged plugin must include `libPoseDriveLibrary.so`
+beside its manifest. Runtime loading on Android still requires device verification.

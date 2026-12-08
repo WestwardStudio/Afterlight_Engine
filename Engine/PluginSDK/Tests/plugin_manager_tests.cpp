@@ -160,6 +160,22 @@ TEST_F(PluginManagerTest, TheSameIdTwiceKeepsTheFirstAndFailsTheSecond) {
     EXPECT_EQ(manager.Plugins()[1].source, "project");
 }
 
+TEST_F(PluginManagerTest, DiscoversPluginsNestedUnderCategoryFoldersIncludingAndroidManifests) {
+    MakePlugin("Animation/PoseDrive",
+               R"({"id":"ae.posedrive","displayName":"PoseDrive","version":"0.1.0","experimental":true,"libraries":{"android":"libPoseDriveLibrary.so"}})");
+    PluginManager manager;
+    manager.Discover(root / "engine", "engine", "android");
+
+    ASSERT_EQ(manager.Plugins().size(), 1U);
+    const PluginInfo* info = manager.Find("ae.posedrive");
+    ASSERT_NE(info, nullptr);
+    EXPECT_EQ(info->directory, root / "engine" / "Animation" / "PoseDrive");
+    EXPECT_EQ(info->source, "engine");
+    EXPECT_TRUE(info->experimental);
+    EXPECT_EQ(info->library.filename(), "libPoseDriveLibrary.so");
+    EXPECT_EQ(info->state, PluginState::Found);
+}
+
 TEST_F(PluginManagerTest, AMissingPluginsFolderIsNoPluginsNotAnError) {
     PluginManager manager;
     manager.Discover(root / "does-not-exist", "project", PluginManager::CurrentPlatform());

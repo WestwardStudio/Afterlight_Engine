@@ -705,7 +705,15 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
         }
     }
 
-    m_emitters = std::move(compiledEmitters);\n    m_simulationOwnership.Reset(m_emitters.size());\n    for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {\n        // GPU-target emitters must never be silently advanced by the CPU. Until the GPU\n        // backend completes migration and takes ownership, keep them unavailable.\n        if (m_emitters[idx].program.target == Asset::ParticleSimTarget::Gpu) {\n            (void)m_simulationOwnership.MarkUnavailable(idx);\n        }\n    }
+    m_emitters = std::move(compiledEmitters);
+    m_simulationOwnership.Reset(m_emitters.size());
+    for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {
+        // GPU-target emitters must never be silently advanced by the CPU. Until the GPU
+        // backend completes migration and takes ownership, keep them unavailable.
+        if (m_emitters[idx].program.target == Asset::ParticleSimTarget::Gpu) {
+            (void)m_simulationOwnership.MarkUnavailable(idx);
+        }
+    }
     for (EmitterRuntime& emitter : m_emitters) {
         ReserveParticleStateStorage(emitter.program, emitter.state);
         emitter.tracksCollisionEvents = std::any_of(
