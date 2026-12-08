@@ -585,6 +585,19 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
                                    const std::uint32_t instanceSeed,
                                    const VfxCompileContext& compileContext,
                                    std::vector<ParticleCompileMessage>* const outMessages) {
+    Math::Quaternion normalizedInitialRotation;
+    if (!Math::IsFinite(initialOwner.position) || !Math::IsFinite(initialOwner.velocity) ||
+        !Math::TryNormalize(initialOwner.rotation, normalizedInitialRotation)) {
+        if (outMessages != nullptr) {
+            outMessages->clear();
+            outMessages->push_back(ParticleCompileMessage{
+                ParticleCompileMessage::Severity::Error,
+                0U,
+                "Initial VFX owner transform must contain finite position and velocity and a valid rotation.",
+            });
+        }
+        return false;
+    }
     if (!Asset::IsParticleSystemAssetValid(system)) {
         if (outMessages != nullptr) {
             outMessages->push_back(ParticleCompileMessage{
@@ -635,11 +648,18 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     m_parameters = m_defaultParameters;
     m_initialized = true;
 
-    Reset(initialOwner);
+    VfxOwner safeInitialOwner = initialOwner;
+    safeInitialOwner.rotation = normalizedInitialRotation;
+    Reset(safeInitialOwner);
     return true;
 }
 
 void VfxInstance::Reset(const VfxOwner& initialOwner) {
+    VfxOwner safeOwner = initialOwner;
+    if (!Math::IsFinite(safeOwner.position) || !Math::IsFinite(safeOwner.velocity) ||
+        !Math::TryNormalize(safeOwner.rotation, safeOwner.rotation)) {
+        return;
+    }
     const bool profilingWasEnabled = m_profilingEnabled;
     m_profilingEnabled = false; // Warm-up is initialization work, not a live-frame sample.
     m_profileFrameActive = false;
@@ -647,16 +667,16 @@ void VfxInstance::Reset(const VfxOwner& initialOwner) {
     m_lastTickCpuMs = 0.0F;
     m_stopped = false;
     m_killed = false;
-    m_lastOwnerPos = initialOwner.position;
+    m_lastOwnerPos = safeOwner.position;
     for (EmitterRuntime& emitter : m_emitters) {
-        ResetEmitterStateArrays(emitter.program, emitter.state, initialOwner);
+        ResetEmitterStateArrays(emitter.program, emitter.state, safeOwner);
     }
 
     if (m_initialized && m_warmUpSeconds > 0.0F) {
         float remaining = m_warmUpSeconds;
         while (remaining > 1e-6F) {
             const float step = std::min(remaining, kWarmUpStepDt);
-            StepSingleSubstep(step, initialOwner.position, initialOwner, 1.0F, {});
+            StepSingleSubstep(step, safeOwner.position, safeOwner, 1.0F, {});
             remaining -= step;
         }
     }
