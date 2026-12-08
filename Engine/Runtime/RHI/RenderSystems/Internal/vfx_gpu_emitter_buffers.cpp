@@ -178,6 +178,11 @@ bool VfxGpuEmitterBuffers::EnsureCapacity(const std::size_t requiredCapacity) {
     if (requiredCapacity <= m_capacity) {
         return true;
     }
+    if (m_seeded) {
+        ++m_diagnostics.rejectedOperations;
+        AE_WARNING("VfxGpuEmitterBuffers refuses to grow after GPU ownership begins; migrate the emitter explicitly.");
+        return false;
+    }
 
     std::size_t grownCapacity = m_capacity;
     while (grownCapacity < requiredCapacity) {
@@ -275,6 +280,7 @@ bool VfxGpuEmitterBuffers::UploadInitialState(
     }
 
     m_seeded = true;
+    m_parametersUploaded = false;
     ++m_diagnostics.seedUploads;
     return true;
 }
