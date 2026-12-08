@@ -327,6 +327,77 @@ TEST_F(VfxGpuEmitterBuffersTest, CpuToGpuMigrationUploadsSnapshotBeforeCommittin
     EXPECT_EQ(counters.nextParticleId, instance->GetEmitterState(0U).nextId);
 }
 
+
+TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreRetainsGpuBuffersUntilInstanceRetirement) {
+    VFX::VfxWorld world;
+    const Asset::ParticleSystemAsset sparks =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-resource-store-test", sparks);
+    ASSERT_TRUE(handle.IsValid());
+    world.Tick(1.0F / 30.0F);
+
+    VfxGpuEmitterResourceStore resources(device);
+    std::string error;
+    ASSERT_TRUE(resources.MigrateEmitter(world, handle, 0U, 31U, &error)) << error;
+    ASSERT_EQ(resources.GetEntryCount(), 1U);
+    VfxGpuEmitterBuffers* const buffers = resources.TryGetBuffers(handle, 0U);
+    ASSERT_NE(buffers, nullptr);
+    EXPECT_TRUE(buffers->HasSeedState());
+    EXPECT_EQ(device.GetLiveResourceCount(), 9U);
+    EXPECT_EQ(resources.RetireInvalid(world), 0U);
+
+    ASSERT_TRUE(world.Kill(handle));
+    EXPECT_EQ(resources.RetireInvalid(world), 1U);
+    EXPECT_EQ(resources.GetEntryCount(), 0U);
+    EXPECT_EQ(device.CollectRetiredBuffers(), 9U);
+    EXPECT_EQ(device.GetLiveResourceCount(), 0U);
+}
+
+TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreKeysEntriesByFullGenerationalHandle) {
+    VFX::VfxWorld world;
+    const Asset::ParticleSystemAsset sparks =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    const VFX::VfxHandle first = world.SpawnFromAsset("gpu-resource-generation-test", sparks);
+    ASSERT_TRUE(first.IsValid());
+    world.Tick(1.0F / 30.0F);
+
+    VfxGpuEmitterResourceStore resources(device);
+    std::string error;
+    ASSERT_TRUE(resources.MigrateEmitter(world, first, 0U, 41U, &error)) << error;
+    ASSERT_TRUE(world.Kill(first));
+
+    const VFX::VfxHandle recycled = world.SpawnFromAsset("gpu-resource-generation-test", sparks);
+    ASSERT_TRUE(recycled.IsValid());
+    EXPECT_EQ(recycled.index, first.index);
+    EXPECT_NE(recycled.generation, first.generation);
+    EXPECT_EQ(resources.TryGetBuffers(recycled, 0U), nullptr);
+    EXPECT_EQ(resources.RetireInvalid(world), 1U);
+    EXPECT_EQ(resources.GetEntryCount(), 0U);
+    EXPECT_EQ(device.CollectRetiredBuffers(), 9U);
+}
+
+TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreRollsBackProvisionalEntryWhenTransferCannotStart) {
+    VFX::VfxWorld world;
+    const Asset::ParticleSystemAsset sparks =
+        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
+    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-resource-rollback-test", sparks);
+    ASSERT_TRUE(handle.IsValid());
+    VFX::VfxInstance* const instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    ASSERT_TRUE(instance->BeginEmitterSimulationTransfer(
+        0U, VFX::VfxSimulationOwner::Gpu, 53U));
+
+    VfxGpuEmitterResourceStore resources(device);
+    std::string error;
+    EXPECT_FALSE(resources.MigrateEmitter(world, handle, 0U, 54U, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(resources.GetEntryCount(), 0U);
+    EXPECT_EQ(resources.TryGetBuffers(handle, 0U), nullptr);
+    EXPECT_EQ(device.GetLiveResourceCount(), 0U);
+    ASSERT_TRUE(instance->AbortEmitterSimulationTransfer(0U, 53U));
+    ASSERT_TRUE(instance->GetSimulationOwnership().TryGet(0U)->CanSimulateCpu());
+}
+
 TEST_F(VfxGpuEmitterBuffersTest, RejectsZeroAndExcessiveCapacity) {
     VfxGpuEmitterBuffers buffers(device);
     EXPECT_FALSE(buffers.Initialize(0U));
