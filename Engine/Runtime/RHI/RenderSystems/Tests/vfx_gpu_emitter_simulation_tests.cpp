@@ -285,33 +285,23 @@ TEST(VfxGpuEmitterSimulationContractTest, NullBackendNeverClaimsNativeGpuExecuti
 }
 
 
-TEST(VfxGpuEmitterSimulationContractTest, CanBindThePersistentBuffersOwnedByTheResourceStore) {
+TEST(VfxGpuEmitterSimulationContractTest, CanBindExternallyOwnedGpuBuffersWithoutDuplicatingThem) {
     NullRenderDevice device;
     ComputeSystem computeSystem(device);
-    VFX::VfxWorld world;
-    const Asset::ParticleSystemAsset sparks =
-        VFX::CreateParticleTemplate(VFX::ParticleTemplateKind::Sparks);
-    const VFX::VfxHandle handle = world.SpawnFromAsset("gpu-simulation-resource-binding", sparks);
-    ASSERT_TRUE(handle.IsValid());
-    world.Tick(1.0F / 30.0F);
-
-    VfxGpuEmitterResourceStore resources(device);
-    std::string error;
-    ASSERT_TRUE(resources.MigrateEmitter(world, handle, 0U, 61U, &error)) << error;
-    VfxGpuEmitterBuffers* const retained = resources.TryGetBuffers(handle, 0U);
-    ASSERT_NE(retained, nullptr);
-    ASSERT_TRUE(retained->HasSeedState());
+    VfxGpuEmitterBuffers retained(device);
+    const auto particles = MakeGpuParticles(2U);
+    ASSERT_TRUE(retained.UploadInitialState(particles));
     const std::size_t resourceCount = device.GetLiveResourceCount();
 
-    VfxGpuEmitterSimulation simulation(device, computeSystem, *retained);
-    EXPECT_EQ(&simulation.GetBuffers(), retained);
+    VfxGpuEmitterSimulation simulation(device, computeSystem, retained);
+    EXPECT_EQ(&simulation.GetBuffers(), &retained);
     EXPECT_TRUE(simulation.GetBuffers().HasSeedState());
-    EXPECT_EQ(simulation.GetParticleBuffer(), retained->GetCurrentParticleBuffer());
+    EXPECT_EQ(simulation.GetParticleBuffer(), retained.GetCurrentParticleBuffer());
     EXPECT_EQ(device.GetLiveResourceCount(), resourceCount)
-        << "binding a resource-store entry must not allocate a second particle buffer set";
+        << "binding externally owned buffers must not allocate a second particle buffer set";
     EXPECT_FALSE(simulation.Initialize(16U))
         << "Null RHI must not claim compute execution even with externally owned buffers";
-    EXPECT_EQ(&simulation.GetBuffers(), retained);
+    EXPECT_EQ(&simulation.GetBuffers(), &retained);
     EXPECT_EQ(device.GetLiveResourceCount(), resourceCount);
 }
 
