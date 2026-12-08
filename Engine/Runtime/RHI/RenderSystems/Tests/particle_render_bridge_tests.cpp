@@ -47,6 +47,80 @@ TEST(ParticleRenderBridgeTest, ExtractVfx_EmitsParticleColoredPointLightsInWorld
     EXPECT_FLOAT_EQ(light.range, 6.0F);
 }
 
+TEST(ParticleRenderBridgeTest, BuildGpuParticleSeed_PacksCpuSoaAndPreservesIdentity) {
+    VFX::VfxEmitterState state;
+    state.liveCount = 2U;
+    state.posX = {1.0F, 2.0F};
+    state.posY = {3.0F, 4.0F};
+    state.posZ = {5.0F, 6.0F};
+    state.velX = {0.1F, 0.2F};
+    state.velY = {0.3F, 0.4F};
+    state.velZ = {0.5F, 0.6F};
+    state.age = {0.25F, 0.5F};
+    state.lifetime = {2.0F, 3.0F};
+    state.colR = {1.0F, 0.5F};
+    state.colG = {0.75F, 0.25F};
+    state.colB = {0.5F, 1.0F};
+    state.colA = {1.0F, 0.8F};
+    state.sizeX = {1.0F, 2.0F};
+    state.sizeY = {1.5F, 2.5F};
+    state.rotation = {0.2F, 0.4F};
+    state.spin = {0.6F, 0.8F};
+    state.id = {17U, 29U};
+    state.seed = {101U, 202U};
+
+    std::vector<VfxGpuParticleState> gpuParticles;
+    std::string error;
+    ASSERT_TRUE(ParticleRenderBridge::BuildGpuParticleSeed(state, gpuParticles, &error)) << error;
+    ASSERT_EQ(gpuParticles.size(), 2U);
+    EXPECT_FLOAT_EQ(gpuParticles[1].positionZ, 6.0F);
+    EXPECT_FLOAT_EQ(gpuParticles[0].velocityY, 0.3F);
+    EXPECT_FLOAT_EQ(gpuParticles[1].ageSeconds, 0.5F);
+    EXPECT_FLOAT_EQ(gpuParticles[1].colorG, 0.25F);
+    EXPECT_FLOAT_EQ(gpuParticles[0].sizeY, 1.5F);
+    EXPECT_FLOAT_EQ(gpuParticles[1].rotationRadians, 0.4F);
+    EXPECT_EQ(gpuParticles[0].id, 17U);
+    EXPECT_EQ(gpuParticles[1].seed, 202U);
+    EXPECT_EQ(gpuParticles[0].flags, kVfxGpuParticleAlive);
+    EXPECT_TRUE(error.empty());
+}
+
+TEST(ParticleRenderBridgeTest, BuildGpuParticleSeed_RejectsInvalidStateWithoutOverwritingOutput) {
+    VFX::VfxEmitterState state;
+    state.liveCount = 1U;
+    state.posX = {1.0F};
+    state.posY = {2.0F};
+    state.posZ = {3.0F};
+    state.velX = {0.0F};
+    state.velY = {0.0F};
+    state.velZ = {0.0F};
+    state.age = {0.0F};
+    state.lifetime = {1.0F};
+    state.colR = {1.0F};
+    state.colG = {1.0F};
+    state.colB = {1.0F};
+    state.colA = {1.0F};
+    state.sizeX = {1.0F};
+    state.sizeY = {1.0F};
+    state.rotation = {0.0F};
+    state.spin = {0.0F};
+    state.id = {7U};
+    state.seed = {}; // Deliberately incomplete required lane.
+
+    std::vector<VfxGpuParticleState> output{VfxGpuParticleState{}};
+    output[0].id = 999U;
+    std::string error;
+    EXPECT_FALSE(ParticleRenderBridge::BuildGpuParticleSeed(state, output, &error));
+    ASSERT_EQ(output.size(), 1U);
+    EXPECT_EQ(output[0].id, 999U);
+    EXPECT_FALSE(error.empty());
+
+    state.seed = {1U};
+    state.posY[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ParticleRenderBridge::BuildGpuParticleSeed(state, output, &error));
+    EXPECT_EQ(output[0].id, 999U);
+}
+
 TEST(ParticleRenderBridgeTest, ValidateParticleRenderSnapshot_AcceptsValidAndTruncatedBatches) {
     ParticleRenderSnapshot valid;
     valid.sourceParticleCount = 1U;
