@@ -125,8 +125,8 @@ Renderer3D::Renderer3D(IRenderDevice& renderDevice, IRenderSystem& renderSystem,
     shadowProgramDesc.debugName = "ShadowDepth";
     m_impl->shadowProgram = shaderManager.CreateProgram(shadowProgramDesc);
 
-    // The instanced twin of the shadow program requires SSBO transforms (std430), so gate on real
-    // storage-buffer capability rather than compile-time OS macros.
+    // Prefer the SSBO shadow variant when available. GLES 3.0 devices without SSBOs use a
+    // bounded std140 UBO variant when their reported uniform-block limit can hold 32 matrices.
     const RenderDeviceCapabilities instancingCaps = renderDevice.GetCapabilities();
     if (instancingCaps.storageBuffers != RenderFeatureSupport::Unsupported) {
         Shader::ShaderProgramDesc instancedShadowProgramDesc = shadowProgramDesc;
