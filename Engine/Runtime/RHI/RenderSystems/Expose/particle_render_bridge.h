@@ -85,8 +85,35 @@ public:
 [[nodiscard]] bool IsVfxGpuEmitterProgramCompatible(
     const VFX::ParticleProgram& program, std::string* outError = nullptr);
 
-/// Converts the currently supported literal Gravity/Drag modules into the GPU frame ABI.
-/// Output is unchanged on failure; spawning remains disabled until emitter scheduling is implemented.
+/// Persistent CPU-side clock/carry state for the supported GPU Spawn Rate/Burst subset.
+/// Scratch arrays retain capacity between frames and are not particle state.
+struct VfxGpuEmitterScheduleState final {
+    struct AgeSlice final { float start = 0.0F; float end = 0.0F; };
+    float emitterAgeSeconds = 0.0F;
+    std::vector<double> spawnCarry;
+    std::vector<double> pendingSpawnCarry;
+    std::vector<AgeSlice> activeAgeSlices;
+    bool initialized = false;
+};
+
+/// Advances emitter clock, looping age slices, and fractional carries using CPU VFX semantics.
+/// Supports SpawnRate and SpawnBurst with default point-spawn attributes only. Per Distance and
+/// particle-spawn modules remain CPU-only. State/output are unchanged on failure.
+[[nodiscard]] bool BuildVfxGpuSpawnSchedule(
+    const VFX::ParticleProgram& program,
+    const VFX::VfxEmitterState& cpuState,
+    float deltaSeconds,
+    float emitterDurationSeconds,
+    bool looping,
+    bool stopped,
+    float effectiveSpawnScale,
+    const std::vector<VFX::VfxParameterValue>& parameters,
+    VfxGpuEmitterScheduleState& inOutState,
+    std::uint32_t& outSpawnCount,
+    std::string* outError = nullptr);
+
+/// Converts supported literal Gravity/Drag modules into the GPU frame ABI.
+/// Spawn counts are produced separately by BuildVfxGpuSpawnSchedule.
 [[nodiscard]] bool BuildVfxGpuSimulationParams(
     const VFX::ParticleProgram& program,
     float deltaSeconds,

@@ -125,11 +125,18 @@ bool IsVfxGpuEmitterProgramCompatible(
         outError->clear();
     }
 
-    // The current compute kernel has no emitter-clock scheduler or module-graph interpreter.
-    // Migrating a program with spawn modules would silently stop future emissions.
+    // GPU spawn currently uses the ABI's default point-spawn record. Do not accept shape,
+    // velocity, lifetime, color, size, or other particle-spawn modules until their exact CPU
+    // sampling/RNG order is represented by the GPU kernel.
     if (!program.enabled || program.space != Asset::ParticleSimSpace::World ||
-        !program.emitterUpdateOps.empty() || !program.particleSpawnOps.empty()) {
-        return reject("GPU VFX currently accepts only enabled world-space emitters without emitter-update or particle-spawn modules; keep this program on CPU.");
+        !program.particleSpawnOps.empty()) {
+        return reject("GPU VFX currently accepts only enabled world-space emitters with default point-spawn attributes; particle-spawn modules must remain on CPU.");
+    }
+    for (const VFX::VfxEmitterUpdateOp& op : program.emitterUpdateOps) {
+        if (op.type != Asset::ParticleModuleType::SpawnRate &&
+            op.type != Asset::ParticleModuleType::SpawnBurst) {
+            return reject("GPU VFX currently supports Spawn Rate and Spawn Burst only; Per Distance and other emitter-update modules must remain on CPU.");
+        }
     }
 
     // Only constant Gravity and Drag are represented by VfxGpuSimulationParams today.
@@ -168,6 +175,215 @@ bool IsVfxGpuEmitterProgramCompatible(
         program.renderers.front().type != Asset::ParticleModuleType::SpriteRenderer) {
         return reject("GPU VFX currently supports exactly one Sprite Renderer; ribbon, mesh, light, and multi-renderer programs must remain on CPU.");
     }
+    return true;
+}
+
+namespace {
+
+[[nodiscard]] bool AddGpuSpawnCount(const std::uint64_t value, std::uint64_t& total) noexcept {
+    if (value > std::numeric_limits<std::uint64_t>::max() - total) return false;
+    total += value;
+    return true;
+}
+
+[[nodiscard]] bool EvaluateGpuBurstCrossings(
+    const VFX::VfxEmitterUpdateOp& op,
+    const VFX::ParticleProgram& program,
+    const std::vector<VFX::VfxParameterValue>& parameters,
+    const float sliceStart, const float sliceEnd, const float sliceNormAge,
+    const float effectiveSpawnScale, std::uint64_t& outCount) noexcept {
+    outCount = 0ULL;
+    if (op.count <= 0 || effectiveSpawnScale <= 0.0F || sliceEnd <= sliceStart) return true;
+
+    const double scaled = effectiveSpawnScale == 1.0F
+        ? static_cast<double>(op.count)
+        : std::floor(static_cast<double>(op.count) * static_cast<double>(effectiveSpawnScale));
+    if (!std::isfinite(scaled) || scaled < 0.0 ||
+        scaled > static_cast<double>(std::numeric_limits<std::uint32_t>::max())) return false;
+    const std::uint32_t scaledCount = static_cast<std::uint32_t>(scaled);
+    if (scaledCount == 0U) return true;
+
+    const float time = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        op.time, sliceNormAge, nullptr, program.curveTables, parameters));
+    const float interval = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+        op.interval, sliceNormAge, nullptr, program.curveTables, parameters));
+    if (!std::isfinite(time) || !std::isfinite(interval)) return false;
+
+    if (interval <= 1.0e-6F) {
+        if (time >= sliceStart && time < sliceEnd) {
+            const std::uint32_t repeats = op.cycles <= 1 ? 1U : static_cast<std::uint32_t>(op.cycles);
+            outCount = static_cast<std::uint64_t>(scaledCount) * repeats;
+        }
+        return true;
+    }
+
+    const std::int64_t maxK = op.cycles > 0
+        ? static_cast<std::int64_t>(op.cycles - 1) : 100000LL;
+    const double dStart = std::floor(
+        (static_cast<double>(sliceStart) - static_cast<double>(time)) /
+        static_cast<double>(interval)) - 1.0;
+    const double dEnd = std::ceil(
+        (static_cast<double>(sliceEnd) - static_cast<double>(time)) /
+        static_cast<double>(interval)) + 1.0;
+    if (!std::isfinite(dStart) || !std::isfinite(dEnd) ||
+        dStart > static_cast<double>(maxK) || dEnd < 0.0) return true;
+
+    const std::int64_t kStart = dStart <= 0.0 ? 0LL : static_cast<std::int64_t>(dStart);
+    const std::int64_t kEnd = dEnd >= static_cast<double>(maxK)
+        ? maxK : static_cast<std::int64_t>(dEnd);
+    std::uint64_t firings = 0ULL;
+    for (std::int64_t k = kStart; k <= kEnd; ++k) {
+        const float burstTime = time + static_cast<float>(k) * interval;
+        if (burstTime >= sliceStart && burstTime < sliceEnd) ++firings;
+    }
+    outCount = firings * static_cast<std::uint64_t>(scaledCount);
+    return true;
+}
+
+} // namespace
+
+bool BuildVfxGpuSpawnSchedule(
+    const VFX::ParticleProgram& program,
+    const VFX::VfxEmitterState& cpuState,
+    const float deltaSeconds,
+    const float emitterDurationSeconds,
+    const bool looping,
+    const bool stopped,
+    const float effectiveSpawnScale,
+    const std::vector<VFX::VfxParameterValue>& parameters,
+    VfxGpuEmitterScheduleState& inOutState,
+    std::uint32_t& outSpawnCount,
+    std::string* const outError) {
+    const auto reject = [outError](const char* const message) {
+        if (outError != nullptr) *outError = message;
+        return false;
+    };
+    if (outError != nullptr) outError->clear();
+    if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0F || deltaSeconds > 0.1F ||
+        !std::isfinite(emitterDurationSeconds) ||
+        !std::isfinite(cpuState.emitterAge) || cpuState.emitterAge < 0.0F) {
+        return reject("GPU VFX scheduler requires finite frame delta, emitter duration, and CPU emitter age.");
+    }
+    if (program.maxParticles == 0U || program.maxParticles > kVfxGpuMaximumParticleCapacity) {
+        return reject("GPU VFX scheduler emitter capacity is outside the supported particle limit.");
+    }
+    std::string compatibilityError;
+    if (!IsVfxGpuEmitterProgramCompatible(program, &compatibilityError)) {
+        if (outError != nullptr) *outError = std::move(compatibilityError);
+        return false;
+    }
+    if (inOutState.initialized &&
+        inOutState.spawnCarry.size() != program.emitterUpdateOps.size()) {
+        return reject("GPU VFX scheduler state does not match the compiled emitter-update operation count.");
+    }
+    if (!inOutState.initialized &&
+        cpuState.spawnCarry.size() != program.emitterUpdateOps.size()) {
+        return reject("CPU emitter fractional spawn-carry state does not match the compiled emitter-update operation count.");
+    }
+
+    const float safeDuration = std::max(1.0e-4F, emitterDurationSeconds);
+    const float spawnScale = std::isfinite(effectiveSpawnScale)
+        ? std::max(0.0F, effectiveSpawnScale) : 0.0F;
+    float candidateAge = inOutState.initialized
+        ? inOutState.emitterAgeSeconds : cpuState.emitterAge;
+    if (!std::isfinite(candidateAge) || candidateAge < 0.0F) {
+        return reject("GPU VFX scheduler contains an invalid emitter clock.");
+    }
+
+    inOutState.pendingSpawnCarry.assign(
+        inOutState.initialized ? inOutState.spawnCarry.begin() : cpuState.spawnCarry.begin(),
+        inOutState.initialized ? inOutState.spawnCarry.end() : cpuState.spawnCarry.end());
+    for (const double carry : inOutState.pendingSpawnCarry) {
+        if (!std::isfinite(carry) || carry < 0.0 || carry >= 1.0) {
+            return reject("GPU VFX scheduler contains an invalid fractional spawn carry.");
+        }
+    }
+
+    inOutState.activeAgeSlices.clear();
+    if (!stopped) {
+        if (looping) {
+            float remaining = deltaSeconds;
+            float cursor = candidateAge >= safeDuration
+                ? std::fmod(candidateAge, safeDuration) : candidateAge;
+            while (remaining > 1.0e-7F) {
+                const float advance = std::min(remaining, safeDuration - cursor);
+                if (advance > 0.0F) {
+                    inOutState.activeAgeSlices.push_back(
+                        VfxGpuEmitterScheduleState::AgeSlice{cursor, cursor + advance});
+                }
+                remaining -= advance;
+                cursor += advance;
+                if (cursor >= safeDuration - 1.0e-7F) cursor = 0.0F;
+            }
+            candidateAge = cursor;
+        } else {
+            const float nextAge = candidateAge + deltaSeconds;
+            if (!std::isfinite(nextAge)) return reject("GPU VFX scheduler emitter clock overflowed.");
+            if (candidateAge < safeDuration) {
+                const float clampedEnd = std::min(nextAge, safeDuration);
+                if (clampedEnd > candidateAge) {
+                    inOutState.activeAgeSlices.push_back(
+                        VfxGpuEmitterScheduleState::AgeSlice{candidateAge, clampedEnd});
+                }
+            }
+            candidateAge = nextAge;
+        }
+    } else {
+        candidateAge += deltaSeconds;
+        if (!std::isfinite(candidateAge)) return reject("Stopped GPU VFX emitter clock overflowed.");
+    }
+
+    std::uint64_t regularSpawnCount = 0ULL;
+    if (!stopped && !inOutState.activeAgeSlices.empty()) {
+        for (std::size_t opIndex = 0U; opIndex < program.emitterUpdateOps.size(); ++opIndex) {
+            const VFX::VfxEmitterUpdateOp& op = program.emitterUpdateOps[opIndex];
+            switch (op.type) {
+                case Asset::ParticleModuleType::SpawnRate:
+                    for (const auto& slice : inOutState.activeAgeSlices) {
+                        const float midNormAge = std::clamp(
+                            (0.5F * (slice.start + slice.end)) / safeDuration, 0.0F, 1.0F);
+                        const float rate = std::max(0.0F, VFX::EvaluateCompiledFloatInput(
+                            op.rate, midNormAge, nullptr, program.curveTables, parameters));
+                        if (!std::isfinite(rate)) return reject("GPU Spawn Rate evaluated to a non-finite value.");
+                        const double accumulated = inOutState.pendingSpawnCarry[opIndex] +
+                            static_cast<double>(rate) * static_cast<double>(slice.end - slice.start) *
+                            static_cast<double>(spawnScale);
+                        if (!std::isfinite(accumulated) ||
+                            accumulated > static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+                            return reject("GPU Spawn Rate accumulated beyond the supported per-frame spawn counter.");
+                        }
+                        const std::uint32_t whole = static_cast<std::uint32_t>(std::floor(accumulated));
+                        inOutState.pendingSpawnCarry[opIndex] = accumulated - static_cast<double>(whole);
+                        if (!AddGpuSpawnCount(whole, regularSpawnCount)) {
+                            return reject("GPU Spawn Rate count overflowed the 64-bit scheduler accumulator.");
+                        }
+                    }
+                    break;
+                case Asset::ParticleModuleType::SpawnBurst:
+                    for (const auto& slice : inOutState.activeAgeSlices) {
+                        const float startNormAge = std::clamp(slice.start / safeDuration, 0.0F, 1.0F);
+                        std::uint64_t burstCount = 0ULL;
+                        if (!EvaluateGpuBurstCrossings(
+                                op, program, parameters, slice.start, slice.end,
+                                startNormAge, spawnScale, burstCount) ||
+                            !AddGpuSpawnCount(burstCount, regularSpawnCount)) {
+                            return reject("GPU Spawn Burst produced an invalid or overflowing spawn count.");
+                        }
+                    }
+                    break;
+                default:
+                    return reject("GPU VFX scheduler encountered an unsupported emitter-update operation.");
+            }
+        }
+    }
+
+    const std::uint32_t candidateSpawnCount = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(regularSpawnCount, program.maxParticles));
+    inOutState.spawnCarry.swap(inOutState.pendingSpawnCarry);
+    inOutState.emitterAgeSeconds = candidateAge;
+    inOutState.initialized = true;
+    outSpawnCount = candidateSpawnCount;
+    if (outError != nullptr) outError->clear();
     return true;
 }
 

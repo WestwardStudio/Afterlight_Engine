@@ -158,14 +158,12 @@ void main() {
             vec4(nextVelocityX, nextVelocityY, nextVelocityZ, nextLifetime);
         particle.sizeRotationSpin.z += particle.sizeRotationSpin.w * dt;
     } else {
-        const uint particleId = atomicAdd(destinationCounters.nextParticleId, 1u);
-        const uint particleSeed = HashVfxSeed(params.countsAndSeed.z, particleId);
         particle.positionAge = vec4(params.spawnPositionRotation.xyz, 0.0);
         particle.velocityLifetime = vec4(params.spawnVelocitySpin.xyz, spawnDynamics.y);
         particle.color = params.spawnColor;
         particle.sizeRotationSpin =
             vec4(spawnDynamics.zw, params.spawnPositionRotation.w, params.spawnVelocitySpin.w);
-        particle.identityFlags = uvec4(particleId, particleSeed, 1u, 0u);
+        particle.identityFlags = uvec4(0u, 0u, 1u, 0u);
     }
 
     const uint outputSlot = atomicAdd(destinationCounters.liveCount, 1u);
@@ -173,6 +171,13 @@ void main() {
         atomicMin(destinationCounters.liveCount, capacity);
         atomicAdd(destinationCounters.spawnOverflowCount, 1u);
         return;
+    }
+
+    // CPU VFX allocates IDs only for particles that are actually appended to the emitter.
+    if (index >= sourceCount) {
+        const uint particleId = atomicAdd(destinationCounters.nextParticleId, 1u);
+        particle.identityFlags.x = particleId;
+        particle.identityFlags.y = HashVfxSeed(params.countsAndSeed.z, particleId);
     }
 
     destinationParticles[outputSlot] = particle;

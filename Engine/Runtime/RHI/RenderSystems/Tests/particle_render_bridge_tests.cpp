@@ -292,7 +292,7 @@ TEST(ParticleRenderBridgeTest, RenderQueue_AppendsCopiesAndSortsParticleItemsDet
     EXPECT_EQ(queue.particleItems[2].entity, (Scene::Entity{9U, 1U}));
 }
 
-TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsEmitterSchedulingAndSpawnModules) {
+TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_AcceptsRateAndBurstButRejectsDistanceAndSpawnModules) {
     VFX::ParticleProgram program;
     program.enabled = true;
     program.space = Asset::ParticleSimSpace::World;
@@ -300,17 +300,134 @@ TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsEmitterSchedulingA
     std::string error;
 
     EXPECT_TRUE(IsVfxGpuEmitterProgramCompatible(program, &error)) << error;
-    EXPECT_TRUE(error.empty());
+    VFX::VfxEmitterUpdateOp rate;
+    rate.type = Asset::ParticleModuleType::SpawnRate;
+    program.emitterUpdateOps.push_back(rate);
+    EXPECT_TRUE(IsVfxGpuEmitterProgramCompatible(program, &error)) << error;
 
-    program.emitterUpdateOps.push_back(VFX::VfxEmitterUpdateOp{});
+    VFX::VfxEmitterUpdateOp burst;
+    burst.type = Asset::ParticleModuleType::SpawnBurst;
+    program.emitterUpdateOps.push_back(burst);
+    EXPECT_TRUE(IsVfxGpuEmitterProgramCompatible(program, &error)) << error;
+
+    VFX::VfxEmitterUpdateOp distance;
+    distance.type = Asset::ParticleModuleType::SpawnPerDistance;
+    program.emitterUpdateOps.push_back(distance);
     EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
-    EXPECT_NE(error.find("emitter-update"), std::string::npos);
-    program.emitterUpdateOps.clear();
+    EXPECT_NE(error.find("Per Distance"), std::string::npos);
+    program.emitterUpdateOps.pop_back();
 
-    program.particleSpawnOps.push_back(VFX::VfxParticleSpawnOp{});
+    VFX::VfxParticleSpawnOp spawn;
+    spawn.type = Asset::ParticleModuleType::InitialLifetime;
+    program.particleSpawnOps.push_back(spawn);
     EXPECT_FALSE(IsVfxGpuEmitterProgramCompatible(program, &error));
     EXPECT_NE(error.find("particle-spawn"), std::string::npos);
 }
+
+TEST(ParticleRenderBridgeTest, GpuSpawnSchedulePreservesSpawnRateFractionalCarryAcrossFrames) {
+    VFX::ParticleProgram program;
+    program.maxParticles = 64U;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    VFX::VfxEmitterUpdateOp rate;
+    rate.type = Asset::ParticleModuleType::SpawnRate;
+    rate.rate.constant = 10.0F;
+    program.emitterUpdateOps.push_back(rate);
+
+    VFX::VfxEmitterState cpuState;
+    cpuState.spawnCarry = {0.0};
+    VFX::VfxGpuEmitterScheduleState schedule;
+    const std::vector<VFX::VfxParameterValue> parameters;
+    std::uint32_t spawnCount = 99U;
+    std::string error;
+
+    ASSERT_TRUE(BuildVfxGpuSpawnSchedule(program, cpuState, 0.05F, 2.0F, true, false,
+        1.0F, parameters, schedule, spawnCount, &error)) << error;
+    EXPECT_EQ(spawnCount, 0U);
+    ASSERT_EQ(schedule.spawnCarry.size(), 1U);
+    EXPECT_DOUBLE_EQ(schedule.spawnCarry[0], 0.5);
+
+    ASSERT_TRUE(BuildVfxGpuSpawnSchedule(program, cpuState, 0.05F, 2.0F, true, false,
+        1.0F, parameters, schedule, spawnCount, &error)) << error;
+    EXPECT_EQ(spawnCount, 1U);
+    EXPECT_DOUBLE_EQ(schedule.spawnCarry[0], 0.0);
+    EXPECT_FLOAT_EQ(schedule.emitterAgeSeconds, 0.1F);
+}
+
+TEST(ParticleRenderBridgeTest, GpuSpawnScheduleCountsBurstOnlyWhenItsTimeIsCrossed) {
+    VFX::ParticleProgram program;
+    program.maxParticles = 64U;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    VFX::VfxEmitterUpdateOp burst;
+    burst.type = Asset::ParticleModuleType::SpawnBurst;
+    burst.time.constant = 0.1F;
+    burst.count = 3;
+    burst.cycles = 1;
+    program.emitterUpdateOps.push_back(burst);
+
+    VFX::VfxEmitterState cpuState;
+    cpuState.spawnCarry = {0.0};
+    VFX::VfxGpuEmitterScheduleState schedule;
+    const std::vector<VFX::VfxParameterValue> parameters;
+    std::uint32_t spawnCount = 99U;
+    std::string error;
+
+    ASSERT_TRUE(BuildVfxGpuSpawnSchedule(program, cpuState, 0.1F, 1.0F, true, false,
+        1.0F, parameters, schedule, spawnCount, &error)) << error;
+    EXPECT_EQ(spawnCount, 0U);
+
+    ASSERT_TRUE(BuildVfxGpuSpawnSchedule(program, cpuState, 0.1F, 1.0F, true, false,
+        1.0F, parameters, schedule, spawnCount, &error)) << error;
+    EXPECT_EQ(spawnCount, 3U);
+}
+
+TEST(ParticleRenderBridgeTest, GpuSpawnScheduleSplitsLoopBoundaryAndClampsToEmitterCapacity) {
+    VFX::ParticleProgram program;
+    program.maxParticles = 4U;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    VFX::VfxEmitterUpdateOp rate;
+    rate.type = Asset::ParticleModuleType::SpawnRate;
+    rate.rate.constant = 1000.0F;
+    program.emitterUpdateOps.push_back(rate);
+
+    VFX::VfxEmitterState cpuState;
+    cpuState.emitterAge = 0.95F;
+    cpuState.spawnCarry = {0.0};
+    VFX::VfxGpuEmitterScheduleState schedule;
+    const std::vector<VFX::VfxParameterValue> parameters;
+    std::uint32_t spawnCount = 0U;
+    std::string error;
+
+    ASSERT_TRUE(BuildVfxGpuSpawnSchedule(program, cpuState, 0.1F, 1.0F, true, false,
+        1.0F, parameters, schedule, spawnCount, &error)) << error;
+    EXPECT_EQ(spawnCount, 4U);
+    EXPECT_FLOAT_EQ(schedule.emitterAgeSeconds, 0.05F);
+    EXPECT_DOUBLE_EQ(schedule.spawnCarry[0], 0.0);
+}
+
+TEST(ParticleRenderBridgeTest, GpuSpawnScheduleStoppedEmitterAdvancesClockWithoutEmitting) {
+    VFX::ParticleProgram program;
+    program.maxParticles = 16U;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    VFX::VfxEmitterUpdateOp rate;
+    rate.type = Asset::ParticleModuleType::SpawnRate;
+    rate.rate.constant = 100.0F;
+    program.emitterUpdateOps.push_back(rate);
+
+    VFX::VfxEmitterState cpuState;
+    cpuState.emitterAge = 0.5F;
+    cpuState.spawnCarry = {0.75};
+    VFX::VfxGpuEmitterScheduleState schedule;
+    const std::vector<VFX::VfxParameterValue> parameters;
+    std::uint32_t spawnCount = 99U;
+    std::string error;
+
+    ASSERT_TRUE(BuildVfxGpuSpawnSchedule(program, cpuState, 0.1F, 2.0F, true, true,
+        1.0F, parameters, schedule, spawnCount, &error)) << error;
+    EXPECT_EQ(spawnCount, 0U);
+    EXPECT_FLOAT_EQ(schedule.emitterAgeSeconds, 0.6F);
+    EXPECT_DOUBLE_EQ(schedule.spawnCarry[0], 0.75);
+}
+
 
 TEST(ParticleRenderBridgeTest, GpuProgramCompatibility_RejectsUnsupportedSpaceModulesAndRenderers) {
     VFX::ParticleProgram program;
@@ -426,6 +543,16 @@ TEST(ParticleRenderBridgeTest, BuildGpuSimulationParamsUsesCpuEffectiveSeed) {
     program.seed = 123U;
     ASSERT_TRUE(BuildVfxGpuSimulationParams(program, 1.0F / 60.0F, params, &error, 77U)) << error;
     EXPECT_EQ(params.randomSeed, 123U);
+}
+
+TEST(ParticleRenderBridgeTest, GpuSpawnShaderAllocatesParticleIdsOnlyAfterCapacityReservation) {
+    const std::size_t capacityCheck =
+        Shader::VfxGpu::kSimulate.find("if (outputSlot >= capacity)");
+    const std::size_t idAllocation =
+        Shader::VfxGpu::kSimulate.find("atomicAdd(destinationCounters.nextParticleId, 1u)");
+    ASSERT_NE(capacityCheck, std::string_view::npos);
+    ASSERT_NE(idAllocation, std::string_view::npos);
+    EXPECT_LT(capacityCheck, idAllocation);
 }
 
 TEST(ParticleRenderBridgeTest, GpuSpawnShaderUsesCpuParticleSeedHash) {
