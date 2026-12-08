@@ -105,6 +105,14 @@ TEST(VfxInstanceTest, RejectsInvalidOwnerTransformWithoutPoisoningParticles) {
     life.floats["Lifetime"] = ConstFloat(5.0F);
     sys.emitters[0].particleSpawn.push_back(std::move(life));
 
+    VfxOwner invalidInitialOwner{};
+    invalidInitialOwner.rotation = {0.0F, 0.0F, 0.0F, 0.0F};
+    VfxInstance rejectedInstance;
+    std::vector<ParticleCompileMessage> initMessages;
+    EXPECT_FALSE(rejectedInstance.Initialize(sys, invalidInitialOwner, 1U, VfxCompileContext{}, &initMessages));
+    ASSERT_FALSE(initMessages.empty());
+    EXPECT_EQ(initMessages.front().severity, ParticleCompileMessage::Severity::Error);
+
     VfxInstance instance;
     ASSERT_TRUE(instance.Initialize(sys));
 
@@ -130,6 +138,11 @@ TEST(VfxInstanceTest, RejectsInvalidOwnerTransformWithoutPoisoningParticles) {
     EXPECT_TRUE(std::isfinite(state.posX[0]));
     EXPECT_TRUE(std::isfinite(state.posY[0]));
     EXPECT_TRUE(std::isfinite(state.posZ[0]));
+
+    VfxOwner invalidResetOwner{};
+    invalidResetOwner.position.z = std::numeric_limits<float>::infinity();
+    instance.Reset(invalidResetOwner);
+    EXPECT_EQ(instance.GetLiveCount(), 1U);
 }
 
 TEST(VfxInstanceTest, BurstFiresOncePerCycle) {
