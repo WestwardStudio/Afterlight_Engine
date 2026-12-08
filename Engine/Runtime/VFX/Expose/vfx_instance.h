@@ -172,6 +172,24 @@ public:
     [[nodiscard]] std::size_t GetEmitterCount() const noexcept { return m_emitters.size(); }
     [[nodiscard]] const ParticleProgram& GetProgram(std::size_t emitterIndex) const;
     [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;\n    [[nodiscard]] const VfxSimulationOwnershipManager& GetSimulationOwnership() const noexcept {\n        return m_simulationOwnership;\n    }
+    /// Begins a backend handoff. The emitter is paused on both simulators until completion.
+    [[nodiscard]] bool BeginEmitterSimulationTransfer(std::size_t emitterIndex,
+                                                       VfxSimulationOwner target,
+                                                       std::uint64_t transferSerial) noexcept {
+        return m_simulationOwnership.BeginTransfer(emitterIndex, target, transferSerial);
+    }
+    /// Commits a handoff only after the caller has synchronized the particle-state snapshot.
+    [[nodiscard]] bool CompleteEmitterSimulationTransfer(std::size_t emitterIndex,
+                                                          std::uint64_t transferSerial,
+                                                          bool migrationSucceeded) noexcept {
+        return m_simulationOwnership.CompleteTransfer(
+            emitterIndex, transferSerial, migrationSucceeded);
+    }
+    [[nodiscard]] bool AbortEmitterSimulationTransfer(std::size_t emitterIndex,
+                                                       std::uint64_t transferSerial) noexcept {
+        return m_simulationOwnership.AbortTransfer(emitterIndex, transferSerial);
+    }
+
     [[nodiscard]] std::uint32_t GetInstanceSeed() const noexcept { return m_instanceSeed; }
     [[nodiscard]] const std::vector<VfxParameterValue>& GetParameters() const noexcept { return m_parameters; }
     [[nodiscard]] float GetDuration() const noexcept { return m_duration; }
