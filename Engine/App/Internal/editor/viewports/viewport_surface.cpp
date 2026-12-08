@@ -648,10 +648,12 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         // Resizing attachments is an internal operation: preserve the caller's GL bindings.
         // Some mobile drivers are especially sensitive to leaving a different FBO/texture bound
         // between editor panels that share the context.
-        GLint previousFramebuffer = 0;
+        GLint previousDrawFramebuffer = 0;
+        GLint previousReadFramebuffer = 0;
         GLint previousTexture2D = 0;
         GLint previousRenderbuffer = 0;
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture2D);
         glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
 
@@ -693,7 +695,8 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
             DestroyFramebuffers();
             return false;
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture2D));
         glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
         m_framebufferWidth = width;
