@@ -3,6 +3,7 @@
 #include "vfx_gpu_emitter_simulation.h"
 
 #include <string>
+#include <utility>
 
 #include "logging_macros.h"
 #include "vfx_gpu_compute_shaders.h"
@@ -75,6 +76,29 @@ bool VfxGpuEmitterSimulation::IsReady() const noexcept {
 bool VfxGpuEmitterSimulation::Seed(
     const std::span<const VfxGpuParticleState> particles) {
     return IsReady() && m_buffers.UploadInitialState(particles);
+}
+
+bool VfxGpuEmitterSimulation::AppendDrawBatch(VfxDrawList& drawList,
+                                                    VfxSpriteBatch appearance) const {
+    if (!IsReady() || !m_buffers.HasSeedState() || appearance.blend < 0 || appearance.blend > 2) {
+        return false;
+    }
+
+    // GPU-owned particles do not carry CPU staging arrays. The shader writes its compacted
+    // VfxSpriteGpuInstance records and indirect instance count directly into these buffers.
+    appearance.instances.clear();
+    appearance.sortDepths.clear();
+
+    VfxGpuSpriteBatch batch;
+    batch.appearance = std::move(appearance);
+    batch.spriteInstanceBuffer = m_buffers.GetSpriteInstanceBuffer();
+    batch.indirectDrawCommandBuffer = m_buffers.GetIndirectDrawCommandBuffer();
+    if (batch.spriteInstanceBuffer == kInvalidBufferHandle ||
+        batch.indirectDrawCommandBuffer == kInvalidBufferHandle) {
+        return false;
+    }
+    drawList.gpuSpriteBatches.push_back(std::move(batch));
+    return true;
 }
 
 bool VfxGpuEmitterSimulation::Step(ICommandBuffer& commands,
