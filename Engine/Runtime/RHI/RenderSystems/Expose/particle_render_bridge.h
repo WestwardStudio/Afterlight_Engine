@@ -56,6 +56,15 @@ public:
         std::vector<VfxGpuParticleState>& outParticles,
         std::string* outError = nullptr);
 
+    /// Performs a transactional CPU->GPU handoff: pause, snapshot, upload, then commit ownership.
+    /// The caller owns gpuBuffers for the full duration of GPU ownership.
+    [[nodiscard]] static bool MigrateEmitterToGpu(
+        VFX::VfxInstance& instance,
+        std::size_t emitterIndex,
+        std::uint64_t transferSerial,
+        VfxGpuEmitterBuffers& gpuBuffers,
+        std::string* outError = nullptr);
+
     /// Extracts active VFX sprite, ribbon, and mesh batches from `world` into `outDrawList`, transforming local-space
     /// emitters by their owner transform, computing signed view-space depth along `cameraForward`
     /// (or distance to `cameraPosition` when `cameraForward` is zero), and capping total extracted
