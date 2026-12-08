@@ -3781,6 +3781,18 @@ struct Renderer3D::Impl {
                         if (!IsValidMeshGpuResources(meshResources)) {
                             continue;
                         }
+                        if (batch.itemCount < 2U) {
+                            const RenderItem& item = (*plainItems)[batch.firstItem];
+                            shadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                            shadowProgram->SetMatrix4x4("uModel", item.worldMatrix);
+                            shadowProgram->ApplyTo(commandBuffer);
+                            commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
+                            commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
+                            commandBuffer.DrawIndexed(ResolveItemIndexCount(item, meshResources), 1U,
+                                                      ResolveItemFirstIndex(item));
+                            ++drawCalls;
+                            continue;
+                        }
                         // The GLES block is deliberately bounded to 32 matrices. Split larger
                         // compatible batches without changing their mesh/index/material state.
                         for (std::size_t offset = 0U; offset < batch.itemCount; offset += 32U) {
@@ -5517,6 +5529,12 @@ struct Renderer3D::Impl {
             BufferHandle uboBuffer = kInvalidBufferHandle;
             BufferHandle baseBuffer = kInvalidBufferHandle;
             if (useUboInstancing) {
+                if (batch.itemCount < 2U) {
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
                 instanceUboBatchScratch.clear();
                 const std::size_t chunkCount = (batch.itemCount + 31U) / 32U;
                 instanceUboBatchScratch.reserve(chunkCount);
