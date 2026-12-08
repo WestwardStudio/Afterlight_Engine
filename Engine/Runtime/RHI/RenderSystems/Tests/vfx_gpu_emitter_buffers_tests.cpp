@@ -336,7 +336,8 @@ TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreRetainsGpuBuffersUntilInstanceReti
     ASSERT_TRUE(handle.IsValid());
     world.Tick(1.0F / 30.0F);
 
-    VfxGpuEmitterResourceStore resources(device);
+    ComputeSystem computeSystem(device);
+    VfxGpuEmitterResourceStore resources(device, computeSystem);
     std::string error;
     ASSERT_TRUE(resources.MigrateEmitter(world, handle, 0U, 31U, &error)) << error;
     ASSERT_EQ(resources.GetEntryCount(), 1U);
@@ -369,7 +370,8 @@ TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreKeysEntriesByFullGenerationalHandl
     ASSERT_TRUE(first.IsValid());
     world.Tick(1.0F / 30.0F);
 
-    VfxGpuEmitterResourceStore resources(device);
+    ComputeSystem computeSystem(device);
+    VfxGpuEmitterResourceStore resources(device, computeSystem);
     std::string error;
     ASSERT_TRUE(resources.MigrateEmitter(world, first, 0U, 41U, &error)) << error;
     ASSERT_TRUE(world.Kill(first));
@@ -395,7 +397,8 @@ TEST_F(VfxGpuEmitterBuffersTest, ResourceStoreRollsBackProvisionalEntryWhenTrans
     ASSERT_TRUE(instance->BeginEmitterSimulationTransfer(
         0U, VFX::VfxSimulationOwner::Gpu, 53U));
 
-    VfxGpuEmitterResourceStore resources(device);
+    ComputeSystem computeSystem(device);
+    VfxGpuEmitterResourceStore resources(device, computeSystem);
     std::string error;
     EXPECT_FALSE(resources.MigrateEmitter(world, handle, 0U, 54U, &error));
     EXPECT_FALSE(error.empty());
