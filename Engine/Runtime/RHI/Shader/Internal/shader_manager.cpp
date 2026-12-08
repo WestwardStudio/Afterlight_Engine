@@ -550,7 +550,27 @@ struct BuiltInSourceEntry {
     }
 
     if (!isVulkan) {
-        job.compiledBackendSource = job.preprocess.resolvedSource;
+        // OpenGL consumes backend GLSL, not the engine's shared authoring dialect. In particular,
+        // built-in sources are authored with desktop GLSL 4.50 headers; passing them straight to
+        // GLES 3.0 leaves an unsupported #version directive (and misses AE_GL_ES conditionals).
+        // Route real OpenGL devices through the same dialect translator used by Vulkan, while
+        // keeping NullRenderDevice's source-inspection behavior unchanged.
+        if (backendName == "OpenGL") {
+#if defined(__ANDROID__)
+            constexpr ShaderTargetDialect kGlDialect = ShaderTargetDialect::OpenGLES300;
+#else
+            constexpr ShaderTargetDialect kGlDialect = ShaderTargetDialect::OpenGL430;
+#endif
+            const ShaderCrossCompileResult transpiled =
+                TranspileShaderSourceForDialect(job.preprocess.resolvedSource, desc.stage, kGlDialect);
+            if (!transpiled.ok) {
+                job.backendCompileError = transpiled.errorMessage;
+                return job;
+            }
+            job.compiledBackendSource = transpiled.source;
+        } else {
+            job.compiledBackendSource = job.preprocess.resolvedSource;
+        }
         return job;
     }
 
