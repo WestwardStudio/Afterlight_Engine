@@ -12,7 +12,13 @@ out vec2 vTexCoord;
 layout(location = 1) in vec3 aNormal;
 #endif
 
-#if defined(AE_INSTANCED) || defined(AE_INDIRECT_INSTANCED)
+#if defined(AE_INSTANCED_UBO)
+ // GLES 3.0 depth-only fallback uses the same bounded 32-instance batch size.
+ layout(std140) uniform InstanceTransformBlock {
+     mat4 instanceModels[32];
+ };
+ uniform int uInstanceBaseIndex;
+#elif defined(AE_INSTANCED) || defined(AE_INDIRECT_INSTANCED)
 // The instanced shadow variant, mirroring lit_shadowed_3d.glsl's arrangement: same define name,
 // same binding 0, same transposed upload convention, same uInstanceBaseIndex + gl_InstanceID
 // indexing. One rule across both shaders rather than two.
@@ -58,7 +64,7 @@ vec3 AeVertexSafeNormalize(vec3 value) {
 void main() {
 #if defined(AE_INDIRECT_INSTANCED)
     mat4 model = instanceModels[uInstanceBaseIndex + int(visibleIndices[gl_InstanceID])];
-#elif defined(AE_INSTANCED)
+#elif defined(AE_INSTANCED_UBO) || defined(AE_INSTANCED)
     mat4 model = instanceModels[uInstanceBaseIndex + gl_InstanceID];
 #else
     mat4 model = uModel;
