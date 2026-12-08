@@ -199,8 +199,15 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
     provisional.buffers = std::make_unique<VfxGpuEmitterBuffers>(m_device);
     provisional.simulation = std::make_unique<VfxGpuEmitterSimulation>(
         m_device, m_computeSystem, *provisional.buffers);
-    const std::size_t initialCapacity =
-        std::max<std::size_t>(1U, instance->GetEmitterState(emitterIndex).liveCount);
+    const std::size_t requestedCapacity =
+        static_cast<std::size_t>(instance->GetProgram(emitterIndex).maxParticles);
+    if (requestedCapacity == 0U || requestedCapacity > kVfxGpuMaximumParticleCapacity) {
+        if (outError != nullptr) {
+            *outError = "Emitter particle capacity is outside the supported GPU buffer limit.";
+        }
+        return false;
+    }
+    const std::size_t initialCapacity = requestedCapacity;
     if (!provisional.simulation->Initialize(initialCapacity, outError)) {
         return false;
     }
