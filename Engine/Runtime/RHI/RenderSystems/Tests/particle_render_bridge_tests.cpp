@@ -6,6 +6,7 @@
 #include "render_queue.h"
 #include "particle_system_asset.h"
 #include "vfx_templates.h"
+#include "vfx_gpu_compute_shaders.h"
 #include "vfx_world.h"
 
 #include <limits>
@@ -355,6 +356,31 @@ TEST(ParticleRenderBridgeTest, BuildGpuSimulationParamsRejectsInvalidInputWithou
     program.maxParticles = 0U;
     EXPECT_FALSE(BuildVfxGpuSimulationParams(program, 1.0F / 60.0F, params, &error));
     EXPECT_FLOAT_EQ(params.deltaSeconds, 0.25F);
+}
+
+TEST(ParticleRenderBridgeTest, BuildGpuSimulationParamsUsesCpuEffectiveSeed) {
+    VFX::ParticleProgram program;
+    program.maxParticles = 64U;
+    program.seed = 0U;
+    program.renderers.push_back(VFX::VfxRendererDesc{});
+    VfxGpuSimulationParams params;
+    std::string error;
+
+    ASSERT_TRUE(BuildVfxGpuSimulationParams(program, 1.0F / 60.0F, params, &error, 77U)) << error;
+    EXPECT_EQ(params.randomSeed, 77U);
+
+    program.seed = 123U;
+    ASSERT_TRUE(BuildVfxGpuSimulationParams(program, 1.0F / 60.0F, params, &error, 77U)) << error;
+    EXPECT_EQ(params.randomSeed, 123U);
+}
+
+TEST(ParticleRenderBridgeTest, GpuSpawnShaderUsesCpuParticleSeedHash) {
+    EXPECT_NE(Shader::VfxGpu::kSimulate.find("uint HashVfxSeed(uint emitterSeed, uint particleId)"),
+              std::string_view::npos);
+    EXPECT_NE(Shader::VfxGpu::kSimulate.find(
+                  "HashVfxSeed(params.countsAndSeed.z, particleId)"),
+              std::string_view::npos);
+    EXPECT_EQ(Shader::VfxGpu::kSimulate.find("HashSeed(particleId ^"), std::string_view::npos);
 }
 
 TEST(ParticleRenderBridgeTest, ResourceStoreKeepsUnsupportedProgramsOnCpuWithoutAllocatingGpuOwnership) {
