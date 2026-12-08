@@ -124,7 +124,11 @@ void VfxGpuEmitterBuffers::DestroyUnadopted(IRenderDevice& device, ResourceSet& 
                                        &set.counters[0], &set.counters[1],
                                        &set.drawCommand, &set.spriteInstances, &set.parameters[0], &set.parameters[1], &set.parameters[2]}) {
         if (*buffer != kInvalidBufferHandle) {
-            device.DestroyBuffer(*buffer);
+            if (device.IsUsable()) {
+                device.DestroyBuffer(*buffer);
+            }
+            // If the device is lost, backend teardown owns native cleanup. Never call into a
+            // dead graphics context while unwinding a partially-created resource set.
             *buffer = kInvalidBufferHandle;
         }
     }

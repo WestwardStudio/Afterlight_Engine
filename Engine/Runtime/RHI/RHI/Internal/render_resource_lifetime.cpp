@@ -98,9 +98,15 @@ std::size_t IRenderDevice::CollectRetiredTextures() {
     while (batches) {
         std::unique_ptr<TextureRetirementState::Batch> batch(batches);
         batches = batch->next;
-        for (auto texture : batch->textures) {
-            DestroyTexture(texture);
-            ++count;
+        if (IsUsable()) {
+            for (auto texture : batch->textures) {
+                DestroyTexture(texture);
+                ++count;
+            }
+        } else {
+            // A lost backend cannot safely issue native destruction calls. Its device teardown
+            // owns the remaining native objects; retire only the lease metadata here.
+            count += batch->textures.size();
         }
     }
     return count;
@@ -134,9 +140,15 @@ std::size_t IRenderDevice::CollectRetiredBuffers() {
     while (batches) {
         std::unique_ptr<BufferRetirementState::Batch> batch(batches);
         batches = batch->next;
-        for (auto buffer : batch->buffers) {
-            DestroyBuffer(buffer);
-            ++count;
+        if (IsUsable()) {
+            for (auto buffer : batch->buffers) {
+                DestroyBuffer(buffer);
+                ++count;
+            }
+        } else {
+            // A lost backend cannot safely issue native destruction calls. Its device teardown
+            // owns the remaining native objects; retire only the lease metadata here.
+            count += batch->buffers.size();
         }
     }
     return count;
