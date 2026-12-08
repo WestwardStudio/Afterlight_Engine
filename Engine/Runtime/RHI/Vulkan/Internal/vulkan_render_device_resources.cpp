@@ -199,6 +199,9 @@ bool VulkanRenderDevice::UpdateBuffer(const BufferHandle buffer,
                                             const std::span<const std::byte> data,
                                             const std::size_t offset) {
     Impl& impl = *m_impl;
+    if (!impl.usable) {
+        return false;
+    }
     const auto found = impl.buffers.find(buffer.value);
     if (found == impl.buffers.end()) {
         return false; // silent false for unknown handles, per interface contract
@@ -225,7 +228,12 @@ bool VulkanRenderDevice::UpdateBuffer(const BufferHandle buffer,
     }
     // Never write into host memory the GPU might still be reading via a pending submit.
     if (!impl.AreAllFrameSlotsIdle()) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            impl.usable = false;
+            AE_WARNING("VulkanRenderDevice::UpdateBuffer: queue completion is unknown; host write skipped");
+            return false;
+        }
     }
     std::memcpy(static_cast<std::byte*>(record.mapped) + offset, data.data(), data.size());
     return true;
@@ -235,6 +243,9 @@ bool VulkanRenderDevice::ReadbackBuffer(const BufferHandle buffer,
                                               const std::span<std::byte> outData,
                                               const std::uint64_t offsetBytes) {
     Impl& impl = *m_impl;
+    if (!impl.usable) {
+        return false;
+    }
     const auto found = impl.buffers.find(buffer.value);
     if (found == impl.buffers.end()) {
         AE_WARNING("VulkanRenderDevice::ReadbackBuffer: unknown buffer handle ({})", buffer.value);
@@ -264,7 +275,12 @@ bool VulkanRenderDevice::ReadbackBuffer(const BufferHandle buffer,
     // could still be writing this buffer has completed before the host reads it. The memory is
     // HOST_COHERENT, so no explicit invalidate is required once the queue is idle.
     if (!impl.AreAllFrameSlotsIdle()) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            impl.usable = false;
+            AE_WARNING("VulkanRenderDevice::ReadbackBuffer: queue completion is unknown; host read skipped");
+            return false;
+        }
     }
     std::memcpy(outData.data(), static_cast<const std::byte*>(record.mapped) + offsetBytes,
                 outData.size());

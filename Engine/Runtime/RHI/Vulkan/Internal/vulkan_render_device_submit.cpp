@@ -2486,11 +2486,9 @@ RenderOperationResult VulkanRenderDevice::WaitIdle() {
     }
     const VkResult idleResult = m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
     if (idleResult != VK_SUCCESS) {
-        if (idleResult == VK_ERROR_DEVICE_LOST) {
-            m_impl->usable = false;
-            return RenderOperationResult::DeviceUnavailable;
-        }
-        return RenderOperationResult::SystemError;
+        // Any failed drain leaves resource completion unproven; stop further native work.
+        m_impl->usable = false;
+        return RenderOperationResult::DeviceUnavailable;
     }
     for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
         m_impl->FlushFrameSlotRetirements(slot);
