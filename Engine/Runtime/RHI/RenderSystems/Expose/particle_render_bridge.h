@@ -113,8 +113,8 @@ public:
     /// Removes resources for one exact generational instance handle.
     std::size_t RetireInstance(VFX::VfxHandle handle) noexcept;
 
-    /// Removes entries whose instance was retired/recycled, emitter disappeared, or GPU
-    /// ownership is no longer stable. Pending transfers are retained conservatively.
+    /// Requests retirement for entries whose instance was retired/recycled or GPU ownership
+    /// is no longer stable. Entries remain alive while command buffers/draw batches hold leases.
     /// Call after world stop/kill/hot-reload processing on the render-owner thread.
     std::size_t RetireInvalid(VFX::VfxWorld& world) noexcept;
 
@@ -126,6 +126,7 @@ private:
         std::size_t emitterIndex = 0U;
         std::unique_ptr<VfxGpuEmitterBuffers> buffers;
         std::unique_ptr<VfxGpuEmitterSimulation> simulation;
+        bool retireRequested = false;
     };
 
     [[nodiscard]] Entry* FindEntry(VFX::VfxHandle handle, std::size_t emitterIndex) noexcept;
