@@ -1,0 +1,127 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "vfx_gpu_emitter_simulation.h"
+
+#include <string>
+
+#include "logging_macros.h"
+#include "vfx_gpu_compute_shaders.h"
+
+namespace AE::Render {
+
+VfxGpuEmitterSimulation::VfxGpuEmitterSimulation(IRenderDevice& device,
+                                                 ComputeSystem& computeSystem) noexcept
+    : m_device(device), m_computeSystem(computeSystem), m_buffers(device) {}
+
+VfxGpuEmitterSimulation::~VfxGpuEmitterSimulation() {
+    DestroyPrograms();
+}
+
+bool VfxGpuEmitterSimulation::Initialize(const std::size_t initialCapacity,
+                                         std::string* const outInfoLog) {
+    if (IsReady()) {
+        return m_buffers.EnsureCapacity(initialCapacity);
+    }
+
+    const RenderDeviceCapabilities capabilities = m_device.GetCapabilities();
+    if (!m_device.IsUsable() || !m_device.GetBackendName().starts_with("OpenGL") ||
+        capabilities.storageBuffers != RenderFeatureSupport::Native ||
+        capabilities.retainedTextures != RenderFeatureSupport::Native) {
+        const std::string message =
+            "VFX GPU simulation currently requires desktop OpenGL 4.3+ with native storage "
+            "buffers and retained buffer leases; this backend must use CPU fallback.";
+        if (outInfoLog != nullptr) {
+            *outInfoLog = message;
+        }
+        ++m_buffers.GetDiagnostics().rejectedOperations;
+        AE_WARNING("VfxGpuEmitterSimulation: {}", message);
+        return false;
+    }
+
+    ComputeProgramDesc clearDesc;
+    clearDesc.sourceCode = std::string(Shader::VfxGpu::kClearCounters);
+    clearDesc.debugName = "VfxParticleCounterClear";
+    m_clearProgram = m_computeSystem.CreateProgram(clearDesc, outInfoLog);
+    if (m_clearProgram == kInvalidPipelineHandle) {
+        return false;
+    }
+
+    ComputeProgramDesc simulationDesc;
+    simulationDesc.sourceCode = std::string(Shader::VfxGpu::kSimulate);
+    simulationDesc.debugName = "VfxParticleSimulation";
+    m_simulationProgram = m_computeSystem.CreateProgram(simulationDesc, outInfoLog);
+    if (m_simulationProgram == kInvalidPipelineHandle) {
+        DestroyPrograms();
+        return false;
+    }
+
+    if (!m_buffers.Initialize(initialCapacity)) {
+        DestroyPrograms();
+        if (outInfoLog != nullptr) {
+            *outInfoLog = "VFX GPU emitter storage allocation failed; keep this emitter on CPU.";
+        }
+        return false;
+    }
+    return true;
+}
+
+bool VfxGpuEmitterSimulation::IsReady() const noexcept {
+    return m_clearProgram != kInvalidPipelineHandle &&
+           m_simulationProgram != kInvalidPipelineHandle &&
+           m_computeSystem.IsProgramLive(m_clearProgram) &&
+           m_computeSystem.IsProgramLive(m_simulationProgram) &&
+           m_buffers.IsInitialized();
+}
+
+bool VfxGpuEmitterSimulation::Seed(
+    const std::span<const VfxGpuParticleState> particles) {
+    return IsReady() && m_buffers.UploadInitialState(particles);
+}
+
+bool VfxGpuEmitterSimulation::Step(ICommandBuffer& commands,
+                                   const VfxGpuSimulationParams& params) {
+    if (!IsReady() || !m_buffers.UploadParameters(params)) {
+        return false;
+    }
+    return m_buffers.RecordStep(commands, m_computeSystem, m_clearProgram, m_simulationProgram);
+}
+
+bool VfxGpuEmitterSimulation::EnsureCapacity(const std::size_t capacity) {
+    if (!IsReady()) {
+        return false;
+    }
+    return m_buffers.EnsureCapacity(capacity);
+}
+
+BufferHandle VfxGpuEmitterSimulation::GetParticleBuffer() const noexcept {
+    return m_buffers.GetCurrentParticleBuffer();
+}
+
+BufferHandle VfxGpuEmitterSimulation::GetIndirectDrawCommandBuffer() const noexcept {
+    return m_buffers.GetIndirectDrawCommandBuffer();
+}
+
+BufferHandle VfxGpuEmitterSimulation::GetCounterBuffer() const noexcept {
+    return m_buffers.GetCurrentCounterBuffer();
+}
+
+std::size_t VfxGpuEmitterSimulation::GetCapacity() const noexcept {
+    return m_buffers.GetCapacity();
+}
+
+const VfxGpuEmitterBufferDiagnostics& VfxGpuEmitterSimulation::GetDiagnostics() const noexcept {
+    return m_buffers.GetDiagnostics();
+}
+
+void VfxGpuEmitterSimulation::DestroyPrograms() noexcept {
+    if (m_clearProgram != kInvalidPipelineHandle) {
+        m_computeSystem.DestroyProgram(m_clearProgram);
+        m_clearProgram = kInvalidPipelineHandle;
+    }
+    if (m_simulationProgram != kInvalidPipelineHandle) {
+        m_computeSystem.DestroyProgram(m_simulationProgram);
+        m_simulationProgram = kInvalidPipelineHandle;
+    }
+}
+
+} // namespace AE::Render
