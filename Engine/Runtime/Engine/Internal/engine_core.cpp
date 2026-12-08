@@ -1866,6 +1866,9 @@ void EngineCore::Shutdown() {
     m_lightSystem.reset();
     m_meshRenderer.reset();
     m_cameraSystem.reset();
+    // ComputeSystem owns programs whose destruction calls the render device.
+    // Tear it down before the device (and before the window destroys its context).
+    m_computeSystem.reset();
     m_renderSystem.reset();
 
     m_shaderManager.reset();

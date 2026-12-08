@@ -80,7 +80,7 @@
 #include "physics_constraint_system.h"
 #include "physics_query_system.h"
 #include "i_camera_system.h"
-#include "i_compute_system.h"
+#include "compute_system.h"
 #include "i_light_system.h"
 #include "i_mesh_renderer.h"
 #include "i_render_device.h"
@@ -999,7 +999,7 @@ private:
     std::unique_ptr<Render::IRenderDevice> m_renderDevice;
     std::unique_ptr<Render::Shader::IShaderManager> m_shaderManager;
     std::unique_ptr<Render::IRenderSystem> m_renderSystem;
-    std::unique_ptr<Render::IComputeSystem> m_computeSystem;
+    std::unique_ptr<Render::ComputeSystem> m_computeSystem;
     std::unique_ptr<Render::ICameraSystem> m_cameraSystem;
     std::unique_ptr<Render::IMeshRenderer> m_meshRenderer;
     std::unique_ptr<Render::ILightSystem> m_lightSystem;
