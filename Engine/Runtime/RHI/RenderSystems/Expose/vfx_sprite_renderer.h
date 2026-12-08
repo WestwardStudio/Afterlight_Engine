@@ -216,6 +216,7 @@ private:
     SamplerHandle m_depthSampler = kInvalidSamplerHandle;
 
     std::vector<VfxSpriteBatch> m_preparedBatches;
+    std::vector<VfxGpuSpriteBatch> m_preparedGpuBatches;
     std::vector<VfxRibbonBatch> m_preparedRibbons;
     std::vector<PreparedBatchRange> m_opaqueRanges;
     std::vector<PreparedBatchRange> m_translucentRanges;
