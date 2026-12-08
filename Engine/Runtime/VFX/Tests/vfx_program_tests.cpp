@@ -37,6 +37,35 @@ using namespace Asset;
     });
 }
 
+TEST(VfxProgramTest, RejectsEmptyAndDuplicateEmitterNames) {
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        ParticleEmitterAsset duplicate;
+        duplicate.name = "Main";
+        sys.emitters.push_back(std::move(duplicate));
+
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Error));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("must be unique") != std::string::npos;
+        }), messages.end());
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        ParticleEmitterAsset unnamed;
+        sys.emitters.push_back(std::move(unnamed));
+
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("must not be empty") != std::string::npos;
+        }), messages.end());
+    }
+}
+
 TEST(VfxProgramTest, ReportsAllRequiredCompileErrors) {
     ParticleProgram program;
     std::vector<ParticleCompileMessage> messages;
