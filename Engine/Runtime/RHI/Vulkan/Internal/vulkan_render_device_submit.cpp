@@ -2167,7 +2167,13 @@ bool VulkanRenderDevice::ReadbackLatestPresentedImage(std::span<std::byte> outRG
         // hazard with M2c+: presenting destroys its SubmissionSync pool objects mid-wait
         // paths and a second readback-twiddle could observe/perturb the frame fence between
         // its reset and signal, which deadlocked the following Present's infinite wait.
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            // The queue may still reference frame resources. Keep every transient readback
+            // object alive until device teardown rather than freeing against unknown completion.
+            impl.usable = false;
+            return fail("queue idle failed before readback submission; transient GPU resources retained");
+        }
         VkFenceCreateInfo fenceInfo{};
         fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         ok = impl.vk.vkCreateFence(impl.device, &fenceInfo, nullptr, &readbackFence) ==
@@ -2178,12 +2184,22 @@ bool VulkanRenderDevice::ReadbackLatestPresentedImage(std::span<std::byte> outRG
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1U;
         submitInfo.pCommandBuffers = &copyCommands;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, readbackFence) ==
-             VK_SUCCESS;
+        const VkResult submitResult =
+            impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, readbackFence);
+        if (submitResult != VK_SUCCESS) {
+            impl.usable = false;
+            return fail("readback queue submission failed; transient GPU resources retained");
+        }
     }
     if (ok) {
-        ok = impl.vk.vkWaitForFences(impl.device, 1U, &readbackFence, VK_TRUE, UINT64_MAX) ==
-             VK_SUCCESS;
+        const VkResult waitResult =
+            impl.vk.vkWaitForFences(impl.device, 1U, &readbackFence, VK_TRUE, UINT64_MAX);
+        if (waitResult != VK_SUCCESS) {
+            // Submission succeeded, so the command buffer, fence, staging buffer, and memory
+            // may still be referenced by the device. Do not destroy any of them on a failed wait.
+            impl.usable = false;
+            return fail("readback fence wait failed; transient GPU resources retained");
+        }
     }
     if (readbackFence != VK_NULL_HANDLE) {
         impl.vk.vkDestroyFence(impl.device, readbackFence, nullptr);
@@ -2953,9 +2969,22 @@ RenderOperationResult VulkanRenderDevice::CopyBuffer(const BufferCopyDesc &copy)
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1U;
         submit.pCommandBuffers = &commands;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-        if (ok)
-            ok = impl.vk.vkQueueWaitIdle(impl.presentQueue) == VK_SUCCESS;
+        const VkResult submitResult =
+            impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE);
+        if (submitResult != VK_SUCCESS) {
+            if (submitResult == VK_ERROR_DEVICE_LOST) {
+                impl.usable = false;
+                return RenderOperationResult::DeviceUnavailable;
+            }
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+            return RenderOperationResult::SystemError;
+        }
+        const VkResult waitResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (waitResult != VK_SUCCESS) {
+            // The queue accepted the command buffer; completion is unknown, so retain it.
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
     }
     impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
     return ok ? RenderOperationResult::Success : RenderOperationResult::SystemError;
