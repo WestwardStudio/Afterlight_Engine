@@ -2,6 +2,8 @@
 
 #include "particle_render_bridge.h"
 
+#include <memory>
+
 #include "matrix4x4.h"
 #include "quaternion.h"
 
@@ -153,6 +155,8 @@ bool ParticleRenderBridge::MigrateEmitterToGpu(
 }
 
 
+VfxGpuEmitterResourceStore::~VfxGpuEmitterResourceStore() = default;
+
 VfxGpuEmitterResourceStore::Entry* VfxGpuEmitterResourceStore::FindEntry(
     const VFX::VfxHandle handle, const std::size_t emitterIndex) noexcept {
     const auto it = std::find_if(m_entries.begin(), m_entries.end(),
@@ -193,8 +197,16 @@ bool VfxGpuEmitterResourceStore::MigrateEmitter(
     provisional.handle = handle;
     provisional.emitterIndex = emitterIndex;
     provisional.buffers = std::make_unique<VfxGpuEmitterBuffers>(m_device);
-    // Insert before the ownership commit. If allocation/upload fails, pop_back releases the
-    // provisional buffers while CPU ownership remains authoritative.
+    provisional.simulation = std::make_unique<VfxGpuEmitterSimulation>(
+        m_device, m_computeSystem, *provisional.buffers);
+    const std::size_t initialCapacity =
+        std::max<std::size_t>(1U, instance->GetEmitterState(emitterIndex).liveCount);
+    if (!provisional.simulation->Initialize(initialCapacity, outError)) {
+        return false;
+    }
+
+    // GPU compute programs and persistent buffers must both be ready before CPU ownership
+    // is paused and the seed upload is attempted.
     m_entries.push_back(std::move(provisional));
     Entry& retained = m_entries.back();
     if (!ParticleRenderBridge::MigrateEmitterToGpu(
@@ -215,6 +227,18 @@ const VfxGpuEmitterBuffers* VfxGpuEmitterResourceStore::TryGetBuffers(
     const VFX::VfxHandle handle, const std::size_t emitterIndex) const noexcept {
     const Entry* const entry = FindEntry(handle, emitterIndex);
     return entry != nullptr ? entry->buffers.get() : nullptr;
+}
+
+VfxGpuEmitterSimulation* VfxGpuEmitterResourceStore::TryGetSimulation(
+    const VFX::VfxHandle handle, const std::size_t emitterIndex) noexcept {
+    Entry* const entry = FindEntry(handle, emitterIndex);
+    return entry != nullptr ? entry->simulation.get() : nullptr;
+}
+
+const VfxGpuEmitterSimulation* VfxGpuEmitterResourceStore::TryGetSimulation(
+    const VFX::VfxHandle handle, const std::size_t emitterIndex) const noexcept {
+    const Entry* const entry = FindEntry(handle, emitterIndex);
+    return entry != nullptr ? entry->simulation.get() : nullptr;
 }
 
 std::size_t VfxGpuEmitterResourceStore::RetireInstance(const VFX::VfxHandle handle) noexcept {
