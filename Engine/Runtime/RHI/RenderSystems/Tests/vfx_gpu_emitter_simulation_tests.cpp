@@ -335,6 +335,10 @@ TEST_F(VfxGpuEmitterSimulationGlTest, ResourceStoreOwnsTheBuffersUsedForComputeA
                     .TryGet(0U)->CanSimulateGpu());
 
     VfxGpuSimulationParams params = MakeGpuParams(0U);
+    params.accelerationX = 0.0F;
+    params.accelerationY = 0.0F;
+    params.accelerationZ = 0.0F;
+    params.dragCoefficient = 0.0F;
     params.maxParticles = static_cast<std::uint32_t>(buffers->GetCapacity());
     std::unique_ptr<ICommandBuffer> commands = renderDevice->CreateCommandBuffer();
     ASSERT_NE(commands, nullptr);
