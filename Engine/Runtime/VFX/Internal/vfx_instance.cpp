@@ -656,10 +656,12 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 
 void VfxInstance::Reset(const VfxOwner& initialOwner) {
     VfxOwner safeOwner = initialOwner;
+    Math::Quaternion normalizedRotation;
     if (!Math::IsFinite(safeOwner.position) || !Math::IsFinite(safeOwner.velocity) ||
-        !Math::TryNormalize(safeOwner.rotation, safeOwner.rotation)) {
+        !Math::TryNormalize(safeOwner.rotation, normalizedRotation)) {
         return;
     }
+    safeOwner.rotation = normalizedRotation;
     const bool profilingWasEnabled = m_profilingEnabled;
     m_profilingEnabled = false; // Warm-up is initialization work, not a live-frame sample.
     m_profileFrameActive = false;
