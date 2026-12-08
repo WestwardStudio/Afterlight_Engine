@@ -85,22 +85,26 @@ bool VfxGpuEmitterBuffers::AllocateResourceSet(const std::size_t capacity, Resou
     outSet.drawCommand = createBuffer(sizeof(DrawIndexedIndirectCommand),
                                       BufferUsage::IndirectStorage, BufferMemory::DeviceLocal,
                                       "indirect draw command");
-    outSet.parameters = createBuffer(sizeof(VfxGpuSimulationParams), BufferUsage::Storage,
-                                     BufferMemory::Upload, "simulation parameters");
+    for (std::size_t index = 0U; index < 3U; ++index) {
+        outSet.parameters[index] = createBuffer(sizeof(VfxGpuSimulationParams), BufferUsage::Storage,
+                                                BufferMemory::Upload, "simulation parameter ring");
+    }
 
     if (outSet.particles[0] == kInvalidBufferHandle ||
         outSet.particles[1] == kInvalidBufferHandle ||
         outSet.counters[0] == kInvalidBufferHandle ||
         outSet.counters[1] == kInvalidBufferHandle ||
         outSet.drawCommand == kInvalidBufferHandle ||
-        outSet.parameters == kInvalidBufferHandle) {
+        outSet.parameters[0] == kInvalidBufferHandle ||
+        outSet.parameters[1] == kInvalidBufferHandle ||
+        outSet.parameters[2] == kInvalidBufferHandle) {
         DestroyUnadopted(m_device, outSet);
         return false;
     }
 
     std::vector<BufferHandle> ownedBuffers{
         outSet.particles[0], outSet.particles[1], outSet.counters[0], outSet.counters[1],
-        outSet.drawCommand, outSet.parameters,
+        outSet.drawCommand, outSet.parameters[0], outSet.parameters[1], outSet.parameters[2],
     };
     outSet.lease = m_device.AdoptTransientBuffers(std::move(ownedBuffers));
     if (!outSet.lease) {
@@ -114,7 +118,7 @@ bool VfxGpuEmitterBuffers::AllocateResourceSet(const std::size_t capacity, Resou
 void VfxGpuEmitterBuffers::DestroyUnadopted(IRenderDevice& device, ResourceSet& set) noexcept {
     for (BufferHandle* const buffer : {&set.particles[0], &set.particles[1],
                                        &set.counters[0], &set.counters[1],
-                                       &set.drawCommand, &set.parameters}) {
+                                       &set.drawCommand, &set.parameters[0], &set.parameters[1], &set.parameters[2]}) {
         if (*buffer != kInvalidBufferHandle) {
             device.DestroyBuffer(*buffer);
             *buffer = kInvalidBufferHandle;
@@ -152,7 +156,10 @@ bool VfxGpuEmitterBuffers::Initialize(const std::size_t initialCapacity) {
     m_counters[0] = set.counters[0];
     m_counters[1] = set.counters[1];
     m_drawCommand = set.drawCommand;
-    m_parameters = set.parameters;
+    m_parameters[0] = set.parameters[0];
+    m_parameters[1] = set.parameters[1];
+    m_parameters[2] = set.parameters[2];
+    m_parameterIndex = 0U;
     m_resourceLease = std::move(set.lease);
     m_capacity = capacity;
     m_currentIndex = 0U;
@@ -198,7 +205,10 @@ bool VfxGpuEmitterBuffers::EnsureCapacity(const std::size_t requiredCapacity) {
     m_counters[0] = replacement.counters[0];
     m_counters[1] = replacement.counters[1];
     m_drawCommand = replacement.drawCommand;
-    m_parameters = replacement.parameters;
+    m_parameters[0] = replacement.parameters[0];
+    m_parameters[1] = replacement.parameters[1];
+    m_parameters[2] = replacement.parameters[2];
+    m_parameterIndex = 0U;
     m_resourceLease = std::move(replacement.lease);
     m_capacity = grownCapacity;
     m_currentIndex = 0U;
@@ -289,7 +299,7 @@ bool VfxGpuEmitterBuffers::UploadParameters(const VfxGpuSimulationParams& params
         return false;
     }
 
-    if (!m_device.UpdateBuffer(m_parameters, AsBytes(safeParams))) {
+    if (!m_device.UpdateBuffer(m_parameters[m_parameterIndex], AsBytes(safeParams))) {
         ++m_diagnostics.rejectedOperations;
         return false;
     }
@@ -311,16 +321,33 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
     dispatch.program = program;
     dispatch.groupCountX = static_cast<std::uint32_t>(
         (m_capacity + kVfxGpuParticleWorkgroupSize - 1U) / kVfxGpuParticleWorkgroupSize);
+    ComputeDispatchDesc clearDispatch;
+    clearDispatch.program = clearProgram;
+    clearDispatch.storageBuffers = {
+        {GetNextCounterBuffer(), 0U},
+        {m_drawCommand, 1U},
+    };
+
+    if (!computeSystem.EnqueueDispatch(clearDispatch)) {
+        ++m_diagnostics.rejectedOperations;
+        return false;
+    }
+
+    ComputeDispatchDesc dispatch;
+    dispatch.program = simulationProgram;
+    dispatch.groupCountX = static_cast<std::uint32_t>(
+        (m_capacity + kVfxGpuParticleWorkgroupSize - 1U) / kVfxGpuParticleWorkgroupSize);
     dispatch.storageBuffers = {
         {GetCurrentParticleBuffer(), 0U},
         {GetNextParticleBuffer(), 1U},
         {GetCurrentCounterBuffer(), 2U},
         {GetNextCounterBuffer(), 3U},
         {m_drawCommand, 4U},
-        {m_parameters, 5U},
+        {m_parameters[m_parameterIndex], 5U},
     };
 
     if (!computeSystem.EnqueueDispatch(dispatch)) {
+        computeSystem.ClearQueue();
         ++m_diagnostics.rejectedOperations;
         return false;
     }
@@ -332,7 +359,7 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
     }
 
     const std::size_t recorded = computeSystem.ExecuteQueuedDispatches(commands);
-    if (recorded != 1U) {
+    if (recorded != 2U) {
         computeSystem.ClearQueue();
         ++m_diagnostics.rejectedOperations;
         return false;
@@ -340,6 +367,7 @@ bool VfxGpuEmitterBuffers::RecordStep(ICommandBuffer& commands,
 
     m_currentIndex = 1U - m_currentIndex;
     m_parametersUploaded = false;
+    m_parameterIndex = (m_parameterIndex + 1U) % 3U;
     ++m_diagnostics.dispatchesRecorded;
     return true;
 }
