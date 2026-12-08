@@ -149,6 +149,28 @@ TEST(VfxWorldTest, StopAllowsExistingParticlesToExpireThenRetiresSlot) {
     EXPECT_EQ(world.GetStats().activeInstanceCount, 0U);
 }
 
+TEST(VfxWorldTest, TickContinuesActiveInstancesAfterOtherSlotsAreRetired) {
+    VfxWorld world;
+    const ParticleSystemAsset asset = BuildConfigurableRateSystem(120.0F);
+    const VfxHandle retired = world.SpawnFromAsset("sparse_slots", asset, {}, 1ULL, 11U);
+    const VfxHandle active = world.SpawnFromAsset("sparse_slots", asset, {}, 2ULL, 22U);
+    ASSERT_TRUE(retired.IsValid());
+    ASSERT_TRUE(active.IsValid());
+
+    ASSERT_TRUE(world.Kill(retired));
+    ASSERT_FALSE(world.IsAlive(retired));
+    ASSERT_TRUE(world.IsAlive(active));
+
+    for (int frame = 0; frame < 4; ++frame) {
+        world.Tick(1.0F / 60.0F);
+    }
+
+    const VfxInstance* instance = world.TryGetInstance(active);
+    ASSERT_NE(instance, nullptr);
+    EXPECT_GT(instance->GetLiveCount(), 0U);
+    EXPECT_EQ(world.GetStats().activeInstanceCount, 1U);
+}
+
 TEST(VfxWorldTest, GlobalBudgetProportionallyScalesSpawningWhenOverLimit) {
     VfxWorld world;
     world.SetGlobalParticleBudget(100U);
