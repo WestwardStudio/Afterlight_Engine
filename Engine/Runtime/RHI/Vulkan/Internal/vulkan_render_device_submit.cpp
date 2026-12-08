@@ -45,8 +45,15 @@ RenderOperationResult VulkanRenderDevice::SubmitWithSync(std::unique_ptr<IComman
         if (!unique(signal.semaphore.value))
             return RenderOperationResult::InvalidArgument;
         std::uint64_t current = 0U;
-        if (impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current) != VK_SUCCESS)
+        const VkResult counterResult =
+            impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current);
+        if (counterResult != VK_SUCCESS) {
+            if (counterResult == VK_ERROR_DEVICE_LOST) {
+                impl.usable = false;
+                return RenderOperationResult::DeviceUnavailable;
+            }
             return RenderOperationResult::SystemError;
+        }
         if (!IsSemaphoreSignalValueValid(current, signal.value)) {
             AE_ERROR("VulkanRenderDevice: SubmitWithSync refused a non-increasing signal value");
             return RenderOperationResult::InvalidArgument;
@@ -2479,8 +2486,14 @@ RenderOperationResult VulkanRenderDevice::WaitIdle() {
         if (!m_impl->frameSubmissions.empty())
             return RenderOperationResult::InvalidState;
     }
-    if (m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue) != VK_SUCCESS)
+    const VkResult idleResult = m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
+    if (idleResult != VK_SUCCESS) {
+        if (idleResult == VK_ERROR_DEVICE_LOST) {
+            m_impl->usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
         m_impl->FlushFrameSlotRetirements(slot);
     }
@@ -2510,7 +2523,13 @@ RenderOperationResult VulkanRenderDevice::InsertFence(FenceHandle &output) {
     }
     // An empty submit orders the fence after earlier GPU work. CPU FIFO work was explicitly
     // rejected above; a concurrent later Submit belongs to a later frame, as with Present.
-    if (impl.vk.vkQueueSubmit(impl.presentQueue, 0U, nullptr, entry->second) != VK_SUCCESS) {
+    const VkResult submitResult =
+        impl.vk.vkQueueSubmit(impl.presentQueue, 0U, nullptr, entry->second);
+    if (submitResult != VK_SUCCESS) {
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         impl.vk.vkDestroyFence(impl.device, entry->second, nullptr);
         impl.userFences.erase(entry);
         return RenderOperationResult::SystemError;
@@ -2529,6 +2548,10 @@ RenderOperationResult VulkanRenderDevice::WaitFence(FenceHandle handle, std::uin
         return RenderOperationResult::Success;
     if (result == VK_TIMEOUT)
         return RenderOperationResult::TimedOut;
+    if (result == VK_ERROR_DEVICE_LOST) {
+        m_impl->usable = false;
+        return RenderOperationResult::DeviceUnavailable;
+    }
     return RenderOperationResult::SystemError;
 }
 RenderOperationResult VulkanRenderDevice::DestroyFence(FenceHandle handle) {
