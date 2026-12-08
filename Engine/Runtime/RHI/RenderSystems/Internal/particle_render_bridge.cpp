@@ -185,6 +185,13 @@ void ParticleRenderBridge::ExtractVfx(
 
         for (std::size_t emitterIdx = 0U; emitterIdx < emitterCount; ++emitterIdx) {
             const VFX::ParticleProgram& program = inst.GetProgram(emitterIdx);
+            const VFX::VfxEmitterOwnership* const ownership =
+                inst.GetSimulationOwnership().TryGet(emitterIdx);
+            // This bridge only extracts CPU-resident particle arrays. Pending transfers and GPU-owned
+            // emitters must never leak stale CPU data into sprite, ribbon, mesh, or light batches.
+            if (ownership == nullptr || !ownership->CanSimulateCpu()) {
+                continue;
+            }
             const VFX::VfxEmitterState& state = inst.GetEmitterState(emitterIdx);
             if (!program.enabled || state.liveCount == 0U || program.renderers.empty()) {
                 continue;
