@@ -56,6 +56,10 @@ TEST(VfxInstanceTest, ReservesBoundedWarmStartStorageOnlyForRequiredAttributes) 
     EXPECT_EQ(state.accX.capacity(), 0U);
     EXPECT_EQ(state.collidedThisStep.capacity(), 0U);
 
+    instance.Tick(1.0F / 60.0F, VfxOwner{});
+    EXPECT_TRUE(instance.GetEmitterState(0U).collidedThisStep.empty());
+    EXPECT_EQ(instance.GetEmitterState(0U).collidedThisStep.capacity(), 0U);
+
     // Reset must preserve the warm-start allocation rather than forcing another allocation burst.
     instance.Reset();
     const auto& resetState = instance.GetEmitterState(0U);
