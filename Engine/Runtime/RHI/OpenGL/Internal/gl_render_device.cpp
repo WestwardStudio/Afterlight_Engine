@@ -417,6 +417,7 @@ GlRenderDevice::GlRenderDevice(Window::IWindowManager& windowManager)
     } else {
         glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &m_impl->state.maxCombinedTextureImageUnits);
         glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS, &m_impl->state.maxUniformBufferBindings);
+        glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &m_impl->state.maxUniformBlockSize);
         // Tier 2.2 anisotropy probe: GL_EXT_texture_filter_anisotropic is an EXTENSION on every
         // API (never core), so support is a string scan, not a version check. glGetStringi is
         // core since GL 3.0 — the desktop baseline — and equally present on GLES 3.0.
@@ -1496,6 +1497,10 @@ RenderDeviceCapabilities GlRenderDevice::GetCapabilities() const noexcept {
         return m_impl->state.cachedCapabilities;
     const auto native = RenderFeatureSupport::Native;
     caps.retainedTextures = native;
+    if (m_impl->state.maxUniformBlockSize > 0) {
+        caps.maxUniformBufferSizeBytes =
+            static_cast<std::uint32_t>(m_impl->state.maxUniformBlockSize);
+    }
     const auto &gl = m_impl->state.gl;
     GLint major = 0, minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
