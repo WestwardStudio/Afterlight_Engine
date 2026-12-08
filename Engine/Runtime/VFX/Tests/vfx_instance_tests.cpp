@@ -622,5 +622,26 @@ TEST(VfxInstanceTest, EventOnCollisionSpawnsTargetEmitterParticles) {
     EXPECT_GT(instance.GetEmitterState(1U).liveCount, 0U);
 }
 
+
+TEST(VfxInstanceTest, CpuOwnedEmittersExposeStableCpuOwnershipAndContinueTicking) {
+    ParticleSystemAsset sys = CreateParticleTemplate(ParticleTemplateKind::Fountain);
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+    ASSERT_EQ(instance.GetSimulationOwnership().GetEmitterCount(), instance.GetEmitterCount());
+
+    for (std::size_t i = 0U; i < instance.GetEmitterCount(); ++i) {
+        const VfxEmitterOwnership* ownership = instance.GetSimulationOwnership().TryGet(i);
+        ASSERT_NE(ownership, nullptr);
+        EXPECT_TRUE(ownership->CanSimulateCpu());
+        EXPECT_FALSE(ownership->CanSimulateGpu());
+    }
+
+    const VfxOwner owner{};
+    for (int frame = 0; frame < 6; ++frame) {
+        instance.Tick(1.0F / 60.0F, owner);
+    }
+    EXPECT_GT(instance.GetLiveCount(), 0U);
+}
+
 } // namespace
 } // namespace AE::VFX::Tests
