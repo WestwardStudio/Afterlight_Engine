@@ -407,7 +407,9 @@ TEST_F(VfxGpuEmitterSimulationGlTest, RejectsSpawnRangeThatWouldWrapParticleIds)
     ASSERT_TRUE(simulation->Seed(initial));
 
     VfxGpuSimulationParams params = MakeGpuParams(2U);
-    EXPECT_FALSE(simulation->Step(*commandBuffer, params));
+    std::unique_ptr<ICommandBuffer> commands = renderDevice->CreateCommandBuffer();
+    ASSERT_NE(commands, nullptr);
+    EXPECT_FALSE(simulation->Step(*commands, params));
     EXPECT_EQ(simulation->GetDiagnostics().dispatchesRecorded, 0U);
     EXPECT_EQ(simulation->GetDiagnostics().rejectedOperations, 1U);
 }
