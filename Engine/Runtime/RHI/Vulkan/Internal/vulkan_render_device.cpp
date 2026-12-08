@@ -2013,27 +2013,11 @@ VulkanRenderDevice::~VulkanRenderDevice() {
         }
     }
     if (m_impl->device != VK_NULL_HANDLE) {
-        // Everything below requires a drained queue — never destroy objects mid-frame.
-        // Release any host-unsignaled timeline waits across all frame slots first.
+        // The checked queue-idle drain above already completed all submitted waits and
+        // presentation work. Do not signal application semaphores again or perform a second,
+        // unchecked queue wait during teardown.
         for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
-            for (const auto& [stuckSemaphore, stuckValue] : slot.inFlightWaits) {
-                std::uint64_t current = 0U;
-                if (m_impl->vk.vkGetSemaphoreCounterValue != nullptr &&
-                    m_impl->vk.vkSignalSemaphore != nullptr &&
-                    m_impl->vk.vkGetSemaphoreCounterValue(m_impl->device, stuckSemaphore,
-                                                            &current) == VK_SUCCESS &&
-                    current < stuckValue) {
-                    VkSemaphoreSignalInfo release{};
-                    release.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-                    release.semaphore = stuckSemaphore;
-                    release.value = stuckValue;
-                    static_cast<void>(m_impl->vk.vkSignalSemaphore(m_impl->device, &release));
-                }
-            }
             slot.inFlightWaits.clear();
-        }
-        if (m_impl->presentQueue != VK_NULL_HANDLE) {
-            m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
         }
         m_impl->frameSubmissions.clear();
         for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
