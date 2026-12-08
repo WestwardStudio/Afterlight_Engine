@@ -56,6 +56,12 @@ struct VfxGpuParticleState {
     uvec4 identityFlags;
 };
 
+struct VfxSpriteInstanceData {
+    vec4 positionAndRotation;
+    vec4 velocityAndFrame;
+    vec4 sizeAndColor;
+};
+
 layout(std430, binding = 0) readonly buffer SourceParticleBlock {
     VfxGpuParticleState sourceParticles[];
 };
@@ -85,6 +91,10 @@ layout(std430, binding = 4) buffer DrawCommandBlock {
     int vertexOffset;
     uint firstInstance;
 } drawCommand;
+
+layout(std430, binding = 6) writeonly buffer VfxSpriteInstanceBlock {
+    VfxSpriteInstanceData spriteInstances[];
+};
 
 layout(std430, binding = 5) readonly buffer VfxSimulationParams {
     vec4 frameAcceleration;       // dt, acceleration.xyz
@@ -164,6 +174,21 @@ void main() {
     }
 
     destinationParticles[outputSlot] = particle;
+
+    VfxSpriteInstanceData sprite;
+    sprite.positionAndRotation =
+        vec4(particle.positionAge.xyz, particle.sizeRotationSpin.z);
+    sprite.velocityAndFrame = vec4(particle.velocityLifetime.xyz, 0.0);
+
+    const vec3 safeRgb = max(particle.color.rgb, vec3(0.0));
+    const float hdrScale = max(max(max(safeRgb.r, safeRgb.g), safeRgb.b), 1.0);
+    const vec4 normalizedColor =
+        vec4(safeRgb / hdrScale, clamp(particle.color.a, 0.0, 1.0));
+    const uvec4 rgba8 = uvec4(round(clamp(normalizedColor, 0.0, 1.0) * 255.0));
+    const uint packedColor = rgba8.r | (rgba8.g << 8u) | (rgba8.b << 16u) | (rgba8.a << 24u);
+    sprite.sizeAndColor = vec4(particle.sizeRotationSpin.xy, uintBitsToFloat(packedColor), hdrScale);
+    spriteInstances[outputSlot] = sprite;
+
     atomicAdd(drawCommand.instanceCount, 1u);
 }
 )GLSL";
