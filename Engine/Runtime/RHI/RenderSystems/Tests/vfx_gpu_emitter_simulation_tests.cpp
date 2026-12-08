@@ -82,7 +82,6 @@ namespace {
     std::vector<VfxGpuParticleState> result;
     result.reserve(std::min<std::size_t>(params.maxParticles, source.size() + params.spawnCount));
     const float dt = params.deltaSeconds;
-    const float dragScale = std::max(0.0F, 1.0F - params.dragCoefficient * dt);
     std::uint32_t nextParticleId = 0U;
 
     for (VfxGpuParticleState particle : source) {
@@ -90,9 +89,12 @@ namespace {
         if ((particle.flags & kVfxGpuParticleAlive) == 0U) {
             continue;
         }
-        particle.velocityX = (particle.velocityX + params.accelerationX * dt) * dragScale;
-        particle.velocityY = (particle.velocityY + params.accelerationY * dt) * dragScale;
-        particle.velocityZ = (particle.velocityZ + params.accelerationZ * dt) * dragScale;
+        particle.velocityX +=
+            (params.accelerationX - particle.velocityX * params.dragCoefficient) * dt;
+        particle.velocityY +=
+            (params.accelerationY - particle.velocityY * params.dragCoefficient) * dt;
+        particle.velocityZ +=
+            (params.accelerationZ - particle.velocityZ * params.dragCoefficient) * dt;
         particle.positionX += particle.velocityX * dt;
         particle.positionY += particle.velocityY * dt;
         particle.positionZ += particle.velocityZ * dt;
