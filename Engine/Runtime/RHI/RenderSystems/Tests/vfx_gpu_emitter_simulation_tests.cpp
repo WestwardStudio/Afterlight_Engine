@@ -364,6 +364,9 @@ TEST_F(VfxGpuEmitterSimulationGlTest, StepUpdatesCompactsAndSpawnsWithoutPerStep
     appearance.rows = 2;
     appearance.cols = 4;
     ASSERT_TRUE(simulation->AppendDrawBatch(drawList, std::move(appearance)));
+    VfxSpriteBatch duplicateAppearance;
+    duplicateAppearance.blend = 1;
+    EXPECT_FALSE(simulation->AppendDrawBatch(drawList, std::move(duplicateAppearance)));
     ASSERT_EQ(drawList.gpuSpriteBatches.size(), 1U);
     EXPECT_TRUE(drawList.HasTranslucentBatches());
     EXPECT_EQ(drawList.gpuSpriteBatches[0].spriteInstanceBuffer,
