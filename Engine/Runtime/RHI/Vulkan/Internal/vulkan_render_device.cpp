@@ -1992,6 +1992,20 @@ VulkanRenderDevice::VulkanRenderDevice(Window::IWindowManager* windowManager,
     : m_impl(std::make_unique<Impl>(windowManager, bridge, enableValidationLayers)) {}
 
 VulkanRenderDevice::~VulkanRenderDevice() {
+    if (m_impl->device != VK_NULL_HANDLE && m_impl->presentQueue != VK_NULL_HANDLE) {
+        const VkResult teardownIdle = m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
+        if (teardownIdle != VK_SUCCESS) {
+            // A failed drain leaves GPU completion unknown. Destroying individual resources or
+            // clearing their leases here could race in-flight work; vkDestroyDevice owns final
+            // child-object reclamation for this fail-closed path.
+            AE_WARNING("VulkanRenderDevice: queue did not drain during teardown (result {}); "
+                       "skipping per-resource destruction",
+                       static_cast<int>(teardownIdle));
+            m_impl->usable = false;
+            m_impl->vk.vkDestroyDevice(m_impl->device, nullptr);
+            m_impl->device = VK_NULL_HANDLE;
+        }
+    }
     if (m_impl->device != VK_NULL_HANDLE) {
         // Everything below requires a drained queue — never destroy objects mid-frame.
         // Release any host-unsignaled timeline waits across all frame slots first.
