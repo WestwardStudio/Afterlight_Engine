@@ -56,6 +56,7 @@ private:
     VfxGpuEmitterBuffers m_buffers;
     PipelineHandle m_clearProgram = kInvalidPipelineHandle;
     PipelineHandle m_simulationProgram = kInvalidPipelineHandle;
+    bool m_stepRecordedThisFrame = false;
 };
 
 } // namespace AE::Render
