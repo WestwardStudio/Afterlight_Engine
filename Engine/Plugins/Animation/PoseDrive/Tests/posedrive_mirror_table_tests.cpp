@@ -108,20 +108,29 @@ TEST(PoseDriveMirrorTableTest, PreviewSwapsPairedBonesThenReflectsTheMirrorPlane
     const std::vector<ClipBone> bones{
         ClipBone{"Hips", -1, {}}, ClipBone{"LeftFoot", 0, {}}, ClipBone{"RightFoot", 0, {}}};
     std::vector<Api::PosedJoint> pose{{1.0F, 0.0F, 2.0F, -1}, {2.0F, 1.0F, 3.0F, 0}, {-4.0F, 1.0F, 5.0F, 0}};
-    MirrorTable table = FeetTable();
-    Api::MirrorPreviewPose(pose, bones, std::array<std::pair<std::string, std::string>, 1>{{{"LeftFoot", "RightFoot"}}}, true);
+    const std::array<std::pair<std::string, std::string>, 1> pairs{{{"LeftFoot", "RightFoot"}}};
+    Api::MirrorPreviewPose(pose, bones, pairs, true);
     EXPECT_FLOAT_EQ(pose[0].x, -1.0F);
     EXPECT_FLOAT_EQ(pose[1].x, 4.0F);
     EXPECT_FLOAT_EQ(pose[1].z, 5.0F);
     EXPECT_FLOAT_EQ(pose[2].x, -2.0F);
     EXPECT_FLOAT_EQ(pose[2].z, 3.0F);
-    table.axis = MirrorAxis::Z;
     pose = {{1.0F, 0.0F, 2.0F, -1}, {2.0F, 1.0F, 3.0F, 0}, {-4.0F, 1.0F, 5.0F, 0}};
-    Api::MirrorPreviewPose(pose, bones, std::array<std::pair<std::string, std::string>, 1>{{{"LeftFoot", "RightFoot"}}}, false);
+    Api::MirrorPreviewPose(pose, bones, pairs, false);
     EXPECT_FLOAT_EQ(pose[1].x, -4.0F);
     EXPECT_FLOAT_EQ(pose[1].z, -5.0F);
     EXPECT_FLOAT_EQ(pose[2].x, 2.0F);
     EXPECT_FLOAT_EQ(pose[2].z, -3.0F);
+
+    const auto unchanged = pose;
+    const std::array<std::pair<std::string, std::string>, 1> absent{{{"LeftFoot", "Tail"}}};
+    Api::MirrorPreviewPose(pose, bones, absent, false);
+    EXPECT_FLOAT_EQ(pose[0].x, -1.0F);
+    EXPECT_FLOAT_EQ(pose[1].x, -4.0F);
+    EXPECT_FLOAT_EQ(pose[2].x, 2.0F);
+    std::vector<Api::PosedJoint> incomplete(1U);
+    Api::MirrorPreviewPose(incomplete, bones, pairs, true);
+    EXPECT_EQ(incomplete[0].x, 0.0F);
 }
 
 TEST(PoseDriveMirrorTableTest, ReflectingASampledClipFlipsPositionsFacingAndRotation) {

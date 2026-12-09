@@ -196,7 +196,7 @@ void PoseSearchEditor::PreviewMatch(const int row) {
     m_playing = true;
     m_ticked = false;
     TickPreview();
-    SetStatus("Previewing " + match.clipName + (match.mirrored ? " · mirrored database variant (source preview)" : "") +
+    SetStatus("Previewing " + match.clipName + (match.mirrored ? " · mirrored skeleton preview" : "") +
               " at " + TimeText(m_time) + ".");
 }
 
