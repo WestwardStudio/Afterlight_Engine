@@ -539,7 +539,7 @@ TEST(ExtensionCatalogTest, FiltersPackagesToTheRunningPlatformAndRejectsUnsafeEn
       {"id":"ae.animation.fbx","displayName":"FBX Animation Importer","version":"1.2.0","category":"Animation",
        "description":"Imports animation clips.","packages":[
          {"platform":"android-arm64-v8a","url":"https://cdn.example/fbx-android.aepkg","sha256":")" + digest + R"(","bytes":1024},
-         {"platform":"windows-x64","url":"https://cdn.example/fbx-win.aepkg","sha256":")" + digest + R"(","bytes":2048}]},
+         {"platform":"windows","url":"https://cdn.example/fbx-win.aepkg","sha256":")" + digest + R"(","bytes":2048}]},
       {"id":"Bad ID","displayName":"Unsafe","version":"1.0.0","packages":[]},
       {"id":"ae.bad-url","displayName":"Bad URL","version":"1.0.0","packages":[
          {"platform":"android-arm64-v8a","url":"http://cdn.example/bad","sha256":")" + digest + R"(","bytes":1024}]}
@@ -550,17 +550,17 @@ TEST(ExtensionCatalogTest, FiltersPackagesToTheRunningPlatformAndRejectsUnsafeEn
     ASSERT_EQ(android.size(), 1U);
     EXPECT_EQ(android.front().id, "ae.animation.fbx");
     ASSERT_EQ(android.front().packages.size(), 2U);
-    EXPECT_TRUE(ParseExtensionCatalog(json, "linux-x64").empty());
+    EXPECT_TRUE(ParseExtensionCatalog(json, "linux").empty());
 }
 
 TEST(ExtensionCatalogTest, RejectsWrongSchemaAndOversizedCatalog) {
     std::string error;
     EXPECT_TRUE(ParseExtensionCatalog(R"({"format":"aeextensioncatalog","schemaVersion":99,"extensions":[]})",
-                                      "linux-x64", &error).empty());
+                                      "linux", &error).empty());
     EXPECT_FALSE(error.empty());
     error.clear();
     EXPECT_TRUE(ParseExtensionCatalog(std::string(kMaximumExtensionCatalogBytes + 1U, ' '),
-                                      "linux-x64", &error).empty());
+                                      "linux", &error).empty());
     EXPECT_FALSE(error.empty());
 }
 
@@ -568,10 +568,10 @@ TEST(ExtensionCatalogTest, FetchesPublicCatalogAndReportsOfflineAndInvalidUrl) {
     const std::string digest(64U, 'b');
     const std::string json = R"({"format":"aeextensioncatalog","schemaVersion":1,"extensions":[
       {"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","packages":[
-       {"platform":"linux-x64","url":"https://cdn.example/pose.aepkg","sha256":")" + digest + R"(","bytes":4096}]}]})";
+       {"platform":"linux","url":"https://cdn.example/pose.aepkg","sha256":")" + digest + R"(","bytes":4096}]}]})";
     FakeHttpClient online;
     online.responses["https://catalog.example/extensions.json"] = {true, 200, json, {}};
-    const auto result = FetchExtensionCatalog(online, {"https://catalog.example/extensions.json"}, "linux-x64");
+    const auto result = FetchExtensionCatalog(online, {"https://catalog.example/extensions.json"}, "linux");
     EXPECT_EQ(result.state, ExtensionCatalogState::Online);
     ASSERT_EQ(result.extensions.size(), 1U);
     ASSERT_EQ(online.requests.size(), 1U);
@@ -580,9 +580,9 @@ TEST(ExtensionCatalogTest, FetchesPublicCatalogAndReportsOfflineAndInvalidUrl) {
         [](const HttpHeader& header) { return header.name == "Authorization"; }));
 
     FakeHttpClient offline;
-    EXPECT_EQ(FetchExtensionCatalog(offline, {"https://catalog.example/extensions.json"}, "linux-x64").state,
+    EXPECT_EQ(FetchExtensionCatalog(offline, {"https://catalog.example/extensions.json"}, "linux").state,
               ExtensionCatalogState::Offline);
-    EXPECT_EQ(FetchExtensionCatalog(online, {"http://catalog.example/extensions.json"}, "linux-x64").state,
+    EXPECT_EQ(FetchExtensionCatalog(online, {"http://catalog.example/extensions.json"}, "linux").state,
               ExtensionCatalogState::Failed);
 }
 
