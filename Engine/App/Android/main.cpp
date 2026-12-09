@@ -8,6 +8,7 @@
 #include "project_launcher.h"
 #include <fstream>
 #include <memory>
+#include <sys/stat.h>
 #include <string>
 #include <stdexcept>
 #include "engine_core.h"
@@ -337,6 +338,9 @@ void CopyPlugins(android_app* app) {
             AAsset_close(asset);
             if (chunk < 0 || copied != bytes || !output) {
                 throw std::runtime_error("Android plugin extraction failed: " + name);
+            }
+            if (outputPath.extension() == ".so" && ::chmod(outputPath.c_str(), 0555) != 0) {
+                throw std::runtime_error("Could not make Android plugin library read-only: " + name);
             }
         }
         std::filesystem::remove_all(backup);
