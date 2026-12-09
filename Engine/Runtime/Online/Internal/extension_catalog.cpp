@@ -24,7 +24,12 @@ constexpr std::uint64_t kMaximumPackageBytes = std::uint64_t{8} << 30U;
 
 [[nodiscard]] bool IsHttpsUrl(const std::string& value) {
     if (value.size() < 9U || value.size() > 2048U || !value.starts_with("https://")) return false;
-    return value.find_first_of("\r\n\t ") == std::string::npos;
+    if (value.find_first_of("\r\n\t \\\\") != std::string::npos) return false;
+    const std::size_t hostStart = 8U;
+    const std::size_t hostEnd = value.find_first_of("/:?#", hostStart);
+    const std::string_view host(value.data() + hostStart,
+        (hostEnd == std::string::npos ? value.size() : hostEnd) - hostStart);
+    return !host.empty() && host.find('@') == std::string_view::npos;
 }
 
 [[nodiscard]] bool IsSha256(const std::string& value) {
@@ -52,8 +57,10 @@ std::vector<ExtensionListing> ParseExtensionCatalog(const std::string_view json,
     }
     const Json document = Json::parse(json, nullptr, false);
     if (document.is_discarded() || !document.is_object() ||
-        document.value("format", std::string{}) != kExtensionCatalogFormat ||
-        document.value("schemaVersion", 0U) != kCurrentExtensionCatalogSchemaVersion ||
+        !document.contains("format") || !document.at("format").is_string() ||
+        document.at("format").get<std::string>() != kExtensionCatalogFormat ||
+        !document.contains("schemaVersion") || !document.at("schemaVersion").is_number_integer() ||
+        document.at("schemaVersion").get<std::int64_t>() != kCurrentExtensionCatalogSchemaVersion ||
         !document.contains("extensions") || !document.at("extensions").is_array()) {
         if (errorMessage) *errorMessage = "The extension catalog envelope or schema version is invalid.";
         return output;
