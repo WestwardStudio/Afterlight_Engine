@@ -146,6 +146,29 @@ def stage_plugins(bin_dir: Path, assets: Path, abi: str) -> list[str]:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(item, target)
         names.append(relative.as_posix())
+    manifests = sorted(destination.rglob("*.uplugin"))
+    descriptor_folders = {manifest.parent for manifest in manifests}
+    manifests.extend(path for path in sorted(destination.rglob("plugin.json"))
+                     if path.parent not in descriptor_folders)
+    for manifest in manifests:
+        try:
+            metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"Invalid Android plugin descriptor {manifest}: {error}") from error
+        libraries = metadata.get("libraries", {}) if isinstance(metadata, dict) else None
+        library_name = libraries.get("android") if isinstance(libraries, dict) else None
+        if library_name is None:
+            continue
+        if not isinstance(library_name, str) or not library_name or Path(library_name).name != library_name:
+            raise RuntimeError(f"Invalid Android library name in {manifest}")
+        library = manifest.parent / library_name
+        if not library.is_file() or library.suffix != ".so":
+            raise RuntimeError(f"Android plugin library declared by {manifest} is missing")
+        with library.open("rb") as handle:
+            header = handle.read(20)
+        expected_machine = {"arm64-v8a": 183, "x86_64": 62}[abi]
+        if len(header) < 20 or header[:4] != b"\x7fELF" or header[4] != 2 or header[5] != 1 or int.from_bytes(header[18:20], "little") != expected_machine:
+            raise RuntimeError(f"Android plugin library does not match {abi}: {library}")
     if names:
         (assets / "plugins-files.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
     return names
