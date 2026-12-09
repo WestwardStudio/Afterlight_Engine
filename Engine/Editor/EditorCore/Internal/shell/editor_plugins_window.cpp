@@ -703,7 +703,7 @@ struct EditorPluginsWindow::Impl {
         catalogUrl = url;
         if (!catalogUrlFile.empty()) {
             std::ofstream output(catalogUrlFile, std::ios::binary | std::ios::trunc);
-            if (output) output << catalogUrl << '\\n';
+            if (output) output << catalogUrl << '\n';
         }
         catalogLoading = true;
         if (status) status->setText("Connecting to extension catalog...");
