@@ -6,7 +6,6 @@
 #include "posedrive_api.h"
 #include "posedrive_database.h"
 #include "posedrive_document.h"
-#include "posedrive_movement_pane.h"
 
 #include <chrono>
 #include <cstdint>
@@ -191,7 +190,6 @@ private:
     std::map<AssetId, std::shared_ptr<const PoseClip>> m_ghostClips;
     ae::Widget m_bottomTabs;
     ae::Widget m_bottomStack;
-    std::shared_ptr<MovementPane> m_movementPane;
     std::vector<ae::Widget> m_statRows;
 };
 

@@ -7,6 +7,7 @@
 #include "posedrive_movement.h"
 #include "posedrive_runtime_databases.h"
 #include "posedrive_search.h"
+#include "posedrive_pose_search_editor.h"
 
 #include <algorithm>
 #include <array>
@@ -289,6 +290,15 @@ ae::Widget DatabaseEditor::BuildToolbar() {
     row.Add(m_progress, ae::Slot::Aligned(AE_ALIGN_START, AE_ALIGN_CENTER).Margin(6.0F, 0.0F, 6.0F, 0.0F));
     m_progressText = Dim("");
     row.Add(m_progressText, Centre());
+    ae::Widget openSearch = ae::ToolButton("search", "Open the dedicated Pose Search workspace", "Pose Search");
+    openSearch.OnClick(Guard(weak, [](DatabaseEditor& self) {
+        if (self.m_document.IsDirty()) {
+            self.Save();
+            if (self.m_document.IsDirty()) return;
+        }
+        static_cast<void>(OpenPoseSearchInWindow(self.m_path));
+    }));
+    row.Add(openSearch, Centre());
     return row;
 }
 
@@ -533,7 +543,7 @@ ae::Widget DatabaseEditor::BuildCenter() {
 
     // The panels under the preview: one at a time, chosen by the tabs.
     ae::Widget bottom = ae::VBox();
-    m_bottomTabs = ae::Segmented({"Channels", "Statistics", "Search", "Movement"}, 0);
+    m_bottomTabs = ae::Segmented({"Channels", "Statistics", "Search"}, 0);
     m_bottomTabs.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) { self.ShowBottomTab(event.row); }));
     ae::Widget tabRow = ae::HBox();
     tabRow.Padding(6.0);
@@ -543,8 +553,6 @@ ae::Widget DatabaseEditor::BuildCenter() {
     m_bottomStack.Add(BuildChannelsPane());
     m_bottomStack.Add(BuildStatisticsPane());
     m_bottomStack.Add(BuildSearchPane());
-    m_movementPane = std::make_shared<MovementPane>(m_document, Guard(weak, [](DatabaseEditor& self) { self.Changed(); }));
-    m_bottomStack.Add(m_movementPane->Build());
     bottom.Add(ae::Panel().Add(m_bottomStack), ae::Slot::Fill());
     ShowBottomTab(0);
 
@@ -668,9 +676,6 @@ void DatabaseEditor::SetStatus(const std::string& text, const bool problem) {
 }
 
 void DatabaseEditor::Refresh() {
-    if (m_movementPane) {
-        m_movementPane->Refresh();
-    }
     const bool building = IsBuilding();
     m_saveButton.Enabled(m_document.IsDirty());
     m_undoButton.Enabled(m_document.CanUndo() && !building);
