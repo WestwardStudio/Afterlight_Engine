@@ -262,10 +262,12 @@ def is_nested_plugin_path(path: Path, mod_dir: Path) -> bool:
 
 
 def should_build_plugin_modules(target, toolchain) -> bool:
-    """Whether this target emits standalone plugin libraries, including the Android in-process editor."""
-    return target.target_type in ("Editor", "Test") or (
-        toolchain.is_android and target.name == "AEditorAndroid"
-    )
+    """Whether this target ships plugin libraries for an editor, test host, or game runtime."""
+    if target.target_type in ("Editor", "Test", "Game"):
+        return True
+    # Android's runtime and in-process editor are Program targets because they are loaded by
+    # NativeActivity. They still host the same dynamic plugin system as desktop executables.
+    return toolchain.is_android and target.name in ("AEditorAndroid", "AEAndroid")
 
 
 class ModuleInfo:
