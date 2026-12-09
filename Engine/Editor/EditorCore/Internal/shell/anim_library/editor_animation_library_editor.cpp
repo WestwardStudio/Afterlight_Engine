@@ -647,6 +647,9 @@ void EditorAnimationLibraryWindow::ShowAddMenu(const prism::Rect anchor) {
         ShowPluginsWindow(m_editor);
     }, "", prism::Icon::Globe));
     if (!fresh.empty()) items.push_back(prism::MenuItem::Sep());
+    if (fresh.empty()) {
+        items.push_back(prism::MenuItem::Item("Every clip of the project is in the library", {}).disabled());
+    }
     if (fresh.size() > 1U) {
         items.push_back(prism::MenuItem::Item("Add All (" + std::to_string(fresh.size()) + ")", [this, fresh] { AddClips(fresh); }, "",
                                               prism::Icon::Plus));
