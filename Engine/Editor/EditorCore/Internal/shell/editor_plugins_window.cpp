@@ -740,7 +740,7 @@ struct EditorPluginsWindow::Impl {
             auto details = prism::vbox(2.0F);
             details->add(prism::make<prism::Label>(listing.displayName + "  " + listing.version, prism::FontRole::Regular));
             details->add(prism::make<prism::Label>(listing.description, prism::FontRole::Small));
-            auto install = prism::make<prism::Button>("Install", prism::Icon::Download, prism::ButtonStyle::Primary);
+            auto install = prism::make<prism::Button>("Install", prism::Icon::Plus, prism::ButtonStyle::Primary);
             install->onClick = [this, listing, selected = *package] { StartInstall(listing, selected); };
             row->add(details, prism::Slot{1.0F});
             row->add(install);
@@ -794,12 +794,10 @@ struct EditorPluginsWindow::Impl {
                 activeDownload->Wait();
                 const std::string message = activeDownload->Message();
                 if (state == Online::ExtensionDownload::State::Installed) {
-                    const std::filesystem::path installed = activeDownload->GetState() == Online::ExtensionDownload::State::Installed
-                        ? manager.SettingsFile().parent_path() / ".staging" : std::filesystem::path{};
-                    static_cast<void>(installed);
-                    const std::filesystem::path pluginFolder =
-                        manager.SettingsFile().parent_path() / activeDownload->Message();
-                    static_cast<void>(pluginFolder);
+                    const std::filesystem::path installed = activeDownload->InstalledDirectory();
+                    if (!installed.empty() && manager.Find(installed.filename().string()) == nullptr) {
+                        manager.DiscoverFolder(installed, "project", Plugins::PluginManager::CurrentPlatform());
+                    }
                     if (status) status->setText(message + " Restart the editor to load the extension.");
                 } else if (status) {
                     status->setText(message);
