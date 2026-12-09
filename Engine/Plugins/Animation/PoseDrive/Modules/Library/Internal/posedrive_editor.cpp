@@ -7,6 +7,7 @@
 #include "posedrive_editor_io.h"
 #include "posedrive_environment_editor.h"
 #include "posedrive_router_editor.h"
+#include "posedrive_schema_editor.h"
 #include "posedrive_interaction_editor.h"
 #include "posedrive_takedown_editor.h"
 #include "posedrive_traversal_editor.h"
@@ -894,6 +895,15 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(type))) {
         return false;
     }
+    ae::AssetType schema;
+    schema.extension = std::string(kPoseSchemaExtension);
+    schema.label = "Pose Schema";
+    schema.group = "Animation";
+    schema.create = [](const std::string& path) { return CreateStarterPoseSchema(MakeEditorIo(), PathFromUtf8(path)); };
+    schema.open = [](const std::string& path) { return OpenSchemaInWindow(path); };
+    if (!ae::RegisterAssetType(std::move(schema))) {
+        return false;
+    }
     ae::AssetType router;
     router.extension = std::string(kPoseRouterExtension);
     router.label = "Pose Router";
@@ -946,6 +956,7 @@ bool RegisterEditor() {
 }
 
 void ShutdownEditor() {
+    ShutdownSchemaEditor();
     for (auto& [path, open] : Windows()) {
         open.window.Close();
     }

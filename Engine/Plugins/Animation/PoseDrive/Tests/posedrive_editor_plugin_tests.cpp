@@ -34,12 +34,24 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
     const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".aeposedb");
     EXPECT_EQ(type.label, "Pose Database");
     EXPECT_EQ(type.addGroup, "Animation");
+    const Editor::EditorAssetTypeExtension schemaType = Editor::EditorAssetTypes().Find(".aesc");
+    EXPECT_EQ(schemaType.label, "Pose Schema");
+    EXPECT_EQ(schemaType.addGroup, "Animation");
 
     const std::filesystem::path directory = ::AE::Tests::ScratchRoot() / "posedrive_editor_plugin";
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     const std::filesystem::path file = directory / "Locomotion.aeposedb";
     ASSERT_TRUE(type.create(file.generic_string()));
+    const std::filesystem::path schemaFile = directory / "Humanoid.aesc";
+    ASSERT_TRUE(schemaType.create(schemaFile.generic_string()));
+    const auto schemaEnvelope = Asset::ReadAeFile(schemaFile);
+    ASSERT_TRUE(schemaEnvelope.has_value());
+    EXPECT_EQ(schemaEnvelope->first.assetType, Asset::AssetKind::PoseSchema);
+    PoseSchema standalone;
+    ASSERT_TRUE(ParsePoseSchemaAsset(std::string(reinterpret_cast<const char*>(schemaEnvelope->second.data()),
+                                                  schemaEnvelope->second.size()), standalone));
+    EXPECT_EQ(standalone, Api::MakeStarterSchema());
 
     // What the plugin wrote is a Pose Database the engine itself reads, with the starter schema.
     const auto envelope = Asset::ReadAeFile(file);
@@ -55,6 +67,7 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
 
     EXPECT_TRUE(host.Unload("ae.posedrive"));
     EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aeposedb").extension.empty()) << "the type goes with the plugin";
+    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aesc").extension.empty()) << "the schema type goes with the plugin";
     PluginServices::UnregisterEditorPluginServices(services);
     std::filesystem::remove_all(directory);
 }
