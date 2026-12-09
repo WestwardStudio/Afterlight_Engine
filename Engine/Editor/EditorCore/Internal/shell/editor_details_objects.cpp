@@ -576,10 +576,14 @@ void EditorDetails::AddSkeletonSource(const int category, const Entry& entry, co
             std::string ext = file.relativePath.extension().string();
             std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
             bool hasRig = (source != nullptr && source->hasSkeleton);
-            if (!hasRig && ext == ".aemodel") {
+            if (!hasRig && (ext == ".aemodel" || ext == ".amdl")) {
                 std::filesystem::path skelPath = snapshot.contentRoot / file.relativePath;
-                skelPath.replace_extension(".aeskel");
+                skelPath.replace_extension(".askl");
                 std::error_code ec;
+                if (!std::filesystem::is_regular_file(skelPath, ec)) {
+                    skelPath.replace_extension(".aeskel");
+                    ec.clear();
+                }
                 hasRig = std::filesystem::is_regular_file(skelPath, ec);
             }
             if (!hasRig) {

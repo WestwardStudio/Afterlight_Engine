@@ -655,7 +655,7 @@ void Editor::ReloadRetargetedFiles(const std::vector<std::filesystem::path>& fil
         }
         wanted.insert(identity(file));
         const std::string ext = Lower(file.extension().string());
-        if (ext == ".aemodel" || ext == ".aeskel") {
+        if (ext == ".aemodel" || ext == ".amdl" || ext == ".aeskel" || ext == ".askl") {
             static_cast<void>(database.Register(file));
         }
     }
@@ -983,7 +983,7 @@ bool Editor::UndoLastRetarget() {
         for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(modelFile.parent_path(), dirErr)) {
             const std::string name = entry.path().filename().string();
             const std::string extension = Lower(entry.path().extension().string());
-            if (entry.path() != modelFile && name.starts_with(prefix) && (extension == ".aemodel" || extension == ".aeskel")) {
+            if (entry.path() != modelFile && name.starts_with(prefix) && (extension == ".aemodel" || extension == ".amdl" || extension == ".aeskel" || extension == ".askl")) {
                 files.push_back(entry.path());
             }
         }

@@ -3046,7 +3046,7 @@ private:
     void TickExternalContentWatcher();
     void SeedObservedContentTree(const Asset::ProjectFileSnapshot& snapshot);
     /// Registers the converted mesh at `importedModel` and every published asset beside it -
-    /// its `.aemat` materials, its `.aetex` textures, its `.aeskel` rig.
+    /// its `.amat` materials, its `.atex` textures, its `.askl` rig (legacy `.aeskel` remains readable).
     ///
     /// The importer registers those as it writes them, but a cached import is a cache hit for the
     /// CONVERSION, not for the asset database: the importer never runs, so nothing it would have
