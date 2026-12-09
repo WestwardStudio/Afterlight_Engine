@@ -269,20 +269,10 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     static_cast<void>(absent->Step(absentContext));
     EXPECT_NE(absent->Explain().find("\"elsewhere\" are not loaded"), std::string::npos) << absent->Explain();
 
-    // The traversal node plays nothing when there is nothing to traverse, and says so.
-    const auto traversalType = Scene::AnimationExternalNodes().Find(std::string(kTraversalNodeType));
-    ASSERT_NE(traversalType, nullptr);
-    rulesName.text = "course";
-    node.externalType = std::string(kTraversalNodeType);
-    node.externalParameters = {databaseAgain, rulesName, probe};
-    EXPECT_EQ(traversalType->Validate(node), "");
-    auto traversalOnly = traversalType->Create(node);
-    ASSERT_NE(traversalOnly, nullptr);
-    Scene::AnimationExternalContext onlyContext{node, parameters, 0.1F, Asset::AssetGuid{}, 0.0, false};
-    EXPECT_FALSE(traversalOnly->Step(onlyContext).has_value());
-    EXPECT_NE(traversalOnly->Explain().find("no traversal to play"), std::string::npos) << traversalOnly->Explain();
+    // Traversal-only behavior is a setting of the main Pose Search node, not another node type.
+    EXPECT_EQ(Scene::AnimationExternalNodes().Find("posedrive.traversal_search"), nullptr);
     node.externalType = std::string(kPoseSearchNodeType);
-    node.externalParameters = {databaseId};
+    node.externalParameters = {databaseAgain, rulesName, probe};
 
     // A node with an environment profile finds it in the project; one that names a profile the project lacks is refused.
     Scene::AnimationExternalParameter profileName;
@@ -415,7 +405,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     EXPECT_EQ(roleFields.size(), 1U) << "the interaction is the only thing to choose";
     // The search nodes offer their usual settings, with the project's databases, routers, traversal rules and environment
     // profiles to choose from; a new node holds each at its default and says what is missing.
-    for (const std::string_view searchName : {kPoseSearchNodeType, kTraversalNodeType}) {
+    for (const std::string_view searchName : {kPoseSearchNodeType}) {
         const auto searchType = Scene::AnimationExternalNodes().Find(std::string(searchName));
         ASSERT_NE(searchType, nullptr);
         Scene::AnimationGraphNode searchNode = node;
