@@ -125,7 +125,7 @@ inline constexpr GUID kIidIFileOpenDialog{
     if (!pickFolders) {
         static constexpr COMDLG_FILTERSPEC kFilters[] = {
             {L"All Supported Assets",
-             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.aeshader;*.glsl;*.aeanim"},
+             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.aeshader;*.ashd;*.glsl;*.aeanim;*.aanm;*.ascn;*.aent;*.apfb;*.awbp;*.amdl;*.atex;*.amat;*.askl;*.aanl;*.afnt;*.amnt;*.abp;*.avfx;*.aaud;*.atbl;*.apdb;*.aprtr;*.atrv;*.aenv;*.aint;*.atkd"},
             {L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.aeanim)", L"*.fbx;*.gltf;*.glb;*.obj;*.aeanim"},
             {L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr"},
             {L"Audio (*.wav;*.ogg;*.mp3)", L"*.wav;*.ogg;*.mp3"},
@@ -242,7 +242,8 @@ std::optional<std::filesystem::path> Editor::RenameContentAsset(const std::files
         }
     }
     const std::string ext = LowerExtension(*target);
-    const bool isSceneOrEntityOrPrefab = (ext == ".aentity" || ext == ".aeprefab" || ext == ".aescene");
+    const bool isSceneOrEntityOrPrefab = (ext == ".aentity" || ext == ".aeprefab" || ext == ".aescene" ||
+                                          ext == ".aent" || ext == ".apfb" || ext == ".ascn");
 
     if (m_entityEditSession.has_value() && m_entityEditSession->assetPath == file) {
         m_entityEditSession->assetPath = *target;
@@ -490,7 +491,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
     request.mode = FilePickerMode::Open;
     request.allowMultiSelect = true;
     request.title = "Import Assets";
-    request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".aeanim", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".aeshader", ".glsl"};
+    request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".aeanim", ".aanm", ".ascn", ".aent", ".apfb", ".awbp", ".amdl", ".atex", ".amat", ".ashd", ".askl", ".aanl", ".afnt", ".amnt", ".abp", ".avfx", ".aaud", ".atbl", ".apdb", ".aprtr", ".atrv", ".aenv", ".aint", ".atkd", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".aeshader", ".glsl"};
     request.onPick = [this, destDir](const std::filesystem::path& chosen) {
         static_cast<void>(ImportExternalFiles({chosen}, destDir));
     };
@@ -691,7 +692,7 @@ void Editor::OpenCreateShaderModal(const std::filesystem::path& targetDirectory,
     if (fullDir.is_relative()) {
         fullDir = contentRoot / fullDir;
     }
-    const std::filesystem::path fullDefault = fullDir / "NewShader.aeshader";
+    const std::filesystem::path fullDefault = fullDir / "NewShader.ashd";
     const std::filesystem::path relDefault = fullDefault.lexically_relative(contentRoot);
     m_createShaderModal.shaderPathText = (relDefault.empty() || *relDefault.begin() == "..") ? fullDefault.generic_string() : relDefault.generic_string();
 }

@@ -2698,7 +2698,7 @@ void DeclareMediaAndUI(std::vector<TypeMetadataEntry>& entries) {
                          Declare<&UIView3DComponent::rect>("rect", "Rect", kPropertyTypeRect),
                          WithTooltip(WithCustomDrawer(Declare<&UIView3DComponent::assetPath>(
                                                                 "assetPath", "Model", kPropertyTypeString),
-                                                            "file:aentity,aeprefab"),
+                                                            "file:aentity,aeprefab,aent,apfb"),
                                         "The entity asset stood on the Stage's ModelSpot: a character, a weapon, a car ... Empty shows the Stage alone"),
                          InGroup(Declare<&UIView3DComponent::yawDegrees>("yawDegrees", "Turn", kPropertyTypeFloat),
                                     "Motion"),
