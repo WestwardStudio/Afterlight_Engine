@@ -5,6 +5,7 @@
 #include "editor_chrome.h"
 #include "editor_asset_table.h"
 #include "editor_host.h"
+#include "editor_plugins_window.h"
 
 #include "animation_clip_asset.h"
 #include "animation_library_asset.h"
@@ -373,6 +374,9 @@ prism::Ref<prism::Widget> EditorAnimationLibraryWindow::BuildTitleBar() {
         std::vector<prism::MenuItem> items;
         items.push_back(prism::MenuItem::Item("Add Animation...", [this] { ShowAddMenu(m_addButton ? m_addButton->rect() : prism::Rect{}); }, "",
                                               prism::Icon::Plus));
+        items.push_back(prism::MenuItem::Item("Manage Animation Extensions...", [this] {
+            ShowPluginsWindow(m_editor);
+        }, "", prism::Icon::Globe));
         items.push_back(prism::MenuItem::Item("Show in Asset Table", [this] {
             std::error_code error;
             const std::filesystem::path relative =
@@ -639,6 +643,10 @@ void EditorAnimationLibraryWindow::ShowAddMenu(const prism::Rect anchor) {
     std::sort(fresh.begin(), fresh.end());
 
     std::vector<prism::MenuItem> items;
+    items.push_back(prism::MenuItem::Item("Browse Animation Extensions...", [this] {
+        ShowPluginsWindow(m_editor);
+    }, "", prism::Icon::Globe));
+    if (!fresh.empty()) items.push_back(prism::MenuItem::Sep());
     if (fresh.size() > 1U) {
         items.push_back(prism::MenuItem::Item("Add All (" + std::to_string(fresh.size()) + ")", [this, fresh] { AddClips(fresh); }, "",
                                               prism::Icon::Plus));
