@@ -31,7 +31,7 @@ std::string ProfileProblem(const ae::GraphNode& node) {
     return "the environment profile \"" + id + "\" is not in the project";
 }
 
-std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node, const bool traversalOnly = false) {
+std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node) {
     std::vector<NodeSetting> settings;
     for (std::uint32_t i = 0U; i < node.SettingCount(); ++i) {
         std::int32_t kind = AE_GRAPH_SETTING_FLOAT;
@@ -58,13 +58,6 @@ std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node, const bool trav
             settings.insert(settings.begin(), std::make_move_iterator(base.begin()), std::make_move_iterator(base.end()));
         }
         break;
-    }
-    if (traversalOnly) {
-        NodeSetting only;
-        only.name = "traversal.only";
-        only.kind = SettingKind::Bool;
-        only.value = 1.0F;
-        settings.push_back(std::move(only));
     }
     return settings;
 }
@@ -203,9 +196,8 @@ ae::GraphField TextField(std::string name, std::string label, std::string toolti
 
 class NodeType final : public ae::GraphNodeType {
 public:
-    explicit NodeType(const bool traversalOnly) : m_traversalOnly(traversalOnly) {}
     [[nodiscard]] std::string Name() const override {
-        return std::string(m_traversalOnly ? kTraversalNodeType : kPoseSearchNodeType);
+        return std::string(kPoseSearchNodeType);
     }
     /// Every setting an author usually sets (see `PoseSearchFields`); a setting the file holds that is not here, such as
     /// `bind.<channel>` or `category.<id>`, is shown by the editor as it is.
@@ -257,7 +249,7 @@ public:
         if (std::string problem = ProfileProblem(node); !problem.empty()) {
             return problem;
         }
-        return ValidatePoseSearchSettings(ReadSettings(node, m_traversalOnly), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get(), LoadedTraversals().get());
+        return ValidatePoseSearchSettings(ReadSettings(node), *LoadedDatabases(), SearchSettings{}, LoadedRouters().get(), LoadedTraversals().get());
     }
     [[nodiscard]] std::unique_ptr<ae::GraphNodeInstance> Create(const ae::GraphNode& node) const override {
         EnsureDatabase(node);
@@ -271,8 +263,6 @@ public:
         return std::make_unique<Instance>(std::move(made));
     }
 
-private:
-    bool m_traversalOnly = false;
 };
 
 RoleSettings ReadRoleSettings(const ae::GraphNode& node) {
@@ -486,7 +476,7 @@ std::shared_ptr<TakedownLibrary> LoadedTakedowns() {
 }
 
 bool RegisterPoseSearchGraphNode() {
-    return ae::RegisterGraphNodeType(std::make_shared<NodeType>(false)) && ae::RegisterGraphNodeType(std::make_shared<NodeType>(true)) &&
+    return ae::RegisterGraphNodeType(std::make_shared<NodeType>()) &&
            ae::RegisterGraphNodeType(std::make_shared<RoleNodeType>()) &&
            ae::RegisterGraphNodeType(std::make_shared<TakedownRoleNodeType>());
 }
