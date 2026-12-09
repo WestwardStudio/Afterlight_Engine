@@ -187,7 +187,7 @@ void PoseSearchEditor::PreviewMatch(const int row) {
     m_previewGuid = match.clip;
     m_previewLooping = match.looping;
     m_previewClip = std::move(loaded);
-    m_time = match.time * static_cast<double>(match.speed);
+    m_time = match.time;
     m_playing = true;
     m_ticked = false;
     TickPreview();
