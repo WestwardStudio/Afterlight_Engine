@@ -352,11 +352,26 @@ void ExtensionDownload::Run() {
         Finish(State::Failed, "The extension download metadata is invalid.");
         return;
     }
-    const std::filesystem::path stagingRoot = m_extensionsRoot / ".staging";
     std::error_code error;
+    std::filesystem::create_directories(m_extensionsRoot, error);
+    if (error) {
+        Finish(State::Failed, "Unable to prepare the extension root: " + error.message());
+        return;
+    }
+    const auto rootStatus = std::filesystem::symlink_status(m_extensionsRoot, error);
+    if (error || std::filesystem::is_symlink(rootStatus) || !std::filesystem::is_directory(rootStatus)) {
+        Finish(State::Failed, "The extension root must be a real directory, not a symbolic link.");
+        return;
+    }
+    const std::filesystem::path stagingRoot = m_extensionsRoot / ".staging";
     std::filesystem::create_directories(stagingRoot, error);
     if (error) {
         Finish(State::Failed, "Unable to prepare extension download storage: " + error.message());
+        return;
+    }
+    const auto stagingStatus = std::filesystem::symlink_status(stagingRoot, error);
+    if (error || std::filesystem::is_symlink(stagingStatus) || !std::filesystem::is_directory(stagingStatus)) {
+        Finish(State::Failed, "The extension staging path must be a real directory.");
         return;
     }
     const std::filesystem::path archive = stagingRoot /
