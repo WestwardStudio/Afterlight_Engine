@@ -63,6 +63,7 @@ ae::Widget PoseSearchEditor::Body() {
     m_status=Dim("");
     root.Add(m_status);
     Refresh();
+    if (m_selected >= 0) { LoadPreview(); RefreshTags(); }
     return root;
 }
 
@@ -280,7 +281,7 @@ void PoseSearchEditor::FindSimilar() {
 }
 
 void PoseSearchEditor::LoadPreview() {
-    m_previewClip.reset();m_time=0.0;
+    m_previewClip.reset();m_previewGuid=0U;m_previewLooping=false;m_time=0.0;m_ticked=false;
     if(m_selected<0||m_selected>=static_cast<int>(m_document.Clips().size()))return;
     const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
     const std::string path=ae::ResolveGuid(clip.clip);
