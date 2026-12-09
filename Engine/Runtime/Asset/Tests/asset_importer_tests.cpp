@@ -68,7 +68,7 @@ TEST_F(AssetImporterTest, ClassifySource_ReportsAuthorityAndRawParserBoundary) {
         std::string_view diagnostic;
     };
 
-    constexpr std::array<ClassificationCase, 38> kCases = {{
+    constexpr std::array<ClassificationCase, 39> kCases = {{
         {"Readme.TXT", AssetImportSourceKind::PlainText, "txt", true, false,
          "built-in text parser is registered"},
         {"Character.AEMODEL", AssetImportSourceKind::MeshEnvelope, "aemodel", true, false,
@@ -144,6 +144,8 @@ TEST_F(AssetImporterTest, ClassifySource_ReportsAuthorityAndRawParserBoundary) {
         {"Character.AINT", AssetImportSourceKind::PoseInteractionEnvelope, "aint", true, false,
          "built-in generic copy importer is registered"},
         {"Character.ATKD", AssetImportSourceKind::PoseTakedownEnvelope, "atkd", true, false,
+         "built-in generic copy importer is registered"},
+        {"Humanoid.AESC", AssetImportSourceKind::PoseSchemaEnvelope, "aesc", true, false,
          "built-in generic copy importer is registered"},
     }};
 
@@ -259,6 +261,13 @@ TEST_F(AssetImporterTest, Import_RegistrationFailureReturnsInvalidAfterSuccessfu
 
     std::filesystem::remove(sourcePath);
     std::filesystem::remove(destinationPath);
+}
+
+TEST_F(AssetImporterTest, PoseSchemaExtensionMapsToItsDedicatedEnvelopeKind) {
+    EXPECT_EQ(ExpectedAssetKindForExtension(".aesc"), AssetKind::PoseSchema);
+    EXPECT_TRUE(IsCookableNativeEnvelopeExtension(".aesc"));
+    EXPECT_EQ(ClassifyImportSourceKindForExtension(".aesc"), AssetImportSourceKind::PoseSchemaEnvelope);
+    EXPECT_EQ(AssetImportSourceKindLabel(AssetImportSourceKind::PoseSchemaEnvelope), "poseSchemaEnvelope");
 }
 
 TEST_F(AssetImporterTest, Import_GenericImporter_CopiesFileAndRegistersGuid) {

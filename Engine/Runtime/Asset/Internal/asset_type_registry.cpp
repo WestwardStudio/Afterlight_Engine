@@ -15,7 +15,7 @@ struct EnvelopeExtensionEntry final {
     bool cookableContent;
 };
 
-constexpr std::array<EnvelopeExtensionEntry, 50> kEnvelopeExtensionTable{{
+constexpr std::array<EnvelopeExtensionEntry, 51> kEnvelopeExtensionTable{{
     {"aescene", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
     {"aeprefab", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
     {"aentity", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
@@ -43,6 +43,7 @@ constexpr std::array<EnvelopeExtensionEntry, 50> kEnvelopeExtensionTable{{
     {"aeenvironment", AssetKind::PoseEnvironment, AssetImportSourceKind::PoseEnvironmentEnvelope, true},
     {"aeinteraction", AssetKind::PoseInteraction, AssetImportSourceKind::PoseInteractionEnvelope, true},
     {"aetakedown", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
+    {"aesc", AssetKind::PoseSchema, AssetImportSourceKind::PoseSchemaEnvelope, true},
     {"ascn", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
     {"aent", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
     {"apfb", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
@@ -68,7 +69,7 @@ constexpr std::array<EnvelopeExtensionEntry, 50> kEnvelopeExtensionTable{{
     {"atkd", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
 }};
 
-constexpr std::array<std::string_view, 48> kBuiltInGenericEnvelopeExtensions{{
+constexpr std::array<std::string_view, 49> kBuiltInGenericEnvelopeExtensions{{
     "aescene",
     "aeprefab",
     "aentity",
@@ -94,6 +95,7 @@ constexpr std::array<std::string_view, 48> kBuiltInGenericEnvelopeExtensions{{
     "aeenvironment",
     "aeinteraction",
     "aetakedown",
+    "aesc",
     "ascn",
     "aent",
     "apfb",
@@ -309,6 +311,8 @@ std::string_view AssetImportSourceKindLabel(const AssetImportSourceKind kind) no
             return "poseInteractionEnvelope";
         case AssetImportSourceKind::PoseTakedownEnvelope:
             return "poseTakedownEnvelope";
+        case AssetImportSourceKind::PoseSchemaEnvelope:
+            return "poseSchemaEnvelope";
         case AssetImportSourceKind::ParticleSystemEnvelope:
             return "particleSystemEnvelope";
         case AssetImportSourceKind::DataTableEnvelope:

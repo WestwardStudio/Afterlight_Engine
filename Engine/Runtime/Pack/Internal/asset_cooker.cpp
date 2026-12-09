@@ -199,6 +199,17 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
         Asset::PoseTakedownAsset v;
         return Asset::LoadPoseTakedownAsset(path,v);
     }
+    case Asset::AssetKind::PoseSchema: {
+        const auto& bytes = envelope->second;
+        try {
+            const Json document = Json::parse(reinterpret_cast<const char*>(bytes.data()),
+                reinterpret_cast<const char*>(bytes.data()) + bytes.size());
+            return document.is_object() && document.value("format", std::string{}) == "ae-pose-schema-v1" &&
+                   document.contains("schema") && document.at("schema").is_string();
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
     case Asset::AssetKind::ParticleSystem: {
         Asset::ParticleSystemAsset v;
         if (!Asset::LoadParticleSystemAsset(path, v)) return false;
