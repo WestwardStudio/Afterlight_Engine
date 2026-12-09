@@ -507,15 +507,15 @@ struct ExtractedModelAnimations final {
 
     // The animation is named after its file, everywhere: one take is "<FBX>.aanm"; several are
     // "<FBX>_<take>.aanm", the take without its "Armature|"-style prefix. The DCC tool's own take
-    // label ("Take 001", an exporter's name) is suppressed or mapped to <FBX>.aeanim.
+    // label ("Take 001", an exporter's name) is suppressed or mapped to <FBX>.aanm.
     const auto clipPath = [&absoluteSource, &takes](const std::string& clipId) {
         if (takes.size() == 1U) {
-            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".aeanim");
+            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".aanm");
         }
         const std::size_t bar = clipId.find_last_of('|');
         const std::string take = bar == std::string::npos ? clipId : clipId.substr(bar + 1U);
         if (IsGenericTakeName(take)) {
-            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".aeanim");
+            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".aanm");
         }
         std::string safe;
         for (const char character : take) {
@@ -564,9 +564,13 @@ struct ExtractedModelAnimations final {
         const std::filesystem::path backup = contentRoot.parent_path() / ".aecache" / "animation-backup" / "moved-into-models";
         for (const std::string& take : embeddedTakes) {
             const std::filesystem::path embedded = Asset::MakeEmbeddedClipPath(importedModel, take);
-            const std::filesystem::path loose =
-                absoluteSource.parent_path() / ((take == stem ? stem : stem + "_" + take) + ".aanm");
+            const std::string looseStem = take == stem ? stem : stem + "_" + take;
+            std::filesystem::path loose = absoluteSource.parent_path() / (looseStem + ".aanm");
             std::error_code looseError;
+            if (!std::filesystem::is_regular_file(loose, looseError)) {
+                loose = absoluteSource.parent_path() / (looseStem + ".aeanim");
+                looseError.clear();
+            }
             if (std::filesystem::is_regular_file(loose, looseError)) {
                 const Asset::AssetGuid guid = database.Register(loose);
                 static_cast<void>(database.Relocate(guid, embedded));
