@@ -82,18 +82,28 @@ class PluginModuleTargetTest(unittest.TestCase):
         toolchain = SimpleNamespace(is_android=True)
         self.assertTrue(aebt.should_build_plugin_modules(target, toolchain))
 
-    def test_android_runtime_program_does_not_become_a_plugin_editor_target(self) -> None:
+    def test_android_runtime_and_editor_programs_build_plugins(self) -> None:
         from types import SimpleNamespace
-        target = SimpleNamespace(name="AEAndroid", target_type="Program")
         toolchain = SimpleNamespace(is_android=True)
-        self.assertFalse(aebt.should_build_plugin_modules(target, toolchain))
+        for name in ("AEAndroid", "AEditorAndroid"):
+            self.assertTrue(aebt.should_build_plugin_modules(
+                SimpleNamespace(name=name, target_type="Program"), toolchain
+            ))
 
-    def test_existing_desktop_editor_and_test_targets_still_build_plugins(self) -> None:
+    def test_desktop_game_editor_and_test_targets_build_plugins(self) -> None:
         from types import SimpleNamespace
         toolchain = SimpleNamespace(is_android=False)
-        for kind in ("Editor", "Test"):
+        for kind in ("Game", "Editor", "Test"):
             self.assertTrue(aebt.should_build_plugin_modules(
                 SimpleNamespace(name="Desktop", target_type=kind), toolchain
+            ))
+
+    def test_unrelated_program_targets_do_not_build_plugins(self) -> None:
+        from types import SimpleNamespace
+        for is_android in (False, True):
+            self.assertFalse(aebt.should_build_plugin_modules(
+                SimpleNamespace(name="AEPack", target_type="Program"),
+                SimpleNamespace(is_android=is_android),
             ))
 
 
