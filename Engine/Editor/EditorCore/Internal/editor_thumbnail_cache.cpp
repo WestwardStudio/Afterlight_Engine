@@ -170,7 +170,7 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     }
     // A clip (a take imported from an FBX, or authored): the same Animation an animation-only
     // model source shows as.
-    if (extension == ".aeanim" || extension == ".aanm") {
+    if (extension == ".aeanim" || extension == ".aanm" || extension == ".aeskel" || extension == ".askl") {
         return AssetTableItemType::Animation;
     }
     // A library of clips: its own browser type so it opens in the Animation Library window.

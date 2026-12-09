@@ -169,6 +169,16 @@ std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind k
     return std::nullopt;
 }
 
+std::optional<std::string_view> CanonicalAssetExtensionForExtension(const std::string_view extension) {
+    const std::string normalized = NormalizeAssetExtension(extension);
+    // Entity and widget-blueprint documents share broad runtime kinds but keep distinct file formats.
+    if (normalized == "aentity" || normalized == "aent") return "aent";
+    if (normalized == "aewbp" || normalized == "awbp") return "awbp";
+    if (normalized == "aemontagelib") return std::nullopt;
+    const std::optional<AssetKind> kind = ExpectedAssetKindForExtension(normalized);
+    return kind.has_value() ? CanonicalAssetExtensionForKind(*kind) : std::nullopt;
+}
+
 std::string NormalizeAssetExtension(const std::string_view extension) {
     std::string_view trimmed = extension;
     if (!trimmed.empty() && trimmed.front() == '.') {

@@ -2,6 +2,7 @@
 
 #include "vfx_gpu_emitter_simulation.h"
 #include "particle_render_bridge.h"
+#include "vfx_templates.h"
 
 #include <algorithm>
 #include <bit>
