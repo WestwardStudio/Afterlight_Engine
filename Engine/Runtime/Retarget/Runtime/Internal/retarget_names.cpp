@@ -413,7 +413,8 @@ std::string MakeAfterlightBoneName(const std::string_view key) {
     const std::size_t separator = key.find('|');
     const std::string_view words = separator == std::string_view::npos ? key : key.substr(separator + 1U);
     AfterlightBoneRole role = AfterlightBoneRole::Normal;
-    if (words.find("prop") != std::string_view::npos || words.find("mount") != std::string_view::npos) {
+    if (words.find("prop") != std::string_view::npos || words.find("mount") != std::string_view::npos ||
+        words.find("socket") != std::string_view::npos) {
         role = AfterlightBoneRole::Socket;
     } else if (words.find("ik") != std::string_view::npos) {
         role = AfterlightBoneRole::IK;
