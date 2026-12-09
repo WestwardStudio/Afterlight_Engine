@@ -23,7 +23,7 @@ constexpr std::uint64_t kMaximumExtensionManifestBytes = 64U * 1024U;
 
 [[nodiscard]] bool IsSafeHttpsUrl(const std::string& value) {
     if (value.size() < 9U || value.size() > 2048U || !value.starts_with("https://") ||
-    if (value.find_first_of("\r\n\t \\") != std::string::npos) return false;
+        value.find_first_of("\r\n\t \\") != std::string::npos) return false;
     const std::size_t end = value.find_first_of("/:?#", 8U);
     const std::string_view host(value.data() + 8U,
         (end == std::string::npos ? value.size() : end) - 8U);
@@ -400,6 +400,7 @@ void ExtensionDownload::Run() {
     const ExtensionInstallOutcome outcome =
         InstallExtensionPackage(archive, m_listing, m_package, m_extensionsRoot);
     discard();
+    if (outcome.installed) m_installedDirectory = outcome.directory;
     Finish(outcome.installed ? State::Installed : State::Failed, outcome.message);
 }
 
