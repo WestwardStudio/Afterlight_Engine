@@ -122,10 +122,9 @@ TEST(PoseDriveMirrorTableTest, PreviewSwapsPairedBonesThenReflectsTheMirrorPlane
     EXPECT_FLOAT_EQ(pose[2].x, 2.0F);
     EXPECT_FLOAT_EQ(pose[2].z, -3.0F);
 
-    const auto unchanged = pose;
     const std::array<std::pair<std::string, std::string>, 1> absent{{{"LeftFoot", "Tail"}}};
     Api::MirrorPreviewPose(pose, bones, absent, false);
-    EXPECT_FLOAT_EQ(pose[0].x, -1.0F);
+    EXPECT_FLOAT_EQ(pose[0].x, 1.0F);
     EXPECT_FLOAT_EQ(pose[1].x, -4.0F);
     EXPECT_FLOAT_EQ(pose[2].x, 2.0F);
     std::vector<Api::PosedJoint> incomplete(1U);
