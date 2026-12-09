@@ -51,6 +51,29 @@ TEST(FolderKindTest, AnExtensionBelongsToAKind) {
     EXPECT_EQ(FolderKindForExtension(""), FolderKind::Plain);
 }
 
+TEST(FolderKindTest, ShortAfterlightExtensionsKeepTheirEditorCategories) {
+    EXPECT_EQ(FolderKindForExtension(".ascn"), FolderKind::Levels);
+    EXPECT_EQ(FolderKindForExtension(".amdl"), FolderKind::Models);
+    EXPECT_EQ(FolderKindForExtension(".atex"), FolderKind::Textures);
+    EXPECT_EQ(FolderKindForExtension(".amat"), FolderKind::Materials);
+    EXPECT_EQ(FolderKindForExtension(".ashd"), FolderKind::Shaders);
+    EXPECT_EQ(FolderKindForExtension(".aanm"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".askl"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".aanl"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".amnt"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".avfx"), FolderKind::Effects);
+    EXPECT_EQ(FolderKindForExtension(".aaud"), FolderKind::Audio);
+    EXPECT_EQ(FolderKindForExtension(".afnt"), FolderKind::Fonts);
+    EXPECT_EQ(FolderKindForExtension(".abp"), FolderKind::Blueprints);
+    EXPECT_EQ(FolderKindForExtension(".awbp"), FolderKind::Widgets);
+    EXPECT_EQ(FolderKindForExtension(".apdb"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".aprtr"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".atrv"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".aenv"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".aint"), FolderKind::Animation);
+    EXPECT_EQ(FolderKindForExtension(".atkd"), FolderKind::Animation);
+}
+
 TEST(FolderKindTest, AFolderHoldingMostlyOneKindTakesThatKind) {
     const std::vector<std::string> blueprints{".aebp", ".aebp", ".aebp", ".aemat"};
     EXPECT_EQ(FolderKindForContents(blueprints), FolderKind::Blueprints) << "3 of 4";

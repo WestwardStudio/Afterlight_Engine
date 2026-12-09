@@ -164,6 +164,27 @@ TEST_F(AssetImporterTest, ClassifySource_ReportsAuthorityAndRawParserBoundary) {
     EXPECT_EQ(custom.diagnostic, "custom importer is registered without built-in classification");
 }
 
+TEST_F(AssetImporterTest, CanonicalExtensionsCoverEveryShortAfterlightAssetFormat) {
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 23> kFormats{{
+        {"aescene", "ascn"}, {"aentity", "aent"}, {"aeprefab", "apfb"}, {"aemodel", "amdl"},
+        {"aetex", "atex"}, {"aemat", "amat"}, {"aeshader", "ashd"}, {"aeanim", "aanm"},
+        {"aeskel", "askl"}, {"aeanimlib", "aanl"}, {"aebp", "abp"}, {"aewbp", "awbp"},
+        {"aefx", "avfx"}, {"aeaudio", "aaud"}, {"aefont", "afnt"}, {"aetable", "atbl"},
+        {"aemontage", "amnt"}, {"aeposedb", "apdb"}, {"aeposerouter", "aprtr"},
+        {"aetraversal", "atrv"}, {"aeenvironment", "aenv"}, {"aeinteraction", "aint"},
+        {"aetakedown", "atkd"},
+    }};
+    for (const auto& [legacy, canonical] : kFormats) {
+        const auto actual = CanonicalAssetExtensionForExtension(legacy);
+        ASSERT_TRUE(actual.has_value()) << legacy;
+        EXPECT_EQ(*actual, canonical) << legacy;
+        EXPECT_EQ(CanonicalAssetExtensionForExtension("." + std::string{canonical}), canonical);
+    }
+    EXPECT_EQ(CanonicalAssetExtensionForExtension("aebundle"), std::nullopt);
+    EXPECT_EQ(CanonicalAssetExtensionForExtension("aesave"), std::nullopt);
+    EXPECT_EQ(CanonicalAssetExtensionForExtension("unknown"), std::nullopt);
+}
+
 TEST_F(AssetImporterTest, RegisterDatabaseAwareImporter_ReceivesTheDatabaseAndSharesTheKeySpace) {
     // Foundation WP7: a database-aware importer gets the same database the destination is
     // registered in afterwards, and the two registration kinds replace each other per extension.
