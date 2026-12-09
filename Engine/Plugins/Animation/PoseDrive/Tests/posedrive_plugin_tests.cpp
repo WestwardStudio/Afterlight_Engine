@@ -2,6 +2,7 @@
 
 #include "posedrive_pose_search_node.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -78,7 +79,9 @@ TEST(PoseDrivePluginTest, TheShippedLibraryLoadsThroughTheHostAndUnloads) {
 
     // Traversal is configured on the one Pose Search node, never registered as a second node type.
     const std::vector<Scene::AnimationExternalField> searchFields = type->Fields(node);
-    EXPECT_NE(std::ranges::find(searchFields, "traversal.only", &Scene::AnimationExternalField::name), searchFields.end());
+    EXPECT_NE(std::find_if(searchFields.begin(), searchFields.end(), [](const Scene::AnimationExternalField& field) {
+        return field.name == "traversal.only";
+    }), searchFields.end());
     EXPECT_EQ(Scene::AnimationExternalNodes().Find("posedrive.traversal_search"), nullptr);
 
     EXPECT_TRUE(host.Unload(std::string(kPluginId)));
