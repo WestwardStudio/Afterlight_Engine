@@ -994,14 +994,22 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
             std::ranges::transform(extension, extension.begin(), [](const unsigned char c) {
                 return static_cast<char>(std::tolower(c));
             });
-            if (extension == ".aentity" || extension == ".aeprefab") {
+            if (extension == ".aentity" || extension == ".aent" || extension == ".aeprefab" || extension == ".apfb") {
                 if (cancellation.IsCancellationRequested()) return;
                 payload->entity = true;
                 const auto lookOf = [buildLook](const Asset::AssetGuid guid) { return buildLook(guid, true); };
                 const auto pose = [poseSnapshot, remember](
                     Asset::MeshAsset& model, const std::filesystem::path& file) {
                     std::filesystem::path skeletonFile = file;
+                    skeletonFile.replace_extension(".askl");
+                    std::error_code skeletonError;
+                    if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
+                        skeletonFile.replace_extension(".askl");
+                std::error_code skeletonError;
+                if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
                     skeletonFile.replace_extension(".aeskel");
+                }
+                    }
                     std::vector<MeshThumbnailBone> unused;
                     const auto shown = poseSnapshot.find(file.filename().generic_string());
                     PoseMeshForThumbnail(model, skeletonFile, unused,

@@ -1956,7 +1956,7 @@ void EditorAssetTable::CreateGeneratedTexture(const std::string& stem, const std
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
-    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".aetex");
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".atex");
     Asset::TextureAsset texture;
     if (!make(texture) || !Asset::SaveTextureAsset(texture, path)) {
         m_editor.m_contentStatusMessage = "Could not make the texture here.";
@@ -1974,7 +1974,7 @@ void EditorAssetTable::CreateMaterial(const std::string& stem, const Asset::Mate
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
-    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".aemat");
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".amat");
     Asset::MaterialAsset material{};
     material.kind = kind;
     if (kind == Asset::MaterialKind::Orm) {
@@ -2215,7 +2215,7 @@ void EditorAssetTable::CreateBlueprint() {
             return;
         }
         *made = true;
-        const std::filesystem::path file = Editor::MakeUniqueContentPath(folder, n->text(), ".aebp");
+        const std::filesystem::path file = Editor::MakeUniqueContentPath(folder, n->text(), ".abp");
         m_editor.m_pendingBlueprintCreate =
             Editor::PendingBlueprintCreate{file, state->objects[static_cast<std::size_t>(state->object)].path};
         if (!m_editor.OpenEntityEditor(entities[static_cast<std::size_t>(state->entity)])) {
@@ -2356,7 +2356,7 @@ void EditorAssetTable::OpenBlueprint(const std::filesystem::path& full) {
     const std::filesystem::path relative = full.lexically_relative(snapshot.contentRoot);
     const std::string name = full.filename().string();
     for (const Asset::ProjectFileEntry& other : snapshot.entries) {
-        if (other.kind != Asset::ProjectFileEntryKind::File || ((LowerExtension(other.relativePath) != ".aentity" && LowerExtension(other.relativePath) != ".aent") && LowerExtension(other.relativePath) != ".aent")) {
+        if (other.kind != Asset::ProjectFileEntryKind::File || (((LowerExtension(other.relativePath) != ".aentity" && LowerExtension(other.relativePath) != ".aent") && LowerExtension(other.relativePath) != ".aent") && LowerExtension(other.relativePath) != ".aent")) {
             continue;
         }
         const std::filesystem::path entityPath = snapshot.contentRoot / other.relativePath;
@@ -2990,32 +2990,32 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
             }
             break;
         case ItemType::PoseDatabase:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeposedb"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".apdb"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Database Editor.";
             }
             break;
         case ItemType::PoseRouter:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeposerouter"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aprtr"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Router Editor.";
             }
             break;
         case ItemType::PoseTraversal:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aetraversal"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".atrv"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Traversal Rules Editor.";
             }
             break;
         case ItemType::PoseEnvironment:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeenvironment"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aenv"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Environment Profile Editor.";
             }
             break;
         case ItemType::PoseTakedown:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aetakedown"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".atkd"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Takedown Editor.";
             }
             break;
         case ItemType::PoseInteraction:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aeinteraction"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aint"); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Interaction Editor.";
             }
             break;
@@ -3075,10 +3075,10 @@ void EditorAssetTable::CreateMontageFromClip(const std::filesystem::path& clipPa
     Asset::MotionMontageAsset montage;
     static_cast<void>(Asset::AddMontageSegment(montage, guid, clip.durationSeconds));
     // AM_<clip>, or AM_<clip>_2 ... beside the clip.
-    std::filesystem::path path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + ".aemontage");
+    std::filesystem::path path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + ".amnt");
     std::error_code error;
     for (int n = 2; std::filesystem::exists(path, error) && n < 1000; ++n) {
-        path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + "_" + std::to_string(n) + ".aemontage");
+        path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + "_" + std::to_string(n) + ".amnt");
     }
     if (!Asset::SaveMotionMontageAsset(montage, path)) {
         m_editor.m_contentStatusMessage = "Could not write " + path.filename().string();
