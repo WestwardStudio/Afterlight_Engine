@@ -188,6 +188,12 @@ void PoseSearchEditor::PreviewMatch(const int row) {
     }
     m_previewGuid = match.clip;
     m_previewLooping = match.looping;
+    m_previewMirrored = match.mirrored;
+    m_previewMirrorTable.axis = m_document.MirrorAxis() == "z" ? MirrorAxis::Z : MirrorAxis::X;
+    m_previewMirrorTable.pairs.clear();
+    for (const auto& [left, right] : m_document.MirrorPairs()) {
+        m_previewMirrorTable.pairs.push_back(MirrorPair{left, right});
+    }
     m_previewClip = std::move(loaded);
     m_time = match.time * static_cast<double>(match.speed);
     m_playing = true;
@@ -291,7 +297,7 @@ void PoseSearchEditor::FindSimilar() {
 }
 
 void PoseSearchEditor::LoadPreview() {
-    m_previewClip.reset();m_previewGuid=0U;m_previewLooping=false;m_time=0.0;m_ticked=false;
+    m_previewClip.reset();m_previewGuid=0U;m_previewLooping=false;m_previewMirrored=false;m_time=0.0;m_ticked=false;
     if(m_selected<0||m_selected>=static_cast<int>(m_document.Clips().size()))return;
     const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
     const std::string path=ae::ResolveGuid(clip.clip);
@@ -301,6 +307,10 @@ void PoseSearchEditor::LoadPreview() {
     m_previewClip=std::move(loaded);
     m_previewGuid=clip.clip;
     m_previewLooping=clip.looping;
+    m_previewMirrored=false;
+    m_previewMirrorTable.axis=m_document.MirrorAxis()=="z"?MirrorAxis::Z:MirrorAxis::X;
+    m_previewMirrorTable.pairs.clear();
+    for(const auto& [left,right]:m_document.MirrorPairs())m_previewMirrorTable.pairs.push_back(MirrorPair{left,right});
     float top=1.0F,bottom=0.0F;
     for(const auto& joint:Api::SamplePose(*m_previewClip,0.0,clip.looping)){top=std::max(top,joint.y);bottom=std::min(bottom,joint.y);}
     const float height=std::max(0.5F,top-bottom);
@@ -315,7 +325,8 @@ void PoseSearchEditor::TickPreview() {
     m_lastTick=now;m_ticked=true;
     const double duration=std::max(0.001,m_previewClip->Duration());
     if(m_playing&&!m_seeking){m_time+=dt;if(m_previewLooping)m_time=std::fmod(m_time,duration);else m_time=std::min(m_time,duration);}
-    const auto pose=Api::SamplePose(*m_previewClip,m_time,m_previewLooping);
+    auto pose=Api::SamplePose(*m_previewClip,m_time,m_previewLooping);
+    if(m_previewMirrored)MirrorPosedJoints(pose,m_previewClip->Bones(),m_previewMirrorTable);
     std::vector<AeViewBone> bones;bones.reserve(pose.size());
     float ox=0.0F,oz=0.0F;
     for(const auto& joint:pose)if(joint.parent<0){ox=joint.x;oz=joint.z;break;}

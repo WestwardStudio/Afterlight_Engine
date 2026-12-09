@@ -5,6 +5,7 @@
 #include "ae_plugin.hpp"
 #include "posedrive_document.h"
 #include "posedrive_movement_pane.h"
+#include "posedrive_mirror_table.h"
 
 #include <chrono>
 #include <functional>
@@ -72,7 +73,8 @@ private:
     std::filesystem::file_time_type m_builtStamp{};
     std::vector<PoseSearchMatch> m_matches;
     AssetId m_previewGuid = 0U;
-    bool m_previewLooping = false;
+    bool m_previewLooping = false, m_previewMirrored = false;
+    MirrorTable m_previewMirrorTable;
     std::string m_filterTag;
     ae::View m_view;
     std::shared_ptr<MovementPane> m_movement;
