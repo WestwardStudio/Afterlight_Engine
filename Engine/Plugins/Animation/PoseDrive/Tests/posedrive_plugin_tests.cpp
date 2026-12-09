@@ -76,28 +76,13 @@ TEST(PoseDrivePluginTest, TheShippedLibraryLoadsThroughTheHostAndUnloads) {
     EXPECT_FALSE(instance->Step(context).has_value()) << "nothing to search until a database is loaded";
     EXPECT_NE(instance->Explain().find("no database"), std::string::npos) << instance->Explain();
 
-    // The traversal node is a type of its own: it cannot work without a rule set, and with one it only needs the probe.
-    const auto traversalType = Scene::AnimationExternalNodes().Find(std::string(kTraversalNodeType));
-    ASSERT_NE(traversalType, nullptr);
-    Scene::AnimationGraphNode traversalNode = node;
-    traversalNode.externalType = std::string(kTraversalNodeType);
-    EXPECT_NE(traversalType->Validate(traversalNode).find("traversal.only"), std::string::npos);
-    Scene::AnimationExternalParameter rules;
-    rules.name = "traversal.rules";
-    rules.kind = Scene::AnimationExternalValueKind::Text;
-    rules.text = "course";
-    traversalNode.externalParameters = {database, rules};
-    EXPECT_NE(traversalType->Validate(traversalNode).find("probe.position"), std::string::npos);
-    Scene::AnimationExternalParameter probe;
-    probe.name = "probe.position";
-    probe.kind = Scene::AnimationExternalValueKind::Text;
-    probe.text = "me";
-    traversalNode.externalParameters = {database, rules, probe};
-    EXPECT_EQ(traversalType->Validate(traversalNode), "");
+    // Traversal is configured on the one Pose Search node, never registered as a second node type.
+    const std::vector<Scene::AnimationExternalField> searchFields = type->Fields(node);
+    EXPECT_NE(std::ranges::find(searchFields, "traversal.only", &Scene::AnimationExternalField::name), searchFields.end());
+    EXPECT_EQ(Scene::AnimationExternalNodes().Find("posedrive.traversal_search"), nullptr);
 
     EXPECT_TRUE(host.Unload(std::string(kPluginId)));
     EXPECT_EQ(Scene::AnimationExternalNodes().Find(std::string(kPoseSearchNodeType)), nullptr);
-    EXPECT_EQ(Scene::AnimationExternalNodes().Find(std::string(kTraversalNodeType)), nullptr);
     EXPECT_FALSE(instance->Step(context).has_value()) << "the shell of an unloaded plugin does nothing";
 }
 
