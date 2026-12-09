@@ -1,0 +1,232 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_pose_search_editor.h"
+
+#include "posedrive_ae_clip.h"
+#include "posedrive_editor_io.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cmath>
+#include <map>
+#include <utility>
+
+namespace AE::PoseDrive {
+namespace {
+ae::Slot Center() { return ae::Slot::Aligned(AE_ALIGN_START, AE_ALIGN_CENTER); }
+ae::Widget Dim(const std::string& text) { auto w=ae::Label(text);w.Font("small").Color("dim");return w; }
+ae::Widget Heading(const std::string& text) { auto w=ae::Label(text);w.Font("semibold");return w; }
+std::string TimeText(double value) { char b[40];std::snprintf(b,sizeof(b),"%.2f s",value);return b; }
+template<class F> auto Guard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
+    return [weak,fn=std::move(fn)](auto&&... args) {
+        if(auto self=weak.lock()) fn(*self,std::forward<decltype(args)>(args)...);
+    };
+}
+struct OpenWindow { std::shared_ptr<PoseSearchEditor> editor; ae::Window window; };
+std::map<std::string,OpenWindow>& Windows(){static std::map<std::string,OpenWindow> value;return value;}
+std::vector<std::shared_ptr<PoseSearchEditor>>& Closed(){static std::vector<std::shared_ptr<PoseSearchEditor>> value;return value;}
+void Close(const std::string& path){auto i=Windows().find(path);if(i==Windows().end())return;i->second.window.Close();Closed().push_back(std::move(i->second.editor));Windows().erase(i);}
+}
+
+PoseSearchEditor::PoseSearchEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo()) {}
+
+bool PoseSearchEditor::Start() {
+    const DocumentResult result=m_document.Open(PathFromUtf8(m_path));
+    if(!result.IsOk()){m_error=result.message;return false;}
+    for(std::size_t i=0;i<m_document.Clips().size();++i) {
+        if(m_document.Clips()[i].enabled&&!m_document.Clips()[i].missing){m_selected=static_cast<int>(i);break;}
+    }
+    return true;
+}
+
+ae::Widget PoseSearchEditor::Toolbar(){auto toolbar=BuildToolbar();Refresh();return toolbar;}
+
+ae::Widget PoseSearchEditor::Body() {
+    auto root=ae::VBox();
+    auto main=ae::SplitH();
+    main.Add(ae::Panel().Add(BuildClipList()),ae::Slot::Pane(300.0F,220.0F));
+    auto right=ae::SplitV();
+    auto upper=ae::SplitH();
+    upper.Add(ae::Panel().Add(BuildPreview()),ae::Slot::Pane(0.0F,440.0F).Stretch(1.0F));
+    upper.Add(ae::Panel().Add(BuildTagInspector()),ae::Slot::Pane(250.0F,180.0F));
+    right.Add(upper,ae::Slot::Pane(0.0F,280.0F).Stretch(1.0F));
+    m_movement=std::make_shared<MovementPane>(m_document,Guard(weak_from_this(),[](PoseSearchEditor& self){self.Changed();}));
+    right.Add(ae::Panel().Add(m_movement->Build()),ae::Slot::Pane(300.0F,200.0F));
+    main.Add(right,ae::Slot::Pane(0.0F,620.0F).Stretch(1.0F));
+    root.Add(main,ae::Slot::Fill());
+    m_status=Dim("");
+    root.Add(m_status);
+    Refresh();
+    return root;
+}
+
+ae::Widget PoseSearchEditor::BuildToolbar() {
+    auto row=ae::HBox(4.0);row.Padding(4.0);auto weak=weak_from_this();
+    m_save=ae::ToolButton("save","Save movement and database settings","Save");
+    m_save.OnClick(Guard(weak,[](PoseSearchEditor& self){self.Save();}));row.Add(m_save,Center());
+    m_undo=ae::ToolButton("undo","Undo");m_undo.OnClick(Guard(weak,[](PoseSearchEditor& self){if(self.m_document.Undo())self.Changed();}));row.Add(m_undo,Center());
+    m_redo=ae::ToolButton("redo","Redo");m_redo.OnClick(Guard(weak,[](PoseSearchEditor& self){if(self.m_document.Redo())self.Changed();}));row.Add(m_redo,Center());
+    row.Add(ae::Separator(),ae::Slot::Pad(4.0F));
+    row.Add(Heading("Pose Search · "+PathToUtf8(PathFromUtf8(m_path).stem())),Center());
+    return row;
+}
+
+ae::Widget PoseSearchEditor::BuildClipList() {
+    auto col=ae::VBox(5.0);col.Padding(8.0);
+    col.Add(Heading("Database Animations"));
+    m_clipSummary=Dim("");
+    col.Add(m_clipSummary);
+    m_clips.Columns({{"clip","Animation",180.0F,80.0F,AE_ALIGN_START},
+                     {"tags","Tags",160.0F,70.0F,AE_ALIGN_START},
+                     {"state","Search",60.0F,45.0F,AE_ALIGN_START}});
+    const auto weak=weak_from_this();
+    m_clips.Cells(Guard(weak,[](PoseSearchEditor& self,int row,int column)->std::string {
+        const auto& clips=self.m_document.Clips();
+        if(row<0||row>=static_cast<int>(clips.size()))return{};
+        const auto& clip=clips[static_cast<std::size_t>(row)];
+        if(column==0)return clip.name;
+        if(column==1){std::string tags;for(const auto& tag:clip.tags)tags+=(tags.empty()?"":", ")+tag;return tags;}
+        return clip.enabled?"On":"Off";
+    }));
+    m_clips.OnActivate(Guard(weak,[](PoseSearchEditor& self,const ae::Event& event){self.SelectClip(event.row);}));
+    col.Add(m_clips,ae::Slot::Fill());
+    auto preview=ae::Button("Preview selected","play");
+    preview.OnClick(Guard(weak,[](PoseSearchEditor& self){self.PreviewSelection();}));
+    col.Add(preview);
+    return col;
+}
+
+ae::Widget PoseSearchEditor::BuildPreview() {
+    auto col=ae::VBox();
+    if(m_view)col.Add(m_view.GetWidget(),ae::Slot::Fill());
+    else col.Add(Dim("The viewport service is unavailable."),ae::Slot::Fill());
+    auto transport=ae::HBox(6.0);transport.Padding(6.0);
+    const auto weak=weak_from_this();
+    m_play=ae::ToolButton("pause","Play or pause animation preview");
+    m_play.OnClick(Guard(weak,[](PoseSearchEditor& self){self.m_playing=!self.m_playing;}));
+    transport.Add(m_play,Center());
+    m_scrubber=ae::Slider(0.0,1.0,0.0);
+    m_scrubber.OnChanged(Guard(weak,[](PoseSearchEditor& self,const ae::Event& e){self.m_seeking=true;self.m_time=e.value*(self.m_previewClip?self.m_previewClip->Duration():0.0);self.TickPreview();}));
+    m_scrubber.OnCommit(Guard(weak,[](PoseSearchEditor& self,const ae::Event&){self.m_seeking=false;}));
+    transport.Add(m_scrubber,ae::Slot::Aligned(AE_ALIGN_FILL,AE_ALIGN_CENTER).Stretch(1.0F));
+    m_clock=Dim("0.00 / 0.00 s");transport.Add(m_clock,Center());
+    col.Add(transport);
+    return col;
+}
+
+ae::Widget PoseSearchEditor::BuildTagInspector() {
+    auto col=ae::VBox(6.0);col.Padding(8.0);
+    col.Add(Heading("Tag Inspector"));
+    col.Add(Dim("Authored clip tags compared with the selected schema."));
+    m_tags=ae::VBox(4.0);
+    col.Add(ae::Scroll().Add(m_tags),ae::Slot::Fill());
+    return col;
+}
+
+void PoseSearchEditor::SelectClip(const int row) {
+    if(row<0||row>=static_cast<int>(m_document.Clips().size()))return;
+    m_selected=row;LoadPreview();RefreshTags();Refresh();
+}
+
+void PoseSearchEditor::PreviewSelection() {
+    const auto selected=m_clips.Selection();
+    if(!selected.empty())SelectClip(selected.front());
+}
+
+void PoseSearchEditor::LoadPreview() {
+    m_previewClip.reset();m_time=0.0;
+    if(m_selected<0||m_selected>=static_cast<int>(m_document.Clips().size()))return;
+    const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
+    const std::string path=ae::ResolveGuid(clip.clip);
+    if(path.empty())return;
+    auto loaded=LoadPoseClip(path);
+    if(!loaded||!loaded->Skeletal())return;
+    m_previewClip=std::move(loaded);
+    float top=1.0F,bottom=0.0F;
+    for(const auto& joint:Api::SamplePose(*m_previewClip,0.0,clip.looping)){top=std::max(top,joint.y);bottom=std::min(bottom,joint.y);}
+    const float height=std::max(0.5F,top-bottom);
+    m_view.Frame(0.0F,bottom+height*0.5F,0.0F,height*0.62F);
+    TickPreview();
+}
+
+void PoseSearchEditor::TickPreview() {
+    if(!m_previewClip){m_view.SetBones({});return;}
+    const auto now=std::chrono::steady_clock::now();
+    const double dt=m_ticked?std::min(0.25,std::chrono::duration<double>(now-m_lastTick).count()):0.0;
+    m_lastTick=now;m_ticked=true;
+    const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
+    const double duration=std::max(0.001,m_previewClip->Duration());
+    if(m_playing&&!m_seeking){m_time+=dt;if(clip.looping)m_time=std::fmod(m_time,duration);else m_time=std::min(m_time,duration);}
+    const auto pose=Api::SamplePose(*m_previewClip,m_time,clip.looping);
+    std::vector<AeViewBone> bones;bones.reserve(pose.size());
+    float ox=0.0F,oz=0.0F;
+    for(const auto& joint:pose)if(joint.parent<0){ox=joint.x;oz=joint.z;break;}
+    const auto& sourceBones=m_previewClip->Bones();
+    for(std::size_t i=0;i<pose.size()&&i<sourceBones.size();++i){
+        const auto& joint=pose[i];if(joint.parent<0||static_cast<std::size_t>(joint.parent)>=pose.size())continue;
+        const auto& parent=pose[static_cast<std::size_t>(joint.parent)];
+        AeViewBone bone{};bone.head[0]=parent.x-ox;bone.head[1]=parent.y;bone.head[2]=parent.z-oz;
+        bone.tail[0]=joint.x-ox;bone.tail[1]=joint.y;bone.tail[2]=joint.z-oz;
+        const bool feature=std::ranges::any_of(m_document.Schema().channels,[&](const FeatureChannel& c){return c.joint==sourceBones[i].name||c.otherJoint==sourceBones[i].name;});
+        bone.hasColor=1;bone.color[0]=feature?1.0F:0.38F;bone.color[1]=feature?0.72F:0.64F;bone.color[2]=feature?0.20F:0.96F;
+        bones.push_back(bone);
+    }
+    m_view.SetBones(bones);
+    if(m_scrubber)m_scrubber.Set(AE_NUM_VALUE,duration>0.0?m_time/duration:0.0);
+    if(m_clock)m_clock.Text(TimeText(m_time)+" / "+TimeText(duration));
+}
+
+void PoseSearchEditor::RefreshTags() {
+    if(!m_tags)return;m_tags.Clear();
+    if(m_selected<0||m_selected>=static_cast<int>(m_document.Clips().size())){m_tags.Add(Dim("Select an animation."));return;}
+    const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
+    m_tags.Add(Heading(clip.name));
+    for(const auto& tag:m_document.Schema().tags){
+        const bool present=std::ranges::find(clip.tags,tag)!=clip.tags.end();
+        auto row=ae::HBox(5.0);row.Add(ae::Label(present?"✓":"—"),Center());row.Add(ae::Label(tag),Center());
+        row.Add(Dim(present?"Assigned":"Not assigned"),ae::Slot::Aligned(AE_ALIGN_END,AE_ALIGN_CENTER).Stretch(1.0F));m_tags.Add(row);
+    }
+    if(m_document.Schema().tags.empty())m_tags.Add(Dim("The schema has no tags."));
+}
+
+void PoseSearchEditor::Refresh() {
+    m_clips.Rows(static_cast<int>(m_document.Clips().size())).Refresh();
+    m_clipSummary.Text(std::to_string(m_document.EnabledClipCount())+" of "+std::to_string(m_document.Clips().size())+" clips searchable");
+    m_save.Enabled(m_document.IsDirty());m_undo.Enabled(m_document.CanUndo());m_redo.Enabled(m_document.CanRedo());
+    if(m_selected!=m_shownSelected){m_shownSelected=m_selected;RefreshTags();}
+}
+
+void PoseSearchEditor::Frame() {
+    if(m_movement)m_movement->Refresh();
+    TickPreview();Refresh();
+    if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}
+}
+void PoseSearchEditor::Changed(){Refresh();if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
+void PoseSearchEditor::SetStatus(const std::string& text,bool error){if(m_status)m_status.Text(text).Color(error?"error":"dim");}
+void PoseSearchEditor::Save(){const auto r=m_document.Save();SetStatus(r.IsOk()?"Pose Database saved.":r.message,!r.IsOk());Changed();}
+std::vector<ae::MenuItem> PoseSearchEditor::Menus(){auto w=weak_from_this();return{
+    ae::MenuItem::Submenu("File",{ae::MenuItem::Item("Save",Guard(w,[](PoseSearchEditor& s){s.Save();}),"Ctrl+S","save")}),
+    ae::MenuItem::Submenu("Edit",{ae::MenuItem::Item("Undo",Guard(w,[](PoseSearchEditor& s){if(s.m_document.Undo())s.Changed();}),"Ctrl+Z","undo"),
+                                  ae::MenuItem::Item("Redo",Guard(w,[](PoseSearchEditor& s){if(s.m_document.Redo())s.Changed();}),"Ctrl+Y","redo")})};}
+void PoseSearchEditor::RequestClose(std::function<void()> closed){
+    if(!Dirty()){if(closed)closed();return;}if(m_closeAsked)return;m_closeAsked=true;auto w=weak_from_this();
+    ae::ShowDialog("Unsaved Pose Search Changes",Dim("Save database and movement changes before closing?"),{
+        {"Cancel",false,Guard(w,[](PoseSearchEditor& s){s.m_closeAsked=false;})},
+        {"Discard",true,Guard(w,[closed](PoseSearchEditor& s){s.m_closeAsked=false;if(closed)closed();})},
+        {"Save",true,Guard(w,[closed](PoseSearchEditor& s){s.m_closeAsked=false;s.Save();if(!s.Dirty()&&closed)closed();})}});
+}
+bool OpenPoseSearchInWindow(const std::string& path){
+    if(auto i=Windows().find(path);i!=Windows().end()){i->second.window.Focus();return true;}
+    Closed().clear();auto editor=std::make_shared<PoseSearchEditor>(path);
+    if(!editor->Start()){ae::Plugin::Log(AE_LOG_ERROR,"PoseDrive",editor->Error());return false;}
+    ae::WindowSpec spec;spec.title="Pose Search - "+PathToUtf8(PathFromUtf8(path).filename());spec.tabName="Pose Search";
+    spec.icon="pose_database";spec.width=1500;spec.height=900;spec.body=editor->Body();spec.toolbar=editor->Toolbar();spec.menus=editor->Menus();
+    std::weak_ptr<PoseSearchEditor> weak=editor;spec.onFrame=[weak]{if(auto p=weak.lock())p->Frame();};
+    spec.onCloseRequested=[weak,path]{if(auto p=weak.lock())p->RequestClose([path]{Close(path);});};
+    auto window=ae::Window::Open(std::move(spec));if(!window)return false;
+    editor->OnDirtyChanged([weak,path](bool dirty){if(weak.lock()){auto i=Windows().find(path);if(i!=Windows().end())i->second.window.SetDirty(dirty);}});
+    Windows()[path]={std::move(editor),window};window.Focus();return true;
+}
+void ShutdownPoseSearchEditor(){for(auto& [path,w]:Windows())w.window.Close();Windows().clear();Closed().clear();}
+
+} // namespace AE::PoseDrive

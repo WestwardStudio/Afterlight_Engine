@@ -8,6 +8,7 @@
 #include "posedrive_environment_editor.h"
 #include "posedrive_router_editor.h"
 #include "posedrive_schema_editor.h"
+#include "posedrive_pose_search_editor.h"
 #include "posedrive_interaction_editor.h"
 #include "posedrive_takedown_editor.h"
 #include "posedrive_traversal_editor.h"
@@ -956,6 +957,7 @@ bool RegisterEditor() {
 }
 
 void ShutdownEditor() {
+    ShutdownPoseSearchEditor();
     ShutdownSchemaEditor();
     for (auto& [path, open] : Windows()) {
         open.window.Close();
