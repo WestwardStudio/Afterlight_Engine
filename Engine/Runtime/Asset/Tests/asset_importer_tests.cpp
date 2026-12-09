@@ -168,14 +168,14 @@ TEST_F(AssetImporterTest, ClassifySource_ReportsAuthorityAndRawParserBoundary) {
 }
 
 TEST_F(AssetImporterTest, CanonicalExtensionsCoverEveryShortAfterlightAssetFormat) {
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 23> kFormats{{
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 24> kFormats{{
         {"aescene", "ascn"}, {"aentity", "aent"}, {"aeprefab", "apfb"}, {"aemodel", "amdl"},
         {"aetex", "atex"}, {"aemat", "amat"}, {"aeshader", "ashd"}, {"aeanim", "aanm"},
         {"aeskel", "askl"}, {"aeanimlib", "aanl"}, {"aebp", "abp"}, {"aewbp", "awbp"},
         {"aefx", "avfx"}, {"aeaudio", "aaud"}, {"aefont", "afnt"}, {"aetable", "atbl"},
         {"aemontage", "amnt"}, {"aeposedb", "apdb"}, {"aeposerouter", "aprtr"},
         {"aetraversal", "atrv"}, {"aeenvironment", "aenv"}, {"aeinteraction", "aint"},
-        {"aetakedown", "atkd"},
+        {"aetakedown", "atkd"}, {"aesc", "aesc"},
     }};
     for (const auto& [legacy, canonical] : kFormats) {
         const auto actual = CanonicalAssetExtensionForExtension(legacy);

@@ -164,6 +164,7 @@ std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind k
         case AssetKind::PoseEnvironment: return "aenv";
         case AssetKind::PoseInteraction: return "aint";
         case AssetKind::PoseTakedown: return "atkd";
+        case AssetKind::PoseSchema: return "aesc";
         case AssetKind::Bundle:
         case AssetKind::Save:
             return std::nullopt;
