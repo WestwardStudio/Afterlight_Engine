@@ -46,7 +46,7 @@ Check each against the code, fix the root cause, add a test where it makes sense
 
 - **B. Environment Analysis editor.** Author and test the environment profile (probes, shapes, layer mask) in the editor, with a test strip like the Router and Movement editors. The probe and shape numbers are hand-written today (Audit 21.16).
 - **C. Trajectory facing arrows.** The Trajectory checkbox in the Pose Database editor preview (`TrajectoryViewBones` in `posedrive_database_editor.cpp`) draws only `TrajectoryPosition`. Draw `TrajectoryFacing` channels as arrows.
-- **D. Takedown editor fields.** Make a row's role ids, contacts, contact links and correction window editable. The data and runtime already support them (Audit 21.14).
+- **D. Unify Takedown under Interaction.** Follow the design in Audit 21.30. Convert the legacy row model and `.aetakedown` assets losslessly into versioned Interaction variants; consolidate runtime/session/commands; extend the Interaction Editor; then remove standalone Takedown editor, asset, graph and command surfaces only after migration tests pass.
 - **E. Palette settings.** Describe the settings of `posedrive.pose_search` and `posedrive.traversal_search` (about fifty each) so they appear in the graph palette. The `SearchField` lists are in `Modules/Runtime/Internal/posedrive_pose_search_fields.cpp` (Audit 21.19).
 - **F. Screenshots.** Take screenshots of the new editor controls in a running editor: Copies column, Mirror on/off, Speeds, Mirror section, Needs column and dialog, Trajectory checkbox. Record what you saw, and any defect, in `Audit.md`. None of these has been seen in a running editor yet.
 - **G. Performance gate as a CI job.** The gate is a script today (`Benchmarks.md`). Add it to the CI workflow only if you can run the workflow; otherwise leave it and say why.
@@ -62,8 +62,8 @@ These need an engine or API decision, which the owner has now handed over. For e
 ## Done so far (do not redo)
 
 - Pose Database: schema, builder, index, search, Rust core, async and incremental build, shared scaling, mirror and time-warp copies (Audit 19, 21.20).
-- Editors: Pose Database (Channels, Statistics, Search, Movement tabs, Trajectory view 21.21, Needs column 21.22), Router, Interaction, Takedown, Traversal, Environment profile editor basics.
-- Takedown and interaction: driver, sessions and commands for takedowns (21.5), ragdoll service (21.8), script and blueprint bridge (21.6, 21.7), host clips that never move the object (21.9), recording, replay and explain (21.10), fuzzing (21.11), benchmark gate script (21.12).
+- Editors: Pose Database (Channels, Statistics, Search, Movement tabs, Trajectory view 21.21, Needs column 21.22), Router, Interaction, Traversal, Environment profile editor basics. The standalone Takedown Editor remains legacy-only and is scheduled for consolidation under Interaction (Audit 21.30).
+- Paired interaction foundations: InteractionHub/PairSync and the legacy directed-pair driver, sessions, commands, ragdoll handoff, recording/replay/explain and fuzzing (Audit 20–21). The legacy directed-pair implementation is not yet consolidated; see Audit 21.30.
 - Runtime: movement categories and environment probes, traversal library and search, interaction sets and flow, takedown sets, flow and runtime driver, record and replay, fuzzing, performance baseline (Audit 20, 21).
 - Graph nodes: single-slot nodes for takedown and interaction, slots for pose search and traversal search (21.17 to 21.19).
 - Build: Windows plugin link without `-ldl` (21.23).
