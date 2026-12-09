@@ -164,7 +164,11 @@ void PoseSearchEditor::SelectClip(const int row) {
 
 void PoseSearchEditor::PreviewSelection() {
     const auto selected=m_clips.Selection();
-    if(!selected.empty())SelectClip(selected.front());
+    if(!selected.empty()) {
+        SelectClip(selected.front());
+    } else if(m_selected>=0) {
+        SelectClip(m_selected);
+    }
 }
 
 void PoseSearchEditor::PreviewMatch(const int row) {
