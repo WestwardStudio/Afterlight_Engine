@@ -293,7 +293,6 @@ void PoseSearchEditor::LoadPreview() {
     m_previewClip=std::move(loaded);
     m_previewGuid=clip.clip;
     m_previewLooping=clip.looping;
-    m_previewSpeed=1.0F;
     float top=1.0F,bottom=0.0F;
     for(const auto& joint:Api::SamplePose(*m_previewClip,0.0,clip.looping)){top=std::max(top,joint.y);bottom=std::min(bottom,joint.y);}
     const float height=std::max(0.5F,top-bottom);
