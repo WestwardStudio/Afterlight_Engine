@@ -107,7 +107,7 @@ void Editor::OpenRetargetWindow(std::vector<std::filesystem::path> animations, s
                     continue;
                 }
                 const std::filesystem::path candidate = entry.path();
-                if (Lower(candidate.extension().string()) != ".aeanim") {
+                if ((Lower(candidate.extension().string()) != ".aeanim" && Lower(candidate.extension().string()) != ".aanm")) {
                     continue;
                 }
                 const std::string candidateStem = candidate.stem().string();
@@ -247,7 +247,7 @@ void Editor::OpenRetargetWindowForPaths(const std::vector<std::filesystem::path>
     for (const Asset::ProjectFileEntry& entry : project.entries) {
         if (entry.kind == Asset::ProjectFileEntryKind::Directory) {
             directoryEntries.insert(entry.relativePath.generic_string());
-        } else if (Lower(entry.relativePath.extension().string()) == ".aeanim") {
+        } else if ((Lower(entry.relativePath.extension().string()) == ".aeanim" || Lower(entry.relativePath.extension().string()) == ".aanm")) {
             dirUvanims[entry.relativePath.parent_path().generic_string()].push_back(project.contentRoot / entry.relativePath);
         }
     }
@@ -296,7 +296,7 @@ void Editor::OpenRetargetWindowForPaths(const std::vector<std::filesystem::path>
     const auto processFile = [&](const std::filesystem::path& relPath) {
         const std::string ext = Lower(relPath.extension().string());
         const std::filesystem::path absPath = project.contentRoot / relPath;
-        if (ext == ".aeanim") {
+        if (ext == ".aeanim" || ext == ".aanm") {
             addAnimation(absPath);
             return;
         }
