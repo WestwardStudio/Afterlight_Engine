@@ -24,13 +24,13 @@ The public extension catalog is UTF-8 JSON served from an HTTPS URL configured b
           "bytes": 1048576
         },
         {
-          "platform": "windows-x64",
+          "platform": "windows",
           "url": "https://cdn.example.org/fbx-windows.aepkg",
           "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "bytes": 2097152
         },
         {
-          "platform": "linux-x64",
+          "platform": "linux",
           "url": "https://cdn.example.org/fbx-linux.aepkg",
           "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "bytes": 2097152
@@ -57,4 +57,4 @@ The public extension catalog is UTF-8 JSON served from an HTTPS URL configured b
 
 Catalog discovery is implemented separately from package installation. A catalog entry is not trusted merely because it was listed. Before installation, the downloaded archive must be size-bounded, SHA-256 verified, safely extracted into staging, and its plugin manifest and platform ABI validated before publication. The installer must preserve the previous installation until the replacement is fully validated and must support rollback.
 
-The initial supported platform identifiers are `android-arm64-v8a`, `windows-x64`, and `linux-x64`. The catalog parser accepts an explicit platform string so tests and future targets do not depend on host detection.
+The initial supported platform identifiers are `android-arm64-v8a`, `windows`, and `linux`. The catalog parser accepts an explicit platform string so tests and future targets do not depend on host detection.
