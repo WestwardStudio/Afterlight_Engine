@@ -43,6 +43,7 @@ public:
     [[nodiscard]] State GetState() const noexcept { return m_state.load(); }
     [[nodiscard]] float Progress() const noexcept;
     [[nodiscard]] std::string Message() const;
+    [[nodiscard]] const std::filesystem::path& InstalledDirectory() const noexcept { return m_installedDirectory; }
     void Cancel() noexcept { m_cancel.store(true); }
     void Wait();
 private:
@@ -52,6 +53,7 @@ private:
     ExtensionListing m_listing;
     ExtensionPackage m_package;
     std::filesystem::path m_extensionsRoot;
+    std::filesystem::path m_installedDirectory;
     std::atomic<State> m_state{State::Running};
     std::atomic<std::uint64_t> m_received{0U};
     std::atomic<std::uint64_t> m_total{0U};
