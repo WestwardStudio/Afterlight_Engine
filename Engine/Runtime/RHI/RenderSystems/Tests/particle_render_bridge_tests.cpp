@@ -335,7 +335,7 @@ TEST(ParticleRenderBridgeTest, GpuSpawnSchedulePreservesSpawnRateFractionalCarry
 
     VFX::VfxEmitterState cpuState;
     cpuState.spawnCarry = {0.0};
-    VFX::VfxGpuEmitterScheduleState schedule;
+    VfxGpuEmitterScheduleState schedule;
     const std::vector<VFX::VfxParameterValue> parameters;
     std::uint32_t spawnCount = 99U;
     std::string error;
@@ -366,7 +366,7 @@ TEST(ParticleRenderBridgeTest, GpuSpawnScheduleCountsBurstOnlyWhenItsTimeIsCross
 
     VFX::VfxEmitterState cpuState;
     cpuState.spawnCarry = {0.0};
-    VFX::VfxGpuEmitterScheduleState schedule;
+    VfxGpuEmitterScheduleState schedule;
     const std::vector<VFX::VfxParameterValue> parameters;
     std::uint32_t spawnCount = 99U;
     std::string error;
@@ -392,7 +392,7 @@ TEST(ParticleRenderBridgeTest, GpuSpawnScheduleSplitsLoopBoundaryAndClampsToEmit
     VFX::VfxEmitterState cpuState;
     cpuState.emitterAge = 0.95F;
     cpuState.spawnCarry = {0.0};
-    VFX::VfxGpuEmitterScheduleState schedule;
+    VfxGpuEmitterScheduleState schedule;
     const std::vector<VFX::VfxParameterValue> parameters;
     std::uint32_t spawnCount = 0U;
     std::string error;
@@ -416,7 +416,7 @@ TEST(ParticleRenderBridgeTest, GpuSpawnScheduleStoppedEmitterAdvancesClockWithou
     VFX::VfxEmitterState cpuState;
     cpuState.emitterAge = 0.5F;
     cpuState.spawnCarry = {0.75};
-    VFX::VfxGpuEmitterScheduleState schedule;
+    VfxGpuEmitterScheduleState schedule;
     const std::vector<VFX::VfxParameterValue> parameters;
     std::uint32_t spawnCount = 99U;
     std::string error;
