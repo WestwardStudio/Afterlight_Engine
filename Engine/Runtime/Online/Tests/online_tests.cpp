@@ -575,7 +575,7 @@ TEST(ExtensionCatalogTest, FetchesPublicCatalogAndReportsOfflineAndInvalidUrl) {
     EXPECT_EQ(result.state, ExtensionCatalogState::Online);
     ASSERT_EQ(result.extensions.size(), 1U);
     ASSERT_EQ(online.requests.size(), 1U);
-    EXPECT_TRUE(online.requests.front().headers.end() != std::find_if(
+    EXPECT_EQ(online.requests.front().headers.end(), std::find_if(
         online.requests.front().headers.begin(), online.requests.front().headers.end(),
         [](const HttpHeader& header) { return header.name == "Authorization"; }));
 
