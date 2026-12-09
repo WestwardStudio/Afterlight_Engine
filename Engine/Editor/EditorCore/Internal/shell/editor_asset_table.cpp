@@ -2003,7 +2003,7 @@ struct EntityFileObject {
     int depth = 0;
 };
 
-/// The objects of an `.aentity`, root first, each followed by the objects under it.
+/// The objects of an `.aent`, root first, each followed by the objects under it.
 [[nodiscard]] std::vector<EntityFileObject> ReadEntityFileObjects(const std::filesystem::path& file,
                                                                        const std::filesystem::path& projectRoot) {
     std::ifstream in(file, std::ios::binary);

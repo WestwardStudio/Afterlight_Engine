@@ -2347,7 +2347,7 @@ private:
         Folder,
         Scene,
         Prefab,
-        /// A `.aentity`: a prefab envelope made from the Content "+ Add" catalogue. It opens as
+        /// An `.aent` (legacy `.aentity`) prefab envelope made from the Content "+ Add" catalogue. It opens as
         /// a tree (Open Tree) rather than as a plain prefab.
         Entity,
         Bundle,
@@ -2362,25 +2362,25 @@ private:
         Animation,
         /// A named, ordered collection of animation clips (`.aeanimlib`) that sequencers load from.
         AnimationLibrary,
-        /// An Motion Montage (`.aemontage`): opens in the Motion Montage Editor.
+        /// A Motion Montage (`.amnt`, legacy `.aemontage`): opens in the Motion Montage Editor.
         MotionMontage,
         /// A named list of montages (`.aemontagelib`) MontageSequencers link to.
         MontageLibrary,
-        /// A Pose Database (`.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
+        /// A Pose Database (`.apdb`, legacy `.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
         PoseDatabase,
-        /// A Pose Router (`.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
+        /// A Pose Router (`.aprtr`, legacy `.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
         PoseRouter,
-        /// Traversal rules (`.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
+        /// Traversal rules (`.atrv`, legacy `.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
         PoseTraversal,
-        /// An Environment Profile (`.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
+        /// An Environment Profile (`.aenv`, legacy `.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
         PoseEnvironment,
-        /// Takedowns (`.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
+        /// Takedowns (`.atkd`, legacy `.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
         PoseTakedown,
-        /// Interactions (`.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
+        /// Interactions (`.aint`, legacy `.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
         PoseInteraction,
-        /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
+        /// A Blueprint Class (`.abp`, legacy `.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
-        /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
+        /// A Widget Blueprint (`.awbp`, legacy `.aewbp`): UI widgets and their graph, edited in the Widget Editor.
         WidgetBlueprint,
         Audio,
         Font,
