@@ -546,6 +546,7 @@ struct EditorPluginsWindow::Impl {
     }
     Editor& editor;
     Plugins::PluginManager& manager;
+    std::weak_ptr<Impl> self;
     std::string search;
     std::filesystem::path catalogUrlFile;
     std::string catalogUrl;
@@ -751,7 +752,10 @@ struct EditorPluginsWindow::Impl {
             details->add(prism::make<prism::Label>(listing.displayName + "  " + listing.version, prism::FontRole::Regular));
             details->add(prism::make<prism::Label>(listing.description, prism::FontRole::Small));
             auto install = prism::make<prism::Button>("Install", prism::Icon::Plus, prism::ButtonStyle::Primary);
-            install->onClick = [this, listing, selected = *package] { StartInstall(listing, selected); };
+            const std::weak_ptr<Impl> weak = self;
+            install->onClick = [weak, listing, selected = *package] {
+                if (const std::shared_ptr<Impl> state = weak.lock()) state->StartInstall(listing, selected);
+            };
             row->add(details, prism::Slot{1.0F});
             row->add(install);
             list->add(row);
@@ -833,7 +837,10 @@ struct EditorPluginsWindow::Impl {
         auto form = prism::vbox(8.0F);
         form->add(help);
         form->add(field);
-        const auto searchCatalog = [this, field] { SearchOnlineCatalog(field->text()); };
+        const std::weak_ptr<Impl> weak = self;
+        const auto searchCatalog = [weak, field] {
+            if (const std::shared_ptr<Impl> state = weak.lock()) state->SearchOnlineCatalog(field->text());
+        };
         prism::showDialog("Online Extensions", form,
             {prism::DialogButton{"Cancel", false, {}}, prism::DialogButton{"Search", true, searchCatalog}}, 560.0F);
     }
@@ -905,6 +912,7 @@ prism::Ref<prism::Widget> EditorPluginsWindow::Build() {
     Plugins::PluginManager* const manager = m_editor.GetActiveServices().TryGetPluginManager();
     m_impl = std::make_shared<Impl>(m_editor, *manager);
     Impl& impl = *m_impl;
+    impl.self = m_impl;
     impl.requestClose = [this] {
         m_editor.m_showPluginsWindow = false;
         m_closePending = true;
