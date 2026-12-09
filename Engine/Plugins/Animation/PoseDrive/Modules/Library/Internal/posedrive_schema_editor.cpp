@@ -44,7 +44,7 @@ void Close(const std::string& path){auto i=Windows().find(path);if(i==Windows().
 
 SchemaEditor::SchemaEditor(std::string path):m_path(std::move(path)),m_document(MakeEditorIo()){}
 bool SchemaEditor::Start(){auto r=m_document.Open(PathFromUtf8(m_path));if(!r.IsOk()){m_error=r.message;return false;}return true;}
-ae::Widget SchemaEditor::Toolbar(){return BuildToolbar();}
+ae::Widget SchemaEditor::Toolbar(){auto toolbar=BuildToolbar();m_shownRevision=0U;Refresh();return toolbar;}
 ae::Widget SchemaEditor::Body(bool withToolbar){
     auto root=ae::VBox();if(withToolbar){auto p=ae::Panel();p.Add(BuildToolbar());root.Add(p);}
     auto split=ae::SplitH();auto left=ae::VBox(8);left.Padding(10);left.Add(ae::Label("Pose Schema").Font("semibold"));

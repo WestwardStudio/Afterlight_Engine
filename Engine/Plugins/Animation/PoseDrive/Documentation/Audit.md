@@ -854,3 +854,14 @@ The graph no longer registers a second `posedrive.traversal_search` node. Traver
 Scene deserialization migrates saved nodes of type `posedrive.traversal_search` to `posedrive.pose_search` and forces `traversal.only=true`, preserving their prior behavior when old projects are opened. Tests were updated to assert one registered search node, expose the traversal switch, and cover legacy scene migration.
 
 **Verification limit:** the commits are on `fix/posedrive-android-mobile-support`, but no GitHub Actions run is available for the current head yet. This change is not marked build-verified until PoseDrive tests, scene serializer tests and platform builds pass. The dedicated Pose Search Editor, standalone reusable Schema asset/editor, and moving the Movement workspace out of the Pose Database editor are still open implementation work.
+
+
+### 21.26 Standalone reusable Pose Schema asset (2026-12-10)
+
+Pose schemas now have a standalone `.aesc` envelope asset (global asset kind 26). `PoseSchemaDocument` owns open/save, validation and bounded undo/redo; the schema payload is versioned as `ae-pose-schema-v1`. The editor registers `.aesc` under Animation and provides a dedicated Schema window for schema settings, feature channels and channel groups.
+
+Pose Database files can reference a schema by asset GUID. On open, the document resolves and validates that asset; legacy databases with embedded `schemaJson` remain readable. Linking a standalone schema clears the embedded copy. Editing from the legacy database schema inspector forks the linked schema into an embedded copy rather than modifying a shared asset unexpectedly.
+
+The engine asset extension registry and cooker recognize `.aesc`; the cooker validates the versioned envelope payload shape before including it in runtime content. Tests cover schema document persistence/undo, invalid schema refusal, database schema references, legacy embedded compatibility, plugin asset registration and asset extension/cooker classification.
+
+**Verification limit:** code is committed to `fix/posedrive-android-mobile-support`, but no Actions run or combined status is available for the current commits. This work is not build-verified until the PoseDrive and Asset test targets and Windows/Linux/Android builds pass.
