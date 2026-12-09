@@ -23,6 +23,7 @@ struct PoseSearchMatch final {
     double time = 0.0;
     double cost = 0.0;
     bool looping = false;
+    float speed = 1.0F;
 };
 
 class PoseSearchEditor final : public std::enable_shared_from_this<PoseSearchEditor> {
@@ -71,6 +72,7 @@ private:
     std::vector<PoseSearchMatch> m_matches;
     AssetId m_previewGuid = 0U;
     bool m_previewLooping = false;
+    float m_previewSpeed = 1.0F;
     std::string m_filterTag;
     ae::View m_view;
     std::shared_ptr<MovementPane> m_movement;
