@@ -954,14 +954,14 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
     };
 
     ASSERT_TRUE(writeClip(content / "Locomotion" / "Idle.aeanim", "idle", 1.0));
-    ASSERT_TRUE(writeClip(content / "Locomotion" / "Walk.aeanim", "walk", 0.8));
+    ASSERT_TRUE(writeClip(content / "Locomotion" / "Walk.aanm", "walk", 0.8));
     ASSERT_TRUE(writeClip(content / "Locomotion" / "Run.aeanim", "run", 0.6));
     {
         std::ofstream notes(content / "Locomotion" / "Notes.txt");
         notes << "not an animation";
     }
     // Nested subfolder animations MUST NOT be included when creating a library from "Locomotion".
-    ASSERT_TRUE(writeClip(content / "Locomotion" / "Combat" / "Slash.aeanim", "slash", 0.5));
+    ASSERT_TRUE(writeClip(content / "Locomotion" / "Combat" / "Slash.aanm", "slash", 0.5));
     ASSERT_TRUE(writeClip(content / "Locomotion" / "Combat" / "Block.aeanim", "block", 0.4));
     // A folder whose animations only live inside a child subfolder MUST report 0 direct clips.
     ASSERT_TRUE(writeClip(content / "OnlySubfolders" / "Nested" / "Jump.aeanim", "jump", 0.7));
@@ -985,11 +985,11 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
         ASSERT_EQ(directClips.size(), 3U);
         EXPECT_EQ(directClips[0].filename().string(), "Idle.aeanim");
         EXPECT_EQ(directClips[1].filename().string(), "Run.aeanim");
-        EXPECT_EQ(directClips[2].filename().string(), "Walk.aeanim");
+        EXPECT_EQ(directClips[2].filename().string(), "Walk.aanm");
 
         const auto created = editor.CreateAnimationLibraryFromFolder("Locomotion");
         ASSERT_TRUE(created.has_value());
-        EXPECT_EQ(created->filename().string(), "Locomotion.aeanimlib");
+        EXPECT_EQ(created->filename().string(), "Locomotion.aanl");
         EXPECT_TRUE(editor.IsAnimationLibraryWindowOpen());
         EXPECT_TRUE(editor.IsAnimationLibraryAddQueueActive());
 
@@ -1007,10 +1007,10 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
         EXPECT_EQ(loaded.entries[1].name, "Run");
         EXPECT_EQ(loaded.entries[2].name, "Walk");
 
-        // Creating another library on the same folder picks a collision-free name ("Locomotion 2.aeanimlib").
+        // Creating another library on the same folder picks a collision-free name ("Locomotion 2.aanl").
         const auto second = editor.CreateAnimationLibraryFromFolder("Locomotion");
         ASSERT_TRUE(second.has_value());
-        EXPECT_EQ(second->filename().string(), "Locomotion 2.aeanimlib");
+        EXPECT_EQ(second->filename().string(), "Locomotion 2.aanl");
         while (editor.PollAnimationLibraryAddQueue(1U, 1.0)) {
         }
 
