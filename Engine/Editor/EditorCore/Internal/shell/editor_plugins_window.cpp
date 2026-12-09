@@ -33,8 +33,8 @@
 #include <sstream>
 #include <filesystem>
 #include <fstream>
-#include <future>
-#include <chrono>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -549,7 +549,12 @@ struct EditorPluginsWindow::Impl {
     std::string search;
     std::filesystem::path catalogUrlFile;
     std::string catalogUrl;
-    std::future<Online::ExtensionCatalogResult> catalogFuture;
+    struct CatalogTask final {
+        std::mutex mutex;
+        bool ready = false;
+        Online::ExtensionCatalogResult result;
+    };
+    std::shared_ptr<CatalogTask> catalogTask;
     bool catalogLoading = false;
     std::unique_ptr<Online::ExtensionDownload> activeDownload;
     PluginScope scope;
@@ -707,16 +712,21 @@ struct EditorPluginsWindow::Impl {
         }
         catalogLoading = true;
         if (status) status->setText("Connecting to extension catalog...");
-        catalogFuture = std::async(std::launch::async, [url, target] {
+        catalogTask = std::make_shared<CatalogTask>();
+        const std::shared_ptr<CatalogTask> task = catalogTask;
+        std::thread([task, url, target] {
+            Online::ExtensionCatalogResult result;
             std::unique_ptr<Online::IHttpClient> client = Online::CreatePlatformHttpClient();
             if (!client) {
-                Online::ExtensionCatalogResult result;
                 result.state = Online::ExtensionCatalogState::Failed;
                 result.message = "The platform HTTP client is unavailable.";
-                return result;
+            } else {
+                result = Online::FetchExtensionCatalog(*client, Online::ExtensionCatalogSource{url}, target);
             }
-            return Online::FetchExtensionCatalog(*client, Online::ExtensionCatalogSource{url}, target);
-        });
+            const std::lock_guard lock(task->mutex);
+            task->result = std::move(result);
+            task->ready = true;
+        }).detach();
     }
 
     void OpenCatalogResults(Online::ExtensionCatalogResult result) {
@@ -778,10 +788,17 @@ struct EditorPluginsWindow::Impl {
     }
 
     void PollOnline() {
-        if (catalogLoading && catalogFuture.valid() &&
-            catalogFuture.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
-            catalogLoading = false;
-            OpenCatalogResults(catalogFuture.get());
+        if (catalogLoading && catalogTask) {
+            std::optional<Online::ExtensionCatalogResult> completed;
+            {
+                const std::lock_guard lock(catalogTask->mutex);
+                if (catalogTask->ready) completed = std::move(catalogTask->result);
+            }
+            if (completed.has_value()) {
+                catalogLoading = false;
+                catalogTask.reset();
+                OpenCatalogResults(std::move(*completed));
+            }
         }
         if (activeDownload) {
             const Online::ExtensionDownload::State state = activeDownload->GetState();
