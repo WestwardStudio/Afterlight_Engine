@@ -59,34 +59,34 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
     const auto has = [&](const char* kind) {
         return std::find(extensions.begin(), extensions.end(), std::string(kind)) != extensions.end();
     };
-    if (has(".aemodel")) {
+    if (has(".aemodel") || has(".amdl")) {
         spec.title = "Mesh";
         // Content holds the model sources (.fbx, ...); their .aemodel is in DerivedData, so list both.
-        spec.listed = {".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
-        spec.loadable = {".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
-    } else if (has(".aemat") || has(".aematerial")) {
+        spec.listed = {".amdl", ".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
+        spec.loadable = {".amdl", ".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
+    } else if (has(".aemat") || has(".aematerial") || has(".amat")) {
         spec.title = "Material";
         // A shader graph is a surface too: picking one gives the slot the material made for it (PublishPicked).
-        spec.listed = {".aemat", ".aematerial", ".aematgraph"};
-        spec.loadable = {".aemat", ".aematerial", ".aematgraph"};
+        spec.listed = {".amat", ".aemat", ".aematerial", ".aematgraph"};
+        spec.loadable = {".amat", ".aemat", ".aematerial", ".aematgraph"};
         spec.newMaterial = true;
-    } else if (has(".aetex") || has(".png")) {
+    } else if (has(".aetex") || has(".atex") || has(".png")) {
         spec.title = "Texture";
         // The project's images whether published or not: a source image is published when picked.
-        spec.listed = {".aetex", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
-        spec.loadable = {".aetex", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
+        spec.listed = {".atex", ".aetex", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
+        spec.loadable = {".atex", ".aetex", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
     } else if (has(".aemontagelib")) {
         spec.title = "Motion Montage Library";
         spec.listed = {".aemontagelib"};
         spec.loadable = {".aemontagelib"};
-    } else if (has(".aemontage")) {
+    } else if (has(".aemontage") || has(".amnt")) {
         spec.title = "Motion Montage";
-        spec.listed = {".aemontage"};
-        spec.loadable = {".aemontage"};
-    } else if (has(".aeaudio") || has(".wav")) {
+        spec.listed = {".amnt", ".aemontage"};
+        spec.loadable = {".amnt", ".aemontage"};
+    } else if (has(".aeaudio") || has(".aaud") || has(".wav")) {
         spec.title = "Sound";
-        spec.listed = {".aeaudio", ".wav"};
-        spec.loadable = {".aeaudio", ".wav"};
+        spec.listed = {".aaud", ".aeaudio", ".wav"};
+        spec.loadable = {".aaud", ".aeaudio", ".wav"};
     } else {
         spec.title = extensions.empty() ? std::string("File") : extensions.front().substr(1);
         spec.listed = extensions;
@@ -98,7 +98,8 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
 Asset::AssetGuid EditorDetails::PublishPicked(const std::filesystem::path& absolute) {
     // What a slot holds is always the asset the runtime reads: a model source becomes a .aemodel,
     // an image a .aetex, anything else is registered as it is.
-    if (HasExtension(kModelSources, absolute) || Lower(absolute.extension().string()) == ".aemodel") {
+    if (HasExtension(kModelSources, absolute) || Lower(absolute.extension().string()) == ".aemodel" ||
+        Lower(absolute.extension().string()) == ".amdl") {
         return m_editor.PublishModelSource(absolute);
     }
     if (HasExtension(kImageSources, absolute)) {
@@ -130,7 +131,7 @@ Asset::AssetGuid EditorDetails::MaterialForGraph(const std::filesystem::path& gr
         m_editor.RefreshProjectFileIndex();
         return reused;
     }
-    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, graphPath.stem().string(), ".aemat");
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, graphPath.stem().string(), ".amat");
     Asset::MaterialAsset material{};
     material.shaderGraph = graphGuid;
     if (!Asset::SaveMaterialAsset(material, path)) {

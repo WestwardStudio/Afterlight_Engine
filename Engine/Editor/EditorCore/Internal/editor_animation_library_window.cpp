@@ -494,7 +494,7 @@ std::optional<std::filesystem::path> Editor::CreateAnimationLibraryFromFolder(
     const std::string rawFolderName =
         normalizedFolder.empty() ? std::string{"Animations"} : Utf8String(relativeFolder.lexically_normal().filename());
     const std::string baseStem = SafeLibraryId(rawFolderName.empty() || rawFolderName == "." ? "Animations" : rawFolderName);
-    const std::filesystem::path libraryPath = MakeUniqueContentPath(folderAbs, baseStem, ".aeanimlib");
+    const std::filesystem::path libraryPath = MakeUniqueContentPath(folderAbs, baseStem, ".aanl");
 
     Asset::AnimationLibraryAsset library;
     library.libraryId = SafeLibraryId(Utf8String(libraryPath.stem()));
