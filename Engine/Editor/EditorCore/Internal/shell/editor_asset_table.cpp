@@ -2356,7 +2356,8 @@ void EditorAssetTable::OpenBlueprint(const std::filesystem::path& full) {
     const std::filesystem::path relative = full.lexically_relative(snapshot.contentRoot);
     const std::string name = full.filename().string();
     for (const Asset::ProjectFileEntry& other : snapshot.entries) {
-        if (other.kind != Asset::ProjectFileEntryKind::File || (((LowerExtension(other.relativePath) != ".aentity" && LowerExtension(other.relativePath) != ".aent") && LowerExtension(other.relativePath) != ".aent") && LowerExtension(other.relativePath) != ".aent")) {
+        if (other.kind != Asset::ProjectFileEntryKind::File ||
+            (LowerExtension(other.relativePath) != ".aentity" && LowerExtension(other.relativePath) != ".aent")) {
             continue;
         }
         const std::filesystem::path entityPath = snapshot.contentRoot / other.relativePath;

@@ -1004,11 +1004,8 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
                     skeletonFile.replace_extension(".askl");
                     std::error_code skeletonError;
                     if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
-                        skeletonFile.replace_extension(".askl");
-                std::error_code skeletonError;
-                if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
-                    skeletonFile.replace_extension(".aeskel");
-                }
+                        skeletonFile.replace_extension(".aeskel");
+                        skeletonError.clear();
                     }
                     std::vector<MeshThumbnailBone> unused;
                     const auto shown = poseSnapshot.find(file.filename().generic_string());
