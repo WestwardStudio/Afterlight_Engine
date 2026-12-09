@@ -4849,7 +4849,8 @@ bool CanonicalizeComponentKeys(nlohmann::json& components) {
     std::ranges::transform(extension, extension.begin(),
                            [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".aescene" || extension == ".ascn" || extension == ".aeprefab" ||
-           extension == ".apfb" || extension == ".aentity" || extension == ".aent";
+           extension == ".apfb" || extension == ".aentity" || extension == ".aent" ||
+           extension == ".aewbp" || extension == ".awbp";
 }
 
 } // namespace
