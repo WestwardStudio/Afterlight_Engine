@@ -137,7 +137,7 @@ std::vector<std::string> EditorAssetDependencyIndex::FindUnusedAssets(
     std::vector<std::string> unused;
     for (const std::string& asset : allAssets) {
         const std::string ext = ToLowerCopy(std::filesystem::path(asset).extension().string());
-        if (ext == ".aescene" || ext == ".aeproject") {
+        if (ext == ".aescene" || ext == ".ascn" || ext == ".aeproject") {
             continue; // Root entry points are never flagged as unused.
         }
         const auto it = m_reverse.find(asset);

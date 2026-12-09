@@ -125,11 +125,11 @@ inline constexpr GUID kIidIFileOpenDialog{
     if (!pickFolders) {
         static constexpr COMDLG_FILTERSPEC kFilters[] = {
             {L"All Supported Assets",
-             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.aeshader;*.ashd;*.glsl;*.aeanim;*.aanm;*.ascn;*.aent;*.apfb;*.awbp;*.amdl;*.atex;*.amat;*.askl;*.aanl;*.afnt;*.amnt;*.abp;*.avfx;*.aaud;*.atbl;*.apdb;*.aprtr;*.atrv;*.aenv;*.aint;*.atkd"},
-            {L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.aeanim)", L"*.fbx;*.gltf;*.glb;*.obj;*.aeanim"},
-            {L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr"},
-            {L"Audio (*.wav;*.ogg;*.mp3)", L"*.wav;*.ogg;*.mp3"},
-            {L"Shaders (*.aeshader;*.glsl)", L"*.aeshader;*.glsl"},
+             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.aeshader;*.ashd;*.glsl;*.aeanim;*.aanm;*.aemodel;*.amdl;*.aeskel;*.askl;*.aescene;*.ascn;*.aentity;*.aent;*.aeprefab;*.apfb;*.aewbp;*.awbp;*.aetex;*.atex;*.aemat;*.aematerial;*.amat;*.aeanimlib;*.aanl;*.aefont;*.afnt;*.aemontage;*.amnt;*.aebp;*.abp;*.aefx;*.avfx;*.aeaudio;*.aaud;*.aetable;*.atbl;*.aeposedb;*.apdb;*.aeposerouter;*.aprtr;*.aetraversal;*.atrv;*.aeenvironment;*.aenv;*.aeinteraction;*.aint;*.aetakedown;*.atkd"},
+            {L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.amdl;*.aanm)", L"*.fbx;*.gltf;*.glb;*.obj;*.aemodel;*.amdl;*.aeanim;*.aanm;*.aeskel;*.askl"},
+            {L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.atex)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.aetex;*.atex"},
+            {L"Audio (*.wav;*.ogg;*.mp3;*.aaud)", L"*.wav;*.ogg;*.mp3;*.aeaudio;*.aaud"},
+            {L"Shaders (*.ashd;*.aeshader;*.glsl)", L"*.ashd;*.aeshader;*.glsl"},
             {L"All Files (*.*)", L"*.*"},
         };
         dialog->SetFileTypes(static_cast<UINT>(sizeof(kFilters) / sizeof(kFilters[0])), kFilters);
