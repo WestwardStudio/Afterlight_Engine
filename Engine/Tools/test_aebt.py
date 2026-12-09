@@ -87,7 +87,7 @@ class AndroidPluginStagingTest(unittest.TestCase):
             encoding="utf-8",
         )
         header = bytearray(20)
-        header[:4] = b"\\x7fELF"
+        header[:4] = b"\x7fELF"
         header[4] = 2
         header[5] = 1
         header[18:20] = machine.to_bytes(2, "little")
@@ -106,7 +106,7 @@ class AndroidPluginStagingTest(unittest.TestCase):
             self.assertTrue((assets / "Plugins" / names[1]).is_file())
             self.assertEqual(
                 (assets / "plugins-files.txt").read_text(encoding="utf-8"),
-                "\\n".join(names) + "\\n",
+                "\n".join(names) + "\n",
             )
 
     def test_rejects_plugin_library_for_another_android_abi(self) -> None:
