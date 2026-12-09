@@ -89,15 +89,18 @@ public:
     std::map<std::string, HttpResponse> responses;
     std::map<std::string, std::filesystem::path> files;
     std::vector<HttpRequest> requests;
+    std::shared_ptr<std::vector<HttpRequest>> observedRequests;
 
     HttpResponse Get(const HttpRequest& request) override {
         requests.push_back(request);
+        if (observedRequests) observedRequests->push_back(request);
         const auto found = responses.find(request.url);
         return found == responses.end() ? HttpResponse{false, 0, {}, "unreachable"} : found->second;
     }
     HttpResponse Download(const HttpRequest& request, const std::filesystem::path& file,
                                 const HttpProgress& progress) override {
         requests.push_back(request);
+        if (observedRequests) observedRequests->push_back(request);
         const auto found = files.find(request.url);
         if (found == files.end()) {
             return {false, 0, {}, "unreachable"};
@@ -712,17 +715,18 @@ TEST(ExtensionDownloadTest, DownloadsWithoutCredentialsAndInstallsOnWorkerThread
     package.sha256 = ToHex(*digest);
     listing.packages.push_back(package);
 
+    auto observedRequests = std::make_shared<std::vector<HttpRequest>>();
     auto client = std::make_unique<FakeHttpClient>();
-    FakeHttpClient* const observedClient = client.get();
-    observedClient->files[package.url] = archive;
+    client->observedRequests = observedRequests;
+    client->files[package.url] = archive;
     ExtensionDownload download(std::move(client), listing, package, plugins);
     download.Wait();
 
     EXPECT_EQ(download.GetState(), ExtensionDownload::State::Installed) << download.Message();
-    ASSERT_EQ(observedClient->requests.size(), 1U);
-    EXPECT_EQ(observedClient->requests.front().url, package.url);
-    EXPECT_EQ(observedClient->requests.front().headers.end(), std::find_if(
-        observedClient->requests.front().headers.begin(), observedClient->requests.front().headers.end(),
+    ASSERT_EQ(observedRequests->size(), 1U);
+    EXPECT_EQ(observedRequests->front().url, package.url);
+    EXPECT_EQ(observedRequests->front().headers.end(), std::find_if(
+        observedRequests->front().headers.begin(), observedRequests->front().headers.end(),
         [](const HttpHeader& header) { return header.name == "Authorization"; }));
     EXPECT_TRUE(std::filesystem::is_regular_file(plugins / listing.id / "libpose.so"));
     std::filesystem::remove_all(root);
