@@ -18,6 +18,10 @@ namespace {
 ae::Slot Center() { return ae::Slot::Aligned(AE_ALIGN_START, AE_ALIGN_CENTER); }
 ae::Widget Dim(const std::string& text) { auto w=ae::Label(text);w.Font("small").Color("dim");return w; }
 ae::Widget Heading(const std::string& text) { auto w=ae::Label(text);w.Font("semibold");return w; }
+ae::Widget Row(const std::string& name,const ae::Widget& field) {
+    auto row=ae::HBox(8.0);auto label=ae::Label(name);label.FixedWidth(100.0).Color("dim");
+    row.Add(label,Center());row.Add(field,ae::Slot::Fill().Stretch(1.0F));return row;
+}
 std::string TimeText(double value) { char b[40];std::snprintf(b,sizeof(b),"%.2f s",value);return b; }
 template<class F> auto Guard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
     return [weak,fn=std::move(fn)](auto&&... args) {
@@ -268,10 +272,10 @@ void PoseSearchEditor::FindSimilar() {
         m_matches.push_back(std::move(match));
     }
     m_matchTable.Rows(static_cast<int>(m_matches.size())).Refresh();
+    const std::string filter = m_filterTag.empty() ? std::string{} : " · tag " + m_filterTag;
     char summary[180];
     std::snprintf(summary, sizeof(summary), "%zu candidates from %u indexed poses; query %.2f s%s.",
-                  m_matches.size(), database->SampleCount(), queryTime,
-                  m_filterTag.empty() ? "" : (" · tag " + m_filterTag).c_str());
+                  m_matches.size(), database->SampleCount(), queryTime, filter.c_str());
     m_searchSummary.Text(summary);
 }
 
@@ -300,7 +304,7 @@ void PoseSearchEditor::TickPreview() {
     m_lastTick=now;m_ticked=true;
     const double duration=std::max(0.001,m_previewClip->Duration());
     if(m_playing&&!m_seeking){m_time+=dt;if(m_previewLooping)m_time=std::fmod(m_time,duration);else m_time=std::min(m_time,duration);}
-    const auto pose=Api::SamplePose(*m_previewClip,m_time,clip.looping);
+    const auto pose=Api::SamplePose(*m_previewClip,m_time,m_previewLooping);
     std::vector<AeViewBone> bones;bones.reserve(pose.size());
     float ox=0.0F,oz=0.0F;
     for(const auto& joint:pose)if(joint.parent<0){ox=joint.x;oz=joint.z;break;}
