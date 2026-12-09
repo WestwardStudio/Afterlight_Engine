@@ -26,9 +26,12 @@ public:
 private:
     [[nodiscard]] ae::Widget BuildToolbar();
     [[nodiscard]] ae::Widget BuildChannels();
+    [[nodiscard]] ae::Widget BuildGroups();
     void EditSettings();
     void EditChannel(int row);
     void RemoveChannel(int row);
+    void EditGroup(int row);
+    void RemoveGroup(int row);
     void Refresh();
     void Changed();
     void SetStatus(const std::string& text, bool error = false);
@@ -37,7 +40,8 @@ private:
     std::function<void(bool)> m_onDirty;
     bool m_shownDirty = false, m_closeAsked = false;
     ae::Widget m_save, m_undo, m_redo, m_status, m_summary;
-    ae::Table m_channels;
+    ae::Table m_channels, m_groups;
+    std::uint64_t m_revision = 1U, m_shownRevision = 0U;
 };
 [[nodiscard]] bool OpenSchemaInWindow(const std::string& path);
 void ShutdownSchemaEditor();
