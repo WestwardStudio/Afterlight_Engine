@@ -881,3 +881,10 @@ The Pose Database editor retains its clip-authoring, schema compatibility, build
 The Router Editor now has a **Preview Winner** action. It evaluates the current router test inputs, resolves the winning database id against project `.aeposedb` assets, and opens that database in the dedicated Pose Search workspace. Missing routes and unresolved database ids are reported in the Router status line. This keeps route evaluation in `RouterDocument` and animation preview/search authoring in Pose Search rather than duplicating router rules.
 
 The handoff previews the database selected by the current Router Editor test; it does not yet live-bind Pose Search to changing graph runtime parameters. That runtime/debugger integration remains open.
+
+
+### 21.29 Trajectory facing preview arrows (2026-12-10)
+
+The Pose Database preview now reads both `TrajectoryPosition` and `TrajectoryFacing` channel offsets. Position channels continue to draw the sampled root path and point markers. Facing channels sample the preview skeleton's root world rotation, rotate the schema's authored forward axis, and draw a distinct directional arrow at each corresponding future or past root position. Facing-only schemas are supported; missing root joints or unusable planar directions are skipped without breaking the preview.
+
+**Verification limit:** this is an editor visualization change only. The source and SDK API were inspected, but no compiler, editor session, or automated test run was available for this commit. Confirm arrow orientation and visibility in the running editor, then run AETests/AEditor and platform builds.
