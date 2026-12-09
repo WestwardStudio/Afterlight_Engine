@@ -16,6 +16,8 @@ inline constexpr std::string_view kExtensionCatalogFormat = "aeextensioncatalog"
 inline constexpr std::uint32_t kCurrentExtensionCatalogSchemaVersion = 1U;
 inline constexpr std::size_t kMaximumExtensionCatalogBytes = 2U * 1024U * 1024U;
 inline constexpr std::size_t kMaximumExtensionCatalogEntries = 512U;
+inline constexpr std::size_t kMaximumExtensionPluginIdBytes = 64U;
+inline constexpr std::uint64_t kMaximumExtensionCatalogPackageBytes = std::uint64_t{2} << 30U;
 
 struct ExtensionCatalogSource final {
     std::string url;

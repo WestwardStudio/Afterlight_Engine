@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <unordered_set>
 
 #include <nlohmann/json.hpp>
 
@@ -11,9 +12,9 @@ namespace AE::Online {
 namespace {
 using Json = nlohmann::json;
 constexpr std::string_view kCatalogAccept = "application/json";
-constexpr std::size_t kMaximumIdBytes = 96U;
+constexpr std::size_t kMaximumIdBytes = kMaximumExtensionPluginIdBytes;
 constexpr std::size_t kMaximumTextBytes = 512U;
-constexpr std::uint64_t kMaximumPackageBytes = std::uint64_t{8} << 30U;
+constexpr std::uint64_t kMaximumPackageBytes = kMaximumExtensionCatalogPackageBytes;
 
 [[nodiscard]] bool IsSafeId(const std::string& value) {
     return !value.empty() && value.size() <= kMaximumIdBytes &&
@@ -24,12 +25,17 @@ constexpr std::uint64_t kMaximumPackageBytes = std::uint64_t{8} << 30U;
 
 [[nodiscard]] bool IsHttpsUrl(const std::string& value) {
     if (value.size() < 9U || value.size() > 2048U || !value.starts_with("https://")) return false;
-    if (value.find_first_of("\r\n\t \\\\") != std::string::npos) return false;
+    if (value.find_first_of("\r\n\t \\") != std::string::npos) return false;
     const std::size_t hostStart = 8U;
     const std::size_t hostEnd = value.find_first_of("/:?#", hostStart);
     const std::string_view host(value.data() + hostStart,
         (hostEnd == std::string::npos ? value.size() : hostEnd) - hostStart);
     return !host.empty() && host.find('@') == std::string_view::npos;
+}
+
+[[nodiscard]] bool IsSupportedPlatform(const std::string& value) {
+    return value == "android-arm64-v8a" || value == "android-x86_64" ||
+           value == "windows" || value == "linux";
 }
 
 [[nodiscard]] bool IsSha256(const std::string& value) {
@@ -71,6 +77,7 @@ std::vector<ExtensionListing> ParseExtensionCatalog(const std::string_view json,
         return output;
     }
 
+    std::unordered_set<std::string> seenIds;
     for (const Json& item : entries) {
         if (!item.is_object()) continue;
         ExtensionListing listing;
@@ -82,7 +89,8 @@ std::vector<ExtensionListing> ParseExtensionCatalog(const std::string_view json,
         listing.minimumEngineVersion = BoundedString(item, "minimumEngineVersion", 64U);
         listing.author = BoundedString(item, "author", 128U);
         listing.homepage = BoundedString(item, "homepage", 2048U);
-        if (!IsSafeId(listing.id) || listing.displayName.empty() || listing.version.empty() ||
+        if (!IsSafeId(listing.id) || !seenIds.insert(listing.id).second ||
+            listing.displayName.empty() || listing.version.empty() ||
             !item.contains("packages") || !item.at("packages").is_array()) continue;
         if (!listing.homepage.empty() && !IsHttpsUrl(listing.homepage)) continue;
 
@@ -98,7 +106,7 @@ std::vector<ExtensionListing> ParseExtensionCatalog(const std::string_view json,
                 const auto signedBytes = package.at("bytes").get<std::int64_t>();
                 if (signedBytes > 0) candidate.bytes = static_cast<std::uint64_t>(signedBytes);
             }
-            if (candidate.platform.empty() || !IsHttpsUrl(candidate.url) || !IsSha256(candidate.sha256) ||
+            if (!IsSupportedPlatform(candidate.platform) || !IsHttpsUrl(candidate.url) || !IsSha256(candidate.sha256) ||
                 candidate.bytes == 0U || candidate.bytes > kMaximumPackageBytes) continue;
             if (std::none_of(listing.packages.begin(), listing.packages.end(), [&](const ExtensionPackage& old) {
                     return old.platform == candidate.platform;

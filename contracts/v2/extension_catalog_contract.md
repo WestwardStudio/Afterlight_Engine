@@ -24,6 +24,12 @@ The public extension catalog is UTF-8 JSON served from an HTTPS URL configured b
           "bytes": 1048576
         },
         {
+          "platform": "android-x86_64",
+          "url": "https://cdn.example.org/fbx-android-x86_64.aepkg",
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "bytes": 1048576
+        },
+        {
           "platform": "windows",
           "url": "https://cdn.example.org/fbx-windows.aepkg",
           "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -45,16 +51,16 @@ The public extension catalog is UTF-8 JSON served from an HTTPS URL configured b
 
 - The envelope format and schema version must match exactly.
 - Catalog response is limited to 2 MiB and 512 extension entries.
-- IDs use lowercase letters, digits, dot, dash and underscore, up to 96 bytes.
+- IDs use lowercase letters, digits, dot, dash and underscore, up to 64 bytes.
 - Display names and versions are required; all metadata strings are bounded and NUL-free.
 - Package URLs and optional homepages must use HTTPS. Credentials are never sent.
-- A package requires a 64-character SHA-256 hex digest and a size from 1 byte to 8 GiB.
+- A package requires a 64-character SHA-256 hex digest and a size from 1 byte to 2 GiB.
 - Duplicate package entries for one platform are ignored after the first valid entry.
 - Only entries with a valid package for the running platform are returned.
 - Invalid entries are skipped; an invalid catalog envelope fails closed.
 
 ## Package installation boundary
 
-Catalog discovery is implemented separately from package installation. A catalog entry is not trusted merely because it was listed. Before installation, the downloaded archive must be size-bounded, SHA-256 verified, safely extracted into staging, and its plugin manifest and platform ABI validated before publication. The installer must preserve the previous installation until the replacement is fully validated and must support rollback.
+Catalog discovery and package installation are separate operations. The installer accepts only package metadata present in the selected catalog listing. It enforces the exact catalog-declared download size, verifies SHA-256, extracts into a bounded staging directory, rejects symbolic links and nested/multiple plugin descriptors, validates the plugin ID/version/platform library, and checks Android ELF class, endianness and CPU ABI before publication. Replacement uses a staging swap and restores the previous directory if publication fails. The download runs on a cancellable worker thread and sends no credentials.
 
-The initial supported platform identifiers are `android-arm64-v8a`, `windows`, and `linux`. The catalog parser accepts an explicit platform string so tests and future targets do not depend on host detection.
+The supported platform identifiers are `android-arm64-v8a`, `android-x86_64`, `windows`, and `linux`. The catalog parser accepts an explicit platform string so tests and future targets do not depend on host detection.
