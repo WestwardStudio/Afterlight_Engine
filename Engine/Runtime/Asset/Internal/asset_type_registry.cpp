@@ -139,38 +139,34 @@ constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
 
 } // namespace
 
-std::optional<std::string_view> CanonicalAssetExtensionForExtension(const std::string_view extension) {
-    const std::string normalized = NormalizeAssetExtension(extension);
-    if (FindEnvelopeExtensionEntry(normalized) == nullptr) {
-        return std::nullopt;
+std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind kind) noexcept {
+    switch (kind) {
+        case AssetKind::Scene: return "ascn";
+        case AssetKind::Prefab: return "apfb";
+        case AssetKind::Mesh: return "amdl";
+        case AssetKind::Texture: return "atex";
+        case AssetKind::Shader: return "ashd";
+        case AssetKind::Material: return "amat";
+        case AssetKind::Animation: return "aanm";
+        case AssetKind::Skeleton: return "askl";
+        case AssetKind::AnimationLibrary: return "aanl";
+        case AssetKind::Font: return "afnt";
+        case AssetKind::MotionMontage: return "amnt";
+        case AssetKind::Blueprint: return "abp";
+        case AssetKind::ParticleSystem: return "avfx";
+        case AssetKind::DataTable: return "atbl";
+        case AssetKind::Audio: return "aaud";
+        case AssetKind::PoseDatabase: return "apdb";
+        case AssetKind::PoseRouter: return "aprtr";
+        case AssetKind::PoseTraversal: return "atrv";
+        case AssetKind::PoseEnvironment: return "aenv";
+        case AssetKind::PoseInteraction: return "aint";
+        case AssetKind::PoseTakedown: return "atkd";
+        case AssetKind::Bundle:
+        case AssetKind::Save:
+            return std::nullopt;
     }
-    if (normalized == "aescene") return "ascn";
-    if (normalized == "aeprefab") return "apfb";
-    if (normalized == "aentity") return "aent";
-    if (normalized == "aewbp") return "awbp";
-    if (normalized == "aemodel") return "amdl";
-    if (normalized == "aetex") return "atex";
-    if (normalized == "aeshader") return "ashd";
-    if (normalized == "aemat" || normalized == "aematerial") return "amat";
-    if (normalized == "aeanim") return "aanm";
-    if (normalized == "aeskel") return "askl";
-    if (normalized == "aeanimlib") return "aanl";
-    if (normalized == "aefont") return "afnt";
-    if (normalized == "aemontage") return "amnt";
-    if (normalized == "aebp") return "abp";
-    if (normalized == "aefx") return "avfx";
-    if (normalized == "aeaudio") return "aaud";
-    if (normalized == "aetable") return "atbl";
-    if (normalized == "aeposedb") return "apdb";
-    if (normalized == "aeposerouter") return "aprtr";
-    if (normalized == "aetraversal") return "atrv";
-    if (normalized == "aeenvironment") return "aenv";
-    if (normalized == "aeinteraction") return "aint";
-    if (normalized == "aetakedown") return "atkd";
-    if (normalized == "aebundle" || normalized == "aesave" || normalized == "aemontagelib") {
-        return std::nullopt;
-    }
-    return normalized;
+    return std::nullopt;
 }
 
 std::string NormalizeAssetExtension(const std::string_view extension) {
