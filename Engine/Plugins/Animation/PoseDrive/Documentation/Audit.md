@@ -845,3 +845,12 @@ The Android editor target is a `Program`, not an `Editor` target. AEBT previousl
 PoseDrive declares `libPoseDriveLibrary.so` for Android and is disabled by default (`enabledByDefault: false`). The plugin package test covers both Android ELF machine types and legacy descriptor discovery.
 
 Honest limit: CI build and package verification prove that the two ABI-specific shared libraries are built and packaged with the matching ELF machine. They do not prove runtime `dlopen` and plugin initialization on a physical Android device. Real-device validation remains outstanding.
+
+
+### 21.25 Consolidate Traversal Search into Pose Search (2026-12-10)
+
+The graph no longer registers a second `posedrive.traversal_search` node. Traversal-only behavior is now exposed as the `traversal.only` switch on the main `posedrive.pose_search` node; traversal rules, environment probes, request gating and candidate filtering remain in the existing Pose Search runtime. The old node identifier was removed from the public PoseDrive runtime header and graph registration now creates one search node type.
+
+Scene deserialization migrates saved nodes of type `posedrive.traversal_search` to `posedrive.pose_search` and forces `traversal.only=true`, preserving their prior behavior when old projects are opened. Tests were updated to assert one registered search node, expose the traversal switch, and cover legacy scene migration.
+
+**Verification limit:** the commits are on `fix/posedrive-android-mobile-support`, but no GitHub Actions run is available for the current head yet. This change is not marked build-verified until PoseDrive tests, scene serializer tests and platform builds pass. The dedicated Pose Search Editor, standalone reusable Schema asset/editor, and moving the Movement workspace out of the Pose Database editor are still open implementation work.
