@@ -1025,7 +1025,12 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
                 Asset::MeshAsset mesh;
                 if (!Asset::LoadMeshAsset(absolutePath, mesh) || cancellation.IsCancellationRequested()) return;
                 std::filesystem::path skeletonFile = absolutePath;
-                skeletonFile.replace_extension(".aeskel");
+                skeletonFile.replace_extension(".askl");
+                std::error_code skeletonError;
+                if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
+                    skeletonFile.replace_extension(".aeskel");
+                    skeletonError.clear();
+                }
                 PoseMeshForThumbnail(mesh, skeletonFile, payload->bones);
                 remember(absolutePath);
                 remember(skeletonFile);
