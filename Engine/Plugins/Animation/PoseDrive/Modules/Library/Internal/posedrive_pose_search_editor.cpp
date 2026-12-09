@@ -150,7 +150,7 @@ void PoseSearchEditor::LoadPreview() {
 }
 
 void PoseSearchEditor::TickPreview() {
-    if(!m_previewClip){m_view.SetBones({});return;}
+    if(!m_previewClip){m_view.SetBones({});if(m_clock)m_clock.Text("0.00 / 0.00 s");if(m_play)m_play.Icon(m_playing?"pause":"play");return;}
     const auto now=std::chrono::steady_clock::now();
     const double dt=m_ticked?std::min(0.25,std::chrono::duration<double>(now-m_lastTick).count()):0.0;
     m_lastTick=now;m_ticked=true;
@@ -172,7 +172,8 @@ void PoseSearchEditor::TickPreview() {
         bones.push_back(bone);
     }
     m_view.SetBones(bones);
-    if(m_scrubber)m_scrubber.Set(AE_NUM_VALUE,duration>0.0?m_time/duration:0.0);
+    if(m_scrubber&&!m_seeking)m_scrubber.Value(duration>0.0?m_time/duration:0.0);
+    if(m_play)m_play.Icon(m_playing?"pause":"play");
     if(m_clock)m_clock.Text(TimeText(m_time)+" / "+TimeText(duration));
 }
 
