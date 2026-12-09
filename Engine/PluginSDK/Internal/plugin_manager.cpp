@@ -296,8 +296,11 @@ void PluginManager::DiscoverFolder(const std::filesystem::path& folder, const st
         fail("\"version\" must look like 1.2.3");
         return;
     }
-    if (std::any_of(m_plugins.begin(), m_plugins.end(), [&](const PluginInfo& other) { return other.id == info.id && other.state != PluginState::Failed; })) {
-        fail("another plugin already uses the id " + info.id);
+    // An ID is reserved as soon as a manifest declares it, even if that manifest later
+    // fails validation. Otherwise a later valid folder can share the ID while dependency
+    // lookup still resolves the earlier failed record (the first match wins).
+    if (std::any_of(m_plugins.begin(), m_plugins.end(), [&](const PluginInfo& other) { return other.id == info.id; })) {
+        fail("another plugin already declares the id " + info.id);
         return;
     }
     if (json.contains("libraries") && json["libraries"].is_object()) {
