@@ -457,7 +457,7 @@ void Editor::BeginEditorPlayBootSplash() {
                 std::transform(extension.begin(), extension.end(), extension.begin(),
                                [](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
                 bool imageRead = false;
-                if (extension == ".aetex") {
+                if (extension == ".aetex" || extension == ".atex") {
                     imageRead = Asset::LoadTextureAsset(canonicalImage, importedTexture);
                     if (imageRead) {
                         width = importedTexture.width;
