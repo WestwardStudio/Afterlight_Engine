@@ -103,6 +103,10 @@ FolderKind FolderKindForExtension(const std::string_view extension) noexcept {
         {".aprtr", FolderKind::Animation},   {".atrv", FolderKind::Animation},
         {".aenv", FolderKind::Animation},    {".aint", FolderKind::Animation},
         {".atkd", FolderKind::Animation},
+        {".atbl", FolderKind::Data},        {".abp", FolderKind::Blueprints},
+        {".aent", FolderKind::Plain},       {".apfb", FolderKind::Plain},
+        {".awbp", FolderKind::Widgets},     {".aenv", FolderKind::Animation},
+        {".aint", FolderKind::Animation},   {".atkd", FolderKind::Animation},
     }};
     for (const Entry& entry : kExtensions) {
         if (ext == entry.extension) {
