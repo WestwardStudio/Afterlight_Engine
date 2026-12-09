@@ -13,8 +13,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "AEBT"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "android"))
 
 import aebt  # noqa: E402
+import build_apk  # noqa: E402
 
 
 class SelectForPlatformTest(unittest.TestCase):
@@ -73,6 +75,48 @@ class ShipPluginsTest(unittest.TestCase):
             shipped = binary / "Plugins" / "PoseDrive" / "PoseDrive.uplugin"
             self.assertTrue(shipped.is_file())
             self.assertFalse((shipped.parent / "plugin.json").exists())
+
+
+class AndroidPluginStagingTest(unittest.TestCase):
+    @staticmethod
+    def _write_plugin(root: Path, machine: int = 183) -> Path:
+        plugin = root / "Plugins" / "PoseDrive"
+        plugin.mkdir(parents=True)
+        (plugin / "PoseDrive.uplugin").write_text(
+            '{"id":"ae.posedrive","libraries":{"android":"libPoseDriveLibrary.so"}}',
+            encoding="utf-8",
+        )
+        header = bytearray(20)
+        header[:4] = b"\\x7fELF"
+        header[4] = 2
+        header[5] = 1
+        header[18:20] = machine.to_bytes(2, "little")
+        (plugin / "libPoseDriveLibrary.so").write_bytes(header)
+        return plugin
+
+    def test_stages_plugin_manifest_and_abi_matched_library(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            self._write_plugin(root)
+            assets = root / "assets"
+            assets.mkdir()
+            names = build_apk.stage_plugins(root, assets, "arm64-v8a")
+            self.assertEqual(names, ["PoseDrive/PoseDrive.uplugin", "PoseDrive/libPoseDriveLibrary.so"])
+            self.assertTrue((assets / "Plugins" / names[0]).is_file())
+            self.assertTrue((assets / "Plugins" / names[1]).is_file())
+            self.assertEqual(
+                (assets / "plugins-files.txt").read_text(encoding="utf-8"),
+                "\\n".join(names) + "\\n",
+            )
+
+    def test_rejects_plugin_library_for_another_android_abi(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            self._write_plugin(root, machine=62)
+            assets = root / "assets"
+            assets.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "does not match arm64-v8a"):
+                build_apk.stage_plugins(root, assets, "arm64-v8a")
 
 
 class PluginModuleTargetTest(unittest.TestCase):
