@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <limits>
 
 #include <nlohmann/json.hpp>
 
@@ -25,7 +24,7 @@ constexpr std::uint64_t kMaximumPackageBytes = std::uint64_t{8} << 30U;
 
 [[nodiscard]] bool IsHttpsUrl(const std::string& value) {
     if (value.size() < 9U || value.size() > 2048U || !value.starts_with("https://")) return false;
-    return value.find_first_of("\\r\\n\\t ") == std::string::npos;
+    return value.find_first_of("\r\n\t ") == std::string::npos;
 }
 
 [[nodiscard]] bool IsSha256(const std::string& value) {
