@@ -72,7 +72,6 @@ private:
     std::vector<PoseSearchMatch> m_matches;
     AssetId m_previewGuid = 0U;
     bool m_previewLooping = false;
-    float m_previewSpeed = 1.0F;
     std::string m_filterTag;
     ae::View m_view;
     std::shared_ptr<MovementPane> m_movement;
