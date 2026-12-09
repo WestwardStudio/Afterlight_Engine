@@ -23,6 +23,7 @@ struct PoseSearchMatch final {
     double time = 0.0;
     double cost = 0.0;
     bool looping = false;
+    bool mirrored = false;
     float speed = 1.0F;
 };
 

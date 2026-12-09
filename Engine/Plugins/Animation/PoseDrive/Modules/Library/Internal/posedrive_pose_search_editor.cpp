@@ -144,11 +144,13 @@ ae::Widget PoseSearchEditor::BuildTagInspector() {
     m_searchSummary=Dim("Pause on a pose, then Find to search the built database.");
     search.Add(m_searchSummary);
     m_matchTable.Columns({{"rank","#",28.0F,24.0F,AE_ALIGN_START},{"clip","Animation",130.0F,70.0F,AE_ALIGN_START},
-                          {"time","Time",62.0F,48.0F,AE_ALIGN_START},{"cost","Cost",72.0F,48.0F,AE_ALIGN_START}});
+                          {"time","Time",62.0F,48.0F,AE_ALIGN_START},{"variant","Variant",76.0F,54.0F,AE_ALIGN_START},
+                          {"cost","Cost",72.0F,48.0F,AE_ALIGN_START}});
     m_matchTable.Cells(Guard(weak,[](PoseSearchEditor& self,int row,int col)->std::string{
         if(row<0||row>=static_cast<int>(self.m_matches.size()))return{};
         const auto& match=self.m_matches[static_cast<std::size_t>(row)];
         if(col==0)return std::to_string(row+1);if(col==1)return match.clipName;if(col==2)return TimeText(match.time);
+        if(col==3)return match.mirrored?"Mirrored":"Original";
         char b[32];std::snprintf(b,sizeof(b),"%.4f",match.cost);return b;
     }));
     m_matchTable.OnActivate(Guard(weak,[](PoseSearchEditor& self,const ae::Event& event){self.PreviewMatch(event.row);}));
@@ -187,11 +189,12 @@ void PoseSearchEditor::PreviewMatch(const int row) {
     m_previewGuid = match.clip;
     m_previewLooping = match.looping;
     m_previewClip = std::move(loaded);
-    m_time = match.time;
+    m_time = match.time * static_cast<double>(match.speed);
     m_playing = true;
     m_ticked = false;
     TickPreview();
-    SetStatus("Previewing " + match.clipName + " at " + TimeText(match.time) + ".");
+    SetStatus("Previewing " + match.clipName + (match.mirrored ? " · mirrored database variant (source preview)" : "") +
+              " at " + TimeText(m_time) + ".");
 }
 
 std::shared_ptr<const PoseDatabase> PoseSearchEditor::BuiltDatabase(std::string& problem) {
@@ -273,6 +276,7 @@ void PoseSearchEditor::FindSimilar() {
         match.clipName = at == std::string::npos ? clip.id : clip.id.substr(0U, at);
         match.clip = *guid;
         match.looping = clip.looping;
+        match.mirrored = clip.mirrored;
         match.speed = clip.speed;
         match.time = sample.time;
         match.cost = hits[i].distance;
