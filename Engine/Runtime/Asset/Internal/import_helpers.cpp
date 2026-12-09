@@ -192,7 +192,7 @@ AssetGuid ResolveImportedSiblingTextureGuid(const std::filesystem::path& destina
     AssetGuid fallbackGuid = kInvalidAssetGuid;
 
     for (const AssetRecord& record : assetDatabase.GetRegisteredAssets()) {
-        if (record.path.extension() != ".aetex") {
+        if (record.path.extension() != ".aetex" && record.path.extension() != ".atex") {
             continue;
         }
         const std::string recStem = record.path.stem().string();

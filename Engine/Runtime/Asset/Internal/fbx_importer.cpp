@@ -76,7 +76,7 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                            const std::string_view slotName, const TextureImportSettings& settings,
                            IAssetDatabase& assetDatabase, AssetGuid& slot) {
     const std::filesystem::path texturePath =
-        destinationPath.parent_path() / (materialStem + "_" + std::string{slotName} + ".aetex");
+        destinationPath.parent_path() / (materialStem + "_" + std::string{slotName} + (destinationPath.extension() == ".amdl" ? ".atex" : ".aetex"));
     const auto publish = [&](const std::vector<std::byte>& bytes, const std::string_view describe) {
         if (!Detail::PublishEmbeddedTexture(texturePath, bytes, settings, kFbxImporterName, describe)) {
             return false;
@@ -133,7 +133,7 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                                       const std::filesystem::path& destinationPath,
                                       IAssetDatabase& assetDatabase,
                                       const AssetImportSettings& settings) {
-    if (destinationPath.extension() != ".aemodel") {
+    if (destinationPath.extension() != ".aemodel" && destinationPath.extension() != ".amdl") {
         AE_ERROR("FbxImporter: destination \"{}\" must use the .aemodel extension",
                   destinationPath.string());
         return false;
@@ -203,7 +203,7 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                               source.name, "emissive", colorSettings, assetDatabase, material.emissiveTexture);
         PublishTextureSlot(destinationPath, sourceDirectory, sourceStem, source.ambientOcclusion, stem,
                               source.name, "ambientOcclusion", dataSettings, assetDatabase, material.aoTexture);
-        const std::filesystem::path materialPath = directory / (stem + ".aemat");
+        const std::filesystem::path materialPath = directory / (stem + (destinationPath.extension() == ".amdl" ? ".amat" : ".aemat"));
         if (!Detail::PublishAssetAtomically(materialPath, kFbxImporterName, kFbxTemporarySuffix,
                                                [&material](const std::filesystem::path& temporaryPath) {
                                                    return SaveMaterialAsset(material, temporaryPath);
@@ -271,7 +271,7 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                         kMaximumAnimationAssetBones, skeleton->joints.size());
         }
         if (skeleton.has_value() && skeleton->joints.size() == mesh.joints.size()) {
-            const std::filesystem::path skeletonPath = directory / (modelStem + ".aeskel");
+            const std::filesystem::path skeletonPath = directory / (modelStem + (destinationPath.extension() == ".amdl" ? ".askl" : ".aeskel"));
             const SkeletonAsset asset = MakeSkeletonAsset(*skeleton, modelStem);
             if (Detail::PublishAssetAtomically(
                     skeletonPath, kFbxImporterName, kFbxTemporarySuffix,
@@ -342,7 +342,7 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                                                ? partStem
                                                : partStem + "_" + std::to_string(partIndex);
             usedPartStems.push_back(uniqueStem);
-            const std::filesystem::path partPath = directory / (modelStem + ".part-" + uniqueStem + ".aemodel");
+            const std::filesystem::path partPath = directory / (modelStem + ".part-" + uniqueStem + (destinationPath.extension() == ".amdl" ? ".amdl" : ".aemodel"));
             if (!Detail::PublishAssetAtomically(
                     partPath, kFbxImporterName, kFbxTemporarySuffix,
                     [&partMesh](const std::filesystem::path& temporaryPath) { return SaveMeshAsset(partMesh, temporaryPath); }) ||
