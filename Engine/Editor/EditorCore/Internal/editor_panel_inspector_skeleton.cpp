@@ -339,7 +339,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
             if (!clips.empty() && Asset::SplitEmbeddedClipPath(clips.front(), fragmentModel, fragmentTake)) {
                 break;   // the takes are in the model: no loose files to gather
             }
-            if (entry.path().extension() == ".aeanim" &&
+            if (entry.path().(extension() == ".aeanim" || extension() == ".aanm") &&
                 (name.starts_with(prefix) || entry.path().stem() == source.stem())) {
                 clips.push_back(entry.path());
             }

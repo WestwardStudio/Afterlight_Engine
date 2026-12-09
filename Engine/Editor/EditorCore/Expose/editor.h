@@ -551,7 +551,7 @@ class Editor final {
 
 public:
     explicit Editor(Core::EngineServices& services,
-                       std::filesystem::path activeScenePath = "editor_scene.aescene",
+                       std::filesystem::path activeScenePath = "editor_scene.ascn",
                        std::size_t historyCapacity = 100U,
                        Core::ISimulationControl* simulationControl = nullptr);
     ~Editor();
