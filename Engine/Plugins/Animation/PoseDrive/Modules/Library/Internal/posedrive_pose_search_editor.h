@@ -8,10 +8,22 @@
 
 #include <chrono>
 #include <functional>
+#include <filesystem>
+#include <vector>
 #include <memory>
 #include <string>
 
 namespace AE::PoseDrive {
+
+class PoseDatabase;
+struct PoseSearchMatch final {
+    std::uint32_t row = 0U;
+    std::string clipName;
+    AssetId clip = 0U;
+    double time = 0.0;
+    double cost = 0.0;
+    bool looping = false;
+};
 
 class PoseSearchEditor final : public std::enable_shared_from_this<PoseSearchEditor> {
 public:
@@ -34,6 +46,9 @@ private:
     [[nodiscard]] ae::Widget BuildTagInspector();
     void SelectClip(int row);
     void PreviewSelection();
+    void PreviewMatch(int row);
+    void FindSimilar();
+    [[nodiscard]] std::shared_ptr<const PoseDatabase> BuiltDatabase(std::string& problem);
     void LoadPreview();
     void TickPreview();
     void Refresh();
@@ -51,10 +66,18 @@ private:
     bool m_ticked = false;
     std::uint64_t m_revision = 1U, m_shownRevision = 0U;
     std::shared_ptr<const PoseClip> m_previewClip;
+    std::shared_ptr<const PoseDatabase> m_built;
+    std::filesystem::file_time_type m_builtStamp{};
+    std::vector<PoseSearchMatch> m_matches;
+    AssetId m_previewGuid = 0U;
+    bool m_previewLooping = false;
+    std::string m_filterTag;
     ae::View m_view;
     std::shared_ptr<MovementPane> m_movement;
     ae::Table m_clips;
     ae::Widget m_tags, m_play, m_scrubber, m_clock, m_save, m_undo, m_redo, m_status, m_clipSummary;
+    ae::Widget m_tagFilter, m_searchSummary;
+    ae::Table m_matchTable;
 };
 
 [[nodiscard]] bool OpenPoseSearchInWindow(const std::string& databasePath);
