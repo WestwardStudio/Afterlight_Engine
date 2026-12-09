@@ -1135,7 +1135,7 @@ Scene::Entity Editor::PlaceEntityAsset(const std::filesystem::path& path, Scene:
         m_contentStatusMessage = "Stop Play before placing " + fileName + ".";
         return Scene::kInvalidEntity;
     }
-    if ((extension != ".aentity" && extension != ".aeprefab") || !std::filesystem::is_regular_file(path, error)) {
+    if ((extension != ".aentity" && extension != ".aeprefab" && extension != ".aent" && extension != ".apfb") || !std::filesystem::is_regular_file(path, error)) {
         m_nextPlacementPoint.reset();
         m_contentStatusMessage = fileName + " is not an entity asset on disk.";
         return Scene::kInvalidEntity;
@@ -1370,7 +1370,7 @@ bool Editor::LoadScene() {
 
 bool Editor::OpenSceneAsset(const std::filesystem::path& path) {
     std::error_code error;
-    if (!IsAuthoringCommandAllowed() || path.empty() || path.extension() != ".aescene" ||
+    if (!IsAuthoringCommandAllowed() || path.empty() || (path.extension() != ".aescene" && path.extension() != ".ascn") ||
         !std::filesystem::is_regular_file(path, error)) {
         return false;
     }

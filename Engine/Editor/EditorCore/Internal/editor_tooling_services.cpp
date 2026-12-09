@@ -39,8 +39,10 @@ namespace {
 }
 
 [[nodiscard]] bool IsSearchableAssetExt(const std::string& ext) {
-    return ext == ".aescene" || ext == ".aematerial" || ext == ".aeprefab" ||
-           ext == ".aematgraph" || ext == ".aebp" || ext == ".aefx" || ext == ".aeanim" ||
+    return ext == ".aescene" || ext == ".ascn" || ext == ".aematerial" || ext == ".aemat" ||
+           ext == ".aeprefab" || ext == ".apfb" || ext == ".aentity" || ext == ".aent" ||
+           ext == ".aematgraph" || ext == ".aebp" || ext == ".abp" || ext == ".aefx" ||
+           ext == ".avfx" || ext == ".aeanim" || ext == ".aanm" ||
            ext == ".json" || ext == ".glsl" || ext == ".aeproject";
 }
 

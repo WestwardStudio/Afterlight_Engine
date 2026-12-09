@@ -2454,7 +2454,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::Scene) {
         add(prism::MenuItem::Item("Open Scene", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::Globe));
     }
-    if (extension == ".aeshader") {
+    if (extension == ".aeshader" || extension == ".ashd") {
         add(prism::MenuItem::Item("Edit Shader", [this, entry] {
             m_editor.m_selectedProjectFile = entry;
             m_editor.m_selectedAsset.reset();
