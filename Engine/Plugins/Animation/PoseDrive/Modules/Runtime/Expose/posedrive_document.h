@@ -18,6 +18,9 @@
 
 namespace AE::PoseDrive {
 
+// Forward declaration: schema document APIs return this before its full definition below.
+struct DocumentResult;
+
 // The Pose Database as the editor edits it, with no user interface in it: the open `.aeposedb`, its schema, the clips of
 // its animation library with the rule each has, an undo history, and building the search database from them. The editor
 // window shows and drives this; tests drive it directly.
