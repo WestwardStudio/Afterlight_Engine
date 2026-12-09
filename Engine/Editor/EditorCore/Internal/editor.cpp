@@ -869,7 +869,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
     }
     if (item->action == ContentCatalogueAction::MaterialAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aemat");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".amat");
         Asset::MaterialAsset mat{};
         mat.kind = Asset::MaterialKind::Standard;
         if (!Asset::SaveMaterialAsset(mat, path)) {
@@ -880,7 +880,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
     }
     if (item->action == ContentCatalogueAction::ShaderAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aeshader");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".ashd");
         Asset::ShaderAsset shader{};
         shader.stage = Asset::ShaderStageKind::Fragment;
         shader.entryPointName = "main";
@@ -900,7 +900,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
     }
     if (item->action == ContentCatalogueAction::SceneAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aescene");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".ascn");
         Scene::IEntityManager& entityManager = m_services->GetEntityManager();
         Scene::ISceneGraph& sceneGraph = m_services->GetSceneGraph();
         const Scene::Entity root = CreateObjectDefinitionEntityInternal(
@@ -924,7 +924,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
 
     if (item->action == ContentCatalogueAction::MontageAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aemontage");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".amnt");
         if (!Asset::SaveMotionMontageAsset(Asset::MotionMontageAsset{}, path)) {
             return std::nullopt;
         }
@@ -946,7 +946,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
 
     if (item->action == ContentCatalogueAction::LibraryAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aeanimlib");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aanl");
         Asset::AnimationLibraryAsset library;
         library.libraryId = path.stem().generic_string();
         if (library.libraryId.empty()) {
@@ -965,7 +965,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
     // The tree is built in the live entity manager, saved, and destroyed again in this call: it is
     // never a document object, never selected and never in the undo history.
     const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-    const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aentity");
+    const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aent");
     Scene::IEntityManager& entityManager = m_services->GetEntityManager();
     Scene::ISceneGraph& sceneGraph = m_services->GetSceneGraph();
     std::vector<Scene::Entity> built;
@@ -1023,7 +1023,7 @@ std::optional<std::filesystem::path> Editor::CreateWidgetBlueprintAsset(const st
     }
     std::error_code error;
     std::filesystem::create_directories(directory, error);
-    const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".aewbp");
+    const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".awbp");
     // The script slot names the file as the engine reads it: relative to the project root.
     std::string projectPath;
     if (const std::filesystem::path probe = m_services->GetFileSystem().ResolveRealPath("ae_root_probe"); !probe.empty()) {

@@ -273,7 +273,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
                                                 const std::filesystem::path& relativeClip) {
     std::string sourceExt = relativeSource.extension().string();
     std::ranges::transform(sourceExt, sourceExt.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const bool isDirectUvModel = sourceExt == ".aemodel";
+    const bool isDirectUvModel = sourceExt == ".aemodel" || sourceExt == ".amdl";
     if (!IsAuthoringCommandAllowed() || (!IsModelSourcePath(relativeSource) && !isDirectUvModel)) {
         return Scene::kInvalidEntity;
     }
