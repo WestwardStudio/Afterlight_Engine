@@ -75,6 +75,14 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         // The project's images whether published or not: a source image is published when picked.
         spec.listed = {".atex", ".aetex", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
         spec.loadable = {".atex", ".aetex", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
+    } else if (has(".aeanim") || has(".aanm")) {
+        spec.title = "Animation";
+        spec.listed = {".aanm", ".aeanim"};
+        spec.loadable = {".aanm", ".aeanim"};
+    } else if (has(".aeanimlib") || has(".aanl")) {
+        spec.title = "Animation Library";
+        spec.listed = {".aanl", ".aeanimlib"};
+        spec.loadable = {".aanl", ".aeanimlib"};
     } else if (has(".aemontagelib")) {
         spec.title = "Motion Montage Library";
         spec.listed = {".aemontagelib"};
@@ -123,13 +131,16 @@ Asset::AssetGuid EditorDetails::MaterialForGraph(const std::filesystem::path& gr
     // shares one material (and its settings) instead of littering the folder.
     const std::filesystem::path folder = graphPath.parent_path();
     std::error_code error;
-    const std::filesystem::path sameName = folder / (graphPath.stem().string() + ".aemat");
-    Asset::MaterialAsset existing{};
-    if (std::filesystem::is_regular_file(sameName, error) && Asset::LoadMaterialAsset(sameName, existing) &&
-        existing.shaderGraph == graphGuid) {
-        const Asset::AssetGuid reused = database.Register(sameName);
-        m_editor.RefreshProjectFileIndex();
-        return reused;
+    for (const char* const extension : {".amat", ".aemat"}) {
+        const std::filesystem::path sameName = folder / (graphPath.stem().string() + extension);
+        Asset::MaterialAsset existing{};
+        error.clear();
+        if (std::filesystem::is_regular_file(sameName, error) && Asset::LoadMaterialAsset(sameName, existing) &&
+            existing.shaderGraph == graphGuid) {
+            const Asset::AssetGuid reused = database.Register(sameName);
+            m_editor.RefreshProjectFileIndex();
+            return reused;
+        }
     }
     const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, graphPath.stem().string(), ".amat");
     Asset::MaterialAsset material{};
@@ -189,7 +200,7 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
                 const std::filesystem::path folder = now.contentRoot / m_editor.m_assetTableDirectory;
                 std::error_code error;
                 std::filesystem::create_directories(folder, error);
-                const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, kind.stem, ".aemat");
+                const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, kind.stem, ".amat");
                 Asset::MaterialAsset material{};
                 material.kind = kind.kind;
                 if (kind.kind == Asset::MaterialKind::Orm) {

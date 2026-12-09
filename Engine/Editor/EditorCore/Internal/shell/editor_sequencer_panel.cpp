@@ -168,7 +168,7 @@ prism::Ref<prism::Widget> EditorSequencerPanel::Build() {
     auto page = prism::make<SequencerDrop>();
     page->accepts = [](const std::string& path) {
         const std::string ext = Utf8GenericOf(std::filesystem::path{path}.extension());
-        return ext == ".aanl" || ext == ".aanl" || ext == ".aeanim" || ext == ".aanm";
+        return ext == ".aeanimlib" || ext == ".aanl" || ext == ".aeanim" || ext == ".aanm";
     };
     page->dropped = [this](const std::string& path) { return AcceptDropped(path); };
     page->setChild(column);
@@ -624,7 +624,7 @@ void EditorSequencerPanel::ShowClipMenu() {
         if (entry.kind != Asset::ProjectFileEntryKind::File) {
             continue;
         }
-        if ((Utf8GenericOf(entry.relativePath.extension()) != ".aanl" && Utf8GenericOf(entry.relativePath.extension()) != ".aanl")) {
+        if ((Utf8GenericOf(entry.relativePath.extension()) != ".aeanimlib" && Utf8GenericOf(entry.relativePath.extension()) != ".aanl")) {
             continue;
         }
         if (!anyLibrary) {
@@ -807,7 +807,7 @@ bool EditorSequencerPanel::AcceptDropped(const std::string& contentRelative) {
         return false;
     }
     const std::filesystem::path absolute = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / contentRelative;
-    if (absolute.extension() == ".aanl") {
+    if (absolute.extension() == ".aeanimlib" || absolute.extension() == ".aanl") {
         m_editor.RequestImportAnimationLibraryIntoSequencer(view.player, absolute);
         return true;
     }
