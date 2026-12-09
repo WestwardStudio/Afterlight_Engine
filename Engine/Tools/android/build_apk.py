@@ -140,14 +140,14 @@ def stage_plugins(bin_dir: Path, assets: Path, abi: str) -> list[str]:
             with item.open("rb") as handle:
                 header = handle.read(20)
             expected_machine = {"arm64-v8a": 183, "x86_64": 62}[abi]
-            if len(header) < 20 or header[:4] != b"\\x7fELF" or header[5] != 1 or int.from_bytes(header[18:20], "little") != expected_machine:
+            if len(header) < 20 or header[:4] != b"\x7fELF" or header[5] != 1 or int.from_bytes(header[18:20], "little") != expected_machine:
                 raise RuntimeError(f"Android plugin library does not match {abi}: {item}")
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(item, target)
         names.append(relative.as_posix())
     if names:
-        (assets / "plugins-files.txt").write_text("\\n".join(names) + "\\n", encoding="utf-8")
+        (assets / "plugins-files.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
     return names
 
 
