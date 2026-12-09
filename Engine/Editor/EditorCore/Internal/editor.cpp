@@ -12,6 +12,7 @@
 #include "fbx_mesh_converter.h"
 #include "gltf_metadata.h"
 #include "editor.h"
+#include "asset_type_registry.h"
 #include "editor_entity_thumbnail.h"
 #include "model_animations.h"
 
@@ -835,10 +836,17 @@ std::filesystem::path Editor::MakeUniqueContentPath(const std::filesystem::path&
                                                           const std::string_view stem,
                                                           const std::string_view extension) {
     const std::string base{stem.empty() ? std::string_view{"New"} : stem};
+    std::string canonicalExtension{extension};
+    if (const std::optional<std::string_view> canonical =
+            Asset::CanonicalAssetExtensionForExtension(extension);
+        canonical.has_value()) {
+        canonicalExtension = "." + std::string{*canonical};
+    }
+
     std::error_code error;
-    std::filesystem::path candidate = directory / (base + std::string{extension});
+    std::filesystem::path candidate = directory / (base + canonicalExtension);
     for (int suffix = 2; std::filesystem::exists(candidate, error); ++suffix) {
-        candidate = directory / (base + " " + std::to_string(suffix) + std::string{extension});
+        candidate = directory / (base + " " + std::to_string(suffix) + canonicalExtension);
     }
     return candidate;
 }

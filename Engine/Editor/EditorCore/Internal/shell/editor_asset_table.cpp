@@ -84,7 +84,7 @@ void Hash(std::uint64_t& h, const std::string& s) {
 
 [[nodiscard]] bool IsEntityAsset(const std::filesystem::path& path) {
     const std::string extension = LowerExtension(path);
-    return extension == ".aentity" || extension == ".aeprefab";
+    return extension == ".aentity" || extension == ".aent" || extension == ".aeprefab" || extension == ".apfb";
 }
 
 /// `path` is `folder` or lies inside it (generic content-relative paths).
@@ -720,7 +720,7 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
                 continue;
             }
             const std::string ext = LowerExtension(entry.relativePath);
-            if (ext == ".aeanim" || ext == ".aemodel") {
+            if (ext == ".aeanim" || ext == ".aanm" || ext == ".aemodel" || ext == ".amdl") {
                 ++animCount;
             } else if (Editor::IsModelSourcePath(entry.relativePath)) {
                 const EditorModelSourceInfo* const src = m_editor.FindModelSourceInfo(entry.relativePath);
@@ -1110,7 +1110,7 @@ void EditorAssetTable::RebuildItems() {
         if (!clipStemsRead) {
             clipStemsRead = true;
             for (const Asset::ProjectFileEntry& other : snapshot.entries) {
-                if (other.kind == Asset::ProjectFileEntryKind::File && other.relativePath.extension() == ".aeanim") {
+                if (other.kind == Asset::ProjectFileEntryKind::File && (other.relativePath.extension() == ".aeanim" || other.relativePath.extension() == ".aanm")) {
                     clipStems.push_back((other.relativePath.parent_path() / other.relativePath.stem()).generic_string());
                 }
             }
@@ -1838,16 +1838,16 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     // Asset types a plugin registered go under the submenu they name (Pose Database sits with the libraries).
     std::vector<prism::MenuItem> pluginGroups;
     const auto extensionIcon = [](const EditorAssetTypeExtension& extension) {
-        if (extension.extension == ".aetraversal") {
+        if (extension.extension == ".aetraversal" || extension.extension == ".atrv") {
             return prism::Icon::PoseTraversal;
         }
-        if (extension.extension == ".aeenvironment") {
+        if (extension.extension == ".aeenvironment" || extension.extension == ".aenv") {
             return prism::Icon::PoseEnvironment;
         }
-        if (extension.extension == ".aetakedown" || extension.extension == ".aeinteraction") {
+        if (extension.extension == ".aetakedown" || extension.extension == ".atkd" || extension.extension == ".aeinteraction" || extension.extension == ".aint") {
             return prism::Icon::PoseRouter;
         }
-        return extension.extension == ".aeposerouter" ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
+        return (extension.extension == ".aeposerouter" || extension.extension == ".aprtr") ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
     };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
         prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension] { CreateExtensionAsset(ext); },
@@ -2043,7 +2043,7 @@ struct EntityFileObject {
         if (const nlohmann::json* const sc = findComp("ScriptComponent")) {
             const std::string path = sc->value("scriptAssetPath", std::string{});
             std::error_code error;
-            if (path.ends_with(".aebp") && std::filesystem::is_regular_file(projectRoot / path, error)) {
+            if ((path.ends_with(".aebp") || path.ends_with(".abp")) && std::filesystem::is_regular_file(projectRoot / path, error)) {
                 node.graph = path;
             }
         }
@@ -2088,7 +2088,7 @@ void EditorAssetTable::CreateBlueprint() {
     std::vector<std::filesystem::path> entities;
     std::vector<std::string> labels;
     for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-        if (entry.kind == Asset::ProjectFileEntryKind::File && LowerExtension(entry.relativePath) == ".aentity") {
+        if (entry.kind == Asset::ProjectFileEntryKind::File && (LowerExtension(entry.relativePath) == ".aentity" || LowerExtension(entry.relativePath) == ".aent")) {
             entities.push_back(snapshot.contentRoot / entry.relativePath);
             const std::string where = entry.relativePath.parent_path().generic_string();
             labels.push_back(entry.relativePath.stem().string() + (where.empty() ? std::string{} : "   (" + where + ")"));
@@ -2442,7 +2442,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
                 m_editor.m_contentStatusMessage = "Could not place " + name + ".";
             }
         }, "", prism::Icon::Plus), allowed);
-        if (extension == ".aentity") {
+        if (extension == ".aentity" || extension == ".aent") {
             const bool isDefault = m_editor.GetDefaultPlayerEntity() == entry.relativePath.generic_string();
             add(prism::MenuItem::Check("Default Player", isDefault, [this, isDefault, rel = entry.relativePath] {
                 if (!m_editor.SetDefaultPlayerEntity(isDefault ? std::filesystem::path{} : rel)) {
@@ -2486,7 +2486,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
                                   prism::Icon::Light));
     }
     // A clip becomes a montage: a .aemontage beside it with the clip on its slot track, opened.
-    if (extension == ".aeanim") {
+    if (extension == ".aeanim" || extension == ".aanm") {
         add(prism::MenuItem::Item("Create Motion Montage", [this, absolute] { CreateMontageFromClip(absolute); }, "", prism::Icon::AnimMontage),
             allowed);
     }
@@ -2519,11 +2519,11 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
         modelSource ? m_editor.GetImportedModelPath(entry.relativePath) : std::filesystem::path{};
     std::error_code ec;
     const bool modelReady = !importedModel.empty() && std::filesystem::is_regular_file(importedModel, ec);
-    const bool aemodel = entry.registeredAssetGuid.has_value() && extension == ".aemodel";
+    const bool aemodel = entry.registeredAssetGuid.has_value() && (extension == ".aemodel" || extension == ".amdl");
     const EditorModelSourceInfo* const info = modelSource ? m_editor.FindModelSourceInfo(entry.relativePath) : nullptr;
     // A clip of an animation-only file places that file, playing this clip.
     const std::filesystem::path clipSource =
-        extension == ".aeanim" ? m_editor.FindAnimationClipSource(entry.relativePath) : std::filesystem::path{};
+        (extension == ".aeanim" || extension == ".aanm") ? m_editor.FindAnimationClipSource(entry.relativePath) : std::filesystem::path{};
     if (modelReady || aemodel || (info != nullptr && info->hasSkeleton) || !clipSource.empty()) {
         add(prism::MenuItem::Item("Place in Scene", [this, rel = entry.relativePath, clipSource, name] {
             const Scene::Entity placed = clipSource.empty()
@@ -2553,7 +2553,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
             return false;
         }
         const std::string ext = LowerExtension(item.relativePath);
-        if (ext == ".aeanim" || ext == ".aemodel") {
+        if (ext == ".aeanim" || ext == ".aanm" || ext == ".aemodel" || ext == ".amdl") {
             return true;
         }
         if (Editor::IsModelSourcePath(item.relativePath)) {
@@ -2635,10 +2635,10 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
                 allowed);
         }
     } else {
-        const bool canRetarget = extension == ".aeanim" || aemodel || (info != nullptr && (info->rigged || info->hasSkeleton));
+        const bool canRetarget = extension == ".aeanim" || extension == ".aanm" || aemodel || (info != nullptr && (info->rigged || info->hasSkeleton));
         if (canRetarget) {
             add(prism::MenuItem::Item("Retarget...", [this, extension, absolute, rel = entry.relativePath] {
-                if (extension == ".aeanim") {
+                if (extension == ".aeanim" || extension == ".aanm") {
                     m_editor.OpenRetargetWindow({absolute}, {});
                 } else {
                     m_editor.OpenRetargetWindow({}, rel);
