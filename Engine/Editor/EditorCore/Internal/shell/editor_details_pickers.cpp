@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 #include <functional>
+#include <initializer_list>
 
 namespace AE::Editor {
 namespace {
@@ -61,7 +62,7 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
     };
     if (has(".aemodel") || has(".amdl")) {
         spec.title = "Mesh";
-        // Content holds the model sources (.fbx, ...); their .aemodel is in DerivedData, so list both.
+        // Content holds the model sources (.fbx, ...); their .amdl is in DerivedData, so list both.
         spec.listed = {".amdl", ".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
         spec.loadable = {".amdl", ".aemodel", ".glb", ".gltf", ".fbx", ".obj"};
     } else if (has(".aemat") || has(".aematerial") || has(".amat")) {
@@ -104,8 +105,8 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
 }
 
 Asset::AssetGuid EditorDetails::PublishPicked(const std::filesystem::path& absolute) {
-    // What a slot holds is always the asset the runtime reads: a model source becomes a .aemodel,
-    // an image a .aetex, anything else is registered as it is.
+    // What a slot holds is always the asset the runtime reads: a model source becomes an .amdl,
+    // an image an .atex, anything else is registered as it is.
     if (HasExtension(kModelSources, absolute) || Lower(absolute.extension().string()) == ".aemodel" ||
         Lower(absolute.extension().string()) == ".amdl") {
         return m_editor.PublishModelSource(absolute);
