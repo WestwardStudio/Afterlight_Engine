@@ -219,16 +219,14 @@ std::string MakeBoneKey(const std::string_view rawName) {
     // Afterlight's own names carry an explicit semantic role and side. Strip those markers before
     // matching the underlying humanoid key, while preserving the side so AE_* names round-trip.
     std::optional<char> afterlightSide;
+    bool afterlightName = false;
     if (lowered.starts_with("aes_") || lowered.starts_with("aei_") || lowered.starts_with("aeh_")) {
         name.remove_prefix(4U);
+        afterlightName = true;
     } else if (lowered.starts_with("ae_")) {
         name.remove_prefix(3U);
-    } else {
-        // Non-Afterlight rigs keep their original naming and side rules.
-        name = name;
+        afterlightName = true;
     }
-    const bool afterlightName = name != rawName.substr(
-        rawName.find_last_of(":|") == std::string_view::npos ? 0U : rawName.find_last_of(":|") + 1U);
     if (afterlightName) {
         lowered = Lower(name);
         if (lowered.ends_with("_le")) {
