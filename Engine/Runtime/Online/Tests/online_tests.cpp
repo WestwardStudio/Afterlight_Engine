@@ -24,6 +24,7 @@
 #include "application_runtime.h"
 #include "engine_library.h"
 #include "engine_release_feed.h"
+#include "extension_catalog.h"
 #include "process_launcher.h"
 #include "sha256.h"
 #include "tar_gz_archive.h"
@@ -529,6 +530,60 @@ TEST(EngineLibraryTest, DownloadJobReportsOffline) {
     EXPECT_EQ(job.GetState(), EngineDownload::State::Failed);
     EXPECT_NE(job.Message().find("Offline"), std::string::npos);
     std::filesystem::remove_all(root);
+}
+
+
+TEST(ExtensionCatalogTest, FiltersPackagesToTheRunningPlatformAndRejectsUnsafeEntries) {
+    const std::string digest(64U, 'a');
+    const std::string json = R"({"format":"aeextensioncatalog","schemaVersion":1,"extensions":[
+      {"id":"ae.animation.fbx","displayName":"FBX Animation Importer","version":"1.2.0","category":"Animation",
+       "description":"Imports animation clips.","packages":[
+         {"platform":"android-arm64-v8a","url":"https://cdn.example/fbx-android.aepkg","sha256":")" + digest + R"(","bytes":1024},
+         {"platform":"windows-x64","url":"https://cdn.example/fbx-win.aepkg","sha256":")" + digest + R"(","bytes":2048}]},
+      {"id":"Bad ID","displayName":"Unsafe","version":"1.0.0","packages":[]},
+      {"id":"ae.bad-url","displayName":"Bad URL","version":"1.0.0","packages":[
+         {"platform":"android-arm64-v8a","url":"http://cdn.example/bad","sha256":")" + digest + R"(","bytes":1024}]}
+    ]})";
+    std::string error;
+    const auto android = ParseExtensionCatalog(json, "android-arm64-v8a", &error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_EQ(android.size(), 1U);
+    EXPECT_EQ(android.front().id, "ae.animation.fbx");
+    ASSERT_EQ(android.front().packages.size(), 2U);
+    EXPECT_TRUE(ParseExtensionCatalog(json, "linux-x64").empty());
+}
+
+TEST(ExtensionCatalogTest, RejectsWrongSchemaAndOversizedCatalog) {
+    std::string error;
+    EXPECT_TRUE(ParseExtensionCatalog(R"({"format":"aeextensioncatalog","schemaVersion":99,"extensions":[]})",
+                                      "linux-x64", &error).empty());
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_TRUE(ParseExtensionCatalog(std::string(kMaximumExtensionCatalogBytes + 1U, ' '),
+                                      "linux-x64", &error).empty());
+    EXPECT_FALSE(error.empty());
+}
+
+TEST(ExtensionCatalogTest, FetchesPublicCatalogAndReportsOfflineAndInvalidUrl) {
+    const std::string digest(64U, 'b');
+    const std::string json = R"({"format":"aeextensioncatalog","schemaVersion":1,"extensions":[
+      {"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","packages":[
+       {"platform":"linux-x64","url":"https://cdn.example/pose.aepkg","sha256":")" + digest + R"(","bytes":4096}]}]})";
+    FakeHttpClient online;
+    online.responses["https://catalog.example/extensions.json"] = {true, 200, json, {}};
+    const auto result = FetchExtensionCatalog(online, {"https://catalog.example/extensions.json"}, "linux-x64");
+    EXPECT_EQ(result.state, ExtensionCatalogState::Online);
+    ASSERT_EQ(result.extensions.size(), 1U);
+    ASSERT_EQ(online.requests.size(), 1U);
+    EXPECT_TRUE(online.requests.front().headers.end() != std::find_if(
+        online.requests.front().headers.begin(), online.requests.front().headers.end(),
+        [](const HttpHeader& header) { return header.name == "Authorization"; }));
+
+    FakeHttpClient offline;
+    EXPECT_EQ(FetchExtensionCatalog(offline, {"https://catalog.example/extensions.json"}, "linux-x64").state,
+              ExtensionCatalogState::Offline);
+    EXPECT_EQ(FetchExtensionCatalog(online, {"http://catalog.example/extensions.json"}, "linux-x64").state,
+              ExtensionCatalogState::Failed);
 }
 
 } // namespace
