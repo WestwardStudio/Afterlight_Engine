@@ -54,7 +54,9 @@ public:
     std::size_t CollectRetiredTextures();
 
     /// Takes exclusive retirement responsibility for newly allocated, distinct live buffers.
-    /// Same deferred owner-thread retirement contract as AdoptTransientTextures.
+    /// Same deferred owner-thread retirement contract as AdoptTransientTextures. If the device
+    /// becomes unusable before collection, native destruction is skipped and left to backend
+    /// teardown; collection only releases the lease metadata.
     [[nodiscard]] std::shared_ptr<void> AdoptTransientBuffers(std::vector<BufferHandle>&& buffers);
     /// Owner-thread drain for retired transient buffer leases.
     std::size_t CollectRetiredBuffers();

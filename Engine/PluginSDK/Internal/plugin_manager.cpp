@@ -147,10 +147,28 @@ void PluginManager::Discover(const std::filesystem::path& root, const std::strin
     if (!std::filesystem::is_directory(root, error)) {
         return;
     }
+    // Engine plugins may be grouped under category folders (for example
+    // Engine/Plugins/Animation/PoseDrive). A plugin root owns its subtree, so stop
+    // descending as soon as its manifest is found; this also avoids treating assets
+    // and documentation inside a plugin as nested plugins.
     std::vector<std::filesystem::path> folders;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(root, error)) {
-        if (entry.is_directory(error)) {
-            folders.push_back(entry.path());
+    std::filesystem::recursive_directory_iterator it(
+        root, std::filesystem::directory_options::skip_permission_denied, error);
+    const std::filesystem::recursive_directory_iterator end;
+    while (it != end) {
+        std::error_code entryError;
+        if (it->is_symlink(entryError) && !entryError) {
+            it.disable_recursion_pending();
+        } else if (!entryError && it->is_directory(entryError) && !entryError) {
+            const std::filesystem::path manifest = it->path() / "plugin.json";
+            if (std::filesystem::is_regular_file(manifest, entryError) && !entryError) {
+                folders.push_back(it->path());
+                it.disable_recursion_pending();
+            }
+        }
+        it.increment(error);
+        if (error) {
+            error.clear();
         }
     }
     std::sort(folders.begin(), folders.end());

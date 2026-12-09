@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <span>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@
 #include "quaternion.h"
 #include "vector3.h"
 #include "vfx_program.h"
+#include "vfx_simulation_ownership.h"
 #include "vfx_values.h"
 
 namespace AE::VFX {
@@ -103,6 +105,13 @@ struct VfxEmitterState final {
     bool hasLiveBounds = false;
 };
 
+/// One measured CPU slice spent updating a single emitter during the most recent Tick.
+struct VfxEmitterProfileSample final {
+    std::size_t emitterIndex = 0U;
+    float startMs = 0.0F;
+    float durationMs = 0.0F;
+};
+
 struct VfxSubEmitEvent final {
     std::uint32_t targetEmitterIndex = 0U;
     std::uint32_t count = 0U;
@@ -131,6 +140,7 @@ public:
     void Kill() noexcept;
 
     /// Advances all enabled emitters by `dt` seconds (clamped to [0, 0.1] and split into <= 1/30s steps).
+    /// Non-finite deltas or invalid owner transforms are ignored; non-finite spawn scales become zero.
     void Tick(float dt,
                  const VfxOwner& owner,
                  float externalSpawnScale = 1.0F,
@@ -144,13 +154,58 @@ public:
     bool SetParameterInt(std::string_view name, std::int32_t value) noexcept;
     void ClearParameterOverrides() noexcept;
 
+    /// Enables opt-in per-emitter CPU timing for subsequent Tick calls.
+    void SetProfilingEnabled(bool enabled) noexcept;
+    /// Starts/ends one outer world-frame sample; allows several bounded Tick calls to aggregate.
+    void BeginProfilingFrame() noexcept;
+    void EndProfilingFrame() noexcept;
+    [[nodiscard]] bool IsProfilingEnabled() const noexcept { return m_profilingEnabled; }
+    [[nodiscard]] float GetLastTickCpuMs() const noexcept { return m_lastTickCpuMs; }
+    [[nodiscard]] const std::vector<VfxEmitterProfileSample>& GetEmitterProfileSamples() const noexcept {
+        return m_profileSamples;
+    }
+
     [[nodiscard]] bool IsInitialized() const noexcept { return m_initialized; }
     [[nodiscard]] bool IsStopped() const noexcept { return m_stopped; }
     [[nodiscard]] bool IsAlive() const noexcept;
     [[nodiscard]] std::size_t GetLiveCount() const noexcept;
+    /// Applies a synchronized GPU counter readback to lifecycle metadata; particle arrays stay GPU-resident.
+    [[nodiscard]] bool UpdateGpuEmitterLiveCount(std::size_t emitterIndex,
+                                                 std::uint32_t liveCount,
+                                                 bool spawningComplete) noexcept;
     [[nodiscard]] std::size_t GetEmitterCount() const noexcept { return m_emitters.size(); }
     [[nodiscard]] const ParticleProgram& GetProgram(std::size_t emitterIndex) const;
     [[nodiscard]] const VfxEmitterState& GetEmitterState(std::size_t emitterIndex) const;
+    [[nodiscard]] const VfxSimulationOwnershipManager& GetSimulationOwnership() const noexcept {
+        return m_simulationOwnership;
+    }
+    /// Begins a backend handoff. The emitter is paused on both simulators until completion.
+    [[nodiscard]] bool BeginEmitterSimulationTransfer(std::size_t emitterIndex,
+                                                       VfxSimulationOwner target,
+                                                       std::uint64_t transferSerial) noexcept {
+        return m_simulationOwnership.BeginTransfer(emitterIndex, target, transferSerial);
+    }
+    /// Commits a handoff only after the caller has synchronized the particle-state snapshot.
+    [[nodiscard]] bool CompleteEmitterSimulationTransfer(std::size_t emitterIndex,
+                                                          std::uint64_t transferSerial,
+                                                          bool migrationSucceeded) noexcept {
+        if (!m_simulationOwnership.CompleteTransfer(
+                emitterIndex, transferSerial, migrationSucceeded)) {
+            return false;
+        }
+        const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(emitterIndex);
+        if (ownership != nullptr && ownership->CanSimulateGpu()) {
+            // CPU completion state cannot describe a newly seeded GPU emitter, especially when
+            // the initial CPU snapshot contains no particles but GPU spawning starts next frame.
+            m_emitters[emitterIndex].state.completed = false;
+        }
+        return true;
+    }
+    [[nodiscard]] bool AbortEmitterSimulationTransfer(std::size_t emitterIndex,
+                                                       std::uint64_t transferSerial) noexcept {
+        return m_simulationOwnership.AbortTransfer(emitterIndex, transferSerial);
+    }
+
     [[nodiscard]] std::uint32_t GetInstanceSeed() const noexcept { return m_instanceSeed; }
     [[nodiscard]] const std::vector<VfxParameterValue>& GetParameters() const noexcept { return m_parameters; }
     [[nodiscard]] float GetDuration() const noexcept { return m_duration; }
@@ -163,9 +218,18 @@ public:
     }
 
 private:
+    struct AgeSlice final {
+        float start = 0.0F;
+        float end = 0.0F;
+    };
+
     struct EmitterRuntime final {
         ParticleProgram program;
         VfxEmitterState state;
+        // Cached pointers remain valid for the lifetime of the immutable compiled program.
+        std::vector<const VfxParticleUpdateOp*> killBoundsOps;
+        std::vector<const VfxParticleUpdateOp*> deathEventOps;
+        bool tracksCollisionEvents = false;
     };
 
     void StepSingleSubstep(float dt,
@@ -196,6 +260,15 @@ private:
     std::vector<VfxParameterValue> m_parameters;
     std::unordered_map<std::string, std::uint32_t> m_parameterIndices;
     std::vector<EmitterRuntime> m_emitters;
+    VfxSimulationOwnershipManager m_simulationOwnership;
+    // Reused sequentially by StepSingleSubstep/StepEmitter to avoid per-tick scratch allocations.
+    std::vector<VfxSubEmitEvent> m_subEmitScratch;
+    std::vector<AgeSlice> m_activeAgeSlicesScratch;
+    bool m_profilingEnabled = false;
+    bool m_profileFrameActive = false;
+    float m_lastTickCpuMs = 0.0F;
+    std::chrono::steady_clock::time_point m_profileTickStart{};
+    std::vector<VfxEmitterProfileSample> m_profileSamples;
 };
 
 } // namespace AE::VFX

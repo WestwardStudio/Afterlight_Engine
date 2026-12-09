@@ -518,6 +518,8 @@ RenderDeviceCapabilities NullRenderDevice::GetCapabilities() const noexcept {
     caps.maxBindlessTextures = kDefaultMaxBindlessTextures;
     caps.storageBuffers = model;
     caps.halfFloatColorTargets = model;
+    // Null models the minimum uniform-block size guaranteed by GLES 3.0.
+    caps.maxUniformBufferSizeBytes = 16U * 1024U;
     return caps;
 }
 RenderOperationResult NullRenderDevice::GetTextureDesc(TextureHandle handle,

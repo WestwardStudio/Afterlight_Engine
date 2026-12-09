@@ -13,6 +13,9 @@
 
 namespace AE::Asset {
 
+/// Returns the short canonical extension for a recognized legacy or canonical native format; unknown extensions return nullopt.
+[[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForExtension(std::string_view extension);
+
 /// Strips an optional leading '.' and lowercases ASCII characters ("AEMaterial" / ".AEMaterial" -> "aematerial").
 [[nodiscard]] std::string NormalizeAssetExtension(std::string_view extension);
 

@@ -701,25 +701,24 @@ void Editor::TickVfxEditor(const double deltaSeconds) {
             CollectSceneVfxColliders(m_vfxScene->GetServices().GetEntityManager()));
     }
     const double dt = std::clamp(deltaSeconds, 0.0, 0.1) * std::clamp(session.speed, 0.01, 16.0);
+    static_cast<void>(session.previewWorld.SetProfilingEnabled(session.previewHandle, session.profilingEnabled));
     const auto begin = std::chrono::steady_clock::now();
     session.previewWorld.Tick(static_cast<float>(dt));
     const double elapsedMs =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+    session.lastVfxTickCpuMs = elapsedMs;
     session.playhead += dt;
 
-    // The measured time is split among emitters by their share of the live particles.
+    // Per-emitter values are measured around actual StepEmitter calls, never inferred from particle count.
     const VFX::VfxInstance* const instance = session.previewWorld.TryGetInstance(session.previewHandle);
-    session.lastEmitterCpuMs.assign(session.system.emitters.size(), 0.0F);
-    if (instance != nullptr) {
-        std::size_t total = 0U;
-        for (std::size_t i = 0U; i < instance->GetEmitterCount(); ++i) {
-            total += instance->GetEmitterState(i).liveCount;
+    if (instance != nullptr && session.profilingEnabled) {
+        session.lastEmitterCpuMs.assign(instance->GetEmitterCount(), 0.0F);
+        for (const VFX::VfxEmitterProfileSample& sample : instance->GetEmitterProfileSamples()) {
+            if (sample.emitterIndex < session.lastEmitterCpuMs.size()) {
+                session.lastEmitterCpuMs[sample.emitterIndex] += sample.durationMs;
+            }
         }
-        for (std::size_t i = 0U; i < instance->GetEmitterCount() && i < session.lastEmitterCpuMs.size(); ++i) {
-            const std::size_t live = instance->GetEmitterState(i).liveCount;
-            session.lastEmitterCpuMs[i] =
-                total > 0U ? static_cast<float>(elapsedMs * static_cast<double>(live) / static_cast<double>(total)) : 0.0F;
-        }
+        ++session.vfxProfileFrameSerial;
     }
 
     const double duration = std::max(0.1, static_cast<double>(session.system.duration));
@@ -848,9 +847,9 @@ std::filesystem::path Editor::CreateParticleSystemAsset(const std::filesystem::p
     }
     std::error_code error;
     std::filesystem::create_directories(target, error);
-    std::filesystem::path path = target / (stem + ".aefx");
+    std::filesystem::path path = target / (stem + ".avfx");
     for (int n = 1; std::filesystem::exists(path, error) && n < 10000; ++n) {
-        path = target / (stem + "_" + std::to_string(n) + ".aefx");
+        path = target / (stem + "_" + std::to_string(n) + ".avfx");
     }
     if (!Asset::SaveParticleSystemAsset(VFX::CreateParticleTemplate(kind), path)) {
         return {};
@@ -881,7 +880,7 @@ std::uintptr_t Editor::GetVfxThumbnail(const std::filesystem::path& relativePath
     }
 
     m_vfxThumbnailCache.emplace(cacheKey, 0U);
-    if (LowerExtension(relativePath) != ".aefx") {
+    if (LowerExtension(relativePath) != ".aefx" && LowerExtension(relativePath) != ".avfx") {
         return 0U;
     }
     if (m_vfxThumbnailSession == 0U) {

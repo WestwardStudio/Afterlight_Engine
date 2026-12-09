@@ -28,7 +28,7 @@ constexpr std::string_view kPngTemporarySuffix = ".ae_png_tmp";
 [[nodiscard]] bool ImportPngSource(const std::filesystem::path& sourcePath,
                                       const std::filesystem::path& destinationPath,
                                       const AssetImportSettings& settings) {
-    if (destinationPath.extension() != ".aetex") {
+    if (destinationPath.extension() != ".aetex" && destinationPath.extension() != ".atex") {
         AE_ERROR("PngImporter: destination \"{}\" must use the .aetex extension", destinationPath.string());
         return false;
     }

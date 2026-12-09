@@ -121,6 +121,8 @@ public:
     void ClearAllInstances() noexcept;
 
     [[nodiscard]] bool IsAlive(VfxHandle handle) const noexcept;
+    /// Enables opt-in per-emitter CPU timing on one active instance.
+    bool SetProfilingEnabled(VfxHandle handle, bool enabled) noexcept;
     bool SetOwner(VfxHandle handle, const VfxOwner& owner) noexcept;
 
     bool SetParameterFloat(VfxHandle handle, std::string_view name, float value);
@@ -142,6 +144,7 @@ public:
     /// quarter-rate accumulation.
     void Tick(float dt, const VfxFrameView& frameView = {});
 
+    [[nodiscard]] VfxInstance* TryGetInstance(VfxHandle handle) noexcept;
     [[nodiscard]] const VfxInstance* TryGetInstance(VfxHandle handle) const noexcept;
     [[nodiscard]] const VfxOwner* TryGetOwner(VfxHandle handle) const noexcept;
 
@@ -195,6 +198,8 @@ private:
     std::uint32_t m_nextAutoSeed = 1U;
     std::unordered_map<std::string, CachedAssetEntry> m_assetCache;
     std::vector<InstanceSlot> m_slots;
+    // Compact active slots once per tick so the simulation pass does not rescan sparse free slots.
+    std::vector<std::uint32_t> m_activeSlotIndicesScratch;
     std::vector<std::uint32_t> m_freeSlotIndices;
     std::vector<VfxColliderVolume> m_sceneColliders;
     float m_hotReloadPollAccumulator = 0.0F;

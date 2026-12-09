@@ -199,6 +199,9 @@ bool VulkanRenderDevice::UpdateBuffer(const BufferHandle buffer,
                                             const std::span<const std::byte> data,
                                             const std::size_t offset) {
     Impl& impl = *m_impl;
+    if (!impl.usable) {
+        return false;
+    }
     const auto found = impl.buffers.find(buffer.value);
     if (found == impl.buffers.end()) {
         return false; // silent false for unknown handles, per interface contract
@@ -225,7 +228,12 @@ bool VulkanRenderDevice::UpdateBuffer(const BufferHandle buffer,
     }
     // Never write into host memory the GPU might still be reading via a pending submit.
     if (!impl.AreAllFrameSlotsIdle()) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            impl.usable = false;
+            AE_WARNING("VulkanRenderDevice::UpdateBuffer: queue completion is unknown; host write skipped");
+            return false;
+        }
     }
     std::memcpy(static_cast<std::byte*>(record.mapped) + offset, data.data(), data.size());
     return true;
@@ -235,6 +243,9 @@ bool VulkanRenderDevice::ReadbackBuffer(const BufferHandle buffer,
                                               const std::span<std::byte> outData,
                                               const std::uint64_t offsetBytes) {
     Impl& impl = *m_impl;
+    if (!impl.usable) {
+        return false;
+    }
     const auto found = impl.buffers.find(buffer.value);
     if (found == impl.buffers.end()) {
         AE_WARNING("VulkanRenderDevice::ReadbackBuffer: unknown buffer handle ({})", buffer.value);
@@ -264,7 +275,12 @@ bool VulkanRenderDevice::ReadbackBuffer(const BufferHandle buffer,
     // could still be writing this buffer has completed before the host reads it. The memory is
     // HOST_COHERENT, so no explicit invalidate is required once the queue is idle.
     if (!impl.AreAllFrameSlotsIdle()) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            impl.usable = false;
+            AE_WARNING("VulkanRenderDevice::ReadbackBuffer: queue completion is unknown; host read skipped");
+            return false;
+        }
     }
     std::memcpy(outData.data(), static_cast<const std::byte*>(record.mapped) + offsetBytes,
                 outData.size());
@@ -274,6 +290,10 @@ bool VulkanRenderDevice::ReadbackBuffer(const BufferHandle buffer,
 TextureHandle VulkanRenderDevice::CreateTexture(const TextureDesc& desc,
                                                          std::span<const std::byte> initialData) {
     Impl& impl = *m_impl;
+    if (!impl.usable || impl.device == VK_NULL_HANDLE) {
+        AE_WARNING("VulkanRenderDevice::CreateTexture: device is unavailable");
+        return kInvalidTextureHandle;
+    }
     const auto fail = [](std::string reason) {
         AE_WARNING("VulkanRenderDevice::CreateTexture: {}", reason);
         return kInvalidTextureHandle;
@@ -751,24 +771,34 @@ TextureHandle VulkanRenderDevice::CreateTexture(const TextureDesc& desc,
                                  uploadBytes != 0U ? VK_PIPELINE_STAGE_TRANSFER_BIT
                                                    : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                                  finalStage, 0U, 0U, nullptr, 0U, nullptr, 1U, &toFinal);
-    bool uploadSubmitted = true;
     if (impl.vk.vkEndCommandBuffer(transferCommands) != VK_SUCCESS) {
-        uploadSubmitted = false;
-    } else {
-        VkSubmitInfo transferSubmit{};
-        transferSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        transferSubmit.commandBufferCount = 1U;
-        transferSubmit.pCommandBuffers = &transferCommands;
-        if (impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &transferSubmit, VK_NULL_HANDLE) != VK_SUCCESS ||
-            impl.vk.vkQueueWaitIdle(impl.presentQueue) != VK_SUCCESS) {
-            uploadSubmitted = false;
-        }
+        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
+        destroyImageResources();
+        return fail("vkEndCommandBuffer failed for the one-shot upload");
     }
-    impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
-    if (!uploadSubmitted) {
+    VkSubmitInfo transferSubmit{};
+    transferSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    transferSubmit.commandBufferCount = 1U;
+    transferSubmit.pCommandBuffers = &transferCommands;
+    const VkResult uploadSubmitResult =
+        impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &transferSubmit, VK_NULL_HANDLE);
+    if (uploadSubmitResult != VK_SUCCESS) {
+        if (uploadSubmitResult == VK_ERROR_DEVICE_LOST) {
+            // Keep the image, staging allocation, and command buffer for device teardown.
+            impl.usable = false;
+            return fail("device lost during texture upload submission; GPU resources retained");
+        }
+        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
         destroyImageResources();
         return fail("the one-shot upload submission failed");
     }
+    const VkResult uploadWaitResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    if (uploadWaitResult != VK_SUCCESS) {
+        // Submission was accepted, so none of its referenced objects may be freed yet.
+        impl.usable = false;
+        return fail("texture upload completion is unknown; GPU resources retained for device teardown");
+    }
+    impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &transferCommands);
     destroyStagingResources();
 
     VkImageViewCreateInfo viewInfo{};
@@ -1251,8 +1281,12 @@ ShaderHandle VulkanRenderDevice::CreateShader(const ShaderDesc& desc,
     moduleInfo.codeSize = desc.sourceCode.size();
     moduleInfo.pCode = reinterpret_cast<const std::uint32_t*>(desc.sourceCode.data());
     VkShaderModule shaderModule = VK_NULL_HANDLE;
-    if (impl.vk.vkCreateShaderModule(impl.device, &moduleInfo, nullptr, &shaderModule) != VK_SUCCESS ||
-        shaderModule == VK_NULL_HANDLE) {
+    const VkResult shaderCreateResult =
+        impl.vk.vkCreateShaderModule(impl.device, &moduleInfo, nullptr, &shaderModule);
+    if (shaderCreateResult == VK_ERROR_DEVICE_LOST) {
+        impl.usable = false;
+    }
+    if (shaderCreateResult != VK_SUCCESS || shaderModule == VK_NULL_HANDLE) {
         return fail("vkCreateShaderModule rejected the SPIR-V module");
     }
     const std::uint32_t handleValue = impl.nextHandleValue++;
@@ -1267,8 +1301,12 @@ void VulkanRenderDevice::DestroyShader(const ShaderHandle shader) {
     if (found == impl.shaders.end()) {
         return; // safe no-op for invalid/already-destroyed handles, per interface contract
     }
-    // A pipeline referencing this module may still be mid-replay: drain before destroying.
-    (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    // Shader-module destruction is normally independent of submitted queue work, but
+    // Vulkan calls must stop once the logical device is lost. Keep the record intact so
+    // device teardown remains the sole owner of the native module in that failure path.
+    if (!impl.usable || impl.device == VK_NULL_HANDLE) {
+        return;
+    }
     impl.vk.vkDestroyShaderModule(impl.device, found->second.module, nullptr);
     impl.shaders.erase(found);
 }
@@ -1282,6 +1320,12 @@ PipelineHandle VulkanRenderDevice::CreatePipeline(const PipelineDesc& desc,
             *outInfoLog = std::move(reason);
         }
         return kInvalidPipelineHandle;
+    };
+    const auto noteDeviceLoss = [&impl](const VkResult result) noexcept {
+        if (result == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
+        return result;
     };
     if (desc.geometryShader != kInvalidShaderHandle) {
         return fail("geometry shader pipelines are unsupported by this Vulkan backend");
@@ -1739,6 +1783,19 @@ PipelineHandle VulkanRenderDevice::CreatePipeline(const PipelineDesc& desc,
     Impl::PipelineRecord::DescriptorSetArray descriptorSets{
         VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     const auto destroyCreatedSetLayouts = [&]() {
+        // A device-lost result invalidates every subsequent child-object call. In that
+        // case leave all partially-created objects to vkDestroyDevice during teardown.
+        if (!impl.usable || impl.device == VK_NULL_HANDLE) {
+            return;
+        }
+        if (impl.descriptorPool != VK_NULL_HANDLE && impl.vk.vkFreeDescriptorSets != nullptr) {
+            for (VkDescriptorSet& set : descriptorSets) {
+                if (set != VK_NULL_HANDLE) {
+                    (void)impl.vk.vkFreeDescriptorSets(impl.device, impl.descriptorPool, 1U, &set);
+                    set = VK_NULL_HANDLE;
+                }
+            }
+        }
         for (VkDescriptorSetLayout& setLayout : descriptorSetLayouts) {
             if (setLayout != VK_NULL_HANDLE) {
                 impl.vk.vkDestroyDescriptorSetLayout(impl.device, setLayout, nullptr);
@@ -1815,8 +1872,8 @@ PipelineHandle VulkanRenderDevice::CreatePipeline(const PipelineDesc& desc,
             setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
             setLayoutInfo.bindingCount = static_cast<std::uint32_t>(layoutBindings.size());
             setLayoutInfo.pBindings = layoutBindings.empty() ? nullptr : layoutBindings.data();
-            if (impl.vk.vkCreateDescriptorSetLayout(impl.device, &setLayoutInfo, nullptr,
-                                                    &descriptorSetLayouts[setIndex]) != VK_SUCCESS ||
+            if (noteDeviceLoss(impl.vk.vkCreateDescriptorSetLayout(impl.device, &setLayoutInfo, nullptr,
+                                                    &descriptorSetLayouts[setIndex])) != VK_SUCCESS ||
                 descriptorSetLayouts[setIndex] == VK_NULL_HANDLE) {
                 destroyCreatedSetLayouts();
                 return fail("vkCreateDescriptorSetLayout failed");
@@ -1828,8 +1885,8 @@ PipelineHandle VulkanRenderDevice::CreatePipeline(const PipelineDesc& desc,
             setAllocateInfo.descriptorPool = impl.descriptorPool;
             setAllocateInfo.descriptorSetCount = descriptorSetLayoutCount;
             setAllocateInfo.pSetLayouts = descriptorSetLayouts.data();
-            if (impl.vk.vkAllocateDescriptorSets(impl.device, &setAllocateInfo,
-                                                 descriptorSets.data()) != VK_SUCCESS ||
+            if (noteDeviceLoss(impl.vk.vkAllocateDescriptorSets(impl.device, &setAllocateInfo,
+                                                 descriptorSets.data())) != VK_SUCCESS ||
                 descriptorSets[0] == VK_NULL_HANDLE) {
                 destroyCreatedSetLayouts();
                 return fail("vkAllocateDescriptorSets failed (shared M2c pool exhausted?)");
@@ -1896,7 +1953,7 @@ PipelineHandle VulkanRenderDevice::CreatePipeline(const PipelineDesc& desc,
         layoutInfo.pPushConstantRanges = &pushRange;
     }
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    if (impl.vk.vkCreatePipelineLayout(impl.device, &layoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS ||
+    if (noteDeviceLoss(impl.vk.vkCreatePipelineLayout(impl.device, &layoutInfo, nullptr, &pipelineLayout)) != VK_SUCCESS ||
         pipelineLayout == VK_NULL_HANDLE) {
         destroyCreatedSetLayouts();
         return fail("vkCreatePipelineLayout failed");
@@ -1935,10 +1992,12 @@ PipelineHandle VulkanRenderDevice::CreatePipeline(const PipelineDesc& desc,
     pipelineInfo.subpass = 0U;
 
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
-    const VkResult pipelineResult = impl.vk.vkCreateGraphicsPipelines(
-        impl.device, impl.pipelineCache, 1U, &pipelineInfo, nullptr, &graphicsPipeline);
+    const VkResult pipelineResult = noteDeviceLoss(impl.vk.vkCreateGraphicsPipelines(
+        impl.device, impl.pipelineCache, 1U, &pipelineInfo, nullptr, &graphicsPipeline));
     if (pipelineResult != VK_SUCCESS || graphicsPipeline == VK_NULL_HANDLE) {
-        impl.vk.vkDestroyPipelineLayout(impl.device, pipelineLayout, nullptr);
+        if (impl.usable && impl.device != VK_NULL_HANDLE) {
+            impl.vk.vkDestroyPipelineLayout(impl.device, pipelineLayout, nullptr);
+        }
         destroyCreatedSetLayouts();
         return fail("vkCreateGraphicsPipelines failed (driver validation error)");
     }
@@ -2268,6 +2327,12 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
         }
         return kInvalidPipelineHandle;
     };
+    const auto noteDeviceLoss = [&impl](const VkResult result) noexcept {
+        if (result == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
+        return result;
+    };
     if (!impl.usable) {
         return fail("device is not usable");
     }
@@ -2431,6 +2496,19 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
     Impl::PipelineRecord::DescriptorSetArray descriptorSets{
         VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     const auto destroyCreatedSetLayouts = [&]() {
+        // A device-lost result invalidates every subsequent child-object call. In that
+        // case leave all partially-created objects to vkDestroyDevice during teardown.
+        if (!impl.usable || impl.device == VK_NULL_HANDLE) {
+            return;
+        }
+        if (impl.descriptorPool != VK_NULL_HANDLE && impl.vk.vkFreeDescriptorSets != nullptr) {
+            for (VkDescriptorSet& set : descriptorSets) {
+                if (set != VK_NULL_HANDLE) {
+                    (void)impl.vk.vkFreeDescriptorSets(impl.device, impl.descriptorPool, 1U, &set);
+                    set = VK_NULL_HANDLE;
+                }
+            }
+        }
         for (VkDescriptorSetLayout& setLayout : descriptorSetLayouts) {
             if (setLayout != VK_NULL_HANDLE) {
                 impl.vk.vkDestroyDescriptorSetLayout(impl.device, setLayout, nullptr);
@@ -2507,8 +2585,8 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
             setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
             setLayoutInfo.bindingCount = static_cast<std::uint32_t>(layoutBindings.size());
             setLayoutInfo.pBindings = layoutBindings.empty() ? nullptr : layoutBindings.data();
-            if (impl.vk.vkCreateDescriptorSetLayout(impl.device, &setLayoutInfo, nullptr,
-                                                    &descriptorSetLayouts[setIndex]) != VK_SUCCESS ||
+            if (noteDeviceLoss(impl.vk.vkCreateDescriptorSetLayout(impl.device, &setLayoutInfo, nullptr,
+                                                    &descriptorSetLayouts[setIndex])) != VK_SUCCESS ||
                 descriptorSetLayouts[setIndex] == VK_NULL_HANDLE) {
                 destroyCreatedSetLayouts();
                 return fail("vkCreateDescriptorSetLayout failed");
@@ -2521,8 +2599,8 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
             setAllocateInfo.descriptorPool = impl.descriptorPool;
             setAllocateInfo.descriptorSetCount = descriptorSetLayoutCount;
             setAllocateInfo.pSetLayouts = descriptorSetLayouts.data();
-            if (impl.vk.vkAllocateDescriptorSets(impl.device, &setAllocateInfo,
-                                                 descriptorSets.data()) != VK_SUCCESS ||
+            if (noteDeviceLoss(impl.vk.vkAllocateDescriptorSets(impl.device, &setAllocateInfo,
+                                                 descriptorSets.data())) != VK_SUCCESS ||
                 descriptorSets[0] == VK_NULL_HANDLE) {
                 destroyCreatedSetLayouts();
                 return fail("vkAllocateDescriptorSets failed (shared pool exhausted?)");
@@ -2568,9 +2646,9 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
         layoutInfo.pPushConstantRanges = &pushRange;
     }
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    if (impl.vk.vkCreatePipelineLayout(impl.device, &layoutInfo, nullptr, &pipelineLayout) !=
-            VK_SUCCESS ||
-        pipelineLayout == VK_NULL_HANDLE) {
+    const VkResult layoutResult = noteDeviceLoss(
+        impl.vk.vkCreatePipelineLayout(impl.device, &layoutInfo, nullptr, &pipelineLayout));
+    if (layoutResult != VK_SUCCESS || pipelineLayout == VK_NULL_HANDLE) {
         destroyCreatedSetLayouts();
         return fail("vkCreatePipelineLayout failed");
     }
@@ -2580,10 +2658,12 @@ PipelineHandle VulkanRenderDevice::CreateComputePipeline(const ComputePipelineDe
     pipelineInfo.stage = stage;
     pipelineInfo.layout = pipelineLayout;
     VkPipeline computePipeline = VK_NULL_HANDLE;
-    const VkResult pipelineResult = impl.vk.vkCreateComputePipelines(
-        impl.device, impl.pipelineCache, 1U, &pipelineInfo, nullptr, &computePipeline);
+    const VkResult pipelineResult = noteDeviceLoss(impl.vk.vkCreateComputePipelines(
+        impl.device, impl.pipelineCache, 1U, &pipelineInfo, nullptr, &computePipeline));
     if (pipelineResult != VK_SUCCESS || computePipeline == VK_NULL_HANDLE) {
-        impl.vk.vkDestroyPipelineLayout(impl.device, pipelineLayout, nullptr);
+        if (impl.usable && impl.device != VK_NULL_HANDLE) {
+            impl.vk.vkDestroyPipelineLayout(impl.device, pipelineLayout, nullptr);
+        }
         destroyCreatedSetLayouts();
         return fail("vkCreateComputePipelines failed (driver validation error)");
     }

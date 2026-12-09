@@ -436,7 +436,7 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
                                        const AssetImportSettings& settings) {
     const MeshImportSettings meshSettings = ResolveMeshImportSettings(settings);
     try {
-        if (destinationPath.extension() != ".aemodel") {
+        if (destinationPath.extension() != ".aemodel" && destinationPath.extension() != ".amdl") {
             AE_ERROR("GltfImporter: destination \"{}\" must use the .aemodel extension",
                       destinationPath.string());
             return false;

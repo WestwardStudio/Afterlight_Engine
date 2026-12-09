@@ -80,7 +80,7 @@ std::vector<std::filesystem::path> EditorMontageEditor::ProjectClips() const {
     std::vector<std::filesystem::path> clips;
     const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
     for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-        if (entry.kind != Asset::ProjectFileEntryKind::Directory && entry.relativePath.extension() == ".aeanim") {
+        if (entry.kind != Asset::ProjectFileEntryKind::Directory && (entry.relativePath.extension() == ".aeanim" || entry.relativePath.extension() == ".aanm")) {
             clips.push_back(snapshot.contentRoot / entry.relativePath);
         }
     }

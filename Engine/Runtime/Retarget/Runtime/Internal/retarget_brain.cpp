@@ -625,7 +625,7 @@ std::vector<RigBrainSample> MakeSyntheticRigs(const HumanoidReference& reference
                 }
                 for (auto& [endKey, offset] : ends) {
                     RetargetBone out;
-                    std::string engineName = MakeHumanoidBoneName(endKey);
+                    std::string engineName = MakeAfterlightBoneName(endKey);
                     out.name = NameInStyle(engineName, endKey, style, pad, sample.rig.bones.size(), random);
                     out.parent = static_cast<std::int32_t>(bone);
                     // A finger tip goes on along its finger; the others sit where they are said to.

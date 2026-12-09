@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -214,7 +215,32 @@ std::string MakeBoneKey(const std::string_view rawName) {
     if (const auto cut = name.find_last_of(":|"); cut != std::string_view::npos) {
         name = name.substr(cut + 1U);
     }
-    const std::string lowered = Lower(name);
+    std::string lowered = Lower(name);
+    // Afterlight's own names carry an explicit semantic role and side. Strip those markers before
+    // matching the underlying humanoid key, while preserving the side so AE_* names round-trip.
+    std::optional<char> afterlightSide;
+    bool afterlightName = false;
+    if (lowered.starts_with("aes_") || lowered.starts_with("aei_") || lowered.starts_with("aeh_")) {
+        name.remove_prefix(4U);
+        afterlightName = true;
+    } else if (lowered.starts_with("ae_")) {
+        name.remove_prefix(3U);
+        afterlightName = true;
+    }
+    if (afterlightName) {
+        lowered = Lower(name);
+        if (lowered.ends_with("_le")) {
+            name.remove_suffix(3U);
+            afterlightSide = 'L';
+        } else if (lowered.ends_with("_re")) {
+            name.remove_suffix(3U);
+            afterlightSide = 'R';
+        } else if (lowered.ends_with("_ce")) {
+            name.remove_suffix(3U);
+            afterlightSide = 'C';
+        }
+        lowered = Lower(name);
+    }
     // Call of Duty XMODEL rigs: the joints that stand for a humanoid bone are that bone, whatever the game calls them
     // (j_mainroot is the hips, j_spineupper the chest, j_spine4 the upper chest ...).
     if (const char* const slot = CodHumanoidSlot(lowered); slot != nullptr) {
@@ -307,6 +333,9 @@ std::string MakeBoneKey(const std::string_view rawName) {
         }
         parts.push_back(canonical);
     }
+    if (afterlightSide.has_value()) {
+        side = *afterlightSide;
+    }
     if (rigify) {
         ApplyRigifyRules(parts);
     }
@@ -357,6 +386,46 @@ std::string MakeHumanoidBoneName(const std::string_view key) {
         name += side == 'L' ? "_L" : "_R";
     }
     return name;
+}
+
+std::string MakeAfterlightBoneName(const std::string_view key, const AfterlightBoneRole role) {
+    std::string humanoidName = MakeHumanoidBoneName(key);
+    std::string sideSuffix = "CE";
+    if (humanoidName.ends_with("_L")) {
+        humanoidName.resize(humanoidName.size() - 2U);
+        sideSuffix = "LE";
+    } else if (humanoidName.ends_with("_R")) {
+        humanoidName.resize(humanoidName.size() - 2U);
+        sideSuffix = "RE";
+    }
+
+    std::string_view prefix = "AE";
+    switch (role) {
+        case AfterlightBoneRole::Normal: prefix = "AE"; break;
+        case AfterlightBoneRole::Socket: prefix = "AES"; break;
+        case AfterlightBoneRole::IK: prefix = "AEI"; break;
+        case AfterlightBoneRole::Helper: prefix = "AEH"; break;
+    }
+    return std::string{prefix} + "_" + humanoidName + "_" + sideSuffix;
+}
+
+std::string MakeAfterlightBoneName(const std::string_view key) {
+    const std::size_t separator = key.find('|');
+    const std::string_view words = separator == std::string_view::npos ? key : key.substr(separator + 1U);
+    AfterlightBoneRole role = AfterlightBoneRole::Normal;
+    if (words.find("prop") != std::string_view::npos || words.find("mount") != std::string_view::npos ||
+        words.find("socket") != std::string_view::npos) {
+        role = AfterlightBoneRole::Socket;
+    } else if (words.find("ik") != std::string_view::npos) {
+        role = AfterlightBoneRole::IK;
+    } else if (words.find("twist") != std::string_view::npos ||
+               words.find("corrective") != std::string_view::npos ||
+               words.find("helper") != std::string_view::npos ||
+               words.find("inner") != std::string_view::npos ||
+               words.find("outer") != std::string_view::npos) {
+        role = AfterlightBoneRole::Helper;
+    }
+    return MakeAfterlightBoneName(key, role);
 }
 
 } // namespace AE::Retarget

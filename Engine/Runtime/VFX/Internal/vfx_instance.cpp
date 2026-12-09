@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -70,6 +71,94 @@ constexpr float kWarmUpStepDt = 1.0F / 30.0F;
     const Math::Vector3 dir =
         w * cosTheta + (uBasis * std::cos(phi) + vBasis * std::sin(phi)) * sinTheta;
     return dir * speed;
+}
+
+constexpr std::size_t kInitialParticleStorageReserve = 128U;
+
+void ReserveParticleStateStorage(const ParticleProgram& program, VfxEmitterState& state) {
+    // Reserve a small warm-start block instead of the full authored maximum. This avoids
+    // repeated early-frame reallocations without committing large amounts of memory for
+    // emitters that are configured for high particle counts but rarely reach them.
+    const std::size_t reserveCount = std::min<std::size_t>(
+        program.maxParticles, kInitialParticleStorageReserve);
+    if (reserveCount == 0U) {
+        return;
+    }
+
+    state.id.reserve(reserveCount);
+    state.seed.reserve(reserveCount);
+    state.age.reserve(reserveCount);
+    state.lifetime.reserve(reserveCount);
+    state.normalizedAge.reserve(reserveCount);
+
+    const VfxAttributeMask mask = program.attributeMask;
+    if (HasVfxAttribute(mask, VfxAttributeBit::Position)) {
+        state.posX.reserve(reserveCount);
+        state.posY.reserve(reserveCount);
+        state.posZ.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Velocity)) {
+        state.velX.reserve(reserveCount);
+        state.velY.reserve(reserveCount);
+        state.velZ.reserve(reserveCount);
+        state.accX.reserve(reserveCount);
+        state.accY.reserve(reserveCount);
+        state.accZ.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Color)) {
+        state.colR.reserve(reserveCount);
+        state.colG.reserve(reserveCount);
+        state.colB.reserve(reserveCount);
+        state.colA.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::SpawnColor)) {
+        state.spawnColR.reserve(reserveCount);
+        state.spawnColG.reserve(reserveCount);
+        state.spawnColB.reserve(reserveCount);
+        state.spawnColA.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Size)) {
+        state.sizeX.reserve(reserveCount);
+        state.sizeY.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::SpawnSize)) {
+        state.spawnSizeX.reserve(reserveCount);
+        state.spawnSizeY.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Rotation)) {
+        state.rotation.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Spin)) {
+        state.spin.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Frame)) {
+        state.frame.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::Mass)) {
+        state.mass.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::PrevPosition)) {
+        state.prevX.reserve(reserveCount);
+        state.prevY.reserve(reserveCount);
+        state.prevZ.reserve(reserveCount);
+    }
+    if (HasVfxAttribute(mask, VfxAttributeBit::SpawnOrigin)) {
+        state.spawnX.reserve(reserveCount);
+        state.spawnY.reserve(reserveCount);
+        state.spawnZ.reserve(reserveCount);
+    }
+
+    const bool needsCollisionScratch = std::any_of(
+        program.particleUpdateOps.begin(), program.particleUpdateOps.end(),
+        [](const VfxParticleUpdateOp& op) {
+            return op.type == Asset::ParticleModuleType::CollisionPlane ||
+                   op.type == Asset::ParticleModuleType::CollisionDepth ||
+                   op.type == Asset::ParticleModuleType::CollisionPhysics ||
+                   op.type == Asset::ParticleModuleType::EventOnCollision;
+        });
+    if (needsCollisionScratch) {
+        state.collidedThisStep.reserve(reserveCount);
+    }
 }
 
 void ResetEmitterStateArrays(const ParticleProgram& program,
@@ -478,6 +567,8 @@ void RunKillPass(const ParticleProgram& program,
                     VfxEmitterState& state,
                     const VfxOwner& owner,
                     const std::vector<VfxParameterValue>& parameters,
+                    const std::span<const VfxParticleUpdateOp* const> killBoundsOps,
+                    const std::span<const VfxParticleUpdateOp* const> deathEventOps,
                     std::vector<VfxSubEmitEvent>& outSubEmits) {
     if (state.liveCount == 0U) {
         return;
@@ -485,17 +576,6 @@ void RunKillPass(const ParticleProgram& program,
 
     const bool hasPosition = HasVfxAttribute(program.attributeMask, VfxAttributeBit::Position);
     const bool isLocalSpace = program.space == Asset::ParticleSimSpace::Local;
-    std::vector<const VfxParticleUpdateOp*> killBoundsOps;
-    std::vector<const VfxParticleUpdateOp*> deathEventOps;
-    for (const VfxParticleUpdateOp& op : program.particleUpdateOps) {
-        if (op.type == Asset::ParticleModuleType::KillByBounds && hasPosition) {
-            killBoundsOps.push_back(&op);
-        } else if (op.type == Asset::ParticleModuleType::EventOnDeath && op.intA > 0 &&
-                   op.targetEmitterIndex != std::numeric_limits<std::uint32_t>::max()) {
-            deathEventOps.push_back(&op);
-        }
-    }
-
     for (std::size_t reverseIdx = state.liveCount; reverseIdx > 0U; --reverseIdx) {
         const std::size_t i = reverseIdx - 1U;
         bool shouldKill = !(state.age[i] < state.lifetime[i]);
@@ -584,6 +664,22 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
                                    const std::uint32_t instanceSeed,
                                    const VfxCompileContext& compileContext,
                                    std::vector<ParticleCompileMessage>* const outMessages) {
+    if (outMessages != nullptr) {
+        outMessages->clear();
+    }
+    Math::Quaternion normalizedInitialRotation;
+    if (!Math::IsFinite(initialOwner.position) || !Math::IsFinite(initialOwner.velocity) ||
+        !Math::TryNormalize(initialOwner.rotation, normalizedInitialRotation)) {
+        if (outMessages != nullptr) {
+            outMessages->clear();
+            outMessages->push_back(ParticleCompileMessage{
+                ParticleCompileMessage::Severity::Error,
+                0U,
+                "Initial VFX owner transform must contain finite position and velocity and a valid rotation.",
+            });
+        }
+        return false;
+    }
     if (!Asset::IsParticleSystemAssetValid(system)) {
         if (outMessages != nullptr) {
             outMessages->push_back(ParticleCompileMessage{
@@ -597,10 +693,6 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
 
     std::vector<EmitterRuntime> compiledEmitters;
     compiledEmitters.resize(system.emitters.size());
-    if (outMessages != nullptr) {
-        outMessages->clear();
-    }
-
     for (std::size_t idx = 0U; idx < system.emitters.size(); ++idx) {
         std::vector<ParticleCompileMessage> emitterMessages;
         const bool ok = CompileParticleEmitter(system, idx, compileContext, compiledEmitters[idx].program,
@@ -614,6 +706,37 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     }
 
     m_emitters = std::move(compiledEmitters);
+    m_simulationOwnership.Reset(m_emitters.size());
+    for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {
+        // GPU-target emitters must never be silently advanced by the CPU. Until the GPU
+        // backend completes migration and takes ownership, keep them unavailable.
+        if (m_emitters[idx].program.target == Asset::ParticleSimTarget::Gpu) {
+            (void)m_simulationOwnership.MarkUnavailable(idx);
+        }
+    }
+    for (EmitterRuntime& emitter : m_emitters) {
+        ReserveParticleStateStorage(emitter.program, emitter.state);
+        emitter.tracksCollisionEvents = std::any_of(
+            emitter.program.particleUpdateOps.begin(), emitter.program.particleUpdateOps.end(),
+            [](const VfxParticleUpdateOp& op) {
+                return op.type == Asset::ParticleModuleType::CollisionPlane ||
+                       op.type == Asset::ParticleModuleType::CollisionDepth ||
+                       op.type == Asset::ParticleModuleType::CollisionPhysics ||
+                       op.type == Asset::ParticleModuleType::EventOnCollision;
+            });
+        const bool hasPosition = HasVfxAttribute(emitter.program.attributeMask, VfxAttributeBit::Position);
+        for (const VfxParticleUpdateOp& op : emitter.program.particleUpdateOps) {
+            if (op.type == Asset::ParticleModuleType::KillByBounds && hasPosition) {
+                emitter.killBoundsOps.push_back(&op);
+            } else if (op.type == Asset::ParticleModuleType::EventOnDeath && op.intA > 0 &&
+                       op.targetEmitterIndex != std::numeric_limits<std::uint32_t>::max()) {
+                emitter.deathEventOps.push_back(&op);
+            }
+        }
+    }
+    m_profileSamples.clear();
+    m_lastTickCpuMs = 0.0F;
+    m_profileFrameActive = false;
     m_instanceSeed = instanceSeed != 0U ? instanceSeed : 1U;
     m_duration = system.duration;
     m_looping = system.looping;
@@ -631,26 +754,41 @@ bool VfxInstance::Initialize(const Asset::ParticleSystemAsset& system,
     m_parameters = m_defaultParameters;
     m_initialized = true;
 
-    Reset(initialOwner);
+    VfxOwner safeInitialOwner = initialOwner;
+    safeInitialOwner.rotation = normalizedInitialRotation;
+    Reset(safeInitialOwner);
     return true;
 }
 
 void VfxInstance::Reset(const VfxOwner& initialOwner) {
+    VfxOwner safeOwner = initialOwner;
+    Math::Quaternion normalizedRotation;
+    if (!Math::IsFinite(safeOwner.position) || !Math::IsFinite(safeOwner.velocity) ||
+        !Math::TryNormalize(safeOwner.rotation, normalizedRotation)) {
+        return;
+    }
+    safeOwner.rotation = normalizedRotation;
+    const bool profilingWasEnabled = m_profilingEnabled;
+    m_profilingEnabled = false; // Warm-up is initialization work, not a live-frame sample.
+    m_profileFrameActive = false;
+    m_profileSamples.clear();
+    m_lastTickCpuMs = 0.0F;
     m_stopped = false;
     m_killed = false;
-    m_lastOwnerPos = initialOwner.position;
+    m_lastOwnerPos = safeOwner.position;
     for (EmitterRuntime& emitter : m_emitters) {
-        ResetEmitterStateArrays(emitter.program, emitter.state, initialOwner);
+        ResetEmitterStateArrays(emitter.program, emitter.state, safeOwner);
     }
 
     if (m_initialized && m_warmUpSeconds > 0.0F) {
         float remaining = m_warmUpSeconds;
         while (remaining > 1e-6F) {
             const float step = std::min(remaining, kWarmUpStepDt);
-            StepSingleSubstep(step, initialOwner.position, initialOwner, 1.0F, {});
+            StepSingleSubstep(step, safeOwner.position, safeOwner, 1.0F, {});
             remaining -= step;
         }
     }
+    m_profilingEnabled = profilingWasEnabled;
 }
 
 void VfxInstance::Stop() noexcept {
@@ -704,11 +842,31 @@ void VfxInstance::Tick(const float dt,
                              const VfxOwner& owner,
                              const float externalSpawnScale,
                              const std::span<const VfxColliderVolume> sceneColliders) {
-    if (!m_initialized || m_killed) {
+    if (!m_initialized || m_killed || !std::isfinite(dt) ||
+        !Math::IsFinite(owner.position) || !Math::IsFinite(owner.velocity)) {
         return;
+    }
+    VfxOwner safeOwner = owner;
+    Math::Quaternion normalizedRotation;
+    if (!Math::TryNormalize(owner.rotation, normalizedRotation)) {
+        return;
+    }
+    safeOwner.rotation = normalizedRotation;
+    const float safeExternalSpawnScale =
+        std::isfinite(externalSpawnScale) ? std::max(0.0F, externalSpawnScale) : 0.0F;
+    const bool ownsProfileFrame = m_profilingEnabled && !m_profileFrameActive;
+    if (ownsProfileFrame) {
+        BeginProfilingFrame();
+    }
+    if (!m_profilingEnabled) {
+        m_profileSamples.clear();
+        m_lastTickCpuMs = 0.0F;
     }
     const float clampedDt = std::clamp(dt, 0.0F, kMaxFrameDt);
     if (clampedDt <= 0.0F) {
+        if (ownsProfileFrame) {
+            EndProfilingFrame();
+        }
         return;
     }
 
@@ -726,12 +884,20 @@ void VfxInstance::Tick(const float dt,
     for (std::uint32_t step = 0U; step < substeps; ++step) {
         const float startFrac = static_cast<float>(step) / static_cast<float>(substeps);
         const float endFrac = static_cast<float>(step + 1U) / static_cast<float>(substeps);
-        VfxOwner stepOwner = owner;
-        stepOwner.position = LerpVec3(frameStartPos, owner.position, endFrac);
-        const Math::Vector3 prevStepPos = LerpVec3(frameStartPos, owner.position, startFrac);
-        StepSingleSubstep(subDt, prevStepPos, stepOwner, externalSpawnScale, sceneColliders);
+        VfxOwner stepOwner = safeOwner;
+        stepOwner.position = LerpVec3(frameStartPos, safeOwner.position, endFrac);
+        const Math::Vector3 prevStepPos = LerpVec3(frameStartPos, safeOwner.position, startFrac);
+        StepSingleSubstep(subDt, prevStepPos, stepOwner, safeExternalSpawnScale, sceneColliders);
     }
-    m_lastOwnerPos = owner.position;
+    m_lastOwnerPos = safeOwner.position;
+    if (m_profilingEnabled) {
+        m_lastTickCpuMs = static_cast<float>(
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - m_profileTickStart).count());
+    }
+    if (ownsProfileFrame) {
+        EndProfilingFrame();
+    }
 }
 
 bool VfxInstance::SetParameterFloat(const std::string_view name, const float value) noexcept {
@@ -802,12 +968,51 @@ void VfxInstance::ClearParameterOverrides() noexcept {
     m_parameters = m_defaultParameters;
 }
 
+void VfxInstance::SetProfilingEnabled(const bool enabled) noexcept {
+    m_profilingEnabled = enabled;
+    if (!enabled) {
+        m_profileFrameActive = false;
+        m_profileSamples.clear();
+        m_lastTickCpuMs = 0.0F;
+    }
+}
+
+void VfxInstance::BeginProfilingFrame() noexcept {
+    if (!m_profilingEnabled) {
+        return;
+    }
+    m_profileSamples.clear();
+    m_lastTickCpuMs = 0.0F;
+    m_profileTickStart = std::chrono::steady_clock::now();
+    m_profileFrameActive = true;
+}
+
+void VfxInstance::EndProfilingFrame() noexcept {
+    if (!m_profilingEnabled || !m_profileFrameActive) {
+        return;
+    }
+    m_lastTickCpuMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - m_profileTickStart).count());
+    m_profileFrameActive = false;
+}
+
 bool VfxInstance::IsAlive() const noexcept {
     if (!m_initialized || m_killed) {
         return false;
     }
     for (const EmitterRuntime& emitter : m_emitters) {
         if (!emitter.program.enabled) {
+            continue;
+        }
+        const std::size_t emitterIndex = static_cast<std::size_t>(&emitter - m_emitters.data());
+        const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(emitterIndex);
+        if (ownership != nullptr && ownership->CanSimulateGpu()) {
+            // CPU liveCount is stale after GPU ownership. A stopped emitter remains alive until
+            // a synchronized backend counter readback explicitly reports zero particles.
+            if (emitter.state.liveCount > 0U || !emitter.state.completed) {
+                return true;
+            }
             continue;
         }
         if (emitter.state.liveCount > 0U) {
@@ -826,6 +1031,23 @@ std::size_t VfxInstance::GetLiveCount() const noexcept {
         total += emitter.state.liveCount;
     }
     return total;
+}
+
+bool VfxInstance::UpdateGpuEmitterLiveCount(const std::size_t emitterIndex,
+                                            const std::uint32_t liveCount,
+                                            const bool spawningComplete) noexcept {
+    if (emitterIndex >= m_emitters.size()) {
+        return false;
+    }
+    const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(emitterIndex);
+    if (ownership == nullptr || !ownership->CanSimulateGpu() ||
+        liveCount > m_emitters[emitterIndex].program.maxParticles) {
+        return false;
+    }
+    EmitterRuntime& emitter = m_emitters[emitterIndex];
+    emitter.state.liveCount = liveCount;
+    emitter.state.completed = spawningComplete && liveCount == 0U;
+    return true;
 }
 
 const ParticleProgram& VfxInstance::GetProgram(const std::size_t emitterIndex) const {
@@ -860,10 +1082,29 @@ void VfxInstance::StepSingleSubstep(const float dt,
                                           const VfxOwner& owner,
                                           const float externalSpawnScale,
                                           const std::span<const VfxColliderVolume> sceneColliders) {
-    std::vector<VfxSubEmitEvent> subEmits;
+    m_subEmitScratch.clear();
+    std::vector<VfxSubEmitEvent>& subEmits = m_subEmitScratch;
     for (std::size_t idx = 0U; idx < m_emitters.size(); ++idx) {
-        StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
-                    sceneColliders, subEmits);
+        const VfxEmitterOwnership* const ownership = m_simulationOwnership.TryGet(idx);
+        if (ownership == nullptr || !ownership->CanSimulateCpu()) {
+            continue;
+        }
+        if (m_profilingEnabled) {
+            const auto begin = std::chrono::steady_clock::now();
+            StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
+                        sceneColliders, subEmits);
+            const auto end = std::chrono::steady_clock::now();
+            const float startMs = static_cast<float>(
+                std::chrono::duration<double, std::milli>(begin - m_profileTickStart).count());
+            const float durationMs = static_cast<float>(
+                std::chrono::duration<double, std::milli>(end - begin).count());
+            if (m_emitters[idx].program.enabled) {
+                m_profileSamples.push_back(VfxEmitterProfileSample{idx, startMs, durationMs});
+            }
+        } else {
+            StepEmitter(idx, m_emitters[idx], dt, prevOwnerPos, owner, externalSpawnScale,
+                        sceneColliders, subEmits);
+        }
     }
     const Math::Quaternion invOwnerRot = Math::Conjugate(owner.rotation);
     for (const VfxSubEmitEvent& ev : subEmits) {
@@ -871,7 +1112,10 @@ void VfxInstance::StepSingleSubstep(const float dt,
             continue;
         }
         EmitterRuntime& target = m_emitters[ev.targetEmitterIndex];
-        if (!target.program.enabled) {
+        const VfxEmitterOwnership* const targetOwnership =
+            m_simulationOwnership.TryGet(ev.targetEmitterIndex);
+        if (!target.program.enabled || targetOwnership == nullptr ||
+            !targetOwnership->CanSimulateCpu()) {
             continue;
         }
         const std::uint8_t quality = std::min<std::uint8_t>(owner.qualityLevel, 2U);
@@ -929,11 +1173,8 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
     std::uint64_t regularSpawnCount = 0ULL;
     std::uint64_t distanceSpawnCount = 0ULL;
 
-    struct AgeSlice final {
-        float start = 0.0F;
-        float end = 0.0F;
-    };
-    std::vector<AgeSlice> activeSlices;
+    m_activeAgeSlicesScratch.clear();
+    std::vector<AgeSlice>& activeSlices = m_activeAgeSlicesScratch;
 
     const float safeDuration = std::max(1e-4F, m_duration);
     if (!m_stopped) {
@@ -1017,7 +1258,8 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
     }
 
     // ---- 3. Pre-spawn Kill (expired / zero-lifetime safety pass) ----
-    RunKillPass(program, state, owner, m_parameters, outSubEmits);
+    RunKillPass(program, state, owner, m_parameters,
+                 runtime.killBoundsOps, runtime.deathEventOps, outSubEmits);
 
     // ---- 4. Particle Spawn (clamped to emitter capacity) ----
     const std::size_t headroom =
@@ -1081,7 +1323,12 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
 
         const std::uint32_t stepIdx = state.stepCounter++;
         bool wroteSizeThisStep = false;
-        state.collidedThisStep.assign(count, 0U);
+        if (runtime.tracksCollisionEvents) {
+            state.collidedThisStep.assign(count, 0U);
+        } else {
+            // Most effects do not use collision events; keep this scratch lane unallocated.
+            state.collidedThisStep.clear();
+        }
 
         for (const VfxParticleUpdateOp& op : program.particleUpdateOps) {
             switch (op.type) {
@@ -1513,7 +1760,8 @@ void VfxInstance::StepEmitter(const std::size_t emitterIndex,
     }
 
     // ---- Post-step Kill & Bounds ----
-    RunKillPass(program, state, owner, m_parameters, outSubEmits);
+    RunKillPass(program, state, owner, m_parameters,
+                 runtime.killBoundsOps, runtime.deathEventOps, outSubEmits);
     if (!m_looping && state.emitterAge >= safeDuration && state.liveCount == 0U) {
         state.completed = true;
     }

@@ -3420,6 +3420,18 @@ static void testProfiler(Application& app) {
   pf->setPaused(false); pf->selectFrame(-1);
   CHECK(pf->selectedFrame() == -1);
   pf->setTargetMs(33.3f); app.tick(); app.render();
+  ProfileFrame vfxFrame;
+  vfxFrame.cpuMs = 1.5f;
+  vfxFrame.gpuMs = -1.0f;
+  vfxFrame.drawCalls = -1;
+  vfxFrame.triangles = -1;
+  vfxFrame.hasFrameRate = false;
+  vfxFrame.scopes.push_back({"VFX World Tick", 0, 0, 0.0f, 1.5f});
+  pf->pushFrame(std::move(vfxFrame));
+  app.tick(); app.render(); // exercise unavailable GPU/draw/triangle rendering paths
+  CHECK(pf->shownFrame()->hasFrameRate == false);
+  CHECK(pf->shownFrame()->gpuMs < 0.0f && pf->shownFrame()->drawCalls < 0 &&
+        pf->shownFrame()->triangles < 0); // unsupported VFX metrics remain explicitly unavailable
   pf->clear();
   CHECK(pf->frameCount() == 0 && pf->shownFrame() == nullptr);
   app.tick(); app.render();

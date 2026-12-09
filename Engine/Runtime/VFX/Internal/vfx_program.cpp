@@ -484,6 +484,27 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
     const Asset::ParticleEmitterAsset& emitter = system.emitters[emitterIndex];
     bool hasError = false;
 
+    // Module IDs are graph identities and are referenced by wires and editor selection.
+    // Reject duplicate non-zero IDs across every stage and detached nodes before lowering.
+    std::unordered_map<std::uint32_t, const ParticleModule*> moduleIds;
+    const auto validateModuleIds = [&](const std::vector<ParticleModule>& modules) {
+        for (const ParticleModule& module : modules) {
+            if (module.id == 0U) {
+                continue;
+            }
+            if (!moduleIds.emplace(module.id, &module).second) {
+                PushError(messages, module.id,
+                          "Particle module IDs must be unique across all emitter stages and detached modules.");
+                hasError = true;
+            }
+        }
+    };
+    validateModuleIds(emitter.emitterUpdate);
+    validateModuleIds(emitter.particleSpawn);
+    validateModuleIds(emitter.particleUpdate);
+    validateModuleIds(emitter.render);
+    validateModuleIds(emitter.detached);
+
     if (!std::isfinite(system.duration) || system.duration <= 0.0F) {
         PushError(messages, 0U, "System duration must be finite and greater than zero.");
         hasError = true;
@@ -497,6 +518,14 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         hasError = true;
     }
 
+    if (emitter.target == ParticleSimTarget::Gpu) {
+        PushError(messages, 0U,
+                  "GPU simulation is not available for .aefx emitters yet; select CPU or Auto.");
+        hasError = true;
+    } else if (emitter.target == ParticleSimTarget::Auto) {
+        PushWarning(messages, 0U,
+                    "Auto simulation currently falls back to the CPU backend; GPU execution is not available.");
+    }
     if (emitter.target != ParticleSimTarget::Gpu && emitter.maxParticles > 100'000U) {
         PushWarning(messages, 0U, "Emitter maxParticles exceeds 100,000 on CPU target.");
     }
@@ -526,18 +555,28 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
         hasError = true;
     }
 
-    // Build emitter name lookup for event targets.
+    // Build an unambiguous emitter name lookup for event targets. Duplicate or empty
+    // names make serialized string references nondeterministic, so reject the whole compile.
     std::unordered_map<std::string_view, std::uint32_t> emitterNameMap;
     emitterNameMap.reserve(system.emitters.size());
     for (std::uint32_t idx = 0U; idx < static_cast<std::uint32_t>(system.emitters.size()); ++idx) {
-        emitterNameMap.emplace(system.emitters[idx].name, idx);
+        const std::string& name = system.emitters[idx].name;
+        if (name.empty()) {
+            PushError(messages, 0U, "Emitter names must not be empty.");
+            hasError = true;
+            continue;
+        }
+        if (!emitterNameMap.emplace(name, idx).second) {
+            PushError(messages, 0U, "Emitter names must be unique; duplicate name \"" + name + "\".");
+            hasError = true;
+        }
     }
 
     ParticleProgram candidate;
     candidate.emitterName = emitter.name;
     candidate.enabled = emitter.enabled;
     candidate.space = emitter.space;
-    candidate.target = emitter.target;
+    candidate.target = emitter.target == ParticleSimTarget::Auto ? ParticleSimTarget::Cpu : emitter.target;
     candidate.maxParticles = emitter.maxParticles;
     candidate.seed = emitter.seed;
 
@@ -1002,6 +1041,10 @@ bool CompileParticleEmitter(const Asset::ParticleSystemAsset& system,
                 }
                 break;
             case ParticleModuleType::LightRenderer:
+                // Light color is sourced from the particle's live Color attribute. Request it
+                // even when no color-over-life module is present so the runtime state has a
+                // well-defined white default for every emitted light.
+                mask |= ToMask(VfxAttributeBit::Color);
                 rd.radius = tables.CompileFloat(mod.id, ResolveFloatInput(mod, *desc, "Radius"));
                 rd.intensity = tables.CompileFloat(mod.id, ResolveFloatInput(mod, *desc, "Intensity"));
                 break;

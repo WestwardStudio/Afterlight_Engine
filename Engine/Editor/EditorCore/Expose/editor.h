@@ -551,7 +551,7 @@ class Editor final {
 
 public:
     explicit Editor(Core::EngineServices& services,
-                       std::filesystem::path activeScenePath = "editor_scene.aescene",
+                       std::filesystem::path activeScenePath = "editor_scene.ascn",
                        std::size_t historyCapacity = 100U,
                        Core::ISimulationControl* simulationControl = nullptr);
     ~Editor();
@@ -1806,6 +1806,9 @@ public:
         double playhead = 0.0;
         std::uint32_t restartCounter = 0U;
         std::vector<float> lastEmitterCpuMs;
+        double lastVfxTickCpuMs = 0.0;
+        std::uint64_t vfxProfileFrameSerial = 0U;
+        bool profilingEnabled = false;
         std::size_t lastInstancesDrawn = 0U;
         EditorLoadSessionId compileSession = 0U;
         EditorLoadRequestId compileRequest = 0U;
@@ -1815,7 +1818,7 @@ public:
     /// Computes the elevated world-space origin above the y = 0 studio floor for a VFX system's fixed bounds.
     [[nodiscard]] static Math::Vector3 ResolveVfxPreviewOrigin(const Math::Aabb& fixedBounds) noexcept;
 
-    /// Opens the `.aefx` at `absolutePath` in the VFX Editor (replacing any open document).
+    /// Opens the `.avfx` at `absolutePath` in the VFX Editor (replacing any open document).
     [[nodiscard]] bool OpenVfxEditor(const std::filesystem::path& absolutePath);
     /// Background-loads a particle-system document, then publishes it on the editor thread.
     [[nodiscard]] bool RequestOpenVfxEditor(const std::filesystem::path& absolutePath);
@@ -1847,11 +1850,11 @@ public:
     [[nodiscard]] std::uint64_t RenderVfxPreview(const Math::Vector2& size, Math::Vector2& outUsed,
                                                     const EditorViewportInput& input);
     [[nodiscard]] VfxEditSession* VfxEditSessionPtr() noexcept { return m_vfxEdit.get(); }
-    /// Creates a new `.aefx` in `directory` from a built-in template; returns its path (empty on failure).
+    /// Creates a new `.avfx` in `directory` from a built-in template; returns its path (empty on failure).
     [[nodiscard]] std::filesystem::path CreateParticleSystemAsset(const std::filesystem::path& directory,
                                                                      const std::string& name,
                                                                      VFX::ParticleTemplateKind kind);
-    /// The Asset Table thumbnail of a `.aefx`: its particles at 60% of the duration.
+    /// The Asset Table thumbnail of a `.avfx`: its particles at 60% of the duration.
     [[nodiscard]] std::uintptr_t GetVfxThumbnail(const std::filesystem::path& relativePath);
     void ClearVfxThumbnailCache() noexcept;
     void InvalidateVfxThumbnailCache(const std::filesystem::path& absolutePath);
@@ -2344,7 +2347,7 @@ private:
         Folder,
         Scene,
         Prefab,
-        /// A `.aentity`: a prefab envelope made from the Content "+ Add" catalogue. It opens as
+        /// An `.aent` (legacy `.aentity`) prefab envelope made from the Content "+ Add" catalogue. It opens as
         /// a tree (Open Tree) rather than as a plain prefab.
         Entity,
         Bundle,
@@ -2359,29 +2362,29 @@ private:
         Animation,
         /// A named, ordered collection of animation clips (`.aeanimlib`) that sequencers load from.
         AnimationLibrary,
-        /// An Motion Montage (`.aemontage`): opens in the Motion Montage Editor.
+        /// A Motion Montage (`.amnt`, legacy `.aemontage`): opens in the Motion Montage Editor.
         MotionMontage,
         /// A named list of montages (`.aemontagelib`) MontageSequencers link to.
         MontageLibrary,
-        /// A Pose Database (`.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
+        /// A Pose Database (`.apdb`, legacy `.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
         PoseDatabase,
-        /// A Pose Router (`.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
+        /// A Pose Router (`.aprtr`, legacy `.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
         PoseRouter,
-        /// Traversal rules (`.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
+        /// Traversal rules (`.atrv`, legacy `.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
         PoseTraversal,
-        /// An Environment Profile (`.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
+        /// An Environment Profile (`.aenv`, legacy `.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
         PoseEnvironment,
-        /// Takedowns (`.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
+        /// Takedowns (`.atkd`, legacy `.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
         PoseTakedown,
-        /// Interactions (`.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
+        /// Interactions (`.aint`, legacy `.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
         PoseInteraction,
-        /// A Blueprint Class (`.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
+        /// A Blueprint Class (`.abp`, legacy `.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
-        /// A Widget Blueprint (`.aewbp`): UI widgets and their graph, edited in the Widget Editor.
+        /// A Widget Blueprint (`.awbp`, legacy `.aewbp`): UI widgets and their graph, edited in the Widget Editor.
         WidgetBlueprint,
         Audio,
         Font,
-        /// A Particle System (`.aefx`): opens in the VFX / Particle Graph Editor.
+        /// A Particle System (`.avfx`): opens in the VFX / Particle Graph Editor.
         ParticleSystem,
         /// A Material Graph (`.aematgraph`): opens in the Material Graph Editor.
         MaterialGraph,
@@ -3043,7 +3046,7 @@ private:
     void TickExternalContentWatcher();
     void SeedObservedContentTree(const Asset::ProjectFileSnapshot& snapshot);
     /// Registers the converted mesh at `importedModel` and every published asset beside it -
-    /// its `.aemat` materials, its `.aetex` textures, its `.aeskel` rig.
+    /// its `.amat` materials, its `.atex` textures, its `.askl` rig (legacy `.aeskel` remains readable).
     ///
     /// The importer registers those as it writes them, but a cached import is a cache hit for the
     /// CONVERSION, not for the asset database: the importer never runs, so nothing it would have

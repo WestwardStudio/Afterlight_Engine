@@ -125,13 +125,24 @@ Renderer3D::Renderer3D(IRenderDevice& renderDevice, IRenderSystem& renderSystem,
     shadowProgramDesc.debugName = "ShadowDepth";
     m_impl->shadowProgram = shaderManager.CreateProgram(shadowProgramDesc);
 
-    // The instanced twin of the shadow program requires SSBO transforms (std430), so gate on real
-    // storage-buffer capability rather than compile-time OS macros.
-    if (renderDevice.GetCapabilities().storageBuffers != RenderFeatureSupport::Unsupported) {
+    // Prefer the SSBO shadow variant when available. GLES 3.0 devices without SSBOs use a
+    // bounded std140 UBO variant when their reported uniform-block limit can hold 32 matrices.
+    const RenderDeviceCapabilities instancingCaps = renderDevice.GetCapabilities();
+    if (instancingCaps.storageBuffers != RenderFeatureSupport::Unsupported) {
         Shader::ShaderProgramDesc instancedShadowProgramDesc = shadowProgramDesc;
         instancedShadowProgramDesc.extraDefines.emplace_back("AE_INSTANCED", "1");
         instancedShadowProgramDesc.debugName = "ShadowDepthInstanced";
         m_impl->instancedShadowProgram = shaderManager.CreateProgram(instancedShadowProgramDesc);
+    } else if (renderDevice.GetBackendName() == "OpenGL") {
+        constexpr std::uint32_t kShadowUboBlockBytes =
+            32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
+        if (instancingCaps.maxUniformBufferSizeBytes >= kShadowUboBlockBytes) {
+            Shader::ShaderProgramDesc instancedShadowUboProgramDesc = shadowProgramDesc;
+            instancedShadowUboProgramDesc.extraDefines.emplace_back("AE_INSTANCED_UBO", "1");
+            instancedShadowUboProgramDesc.debugName = "ShadowDepth UBO Instanced";
+            m_impl->instancedShadowUboProgram =
+                shaderManager.CreateProgram(instancedShadowUboProgramDesc);
+        }
     }
 
     Shader::ShaderProgramDesc toneMappingProgramDesc;
@@ -366,7 +377,8 @@ Renderer3D::Renderer3D(IRenderDevice& renderDevice, IRenderSystem& renderSystem,
     defaultLitDesc.debugName = "BuiltInLit default material";
     m_impl->defaultLitStagesDesc = defaultLitDesc;
     m_impl->EnsureDefaultLitProgramsForProfile(m_impl->rendererProfileResolution.effective);
-    m_impl->defaultLitMaterialResources.supportsInstancing = false;
+    // EnsureDefaultLitProgramsForProfile enables instancing only when SSBOs are supported
+    // and both instanced variants have been created. Keep that capability decision intact.
     m_impl->defaultLitMaterialResources.albedoTexture = m_impl->fallbackWhiteTexture;
     m_impl->defaultLitMaterialResources.normalTexture = m_impl->fallbackNormalTexture;
     m_impl->defaultLitMaterialResources.aoTexture = m_impl->fallbackWhiteTexture;
@@ -451,6 +463,10 @@ Renderer3D::~Renderer3D() {
         DestroyBufferIfValid(m_impl->renderDevice, slot.normalTransformBuffer);
     }
     m_impl->instancePassBuffers.clear();
+    for (const BufferHandle uboBuffer : m_impl->instanceUboBuffers) {
+        DestroyBufferIfValid(m_impl->renderDevice, uboBuffer);
+    }
+    m_impl->instanceUboBuffers.clear();
     for (const BufferHandle baseBuffer : m_impl->instanceBaseBuffers) {
         DestroyBufferIfValid(m_impl->renderDevice, baseBuffer);
     }

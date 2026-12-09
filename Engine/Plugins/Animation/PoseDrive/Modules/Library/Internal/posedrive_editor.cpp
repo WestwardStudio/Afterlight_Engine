@@ -743,8 +743,11 @@ void ShowRouterMenu(const std::shared_ptr<EntityState>& state) {
         items.push_back(ae::MenuItem::Item("Clear", [state] { UnlinkRouter(state); }, "", "close"));
         items.push_back(ae::MenuItem::Sep());
     }
+    std::vector<ae::ProjectFile> routerFiles = ae::ListFiles(std::string(kPoseRouterExtension));
+    const std::vector<ae::ProjectFile> legacyRouterFiles = ae::ListFiles(".aeposerouter");
+    routerFiles.insert(routerFiles.end(), legacyRouterFiles.begin(), legacyRouterFiles.end());
     bool any = false;
-    for (const ae::ProjectFile& file : ae::ListFiles(std::string(kPoseRouterExtension))) {
+    for (const ae::ProjectFile& file : routerFiles) {
         any = true;
         const std::string absolute = ContentPath(file.path);
         items.push_back(ae::MenuItem::Item(file.path, [state, absolute] { OpenRouterInEntity(state, absolute, true); }, "", "pose_router"));
@@ -766,8 +769,11 @@ void ShowEntityMenu(const std::shared_ptr<EntityState>& state) {
         items.push_back(ae::MenuItem::Item("Clear", [state] { Unlink(state); }, "", "close"));
         items.push_back(ae::MenuItem::Sep());
     }
+    std::vector<ae::ProjectFile> databaseFiles = ae::ListFiles(std::string(kPoseDatabaseExtension));
+    const std::vector<ae::ProjectFile> legacyDatabaseFiles = ae::ListFiles(".aeposedb");
+    databaseFiles.insert(databaseFiles.end(), legacyDatabaseFiles.begin(), legacyDatabaseFiles.end());
     bool any = false;
-    for (const ae::ProjectFile& file : ae::ListFiles(std::string(kPoseDatabaseExtension))) {
+    for (const ae::ProjectFile& file : databaseFiles) {
         any = true;
         const std::string absolute = ContentPath(file.path);
         items.push_back(ae::MenuItem::Item(file.path, [state, absolute] { OpenInEntity(state, absolute, true); }, "", "pose_database"));

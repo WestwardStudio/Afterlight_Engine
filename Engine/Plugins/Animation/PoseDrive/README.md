@@ -64,5 +64,4 @@ differs from the recorded run, so a fix can be proved against the run that faile
 
 Linux x86-64 is built and tested on every change. The Windows library is declared in `plugin.json` and the code uses
 no platform-specific calls, but it has not been built from here. The AArch64 (NEON) path compiles, tests included
-(`cargo check --tests --target aarch64-unknown-linux-gnu`) but has never run on hardware. There is no Android entry in
-`plugin.json` yet: on Android the plugin is reported as having no library for the platform. See `Documentation/Audit.md` 21.13.
+(`cargo check --tests --target aarch64-unknown-linux-gnu`) but has never run on hardware. Android is not currently a supported PoseDrive plugin target: AEBT does not link the plugin shared library for Android, so the manifest intentionally omits an Android library entry. The engine editor/runtime still builds for Android; PoseDrive remains unavailable there until its plugin target is implemented and verified.

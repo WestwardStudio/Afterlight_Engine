@@ -319,7 +319,7 @@ bool Editor::SetSelectedMeshSource(const Asset::AssetGuid model,
     std::optional<Scene::SceneSnapshot> createdSkeletonSnapshot;
     // A skinned mesh takes the bones of the model it now draws. When a rigged model is assigned to
     // a MeshInstance3D (e.g. under Player3D / Character3D / Entity), ensure a matching Skeleton3D
-    // loaded from its sibling .aeskel (A-pose once retargeted) stands beside it so the renderer
+    // loaded from its sibling .askl (legacy .aeskel remains readable) stands beside it so the renderer
     // skins into the skeleton's rest pose instead of falling back to raw unskinned T-pose vertices.
     if (!shape.has_value() && model != Asset::kInvalidAssetGuid) {
         if (const std::optional<Asset::MeshAsset> meshAsset = LoadEntityMeshAsset(m_selectedEntity);

@@ -16,6 +16,7 @@ TEST(BindlessTextureTableTest, RegistersRecyclesAndAutoUnregistersOnDestroy) {
     EXPECT_TRUE(device.SupportsBindlessTextures());
     EXPECT_EQ(device.GetCapabilities().bindlessTextures, RenderFeatureSupport::Model);
     EXPECT_EQ(device.GetCapabilities().maxBindlessTextures, kDefaultMaxBindlessTextures);
+    EXPECT_EQ(device.GetCapabilities().maxUniformBufferSizeBytes, 16U * 1024U);
 
     TextureDesc desc{};
     desc.width = 4U;
@@ -47,8 +48,10 @@ TEST(BindlessTextureTableTest, RegistersRecyclesAndAutoUnregistersOnDestroy) {
 }
 
 TEST(ShaderCrossCompilerTest, TranspilesSingleSourceForAllDialects) {
+    // Built-in engine shaders are authored against desktop GLSL 4.50. Every GL backend must
+    // replace that source header with the version its API actually accepts.
     const std::string_view src =
-        "#version 330 core\n"
+        "#version 450 core\n"
         "#ifdef VERTEX_SHADER\nvoid main() {}\n#endif\n"
         "#ifdef FRAGMENT_SHADER\nvoid main() {}\n#endif\n";
 
@@ -58,7 +61,13 @@ TEST(ShaderCrossCompilerTest, TranspilesSingleSourceForAllDialects) {
     EXPECT_NE(vk.source.find("#version 450"), std::string::npos);
     EXPECT_NE(vk.source.find("#define AE_VULKAN 1"), std::string::npos);
     EXPECT_NE(vk.source.find("#define FRAGMENT_SHADER 1"), std::string::npos);
-    EXPECT_EQ(vk.source.find("#version 330"), std::string::npos);
+    EXPECT_EQ(vk.source.find("#version 450 core"), std::string::npos);
+
+    const auto gl = Shader::TranspileShaderSourceForDialect(
+        src, ShaderStage::Vertex, Shader::ShaderTargetDialect::OpenGL430);
+    ASSERT_TRUE(gl.ok);
+    EXPECT_NE(gl.source.find("#version 430 core"), std::string::npos);
+    EXPECT_EQ(gl.source.find("#version 450"), std::string::npos);
 
     const auto es = Shader::TranspileShaderSourceForDialect(
         src, ShaderStage::Vertex, Shader::ShaderTargetDialect::OpenGLES300);
@@ -66,6 +75,7 @@ TEST(ShaderCrossCompilerTest, TranspilesSingleSourceForAllDialects) {
     EXPECT_NE(es.source.find("#version 300 es"), std::string::npos);
     EXPECT_NE(es.source.find("precision highp float;"), std::string::npos);
     EXPECT_NE(es.source.find("#define VERTEX_SHADER 1"), std::string::npos);
+    EXPECT_EQ(es.source.find("#version 450"), std::string::npos);
 }
 
 } // namespace

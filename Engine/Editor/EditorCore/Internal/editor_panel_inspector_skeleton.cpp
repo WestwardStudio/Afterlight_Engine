@@ -88,7 +88,12 @@ namespace {
     Asset::MeshAsset mesh;
     const bool hasMesh = Asset::LoadMeshAsset(importedPath, mesh);
     std::filesystem::path skeletonPath = importedPath;
-    skeletonPath.replace_extension(".aeskel");
+    skeletonPath.replace_extension(".askl");
+        std::error_code skeletonError;
+        if (!std::filesystem::is_regular_file(skeletonPath, skeletonError)) {
+            skeletonPath.replace_extension(".aeskel");
+            skeletonError.clear();
+        }
     Asset::SkeletonAsset skeletonAsset;
     const bool hasSiblingSkeleton =
         std::filesystem::is_regular_file(skeletonPath, error) &&
@@ -273,7 +278,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
                                                 const std::filesystem::path& relativeClip) {
     std::string sourceExt = relativeSource.extension().string();
     std::ranges::transform(sourceExt, sourceExt.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const bool isDirectUvModel = sourceExt == ".aemodel";
+    const bool isDirectUvModel = sourceExt == ".aemodel" || sourceExt == ".amdl";
     if (!IsAuthoringCommandAllowed() || (!IsModelSourcePath(relativeSource) && !isDirectUvModel)) {
         return Scene::kInvalidEntity;
     }
@@ -339,7 +344,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
             if (!clips.empty() && Asset::SplitEmbeddedClipPath(clips.front(), fragmentModel, fragmentTake)) {
                 break;   // the takes are in the model: no loose files to gather
             }
-            if (entry.path().extension() == ".aeanim" &&
+            if ((entry.path().extension() == ".aeanim" || entry.path().extension() == ".aanm") &&
                 (name.starts_with(prefix) || entry.path().stem() == source.stem())) {
                 clips.push_back(entry.path());
             }

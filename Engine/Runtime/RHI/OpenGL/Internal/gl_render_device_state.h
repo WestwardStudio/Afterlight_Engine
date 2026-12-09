@@ -64,6 +64,7 @@ struct GlDeviceState {
     std::uint32_t nextQuery = 1U, activeOcclusion = 0U;
     GLint maxCombinedTextureImageUnits = 0;
     GLint maxUniformBufferBindings = 0;
+    GLint maxUniformBlockSize = 0;
     GLint maxVertexAttribs = 0;
     GLint maxArrayTextureLayers = 0;
     GLint maxCubeMapTextureSize = 0;

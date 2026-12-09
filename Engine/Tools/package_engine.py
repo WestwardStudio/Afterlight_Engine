@@ -42,6 +42,7 @@ PACK_STEM = "ae_pack"
 EXECUTABLE_STEMS = (EDITOR_STEM, RUNTIME_STEM, PACK_STEM)
 PRISM_ASSETS_DIRECTORY = "prism_assets"
 DATA_DIRECTORIES = (PRISM_ASSETS_DIRECTORY,)
+PLUGINS_DIRECTORY = "Plugins"
 LINUX_LIB_DIRECTORY = "lib"
 EXECUTABLE_SUFFIX = {
     "linux": "",
@@ -290,10 +291,38 @@ def stage_files(bin_dir: Path, target: str, stems: tuple[str, ...], directories:
         if not source.is_dir():
             raise PackagingError(f"missing directory {source}")
         shutil.copytree(source, stage / directory, symlinks=False)
+    stage_plugins(bin_dir, stage)
     if target == "windows":
         copy_windows_dlls(stage)
     elif target == "linux":
         copy_linux_shared_libs(stage)
+
+
+def stage_plugins(bin_dir: Path, stage: Path, android_abi: str | None = None) -> None:
+    """Copies built plugin manifests and libraries; Android plugin libraries must match the package ABI."""
+    source = bin_dir / PLUGINS_DIRECTORY
+    if not source.is_dir():
+        return
+    destination = stage / PLUGINS_DIRECTORY
+    shutil.copytree(source, destination, symlinks=False)
+    if android_abi is None:
+        return
+
+    for manifest in sorted(destination.rglob("plugin.json")):
+        try:
+            metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise PackagingError(f"invalid plugin manifest {manifest}: {error}") from error
+        libraries = metadata.get("libraries", {}) if isinstance(metadata, dict) else {}
+        library_name = libraries.get("android") if isinstance(libraries, dict) else None
+        if library_name is None:
+            continue
+        if not isinstance(library_name, str) or not library_name or Path(library_name).name != library_name:
+            raise PackagingError(f"{manifest} has an invalid Android library name")
+        library = manifest.parent / library_name
+        if not library.is_file():
+            raise PackagingError(f"{manifest} declares Android library {library_name}, but it is missing")
+        validate_android_elf(library, android_abi)
 
 
 def stage_shaders(stage: Path) -> None:
@@ -324,6 +353,7 @@ def stage_android_editor(bin_dir: Path, target: str, stage: Path, require_runtim
         if not source.is_dir():
             raise PackagingError(f"missing directory {source}")
         shutil.copytree(source, stage / directory, symlinks=False)
+    stage_plugins(bin_dir, stage, android_abi=abi)
     stage_shaders(stage)
 
 
@@ -396,6 +426,11 @@ def build_package(bin_dir: Path, target: str, tag: str, output: Path, check_vers
         stage = Path(scratch) / "engine"
         stage.mkdir()
         stage_engine(bin_dir, target, version, channel, stage, require_runtime=require_runtime)
+        if is_android_target(target):
+            readonly_executables.update(
+                plugin.name for plugin in (stage / PLUGINS_DIRECTORY).rglob("*.so")
+                if plugin.is_file()
+            )
         executables.update(p.name for p in stage.glob("*.dll"))
         if (stage / LINUX_LIB_DIRECTORY).is_dir():
             executables.update(p.name for p in (stage / LINUX_LIB_DIRECTORY).iterdir() if p.is_file())

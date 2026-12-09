@@ -7,15 +7,20 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "buffer_handle.h"
+#include "matrix4x4.h"
 #include "vector2.h"
 #include "vector3.h"
 
 namespace AE::Render {
 
 inline constexpr std::size_t kMaximumVfxSpriteInstancesPerFrame = 1'000'000U;
+inline constexpr std::size_t kMaximumVfxMeshInstancesPerFrame = 100'000U;
+inline constexpr std::size_t kMaximumVfxLightCandidatesPerFrame = 256U;
 inline constexpr std::size_t kVfxSpriteVerticesPerQuad = 6U;
 
 /// 48-byte GPU instance record uploaded to `layout(std430, binding = 0)` for instanced sprite drawing.
@@ -140,6 +145,30 @@ struct VfxSpriteBatch final {
     std::vector<float> sortDepths;
 };
 
+/// One point light emitted by a live VFX particle. The renderer merges these candidates with
+/// scene lights before applying the engine-wide fixed light-slot budget.
+struct VfxLightInstance final {
+    Math::Vector3 position{};
+    Math::Vector3 color{1.0F, 1.0F, 1.0F};
+    float intensity = 1.0F;
+    float range = 2.0F;
+};
+
+/// One world-space transform produced for a live VFX mesh particle.
+struct VfxMeshInstance final {
+    Math::Matrix4x4 worldMatrix{};
+    float sortDepth = 0.0F;
+    float opacity = 1.0F;
+};
+
+/// Single mesh-renderer batch extracted from `VfxWorld`. Asset handles are resolved by Renderer3D.
+struct VfxMeshBatch final {
+    std::string meshPath;
+    std::string materialPath;
+    std::uint64_t attachEntityKey = 0ULL;
+    std::vector<VfxMeshInstance> instances;
+};
+
 /// Single ribbon trail batch extracted from `VfxWorld` for `Renderer3D`.
 struct VfxRibbonBatch final {
     std::int32_t blend = 1;       ///< 0 Additive, 1 AlphaBlend, 2 OpaqueCutout.
@@ -154,7 +183,7 @@ struct VfxRibbonBatch final {
     std::vector<VfxSpriteFallbackVertex> vertices;
 };
 
-/// Frame-level extraction and rendering statistics for the VFX sprite & ribbon pipeline.
+/// Frame-level extraction and rendering statistics for VFX sprite, ribbon, and mesh particles.
 struct VfxDrawStats final {
     std::size_t batchesExtracted = 0U;
     std::size_t opaqueBatchesExtracted = 0U;
@@ -163,23 +192,49 @@ struct VfxDrawStats final {
     std::size_t instancesTruncated = 0U;
     std::size_t ribbonBatchesExtracted = 0U;
     std::size_t ribbonVerticesExtracted = 0U;
+    std::size_t meshBatchesExtracted = 0U;
+    std::size_t meshInstancesExtracted = 0U;
+    std::size_t meshInstancesTruncated = 0U;
+    std::size_t lightCandidatesExtracted = 0U;
+    std::size_t lightCandidatesTruncated = 0U;
 };
 
-/// Per-frame collection of sprite and ribbon batches extracted from `VfxWorld`.
+/// Per-frame collection of CPU- and GPU-owned VFX sprite, ribbon, mesh, and light batches.
+/// GPU-owned sprite emitter draw item. The particle state and compacted sprite records remain
+/// in the emitter's resident SSBOs; only material/facing metadata travels through the draw list.
+struct VfxGpuSpriteBatch final {
+    VfxSpriteBatch appearance;
+    BufferHandle spriteInstanceBuffer = kInvalidBufferHandle;
+    BufferHandle indirectDrawCommandBuffer = kInvalidBufferHandle;
+    std::shared_ptr<void> resourceLease;
+};
+
 struct VfxDrawList final {
     std::vector<VfxSpriteBatch> batches;
+    std::vector<VfxGpuSpriteBatch> gpuSpriteBatches;
     std::vector<VfxRibbonBatch> ribbonBatches;
+    std::vector<VfxMeshBatch> meshBatches;
+    std::vector<VfxLightInstance> lightCandidates;
     VfxDrawStats stats{};
 
     void Clear() noexcept {
         batches.clear();
+        gpuSpriteBatches.clear();
         ribbonBatches.clear();
+        meshBatches.clear();
+        lightCandidates.clear();
         stats = VfxDrawStats{};
     }
 
-    [[nodiscard]] bool HasOpaqueBatches() const noexcept { return stats.opaqueBatchesExtracted > 0U; }
+    [[nodiscard]] bool HasOpaqueBatches() const noexcept {
+        return stats.opaqueBatchesExtracted > 0U ||
+               std::any_of(gpuSpriteBatches.begin(), gpuSpriteBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend == 2; });
+    }
     [[nodiscard]] bool HasTranslucentBatches() const noexcept {
-        return stats.translucentBatchesExtracted > 0U || stats.ribbonBatchesExtracted > 0U;
+        return stats.translucentBatchesExtracted > 0U || stats.ribbonBatchesExtracted > 0U ||
+               std::any_of(gpuSpriteBatches.begin(), gpuSpriteBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend != 2; });
     }
 };
 

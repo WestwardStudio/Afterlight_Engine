@@ -60,6 +60,7 @@
 #include "ui_image_component.h"
 #include "ui_text_component.h"
 #include "water_3d.h"
+#include "vfx_draw_list.h"
 #include "world_transform_component.h"
 #include "entity_manager.h"
 #include "decal_3d.h"
@@ -6113,6 +6114,325 @@ TEST_F(Renderer3DTest, HiZOcclusionCullsOccludedMeshAcrossFrames) {
     const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
     EXPECT_GT(diagnostics.hizCulledItems, 0U);
     (void)occluded;
+}
+
+
+TEST_F(Renderer3DTest, VfxMeshParticleUsesStandardMeshMaterialAndDrawPipeline) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const std::string meshPath = "vfx_particle_mesh.aemodel";
+    const std::string materialPath = "vfx_particle_material.aematerial";
+    const Asset::AssetGuid meshGuid = assetDatabase.Register(meshPath);
+    const Asset::AssetGuid materialGuid = assetDatabase.Register(materialPath);
+    ASSERT_NE(meshGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(materialGuid, Asset::kInvalidAssetGuid);
+
+    VfxDrawList drawList;
+    VfxMeshBatch batch;
+    batch.meshPath = meshPath;
+    batch.materialPath = materialPath;
+    batch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{0.0F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        5.0F, 1.0F});
+    drawList.meshBatches.push_back(std::move(batch));
+    renderer3D->SetVfxDrawList(&drawList);
+
+    // The fixture loaders provide a valid static triangle mesh and a material backed by the
+    // fixture's real shader GUIDs. WaitUntilAssetsReady also primes the material program while
+    // the VFX batch is attached, so the final frame verifies the actual draw path, not only
+    // successful CPU-side extraction.
+    WaitUntilAssetsReady(meshGuid, materialGuid);
+    WaitUntilShadowProgramReady();
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.meshItemsExtracted, 1U);
+    EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 1U);
+    EXPECT_EQ(diagnostics.pendingAssetLoads, 0U);
+    EXPECT_EQ(diagnostics.failedAssetLoads, 0U);
+
+    // A VFX-only mesh handle must participate in the same reload invalidation lifecycle as
+    // scene mesh handles. Reloading the source drops the uploaded GPU buffers; the next frame
+    // resolves the asset again and uploads fresh geometry before drawing.
+    const std::size_t uploadsBeforeReload = diagnostics.meshUploads;
+    eventSystem.Publish(Asset::AssetReloadedEvent{meshGuid});
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    const Renderer3DFrameDiagnostics afterMeshReload = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(afterMeshReload.meshDrawCallsRecorded, 1U);
+    EXPECT_GT(afterMeshReload.meshUploads, uploadsBeforeReload);
+    EXPECT_EQ(afterMeshReload.pendingAssetLoads, 0U);
+    EXPECT_EQ(afterMeshReload.failedAssetLoads, 0U);
+
+    // The VFX material handle is cached separately from the standard material pipeline cache.
+    // Reloading it must evict that handle too, while preserving a valid draw on the next frame.
+    eventSystem.Publish(Asset::AssetReloadedEvent{materialGuid});
+    PrimeMaterialProgram(*renderer3D, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+    const Renderer3DFrameDiagnostics afterMaterialReload = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(afterMaterialReload.meshDrawCallsRecorded, 1U);
+    EXPECT_EQ(afterMaterialReload.pendingAssetLoads, 0U);
+    EXPECT_EQ(afterMaterialReload.failedAssetLoads, 0U);
+}
+
+
+TEST_F(Renderer3DTest, VfxMeshParticleUsesEachSurfaceMaterialWhenNoOverrideIsAssigned) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const std::string meshPath = "vfx_two_surface_particle_mesh.aemodel";
+    const std::string redPath = "vfx_particle_surface_red.aemat";
+    const std::string bluePath = "vfx_particle_surface_blue.aemat";
+    const Asset::AssetGuid meshGuid = assetDatabase.Register(meshPath);
+    const Asset::AssetGuid redGuid = assetDatabase.Register(redPath);
+    const Asset::AssetGuid blueGuid = assetDatabase.Register(bluePath);
+    ASSERT_NE(meshGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(redGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(blueGuid, Asset::kInvalidAssetGuid);
+
+    assetManager.RegisterLoader<Asset::MeshAsset>(
+        [redGuid, blueGuid](const std::filesystem::path&, Asset::MeshAsset& mesh) {
+            mesh.vertices = {
+                Asset::MeshVertex{Math::Vector3{-0.5F, -0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 0.0F, 0.0F},
+                Asset::MeshVertex{Math::Vector3{0.5F, -0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 1.0F, 0.0F},
+                Asset::MeshVertex{Math::Vector3{0.5F, 0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 1.0F, 1.0F},
+                Asset::MeshVertex{Math::Vector3{-0.5F, 0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 0.0F, 1.0F},
+            };
+            mesh.indices = {0U, 1U, 2U, 0U, 2U, 3U};
+            mesh.localBounds = Math::Aabb::FromCenterExtents(
+                Math::Vector3{}, Math::Vector3{0.5F, 0.5F, 0.5F});
+            mesh.materialGuids = {redGuid, blueGuid};
+            mesh.surfaces = {Asset::MeshSurface{0U, 3U, 0U}, Asset::MeshSurface{3U, 3U, 1U}};
+            return true;
+        });
+    assetManager.RegisterLoader<Asset::MaterialAsset>(
+        [vertexGuid = vertexShaderGuid, fragmentGuid = fragmentShaderGuid](
+            const std::filesystem::path& path, Asset::MaterialAsset& material) {
+            material.vertexShader = vertexGuid;
+            material.fragmentShader = fragmentGuid;
+            material.albedoColor = path.filename().string().contains("blue")
+                                       ? Math::Color{0.0F, 0.0F, 1.0F}
+                                       : Math::Color{1.0F, 0.0F, 0.0F};
+            return true;
+        });
+
+    VfxDrawList drawList;
+    VfxMeshBatch batch;
+    batch.meshPath = meshPath;
+    batch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{0.0F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        5.0F, 1.0F});
+    drawList.meshBatches.push_back(std::move(batch));
+    renderer3D->SetVfxDrawList(&drawList);
+
+    CullingSettings cullingSettings;
+    cullingSettings.frustumCullingEnabled = false;
+    renderer3D->SetCullingSettings(cullingSettings);
+
+    const Asset::AssetHandle<Asset::MaterialAsset> redHandle =
+        assetManager.Load<Asset::MaterialAsset>(redGuid, assetDatabase);
+    const Asset::AssetHandle<Asset::MaterialAsset> blueHandle =
+        assetManager.Load<Asset::MaterialAsset>(blueGuid, assetDatabase);
+    for (int iteration = 0; iteration < kMaxPollIterations; ++iteration) {
+        if (redHandle.IsReady() && blueHandle.IsReady()) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(redHandle.IsReady());
+    ASSERT_TRUE(blueHandle.IsReady());
+    WaitUntilAssetsReady(meshGuid, redGuid, false);
+    PrimeMaterialProgram(*renderer3D, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.meshItemsExtracted, 2U);
+    EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 2U);
+
+    std::vector<Math::Vector3> shadedColors;
+    std::optional<Math::Vector3> currentAlbedo;
+    for (const RecordedCommand& command : renderDevice.GetLastSubmittedCommands()) {
+        if (std::holds_alternative<BindPipelineCommand>(command)) {
+            currentAlbedo.reset();
+        } else if (const auto* const uniform = std::get_if<SetUniformVector3Command>(&command);
+                   uniform != nullptr && uniform->name == "uAlbedoColor") {
+            currentAlbedo = uniform->value;
+        } else if (std::holds_alternative<DrawIndexedCommand>(command) && currentAlbedo.has_value()) {
+            shadedColors.push_back(*currentAlbedo);
+        }
+    }
+    EXPECT_TRUE(std::any_of(shadedColors.begin(), shadedColors.end(), [](const Math::Vector3& color) {
+        return color.x > 0.9F && color.y < 0.1F && color.z < 0.1F;
+    })) << "the first surface must use its own red material";
+    EXPECT_TRUE(std::any_of(shadedColors.begin(), shadedColors.end(), [](const Math::Vector3& color) {
+        return color.x < 0.1F && color.y < 0.1F && color.z > 0.9F;
+    })) << "the second surface must use its own blue material";
+}
+
+TEST_F(Renderer3DTest, VfxMeshParticleMaterialOverrideReplacesEverySurfaceMaterial) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const std::string meshPath = "vfx_override_two_surface_mesh.aemodel";
+    const std::string redPath = "vfx_override_surface_red.aemat";
+    const std::string bluePath = "vfx_override_surface_blue.aemat";
+    const std::string overridePath = "vfx_particle_material_override.aemat";
+    const Asset::AssetGuid redGuid = assetDatabase.Register(redPath);
+    const Asset::AssetGuid blueGuid = assetDatabase.Register(bluePath);
+    const Asset::AssetGuid overrideGuid = assetDatabase.Register(overridePath);
+    const Asset::AssetGuid meshGuid = assetDatabase.Register(meshPath);
+    ASSERT_NE(meshGuid, Asset::kInvalidAssetGuid);
+
+    assetManager.RegisterLoader<Asset::MeshAsset>(
+        [redGuid, blueGuid](const std::filesystem::path&, Asset::MeshAsset& mesh) {
+            mesh.vertices = {
+                Asset::MeshVertex{Math::Vector3{-0.5F, -0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 0.0F, 0.0F},
+                Asset::MeshVertex{Math::Vector3{0.5F, -0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 1.0F, 0.0F},
+                Asset::MeshVertex{Math::Vector3{0.5F, 0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 1.0F, 1.0F},
+                Asset::MeshVertex{Math::Vector3{-0.5F, 0.5F, 0.0F}, Math::Vector3{0.0F, 0.0F, 1.0F}, 0.0F, 1.0F},
+            };
+            mesh.indices = {0U, 1U, 2U, 0U, 2U, 3U};
+            mesh.localBounds = Math::Aabb::FromCenterExtents(
+                Math::Vector3{}, Math::Vector3{0.5F, 0.5F, 0.5F});
+            mesh.materialGuids = {redGuid, blueGuid};
+            mesh.surfaces = {Asset::MeshSurface{0U, 3U, 0U}, Asset::MeshSurface{3U, 3U, 1U}};
+            return true;
+        });
+    assetManager.RegisterLoader<Asset::MaterialAsset>(
+        [vertexGuid = vertexShaderGuid, fragmentGuid = fragmentShaderGuid](
+            const std::filesystem::path& path, Asset::MaterialAsset& material) {
+            material.vertexShader = vertexGuid;
+            material.fragmentShader = fragmentGuid;
+            const std::string filename = path.filename().string();
+            material.albedoColor = filename.contains("override")
+                                       ? Math::Color{0.1F, 0.8F, 0.2F}
+                                       : (filename.contains("blue") ? Math::Color{0.0F, 0.0F, 1.0F}
+                                                                     : Math::Color{1.0F, 0.0F, 0.0F});
+            return true;
+        });
+
+    VfxDrawList drawList;
+    VfxMeshBatch batch;
+    batch.meshPath = meshPath;
+    batch.materialPath = overridePath;
+    batch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{0.0F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        5.0F, 1.0F});
+    drawList.meshBatches.push_back(std::move(batch));
+    renderer3D->SetVfxDrawList(&drawList);
+
+    CullingSettings cullingSettings;
+    cullingSettings.frustumCullingEnabled = false;
+    renderer3D->SetCullingSettings(cullingSettings);
+
+    WaitUntilAssetsReady(meshGuid, overrideGuid);
+    PrimeMaterialProgram(*renderer3D, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.meshItemsExtracted, 2U);
+    EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 2U);
+
+    std::size_t overrideColorDraws = 0U;
+    std::size_t sourceSurfaceColorDraws = 0U;
+    std::optional<Math::Vector3> currentAlbedo;
+    for (const RecordedCommand& command : renderDevice.GetLastSubmittedCommands()) {
+        if (std::holds_alternative<BindPipelineCommand>(command)) {
+            currentAlbedo.reset();
+        } else if (const auto* const uniform = std::get_if<SetUniformVector3Command>(&command);
+                   uniform != nullptr && uniform->name == "uAlbedoColor") {
+            currentAlbedo = uniform->value;
+        } else if (std::holds_alternative<DrawIndexedCommand>(command) && currentAlbedo.has_value()) {
+            const Math::Vector3 color = *currentAlbedo;
+            if (color.x < 0.2F && color.y > 0.7F && color.z < 0.3F) {
+                ++overrideColorDraws;
+            }
+            if ((color.x > 0.9F && color.z < 0.1F) || (color.z > 0.9F && color.x < 0.1F)) {
+                ++sourceSurfaceColorDraws;
+            }
+        }
+    }
+    EXPECT_EQ(overrideColorDraws, 2U) << "the override must shade both surface ranges";
+    EXPECT_EQ(sourceSurfaceColorDraws, 0U) << "per-surface materials must not leak through the override";
+}
+
+
+TEST_F(Renderer3DTest, VfxMeshTransparentMaterialUsesTransparentQueueAfterOpaqueMeshes) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const std::string meshPath = "vfx_transparency_order_mesh.aemodel";
+    const std::string opaquePath = "vfx_particle_opaque.aemat";
+    const std::string transparentPath = "vfx_particle_transparent.aemat";
+    const Asset::AssetGuid meshGuid = assetDatabase.Register(meshPath);
+    const Asset::AssetGuid opaqueGuid = assetDatabase.Register(opaquePath);
+    const Asset::AssetGuid transparentGuid = assetDatabase.Register(transparentPath);
+    ASSERT_NE(meshGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(opaqueGuid, Asset::kInvalidAssetGuid);
+    ASSERT_NE(transparentGuid, Asset::kInvalidAssetGuid);
+
+    assetManager.RegisterLoader<Asset::MaterialAsset>(
+        [vertexGuid = vertexShaderGuid, fragmentGuid = fragmentShaderGuid](
+            const std::filesystem::path& path, Asset::MaterialAsset& material) {
+            material.vertexShader = vertexGuid;
+            material.fragmentShader = fragmentGuid;
+            const bool transparent = path.filename().string().contains("transparent");
+            material.isTransparent = transparent;
+            material.albedoColor = transparent ? Math::Color{0.0F, 0.0F, 1.0F}
+                                               : Math::Color{1.0F, 0.0F, 0.0F};
+            return true;
+        });
+
+    VfxDrawList drawList;
+    VfxMeshBatch opaqueBatch;
+    opaqueBatch.meshPath = meshPath;
+    opaqueBatch.materialPath = opaquePath;
+    opaqueBatch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{-0.5F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        10.0F, 1.0F});
+    VfxMeshBatch transparentBatch;
+    transparentBatch.meshPath = meshPath;
+    transparentBatch.materialPath = transparentPath;
+    transparentBatch.instances.push_back(VfxMeshInstance{
+        Math::Matrix4x4::ComposeTrs(Math::Vector3{0.5F, 0.0F, -5.0F},
+                                    Math::Quaternion{}, Math::Vector3{1.0F, 1.0F, 1.0F}),
+        1.0F, 1.0F});
+    drawList.meshBatches.push_back(std::move(opaqueBatch));
+    drawList.meshBatches.push_back(std::move(transparentBatch));
+    renderer3D->SetVfxDrawList(&drawList);
+
+    CullingSettings cullingSettings;
+    cullingSettings.frustumCullingEnabled = false;
+    renderer3D->SetCullingSettings(cullingSettings);
+
+    const Asset::AssetHandle<Asset::MaterialAsset> transparentHandle =
+        assetManager.Load<Asset::MaterialAsset>(transparentGuid, assetDatabase);
+    WaitUntilAssetsReady(meshGuid, opaqueGuid, false);
+    for (int iteration = 0; iteration < kMaxPollIterations; ++iteration) {
+        if (transparentHandle.IsReady()) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(transparentHandle.IsReady());
+    PrimeMaterialProgram(*renderer3D, cameraEntity);
+    renderer3D->RenderFrame(entityManager, cameraEntity);
+
+    const Renderer3DFrameDiagnostics diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_EQ(diagnostics.meshItemsExtracted, 2U);
+    EXPECT_EQ(diagnostics.meshDrawCallsRecorded, 2U);
+
+    std::vector<Math::Vector3> shadedColors;
+    std::optional<Math::Vector3> currentAlbedo;
+    for (const RecordedCommand& command : renderDevice.GetLastSubmittedCommands()) {
+        if (std::holds_alternative<BindPipelineCommand>(command)) {
+            currentAlbedo.reset();
+        } else if (const auto* const uniform = std::get_if<SetUniformVector3Command>(&command);
+                   uniform != nullptr && uniform->name == "uAlbedoColor") {
+            currentAlbedo = uniform->value;
+        } else if (std::holds_alternative<DrawIndexedCommand>(command) && currentAlbedo.has_value()) {
+            shadedColors.push_back(*currentAlbedo);
+        }
+    }
+    ASSERT_EQ(shadedColors.size(), 2U);
+    EXPECT_GT(shadedColors[0].x, 0.9F) << "opaque VFX mesh must be submitted in the opaque pass first";
+    EXPECT_GT(shadedColors[1].z, 0.9F) << "transparent VFX mesh must be submitted after opaque geometry";
 }
 
 } // namespace AE::Render::Tests

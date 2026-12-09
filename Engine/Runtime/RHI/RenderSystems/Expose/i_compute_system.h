@@ -63,7 +63,8 @@ public:
     [[nodiscard]] virtual PipelineHandle CreateProgram(const ComputeProgramDesc& desc,
                                                              std::string* outInfoLog = nullptr) = 0;
 
-    /// Destroys a program this system created. A handle that is invalid, foreign, or already
+    /// Destroys a program this system created. If the device has been lost, drops only the
+    /// engine-side ownership record and leaves native cleanup to backend teardown. A handle that is invalid, foreign, or already
     /// destroyed is a logged no-op - this system never passes handles it does not own to the
     /// device. Queued dispatches still referencing the program are not erased here; they are
     /// skipped loudly when the queue next executes (see ExecuteQueuedDispatches()).
@@ -74,7 +75,7 @@ public:
     /// and still report false here: liveness in this system means ownership by this system.
     [[nodiscard]] virtual bool IsProgramLive(PipelineHandle program) const noexcept = 0;
 
-    /// Validates `desc` and copies it onto the queue for the next ExecuteQueuedDispatches().
+    /// Rejects work while the render device is unavailable; otherwise validates `desc` and copies it onto the queue for the next ExecuteQueuedDispatches().
     /// Returns false - queueing nothing, warning, and counting dispatchesRejected - when the
     /// program is not live in this system, any group count is zero, any storage-buffer or texture
     /// binding holds an invalid handle, or any uniform write has an empty name. Structural

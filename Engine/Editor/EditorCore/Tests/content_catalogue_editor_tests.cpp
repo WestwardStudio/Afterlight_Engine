@@ -625,7 +625,7 @@ Connections:  {
         const std::vector<std::filesystem::path> written = editor.ImportModelAnimations(source);
         ASSERT_EQ(written.size(), 1U);
         // One take: the animation is named after its file, not the DCC tool's take label.
-        EXPECT_EQ(written[0], content / "Anims" / "Hero.aeanim");
+        EXPECT_EQ(written[0], content / "Anims" / "Hero.aanm");
         Asset::AnimationClipAsset clip;
         ASSERT_TRUE(Asset::LoadAnimationClipAsset(written[0], clip));
         EXPECT_EQ(clip.clipId, "Hero");

@@ -435,6 +435,7 @@ void VfxSpriteRenderer::Destroy(IRenderDevice& renderDevice) noexcept {
     m_additiveFallbackProgram.reset();
 
     m_preparedBatches.clear();
+    m_preparedGpuBatches.clear();
     m_preparedRibbons.clear();
     m_opaqueRanges.clear();
     m_translucentRanges.clear();
@@ -578,6 +579,7 @@ void VfxSpriteRenderer::PrepareFrameBatches(IRenderDevice& renderDevice,
                                                   const VfxDrawList& drawList,
                                                   const VfxSpriteFrameContext& frameContext) {
     m_preparedBatches.clear();
+    m_preparedGpuBatches = drawList.gpuSpriteBatches;
     m_preparedRibbons.clear();
     m_opaqueRanges.clear();
     m_translucentRanges.clear();
@@ -742,9 +744,19 @@ std::size_t VfxSpriteRenderer::RecordOpaqueBatches(ICommandBuffer& commandBuffer
                                                          const AppearanceResolver& resolver,
                                                          std::size_t* const outInstancesDrawn,
                                                          std::size_t* const outGpuIndirectDrawCalls) {
-    return RecordBatchList(
+    std::size_t drawCalls = RecordBatchList(
         m_opaqueRanges, false, commandBuffer, frameContext, resolver, outInstancesDrawn,
         outGpuIndirectDrawCalls);
+    for (const VfxGpuSpriteBatch& batch : m_preparedGpuBatches) {
+        if (batch.appearance.blend == 2 &&
+            (batch.resourceLease ? (commandBuffer.RetainResources(batch.resourceLease), true) : false) &&
+            RecordGpuEmitterBatch(commandBuffer, frameContext, batch.appearance,
+                                  batch.spriteInstanceBuffer, batch.indirectDrawCommandBuffer,
+                                  resolver, outGpuIndirectDrawCalls)) {
+            ++drawCalls;
+        }
+    }
+    return drawCalls;
 }
 
 std::size_t VfxSpriteRenderer::RecordTranslucentBatches(ICommandBuffer& commandBuffer,
@@ -756,6 +768,15 @@ std::size_t VfxSpriteRenderer::RecordTranslucentBatches(ICommandBuffer& commandB
     std::size_t drawCalls = RecordBatchList(
         m_translucentRanges, true, commandBuffer, frameContext, resolver, outInstancesDrawn,
         outGpuIndirectDrawCalls);
+    for (const VfxGpuSpriteBatch& batch : m_preparedGpuBatches) {
+        if (batch.appearance.blend != 2 &&
+            (batch.resourceLease ? (commandBuffer.RetainResources(batch.resourceLease), true) : false) &&
+            RecordGpuEmitterBatch(commandBuffer, frameContext, batch.appearance,
+                                  batch.spriteInstanceBuffer, batch.indirectDrawCommandBuffer,
+                                  resolver, outGpuIndirectDrawCalls)) {
+            ++drawCalls;
+        }
+    }
     if (m_ribbonUploadReady && m_ribbonVertexBuffer != kInvalidBufferHandle &&
         !m_ribbonRanges.empty()) {
         const Math::Vector2 invViewport{
@@ -820,6 +841,93 @@ std::size_t VfxSpriteRenderer::RecordTranslucentBatches(ICommandBuffer& commandB
         }
     }
     return drawCalls;
+}
+
+bool VfxSpriteRenderer::RecordGpuEmitterBatch(
+    ICommandBuffer& commandBuffer,
+    const VfxSpriteFrameContext& frameContext,
+    const VfxSpriteBatch& batch,
+    const BufferHandle spriteInstanceBuffer,
+    const BufferHandle indirectDrawCommandBuffer,
+    const AppearanceResolver& resolver,
+    std::size_t* const outGpuIndirectDrawCalls) {
+    if (batch.blend < 0 || batch.blend > 2 ||
+        spriteInstanceBuffer == kInvalidBufferHandle ||
+        indirectDrawCommandBuffer == kInvalidBufferHandle ||
+        m_dummyVertexBuffer == kInvalidBufferHandle || m_quadIndexBuffer == kInvalidBufferHandle) {
+        return false;
+    }
+
+    const VfxResolvedBatchAppearance appearance =
+        resolver ? resolver(batch.texturePath, batch.materialPath) : VfxResolvedBatchAppearance{};
+    if (!appearance.ready || appearance.albedoTexture == kInvalidTextureHandle) {
+        return false;
+    }
+
+    Shader::ShaderProgram* const program =
+        batch.blend == 2 ? m_opaqueSsboProgram.get()
+        : batch.blend == 0 ? m_additiveSsboProgram.get()
+                           : m_alphaSsboProgram.get();
+    if (program == nullptr || !program->IsValid()) {
+        return false;
+    }
+
+    const bool translucentPass = batch.blend != 2;
+    const Math::Vector2 invViewport{
+        1.0F / static_cast<float>(std::max(frameContext.viewportWidth, 1U)),
+        1.0F / static_cast<float>(std::max(frameContext.viewportHeight, 1U)),
+    };
+
+    program->SetMatrix4x4("uViewProjection", frameContext.viewProjection);
+    program->SetVector3("uCameraPosition", frameContext.cameraPosition);
+    program->SetInt("uAlbedoTexture", static_cast<std::int32_t>(kVfxAlbedoTextureSlot));
+    program->SetVector4("uMaterialTint", appearance.materialTint);
+    program->SetVector3("uMaterialEmissive", appearance.materialEmissive);
+    program->SetInt("uFlipbookRows", batch.rows);
+    program->SetInt("uFlipbookCols", batch.cols);
+    program->SetInt("uFrameBlend", batch.frameBlend);
+    program->SetInt("uBlendMode", batch.blend);
+    program->SetInt("uFacingMode", batch.facing);
+    program->SetFloat("uAlphaCutoff", batch.alphaCutoff);
+    program->SetFloat("uCameraFadeNear", batch.cameraFadeNear);
+    program->SetFloat("uCameraFadeFar", batch.cameraFadeFar);
+    program->SetFloat("uEmissive", batch.emissive);
+    program->SetVector3("uCameraRight", frameContext.cameraRight);
+    program->SetVector3("uCameraUp", frameContext.cameraUp);
+    program->SetVector3("uCameraForward", frameContext.cameraForward);
+    program->SetVector3("uFacingAxis", batch.axis);
+    program->SetInt("uInstanceBaseIndex", 0);
+    program->SetFloat("uStretchScale", batch.stretchScale);
+
+    if (translucentPass) {
+        program->SetInt("uSceneDepthTexture", static_cast<std::int32_t>(kVfxSceneDepthTextureSlot));
+        program->SetMatrix4x4("uInverseProjection", frameContext.inverseProjection);
+        program->SetVector2("uInvViewportSize", invViewport);
+        program->SetFloat("uSoftDistance", batch.softDistance);
+        program->SetFloat("uDepthNdcScale", frameContext.depthNdcScale);
+        program->SetFloat("uDepthNdcBias", frameContext.depthNdcBias);
+    }
+
+    program->ApplyTo(commandBuffer);
+    commandBuffer.BindTexture(appearance.albedoTexture, kVfxAlbedoTextureSlot);
+    if (m_albedoSampler != kInvalidSamplerHandle) {
+        commandBuffer.BindSampler(m_albedoSampler, kVfxAlbedoTextureSlot);
+    }
+    if (translucentPass && frameContext.sceneDepthTexture != kInvalidTextureHandle) {
+        commandBuffer.BindTexture(frameContext.sceneDepthTexture, kVfxSceneDepthTextureSlot);
+        if (m_depthSampler != kInvalidSamplerHandle) {
+            commandBuffer.BindSampler(m_depthSampler, kVfxSceneDepthTextureSlot);
+        }
+    }
+
+    commandBuffer.BindVertexBuffer(m_dummyVertexBuffer);
+    commandBuffer.BindStorageBuffer(spriteInstanceBuffer, kVfxInstanceStorageSlot);
+    commandBuffer.BindIndexBuffer(m_quadIndexBuffer);
+    commandBuffer.DrawIndexedIndirect(indirectDrawCommandBuffer, 0U);
+    if (outGpuIndirectDrawCalls != nullptr) {
+        ++(*outGpuIndirectDrawCalls);
+    }
+    return true;
 }
 
 std::size_t VfxSpriteRenderer::RecordBatchList(const std::vector<PreparedBatchRange>& ranges,

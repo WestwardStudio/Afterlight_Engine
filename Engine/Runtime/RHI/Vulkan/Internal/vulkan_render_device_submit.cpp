@@ -45,8 +45,15 @@ RenderOperationResult VulkanRenderDevice::SubmitWithSync(std::unique_ptr<IComman
         if (!unique(signal.semaphore.value))
             return RenderOperationResult::InvalidArgument;
         std::uint64_t current = 0U;
-        if (impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current) != VK_SUCCESS)
+        const VkResult counterResult =
+            impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current);
+        if (counterResult != VK_SUCCESS) {
+            if (counterResult == VK_ERROR_DEVICE_LOST) {
+                impl.usable = false;
+                return RenderOperationResult::DeviceUnavailable;
+            }
             return RenderOperationResult::SystemError;
+        }
         if (!IsSemaphoreSignalValueValid(current, signal.value)) {
             AE_ERROR("VulkanRenderDevice: SubmitWithSync refused a non-increasing signal value");
             return RenderOperationResult::InvalidArgument;
@@ -1097,8 +1104,7 @@ void VulkanRenderDevice::ReplayRecordedCommands(const std::vector<RecordedComman
                                         skipPass = true;
                                         break;
                                     }
-                                    bool alreadyAttached =
-                                        slot.target.value == op.desc.colorAttachment.value ||
+                                    bool alreadyAttached =                                        slot.target.value == op.desc.colorAttachment.value ||
                                         slot.target.value == op.desc.depthAttachment.value;
                                     for (std::uint32_t j = 0U;
                                          j < extraCount && !alreadyAttached; ++j) {
@@ -1614,23 +1620,12 @@ void VulkanRenderDevice::Present() {
     VkResult fenceWait = impl.vk.vkWaitForFences(impl.device, 1U, &slot.inFlightFence, VK_TRUE,
                                                  Impl::kInFlightFenceTimeoutNs);
     if (fenceWait == VK_TIMEOUT) {
-        AE_WARNING("VulkanRenderDevice::Present: the previous frame did not complete within the "
-                    "in-flight timeout (an unsatisfied SubmitWithSync wait?); releasing its waits and "
-                    "going inert");
-        for (const auto& [stuckSemaphore, stuckValue] : slot.inFlightWaits) {
-            std::uint64_t current = 0U;
-            if (impl.vk.vkGetSemaphoreCounterValue(impl.device, stuckSemaphore, &current) == VK_SUCCESS &&
-                current < stuckValue) {
-                VkSemaphoreSignalInfo release{};
-                release.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-                release.semaphore = stuckSemaphore;
-                release.value = stuckValue;
-                static_cast<void>(impl.vk.vkSignalSemaphore(impl.device, &release));
-            }
-        }
-        static_cast<void>(impl.vk.vkWaitForFences(impl.device, 1U, &slot.inFlightFence, VK_TRUE, UINT64_MAX));
-        slot.inFlightWaits.clear();
-        impl.FlushFrameSlotRetirements(slot);
+        // A timeout does not establish that the queue stopped using its resources. Do not try
+        // to force-signal application semaphores or block forever on a second fence wait:
+        // either action can hide a real dependency failure or hang the render thread.
+        // Preserve frame leases and deferred retirements; device teardown owns their release.
+        AE_WARNING("VulkanRenderDevice::Present: frame fence timed out; preserving GPU leases "
+                    "and disabling further submissions");
         impl.usable = false;
         return;
     }
@@ -1706,15 +1701,29 @@ void VulkanRenderDevice::Present() {
         dropSubmissions("");
         return;
     }
-    if (framebufferWidth != impl.swapchainExtent.width ||
-        framebufferHeight != impl.swapchainExtent.height) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    const auto rebuildSwapchainAfterIdle = [&impl]() -> bool {
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            AE_WARNING("VulkanRenderDevice::Present: queue idle failed before swapchain retirement "
+                       "(result {}); retaining frame resources and going inert",
+                       static_cast<int>(idleResult));
+            impl.usable = false;
+            return false;
+        }
         for (Impl::FrameSyncSlot& frameSlot : impl.frameSlots) {
             impl.FlushFrameSlotRetirements(frameSlot);
         }
         impl.DestroySwapchainResources();
         if (!impl.CreateSwapchainResources()) {
             impl.usable = false;
+            return false;
+        }
+        return true;
+    };
+
+    if (framebufferWidth != impl.swapchainExtent.width ||
+        framebufferHeight != impl.swapchainExtent.height) {
+        if (!rebuildSwapchainAfterIdle()) {
             return;
         }
     }
@@ -1723,26 +1732,31 @@ void VulkanRenderDevice::Present() {
     const VkResult acquireResult = impl.vk.vkAcquireNextImageKHR(
         impl.device, impl.swapchain, UINT64_MAX, slot.imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
     if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
-        for (Impl::FrameSyncSlot& frameSlot : impl.frameSlots) {
-            impl.FlushFrameSlotRetirements(frameSlot);
-        }
-        impl.DestroySwapchainResources();
-        if (!impl.CreateSwapchainResources()) {
-            impl.usable = false;
-        }
+        (void)rebuildSwapchainAfterIdle();
         dropSubmissions("");
         return;
     }
     if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
         AE_WARNING("VulkanRenderDevice::Present: vkAcquireNextImageKHR failed (result {})",
                     static_cast<int>(acquireResult));
+        if (acquireResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
         dropSubmissions("");
         return;
     }
 
-    (void)impl.vk.vkResetFences(impl.device, 1U, &slot.inFlightFence);
-    (void)impl.vk.vkResetCommandBuffer(slot.commandBuffer, 0U);
+    const VkResult resetFenceResult =
+        impl.vk.vkResetFences(impl.device, 1U, &slot.inFlightFence);
+    const VkResult resetCommandResult =
+        impl.vk.vkResetCommandBuffer(slot.commandBuffer, 0U);
+    if (resetFenceResult != VK_SUCCESS || resetCommandResult != VK_SUCCESS) {
+        AE_WARNING("VulkanRenderDevice::Present: frame-slot reset failed (fence {}, command {}); "
+                   "device going inert",
+                   static_cast<int>(resetFenceResult), static_cast<int>(resetCommandResult));
+        impl.usable = false;
+        return;
+    }
     impl.commandBuffer = slot.commandBuffer;
 
     VkCommandBufferBeginInfo beginInfo{};
@@ -1996,19 +2010,17 @@ void VulkanRenderDevice::Present() {
             }
         }
         if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
-            // Resize visible to the driver after acquire: rebuild now so next frame uses a valid
-            // swapchain (the just-completed present attempt was still in sync — the fence stands).
-            (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
-            for (Impl::FrameSyncSlot& frameSlot : impl.frameSlots) {
-                impl.FlushFrameSlotRetirements(frameSlot);
-            }
-            impl.DestroySwapchainResources();
-            if (!impl.CreateSwapchainResources()) {
-                impl.usable = false;
-            }
+            // The frame submission has completed its queue operation only after queue idle; do
+            // not retire frame leases or destroy swapchain objects if that wait fails.
+            (void)rebuildSwapchainAfterIdle();
         } else if (presentResult != VK_SUCCESS) {
             AE_WARNING("VulkanRenderDevice::Present: vkQueuePresentKHR failed (result {})",
                         static_cast<int>(presentResult));
+            if (presentResult == VK_ERROR_DEVICE_LOST) {
+                impl.usable = false;
+                impl.commandBuffer = VK_NULL_HANDLE;
+                return;
+            }
         }
     }
     impl.commandBuffer = VK_NULL_HANDLE;
@@ -2155,7 +2167,13 @@ bool VulkanRenderDevice::ReadbackLatestPresentedImage(std::span<std::byte> outRG
         // hazard with M2c+: presenting destroys its SubmissionSync pool objects mid-wait
         // paths and a second readback-twiddle could observe/perturb the frame fence between
         // its reset and signal, which deadlocked the following Present's infinite wait.
-        (void)impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        const VkResult idleResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (idleResult != VK_SUCCESS) {
+            // The queue may still reference frame resources. Keep every transient readback
+            // object alive until device teardown rather than freeing against unknown completion.
+            impl.usable = false;
+            return fail("queue idle failed before readback submission; transient GPU resources retained");
+        }
         VkFenceCreateInfo fenceInfo{};
         fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         ok = impl.vk.vkCreateFence(impl.device, &fenceInfo, nullptr, &readbackFence) ==
@@ -2166,12 +2184,22 @@ bool VulkanRenderDevice::ReadbackLatestPresentedImage(std::span<std::byte> outRG
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1U;
         submitInfo.pCommandBuffers = &copyCommands;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, readbackFence) ==
-             VK_SUCCESS;
+        const VkResult submitResult =
+            impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, readbackFence);
+        if (submitResult != VK_SUCCESS) {
+            impl.usable = false;
+            return fail("readback queue submission failed; transient GPU resources retained");
+        }
     }
     if (ok) {
-        ok = impl.vk.vkWaitForFences(impl.device, 1U, &readbackFence, VK_TRUE, UINT64_MAX) ==
-             VK_SUCCESS;
+        const VkResult waitResult =
+            impl.vk.vkWaitForFences(impl.device, 1U, &readbackFence, VK_TRUE, UINT64_MAX);
+        if (waitResult != VK_SUCCESS) {
+            // Submission succeeded, so the command buffer, fence, staging buffer, and memory
+            // may still be referenced by the device. Do not destroy any of them on a failed wait.
+            impl.usable = false;
+            return fail("readback fence wait failed; transient GPU resources retained");
+        }
     }
     if (readbackFence != VK_NULL_HANDLE) {
         impl.vk.vkDestroyFence(impl.device, readbackFence, nullptr);
@@ -2197,8 +2225,7 @@ bool VulkanRenderDevice::ReadbackLatestPresentedImage(std::span<std::byte> outRG
     }
     if (copyCommands != VK_NULL_HANDLE) {
         impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &copyCommands);
-    }
-    impl.vk.vkDestroyBuffer(impl.device, stagingBuffer, nullptr);
+    }    impl.vk.vkDestroyBuffer(impl.device, stagingBuffer, nullptr);
     impl.vk.vkFreeMemory(impl.device, stagingMemory, nullptr);
     if (!ok) {
         return fail("a Vulkan call in the staging/copy path failed (see device logs)");
@@ -2231,6 +2258,9 @@ RenderDeviceCapabilities VulkanRenderDevice::GetCapabilities() const noexcept {
         return caps;
     caps.fences = caps.bufferCopy = caps.surface = caps.retainedTextures =
         caps.storageBuffers = caps.halfFloatColorTargets = RenderFeatureSupport::Native;
+    VkPhysicalDeviceProperties physicalProperties{};
+    m_impl->vk.vkGetPhysicalDeviceProperties(m_impl->physicalDevice, &physicalProperties);
+    caps.maxUniformBufferSizeBytes = physicalProperties.limits.maxUniformBufferRange;
     if (m_impl->timelineSemaphoresEnabled) {
         caps.timelineSemaphores = RenderFeatureSupport::Native;
     }
@@ -2412,19 +2442,39 @@ RenderOperationResult VulkanRenderDevice::FlushPendingWork() {
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1U;
         submitInfo.pCommandBuffers = &flushCmd;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, fence) == VK_SUCCESS;
+        const VkResult submitResult =
+            impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submitInfo, fence);
+        ok = submitResult == VK_SUCCESS;
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
     }
     if (ok) {
-        ok = impl.vk.vkWaitForFences(impl.device, 1U, &fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+        const VkResult waitResult =
+            impl.vk.vkWaitForFences(impl.device, 1U, &fence, VK_TRUE, UINT64_MAX);
+        ok = waitResult == VK_SUCCESS;
+        if (waitResult != VK_SUCCESS) {
+            // A failed wait after a successful submit leaves GPU completion unknown. Retire
+            // leases through the lost-device path; never free resources the queue may still use.
+            impl.usable = false;
+        }
     }
-    if (fence != VK_NULL_HANDLE) {
-        impl.vk.vkDestroyFence(impl.device, fence, nullptr);
+    if (impl.usable) {
+        if (fence != VK_NULL_HANDLE) {
+            impl.vk.vkDestroyFence(impl.device, fence, nullptr);
+        }
+        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &flushCmd);
+    } else {
+        // Native fence/command-buffer teardown is delegated to device destruction after loss.
+        fence = VK_NULL_HANDLE;
+        flushCmd = VK_NULL_HANDLE;
     }
-    impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &flushCmd);
     pendingSubmissions.clear();
     CollectRetiredTextures();
     CollectRetiredBuffers();
-    return ok ? RenderOperationResult::Success : RenderOperationResult::SystemError;
+    return ok ? RenderOperationResult::Success
+              : (impl.usable ? RenderOperationResult::SystemError
+                             : RenderOperationResult::DeviceUnavailable);
 }
 RenderOperationResult VulkanRenderDevice::WaitIdle() {
     if (!IsUsable())
@@ -2434,8 +2484,12 @@ RenderOperationResult VulkanRenderDevice::WaitIdle() {
         if (!m_impl->frameSubmissions.empty())
             return RenderOperationResult::InvalidState;
     }
-    if (m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue) != VK_SUCCESS)
-        return RenderOperationResult::SystemError;
+    const VkResult idleResult = m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
+    if (idleResult != VK_SUCCESS) {
+        // Any failed drain leaves resource completion unproven; stop further native work.
+        m_impl->usable = false;
+        return RenderOperationResult::DeviceUnavailable;
+    }
     for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
         m_impl->FlushFrameSlotRetirements(slot);
     }
@@ -2465,7 +2519,13 @@ RenderOperationResult VulkanRenderDevice::InsertFence(FenceHandle &output) {
     }
     // An empty submit orders the fence after earlier GPU work. CPU FIFO work was explicitly
     // rejected above; a concurrent later Submit belongs to a later frame, as with Present.
-    if (impl.vk.vkQueueSubmit(impl.presentQueue, 0U, nullptr, entry->second) != VK_SUCCESS) {
+    const VkResult submitResult =
+        impl.vk.vkQueueSubmit(impl.presentQueue, 0U, nullptr, entry->second);
+    if (submitResult != VK_SUCCESS) {
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         impl.vk.vkDestroyFence(impl.device, entry->second, nullptr);
         impl.userFences.erase(entry);
         return RenderOperationResult::SystemError;
@@ -2484,6 +2544,10 @@ RenderOperationResult VulkanRenderDevice::WaitFence(FenceHandle handle, std::uin
         return RenderOperationResult::Success;
     if (result == VK_TIMEOUT)
         return RenderOperationResult::TimedOut;
+    if (result == VK_ERROR_DEVICE_LOST) {
+        m_impl->usable = false;
+        return RenderOperationResult::DeviceUnavailable;
+    }
     return RenderOperationResult::SystemError;
 }
 RenderOperationResult VulkanRenderDevice::DestroyFence(FenceHandle handle) {
@@ -2544,21 +2608,34 @@ namespace {
 /// instantiation point (inside VulkanRenderDevice members) has access to the private impl.
 template <typename ImplLike>
 [[nodiscard]] VkCommandBuffer BeginTransientCommands(ImplLike &impl) {
+    if (!impl.usable) {
+        return VK_NULL_HANDLE;
+    }
     VkCommandBufferAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocate.commandPool = impl.commandPool;
     allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocate.commandBufferCount = 1U;
     VkCommandBuffer commands = VK_NULL_HANDLE;
-    if (impl.vk.vkAllocateCommandBuffers(impl.device, &allocate, &commands) != VK_SUCCESS ||
-        commands == VK_NULL_HANDLE) {
+    const VkResult allocateResult =
+        impl.vk.vkAllocateCommandBuffers(impl.device, &allocate, &commands);
+    if (allocateResult != VK_SUCCESS || commands == VK_NULL_HANDLE) {
+        if (allocateResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
         return VK_NULL_HANDLE;
     }
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (impl.vk.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS) {
-        impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+    const VkResult beginResult = impl.vk.vkBeginCommandBuffer(commands, &begin);
+    if (beginResult != VK_SUCCESS) {
+        if (beginResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
+        if (impl.usable) {
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+        }
         return VK_NULL_HANDLE;
     }
     return commands;
@@ -2567,19 +2644,47 @@ template <typename ImplLike>
 template <typename ImplLike>
 [[nodiscard]] RenderOperationResult SubmitTransientCommands(ImplLike &impl,
                                                                  VkCommandBuffer commands) {
-    bool ok = impl.vk.vkEndCommandBuffer(commands) == VK_SUCCESS;
-    if (ok) {
-        VkSubmitInfo submit{};
-        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submit.commandBufferCount = 1U;
-        submit.pCommandBuffers = &commands;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-        if (ok) {
-            ok = impl.vk.vkQueueWaitIdle(impl.presentQueue) == VK_SUCCESS;
+    if (!impl.usable || commands == VK_NULL_HANDLE) {
+        return RenderOperationResult::DeviceUnavailable;
+    }
+    const VkResult endResult = impl.vk.vkEndCommandBuffer(commands);
+    if (endResult != VK_SUCCESS) {
+        if (endResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
         }
+        if (impl.usable) {
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+        }
+        return impl.usable ? RenderOperationResult::SystemError
+                           : RenderOperationResult::DeviceUnavailable;
+    }
+
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1U;
+    submit.pCommandBuffers = &commands;
+    const VkResult submitResult =
+        impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE);
+    if (submitResult != VK_SUCCESS) {
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+        }
+        if (impl.usable) {
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+        }
+        return impl.usable ? RenderOperationResult::SystemError
+                           : RenderOperationResult::DeviceUnavailable;
+    }
+
+    const VkResult waitResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+    if (waitResult != VK_SUCCESS) {
+        // The queue accepted this command buffer, but completion is unknown. Keep its native
+        // allocation for device teardown rather than freeing memory the GPU may still reference.
+        impl.usable = false;
+        return RenderOperationResult::DeviceUnavailable;
     }
     impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
-    return ok ? RenderOperationResult::Success : RenderOperationResult::SystemError;
+    return RenderOperationResult::Success;
 }
 
 RenderOperationResult VulkanRenderDevice::CreateQuery(const RenderQueryKind kind,
@@ -2744,8 +2849,15 @@ RenderOperationResult VulkanRenderDevice::GetSemaphoreCounter(const SemaphoreHan
     if (found == m_impl->userSemaphores.end())
         return RenderOperationResult::InvalidHandle;
     std::uint64_t value = 0U;
-    if (m_impl->vk.vkGetSemaphoreCounterValue(m_impl->device, found->second, &value) != VK_SUCCESS)
+    const VkResult counterResult =
+        m_impl->vk.vkGetSemaphoreCounterValue(m_impl->device, found->second, &value);
+    if (counterResult != VK_SUCCESS) {
+        if (counterResult == VK_ERROR_DEVICE_LOST) {
+            m_impl->usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     output = value;
     return RenderOperationResult::Success;
 }
@@ -2761,8 +2873,15 @@ RenderOperationResult VulkanRenderDevice::SignalSemaphore(const SemaphoreHandle 
     if (found == impl.userSemaphores.end())
         return RenderOperationResult::InvalidHandle;
     std::uint64_t current = 0U;
-    if (impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current) != VK_SUCCESS)
+    const VkResult counterResult =
+        impl.vk.vkGetSemaphoreCounterValue(impl.device, found->second, &current);
+    if (counterResult != VK_SUCCESS) {
+        if (counterResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     if (!IsSemaphoreSignalValueValid(current, value)) {
         // The driver would reject this as a validation error; refusing first keeps the contract
         // and the log identical on every backend.
@@ -2773,8 +2892,14 @@ RenderOperationResult VulkanRenderDevice::SignalSemaphore(const SemaphoreHandle 
     info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
     info.semaphore = found->second;
     info.value = value;
-    if (impl.vk.vkSignalSemaphore(impl.device, &info) != VK_SUCCESS)
+    const VkResult signalResult = impl.vk.vkSignalSemaphore(impl.device, &info);
+    if (signalResult != VK_SUCCESS) {
+        if (signalResult == VK_ERROR_DEVICE_LOST) {
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
         return RenderOperationResult::SystemError;
+    }
     return RenderOperationResult::Success;
 }
 
@@ -2796,6 +2921,10 @@ RenderOperationResult VulkanRenderDevice::WaitSemaphore(const SemaphoreHandle se
         return RenderOperationResult::Success;
     if (waited == VK_TIMEOUT)
         return RenderOperationResult::TimedOut;
+    if (waited == VK_ERROR_DEVICE_LOST) {
+        m_impl->usable = false;
+        return RenderOperationResult::DeviceUnavailable;
+    }
     return RenderOperationResult::SystemError;
 }
 
@@ -2806,6 +2935,10 @@ RenderOperationResult VulkanRenderDevice::DestroySemaphore(const SemaphoreHandle
     const auto found = impl.userSemaphores.find(semaphore.value);
     if (found == impl.userSemaphores.end())
         return RenderOperationResult::InvalidHandle;
+    // Timeline semaphores may still be referenced by queued waits/signals until their frame
+    // fences complete. Refuse destruction rather than invalidating an in-flight submission.
+    if (!impl.AreAllFrameSlotsIdle())
+        return RenderOperationResult::NotReady;
     impl.vk.vkDestroySemaphore(impl.device, found->second, nullptr);
     impl.userSemaphores.erase(found);
     return RenderOperationResult::Success;
@@ -2862,9 +2995,22 @@ RenderOperationResult VulkanRenderDevice::CopyBuffer(const BufferCopyDesc &copy)
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1U;
         submit.pCommandBuffers = &commands;
-        ok = impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
-        if (ok)
-            ok = impl.vk.vkQueueWaitIdle(impl.presentQueue) == VK_SUCCESS;
+        const VkResult submitResult =
+            impl.vk.vkQueueSubmit(impl.presentQueue, 1U, &submit, VK_NULL_HANDLE);
+        if (submitResult != VK_SUCCESS) {
+            if (submitResult == VK_ERROR_DEVICE_LOST) {
+                impl.usable = false;
+                return RenderOperationResult::DeviceUnavailable;
+            }
+            impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
+            return RenderOperationResult::SystemError;
+        }
+        const VkResult waitResult = impl.vk.vkQueueWaitIdle(impl.presentQueue);
+        if (waitResult != VK_SUCCESS) {
+            // The queue accepted the command buffer; completion is unknown, so retain it.
+            impl.usable = false;
+            return RenderOperationResult::DeviceUnavailable;
+        }
     }
     impl.vk.vkFreeCommandBuffers(impl.device, impl.commandPool, 1U, &commands);
     return ok ? RenderOperationResult::Success : RenderOperationResult::SystemError;

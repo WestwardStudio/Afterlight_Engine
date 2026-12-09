@@ -22,6 +22,10 @@ void BuildRenderBatches(const std::span<const RenderItem> items,
     if (items.empty()) {
         return;
     }
+    // Reserve both frame-local arrays for the worst case (one batch per item). Clear()
+    // keeps this capacity across frames, avoiding allocator churn when scenes stream in
+    // or the visible mesh count fluctuates around a previous high-water mark.
+    outBatches.batches.reserve(items.size());
     outBatches.instanceMatrices.reserve(items.size());
 
     for (std::size_t index = 0U; index < items.size(); ++index) {
@@ -63,6 +67,8 @@ void BuildRenderBatches(const std::span<const RenderItem> items,
 
 void BuildShadowBatches(std::span<const RenderItem> items, RenderBatchSet& outBatches) {
     outBatches.Clear();
+    // Depth-only batches can also degenerate to one batch per item; reserve once and reuse.
+    outBatches.batches.reserve(items.size());
     outBatches.instanceMatrices.reserve(items.size());
 
     for (std::size_t index = 0U; index < items.size(); ++index) {

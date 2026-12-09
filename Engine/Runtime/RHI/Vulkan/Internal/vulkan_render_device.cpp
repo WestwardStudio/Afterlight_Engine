@@ -1496,12 +1496,16 @@ bool VulkanRenderDevice::Impl::Initialize() {
 
 
 bool VulkanRenderDevice::Impl::AllFencesSignaled() const noexcept {
-    if (device == VK_NULL_HANDLE || vk.vkGetFenceStatus == nullptr) {
-        return true;
+    // A missing device/function or any non-success status is not proof of completion.
+    // In particular, VK_ERROR_DEVICE_LOST must never make resource retirement look safe.
+    if (!usable || device == VK_NULL_HANDLE || vk.vkGetFenceStatus == nullptr) {
+        return false;
     }
     for (const FrameSyncSlot& slot : frameSlots) {
-        if (slot.inFlightFence != VK_NULL_HANDLE &&
-            vk.vkGetFenceStatus(device, slot.inFlightFence) == VK_NOT_READY) {
+        if (slot.inFlightFence == VK_NULL_HANDLE) {
+            continue;
+        }
+        if (vk.vkGetFenceStatus(device, slot.inFlightFence) != VK_SUCCESS) {
             return false;
         }
     }
@@ -1513,7 +1517,9 @@ bool VulkanRenderDevice::Impl::AreAllFrameSlotsIdle() const noexcept {
 }
 
 void VulkanRenderDevice::Impl::FlushFrameSlotRetirements(FrameSyncSlot& slot, const bool forceDrain) {
-    if (device == VK_NULL_HANDLE) {
+    // Do not destroy native resources or release descriptor leases after device loss.
+    // Their ownership is intentionally left to vkDestroyDevice during teardown.
+    if (!usable || device == VK_NULL_HANDLE) {
         return;
     }
     slot.inFlightResources.clear();
@@ -1992,28 +1998,26 @@ VulkanRenderDevice::VulkanRenderDevice(Window::IWindowManager* windowManager,
     : m_impl(std::make_unique<Impl>(windowManager, bridge, enableValidationLayers)) {}
 
 VulkanRenderDevice::~VulkanRenderDevice() {
-    if (m_impl->device != VK_NULL_HANDLE) {
-        // Everything below requires a drained queue — never destroy objects mid-frame.
-        // Release any host-unsignaled timeline waits across all frame slots first.
-        for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
-            for (const auto& [stuckSemaphore, stuckValue] : slot.inFlightWaits) {
-                std::uint64_t current = 0U;
-                if (m_impl->vk.vkGetSemaphoreCounterValue != nullptr &&
-                    m_impl->vk.vkSignalSemaphore != nullptr &&
-                    m_impl->vk.vkGetSemaphoreCounterValue(m_impl->device, stuckSemaphore,
-                                                            &current) == VK_SUCCESS &&
-                    current < stuckValue) {
-                    VkSemaphoreSignalInfo release{};
-                    release.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-                    release.semaphore = stuckSemaphore;
-                    release.value = stuckValue;
-                    static_cast<void>(m_impl->vk.vkSignalSemaphore(m_impl->device, &release));
-                }
-            }
-            slot.inFlightWaits.clear();
+    if (m_impl->device != VK_NULL_HANDLE && m_impl->presentQueue != VK_NULL_HANDLE) {
+        const VkResult teardownIdle = m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
+        if (teardownIdle != VK_SUCCESS) {
+            // A failed drain leaves GPU completion unknown. Destroying individual resources or
+            // clearing their leases here could race in-flight work; vkDestroyDevice owns final
+            // child-object reclamation for this fail-closed path.
+            AE_WARNING("VulkanRenderDevice: queue did not drain during teardown (result {}); "
+                       "skipping per-resource destruction",
+                       static_cast<int>(teardownIdle));
+            m_impl->usable = false;
+            m_impl->vk.vkDestroyDevice(m_impl->device, nullptr);
+            m_impl->device = VK_NULL_HANDLE;
         }
-        if (m_impl->presentQueue != VK_NULL_HANDLE) {
-            m_impl->vk.vkQueueWaitIdle(m_impl->presentQueue);
+    }
+    if (m_impl->device != VK_NULL_HANDLE) {
+        // The checked queue-idle drain above already completed all submitted waits and
+        // presentation work. Do not signal application semaphores again or perform a second,
+        // unchecked queue wait during teardown.
+        for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {
+            slot.inFlightWaits.clear();
         }
         m_impl->frameSubmissions.clear();
         for (Impl::FrameSyncSlot& slot : m_impl->frameSlots) {

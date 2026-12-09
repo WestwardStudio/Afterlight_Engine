@@ -62,7 +62,8 @@ std::uint32_t ComputeLightClusterSlice(const float positiveViewDepth, const floa
 
 std::vector<LightData> ExtractClusteredLightsForView(Scene::IEntityManager& entityManager,
                                                            const Math::Vector3& viewPosition,
-                                                           const std::size_t maxLights) {
+                                                           const std::size_t maxLights,
+                                                           const std::span<const LightData> additionalLights) {
     const std::size_t budget = std::min(maxLights, kMaxClusteredLights);
     if (budget == 0U) {
         return {};
@@ -137,6 +138,27 @@ std::vector<LightData> ExtractClusteredLightsForView(Scene::IEntityManager& enti
                 (static_cast<std::uint64_t>(entity.generation) << 32U) | static_cast<std::uint64_t>(entity.index);
             candidates.push_back(RankedLight{data, score, key});
         });
+
+    // Particle-emitted lights enter the same ranking and budget as scene lights. They are
+    // intentionally appended after entity candidates so stable ordering is deterministic on ties.
+    for (std::size_t index = 0U; index < additionalLights.size(); ++index) {
+        const LightData& data = additionalLights[index];
+        if (!Math::IsFinite(data.position) || !std::isfinite(data.intensity) || data.intensity <= 0.0F ||
+            !std::isfinite(data.range) || data.range <= 0.0F ||
+            !std::isfinite(data.color.r) || !std::isfinite(data.color.g) || !std::isfinite(data.color.b)) {
+            continue;
+        }
+        const float distance = Math::Length(data.position - viewPosition);
+        if (!std::isfinite(distance)) {
+            continue;
+        }
+        const float score = data.type == Scene::LightType::Directional
+                                ? (1.0e9F + data.intensity)
+                                : (data.intensity / std::max(distance * distance, 0.25F));
+        const std::uint64_t key = std::numeric_limits<std::uint64_t>::max() -
+                                  static_cast<std::uint64_t>(additionalLights.size() - index);
+        candidates.push_back(RankedLight{data, score, key});
+    }
 
     std::sort(candidates.begin(), candidates.end(), [](const RankedLight& a, const RankedLight& b) {
         if (a.score != b.score) {

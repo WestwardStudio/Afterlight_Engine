@@ -125,11 +125,11 @@ inline constexpr GUID kIidIFileOpenDialog{
     if (!pickFolders) {
         static constexpr COMDLG_FILTERSPEC kFilters[] = {
             {L"All Supported Assets",
-             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.aeshader;*.glsl;*.aeanim"},
-            {L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.aeanim)", L"*.fbx;*.gltf;*.glb;*.obj;*.aeanim"},
-            {L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr"},
-            {L"Audio (*.wav;*.ogg;*.mp3)", L"*.wav;*.ogg;*.mp3"},
-            {L"Shaders (*.aeshader;*.glsl)", L"*.aeshader;*.glsl"},
+             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.aeshader;*.ashd;*.glsl;*.aeanim;*.aanm;*.aemodel;*.amdl;*.aeskel;*.askl;*.aescene;*.ascn;*.aentity;*.aent;*.aeprefab;*.apfb;*.aewbp;*.awbp;*.aetex;*.atex;*.aemat;*.aematerial;*.amat;*.aeanimlib;*.aanl;*.aefont;*.afnt;*.aemontage;*.amnt;*.aebp;*.abp;*.aefx;*.avfx;*.aeaudio;*.aaud;*.aetable;*.atbl;*.aeposedb;*.apdb;*.aeposerouter;*.aprtr;*.aetraversal;*.atrv;*.aeenvironment;*.aenv;*.aeinteraction;*.aint;*.aetakedown;*.atkd"},
+            {L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.amdl;*.aanm)", L"*.fbx;*.gltf;*.glb;*.obj;*.aemodel;*.amdl;*.aeanim;*.aanm;*.aeskel;*.askl"},
+            {L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.atex)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.aetex;*.atex"},
+            {L"Audio (*.wav;*.ogg;*.mp3;*.aaud)", L"*.wav;*.ogg;*.mp3;*.aeaudio;*.aaud"},
+            {L"Shaders (*.ashd;*.aeshader;*.glsl)", L"*.ashd;*.aeshader;*.glsl"},
             {L"All Files (*.*)", L"*.*"},
         };
         dialog->SetFileTypes(static_cast<UINT>(sizeof(kFilters) / sizeof(kFilters[0])), kFilters);
@@ -242,7 +242,8 @@ std::optional<std::filesystem::path> Editor::RenameContentAsset(const std::files
         }
     }
     const std::string ext = LowerExtension(*target);
-    const bool isSceneOrEntityOrPrefab = (ext == ".aentity" || ext == ".aeprefab" || ext == ".aescene");
+    const bool isSceneOrEntityOrPrefab = (ext == ".aentity" || ext == ".aeprefab" || ext == ".aescene" ||
+                                          ext == ".aent" || ext == ".apfb" || ext == ".ascn");
 
     if (m_entityEditSession.has_value() && m_entityEditSession->assetPath == file) {
         m_entityEditSession->assetPath = *target;
@@ -490,7 +491,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
     request.mode = FilePickerMode::Open;
     request.allowMultiSelect = true;
     request.title = "Import Assets";
-    request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".aeanim", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".aeshader", ".glsl"};
+    request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".aeanim", ".aanm", ".ascn", ".aent", ".apfb", ".awbp", ".amdl", ".atex", ".amat", ".ashd", ".askl", ".aanl", ".afnt", ".amnt", ".abp", ".avfx", ".aaud", ".atbl", ".apdb", ".aprtr", ".atrv", ".aenv", ".aint", ".atkd", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".aeshader", ".glsl"};
     request.onPick = [this, destDir](const std::filesystem::path& chosen) {
         static_cast<void>(ImportExternalFiles({chosen}, destDir));
     };
@@ -691,7 +692,7 @@ void Editor::OpenCreateShaderModal(const std::filesystem::path& targetDirectory,
     if (fullDir.is_relative()) {
         fullDir = contentRoot / fullDir;
     }
-    const std::filesystem::path fullDefault = fullDir / "NewShader.aeshader";
+    const std::filesystem::path fullDefault = fullDir / "NewShader.ashd";
     const std::filesystem::path relDefault = fullDefault.lexically_relative(contentRoot);
     m_createShaderModal.shaderPathText = (relDefault.empty() || *relDefault.begin() == "..") ? fullDefault.generic_string() : relDefault.generic_string();
 }

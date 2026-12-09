@@ -246,5 +246,35 @@ TEST(RetargetNamesTest, EveryReferenceNameKeysBackToItself) {
     }
 }
 
+TEST(RetargetNamesTest, MakeBoneKey_ReadsAfterlightRoleAndSideMarkers) {
+    ExpectKeys({{"AE_Hips_CE", "C|hips"},
+                {"AE_UpperArm_LE", "L|upperarm"},
+                {"AES_Hand_RE", "R|hand"},
+                {"AEI_Foot_LE", "L|foot"},
+                {"AEH_KneeHelper_RE", "R|knee helper"},
+                {"AEI_IKFoot_LE", "L|ik foot"}});
+}
+
+TEST(RetargetNamesTest, AfterlightBoneNamesRoundTripToTheirHumanoidKeys) {
+    const std::vector<std::string> keys{
+        "C|hips", "L|upperarm", "R|hand", "L|foot", "R|knee helper", "L|ik foot",
+        "R|forearm twist 1", "C|spine"};
+    for (const std::string& key : keys) {
+        EXPECT_EQ(MakeBoneKey(MakeAfterlightBoneName(key)), key) << key;
+    }
+}
+
+TEST(RetargetNamesTest, MakeAfterlightBoneName_UsesRolePrefixAndBodySideSuffix) {
+    EXPECT_EQ(MakeAfterlightBoneName("C|hips", AfterlightBoneRole::Normal), "AE_Hips_CE");
+    EXPECT_EQ(MakeAfterlightBoneName("L|upperarm", AfterlightBoneRole::Normal), "AE_UpperArm_LE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|hand", AfterlightBoneRole::Socket), "AES_Hand_RE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|hand socket"), "AES_HandSocket_RE");
+    EXPECT_EQ(MakeBoneKey("AES_HandSocket_RE"), "R|hand socket");
+    EXPECT_EQ(MakeAfterlightBoneName("L|foot", AfterlightBoneRole::IK), "AEI_Foot_LE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|knee helper", AfterlightBoneRole::Helper), "AEH_KneeHelper_RE");
+    EXPECT_EQ(MakeAfterlightBoneName("L|ik foot"), "AEI_IKFoot_LE");
+    EXPECT_EQ(MakeAfterlightBoneName("R|forearm twist 1"), "AEH_ForeArmTwist1_RE");
+}
+
 } // namespace
 } // namespace AE::Retarget

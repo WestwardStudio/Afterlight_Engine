@@ -1,7 +1,66 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "renderer_3d_impl.h"
+#include "light_3d.h"
 
 namespace AE::Render {
+namespace {
+
+[[nodiscard]] std::vector<LightData> BuildVfxLightData(const VfxDrawList& drawList) {
+    std::vector<LightData> result;
+    result.reserve(drawList.lightCandidates.size());
+    for (const VfxLightInstance& particleLight : drawList.lightCandidates) {
+        if (!Math::IsFinite(particleLight.position) || !Math::IsFinite(particleLight.color) ||
+            !std::isfinite(particleLight.intensity) || particleLight.intensity <= 0.0F ||
+            !std::isfinite(particleLight.range) || particleLight.range <= 0.0F) {
+            continue;
+        }
+        LightData light{};
+        light.type = Scene::LightType::Point;
+        light.position = particleLight.position;
+        light.color = Math::Color{particleLight.color.x, particleLight.color.y, particleLight.color.z};
+        light.intensity = particleLight.intensity;
+        light.range = particleLight.range;
+        light.castsShadows = false;
+        result.push_back(std::move(light));
+    }
+    return result;
+}
+
+/// Merge particle-emitted point lights with authored scene lights under the same fixed shader
+/// slot budget. Ranking uses the same radiometric estimate as LightSystem, so a particle light
+/// can only displace a scene light when it contributes more at this view.
+[[nodiscard]] LightList MergeVfxLightCandidates(const LightList& sceneLights,
+                                                const std::vector<LightData>& particleLights,
+                                                const Math::Vector3& viewPosition) {
+    if (particleLights.empty()) {
+        return sceneLights;
+    }
+
+    std::vector<LightData> candidates;
+    candidates.reserve(sceneLights.Size() + particleLights.size());
+    for (const LightData& light : sceneLights) {
+        candidates.push_back(light);
+    }
+    candidates.insert(candidates.end(), particleLights.begin(), particleLights.end());
+
+    const auto contribution = [&](const LightData& light) noexcept {
+        const float score = Scene::Light3D::EstimateViewContribution(
+            light.type, light.color, light.intensity, light.range, light.position, viewPosition);
+        return std::isnan(score) ? -std::numeric_limits<float>::infinity() : score;
+    };
+    std::stable_sort(candidates.begin(), candidates.end(), [&](const LightData& lhs, const LightData& rhs) {
+        return contribution(lhs) > contribution(rhs);
+    });
+
+    LightList selected;
+    const std::size_t selectedCount = std::min(candidates.size(), kMaxLights);
+    for (std::size_t index = 0U; index < selectedCount; ++index) {
+        selected.PushBack(std::move(candidates[index]));
+    }
+    return selected;
+}
+
+} // namespace
 
 void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity cameraEntity) {
     Core::ScopedDiagnosticSpan renderFrameSpan(
@@ -13,6 +72,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         if (presentEpoch != m_impl->lastPoolResetPresentEpoch) {
             m_impl->lastPoolResetPresentEpoch = presentEpoch;
             m_impl->nextInstancePassBufferIndex = 0U;
+            m_impl->nextInstanceUboBufferIndex = 0U;
             m_impl->nextInstanceBaseBufferIndex = 0U;
             m_impl->nextUiVertexBufferIndex = 0U;
         }
@@ -222,8 +282,12 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     // Selected by contribution at the camera, not by whichever four the ECS happened to visit
     // first. The old order was not merely arbitrary - it could change when an unrelated entity was
     // created or destroyed, so a light could vanish from the player's face for no visible reason.
-    const LightList lights =
-        m_impl->lightSystem.ExtractActiveLightsForView(entityManager, viewPosition);
+    LightList lights = m_impl->lightSystem.ExtractActiveLightsForView(entityManager, viewPosition);
+    std::vector<LightData> vfxLightData;
+    if (!capturingProbe && m_impl->vfxDrawListForFrame != nullptr) {
+        vfxLightData = BuildVfxLightData(*m_impl->vfxDrawListForFrame);
+        lights = MergeVfxLightCandidates(lights, vfxLightData, viewPosition);
+    }
     m_impl->environmentCameraPosition = viewPosition;
     m_impl->sunEnergy = 0.0F;
     m_impl->sunVolumetricFogEnergy = 0.0F;
@@ -735,7 +799,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     if (!capturingProbe && m_impl->postProcessSettings.clusteredLightingEnabled &&
         m_impl->EnsureClusteredLightBuffers()) {
         const std::vector<LightData> clusteredLights = ExtractClusteredLightsForView(
-            entityManager, viewPosition, m_impl->activeMaxClusteredLights);
+            entityManager, viewPosition, m_impl->activeMaxClusteredLights, vfxLightData);
         if (!clusteredLights.empty()) {
             BuildLightClusterGrid(clusteredLights, &shadowPlan, renderViewMatrix, projection,
                                      m_impl->environmentCameraNear, m_impl->environmentCameraFar,
@@ -888,6 +952,117 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         m_impl->lastFrameDiagnostics.particleItemsExtracted = particleSnapshot.items.size();
         m_impl->lastFrameDiagnostics.particleItemsTruncated = particleSnapshot.truncated;
     }
+    if (m_impl->vfxDrawListForFrame != nullptr && !capturingProbe) {
+        const std::size_t invalidReferencesBeforeVfxMeshes = queue.invalidAssetReferences;
+        const std::size_t pendingLoadsBeforeVfxMeshes = queue.pendingAssetLoads;
+        const std::size_t failedLoadsBeforeVfxMeshes = queue.failedAssetLoads;
+        std::size_t vfxMeshItemsAdded = 0U;
+        for (const VfxMeshBatch& meshBatch : m_impl->vfxDrawListForFrame->meshBatches) {
+            if (meshBatch.meshPath.empty() || meshBatch.instances.empty()) {
+                continue;
+            }
+            const Asset::AssetGuid meshGuid = m_impl->assetDatabase.Register(meshBatch.meshPath);
+            if (meshGuid == Asset::kInvalidAssetGuid) {
+                ++queue.invalidAssetReferences;
+                continue;
+            }
+            auto meshHandleIt = m_impl->vfxMeshHandles.find(meshGuid);
+            if (meshHandleIt == m_impl->vfxMeshHandles.end()) {
+                meshHandleIt = m_impl->vfxMeshHandles
+                    .emplace(meshGuid, m_impl->assetManager.Load<Asset::MeshAsset>(
+                                           meshGuid, m_impl->assetDatabase)).first;
+            }
+            const Asset::AssetHandle<Asset::MeshAsset>& meshHandle = meshHandleIt->second;
+            if (!meshHandle.IsReady()) {
+                if (meshHandle.HasFailed()) {
+                    ++queue.failedAssetLoads;
+                } else {
+                    ++queue.pendingAssetLoads;
+                }
+                continue;
+            }
+            const Asset::MeshAsset* const mesh = meshHandle.TryGet();
+            if (mesh == nullptr || mesh->indices.empty() || mesh->IsSkinned()) {
+                ++queue.invalidRenderEligibility;
+                continue;
+            }
+
+            Asset::AssetGuid materialOverrideGuid = Asset::kInvalidAssetGuid;
+            if (!meshBatch.materialPath.empty()) {
+                materialOverrideGuid = m_impl->assetDatabase.Register(meshBatch.materialPath);
+                if (materialOverrideGuid == Asset::kInvalidAssetGuid) {
+                    ++queue.invalidAssetReferences;
+                    continue;
+                }
+            }
+
+            struct ResolvedVfxMeshSurface final {
+                Asset::MeshSurface surface{};
+                Asset::AssetHandle<Asset::MaterialAsset> materialHandle;
+                bool transparent = false;
+            };
+            std::vector<ResolvedVfxMeshSurface> resolvedSurfaces;
+            resolvedSurfaces.reserve(mesh->SurfaceCount());
+            for (std::size_t surfaceIndex = 0U; surfaceIndex < mesh->SurfaceCount(); ++surfaceIndex) {
+                const Asset::AssetGuid materialGuid =
+                    materialOverrideGuid != Asset::kInvalidAssetGuid
+                        ? materialOverrideGuid : mesh->SurfaceMaterialGuid(surfaceIndex);
+                if (materialGuid == Asset::kInvalidAssetGuid) {
+                    ++queue.invalidAssetReferences;
+                    continue;
+                }
+                auto materialHandleIt = m_impl->vfxMaterialHandles.find(materialGuid);
+                if (materialHandleIt == m_impl->vfxMaterialHandles.end()) {
+                    materialHandleIt = m_impl->vfxMaterialHandles
+                        .emplace(materialGuid, m_impl->assetManager.Load<Asset::MaterialAsset>(
+                                                   materialGuid, m_impl->assetDatabase)).first;
+                }
+                const Asset::AssetHandle<Asset::MaterialAsset>& materialHandle = materialHandleIt->second;
+                if (!materialHandle.IsReady()) {
+                    if (materialHandle.HasFailed()) {
+                        ++queue.failedAssetLoads;
+                    } else {
+                        ++queue.pendingAssetLoads;
+                    }
+                    continue;
+                }
+                const Asset::MaterialAsset* const material = materialHandle.TryGet();
+                if (material == nullptr || !Asset::IsMaterialAssetValid(*material)) {
+                    ++queue.failedAssetLoads;
+                    continue;
+                }
+                resolvedSurfaces.push_back(ResolvedVfxMeshSurface{
+                    mesh->GetSurface(surfaceIndex), materialHandle,
+                    Asset::ShouldBucketMaterialTransparent(*material)});
+            }
+
+            for (const VfxMeshInstance& instance : meshBatch.instances) {
+                const Math::Aabb worldBounds = mesh->localBounds.Transform(instance.worldMatrix);
+                if (!frustumCullingFrozen && !frustum.Intersects(worldBounds)) {
+                    continue;
+                }
+                for (const ResolvedVfxMeshSurface& resolved : resolvedSurfaces) {
+                    RenderItem item{instance.worldMatrix, meshHandle, resolved.materialHandle, instance.sortDepth,
+                                    1U, std::clamp(instance.opacity, 0.0F, 1.0F), false,
+                                    resolved.surface.firstIndex, resolved.surface.indexCount};
+                    if (resolved.transparent || item.opacity < 1.0F) {
+                        queue.transparentItems.push_back(std::move(item));
+                    } else {
+                        queue.opaqueItems.push_back(std::move(item));
+                    }
+                    ++vfxMeshItemsAdded;
+                }
+            }
+        }
+        m_impl->lastFrameDiagnostics.meshItemsExtracted += vfxMeshItemsAdded;
+        m_impl->lastFrameDiagnostics.invalidAssetReferences +=
+            queue.invalidAssetReferences - invalidReferencesBeforeVfxMeshes;
+        m_impl->lastFrameDiagnostics.pendingAssetLoads +=
+            queue.pendingAssetLoads - pendingLoadsBeforeVfxMeshes;
+        m_impl->lastFrameDiagnostics.failedAssetLoads +=
+            queue.failedAssetLoads - failedLoadsBeforeVfxMeshes;
+    }
+
     queue.Sort();
     // WP3: last frame's completed occlusion brackets decide which opaque items this frame skips;
     // this frame's proxies are planned from the same walk and recorded at the end of MainColor.
@@ -924,11 +1099,14 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             vfxZeroToOneDepth ? 0.0F : -1.0F,
         };
         m_impl->lastFrameDiagnostics.vfxBatchesExtracted =
-            m_impl->vfxDrawListForFrame->stats.batchesExtracted;
+            m_impl->vfxDrawListForFrame->stats.batchesExtracted +
+            m_impl->vfxDrawListForFrame->stats.meshBatchesExtracted;
         m_impl->lastFrameDiagnostics.vfxInstancesExtracted =
-            m_impl->vfxDrawListForFrame->stats.instancesExtracted;
+            m_impl->vfxDrawListForFrame->stats.instancesExtracted +
+            m_impl->vfxDrawListForFrame->stats.meshInstancesExtracted;
         m_impl->lastFrameDiagnostics.vfxInstancesTruncated =
-            m_impl->vfxDrawListForFrame->stats.instancesTruncated;
+            m_impl->vfxDrawListForFrame->stats.instancesTruncated +
+            m_impl->vfxDrawListForFrame->stats.meshInstancesTruncated;
         m_impl->vfxSpriteRenderer.PrepareFrameBatches(
             m_impl->renderDevice, *m_impl->vfxDrawListForFrame, m_impl->vfxFrameContext);
     } else if (!capturingProbe) {

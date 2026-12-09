@@ -18,9 +18,10 @@ struct ProfileScope {
 
 struct ProfileFrame {
   float cpuMs = 0;
-  float gpuMs = 0;
-  int drawCalls = 0;
-  int triangles = 0;
+  float gpuMs = 0;       // Negative when GPU timing is unavailable.
+  int drawCalls = 0;     // Negative when draw-call statistics are unavailable.
+  int triangles = 0;     // Negative when triangle statistics are unavailable.
+  bool hasFrameRate = true;
   std::vector<ProfileScope> scopes;
 };
 

@@ -51,8 +51,9 @@ Asset::AssetGuid PrefabSystem::SavePrefab(IEntityManager& entityManager,
     // A `.aentity` is the same envelope; the extension only tells the editor it is an entity asset.
     // A `.aewbp` (Widget Blueprint) is one too, its graph kept beside the widgets in the payload.
     if (path.empty() ||
-        (path.extension() != ".aeprefab" && path.extension() != ".aentity" && path.extension() != ".aewbp")) {
-        AE_ERROR("PrefabSystem: prefab path must use the .aeprefab, .aentity or .aewbp extension");
+        (path.extension() != ".aeprefab" && path.extension() != ".aentity" && path.extension() != ".aewbp" &&
+         path.extension() != ".apfb" && path.extension() != ".aent" && path.extension() != ".awbp")) {
+        AE_ERROR("PrefabSystem: prefab path must use a supported legacy or short Afterlight prefab/entity extension");
         return Asset::kInvalidAssetGuid;
     }
     const bool saved =

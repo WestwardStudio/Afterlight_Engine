@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "vfx_program.h"
+#include "vfx_templates.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -35,6 +36,113 @@ using namespace Asset;
     return std::any_of(msgs.begin(), msgs.end(), [&](const ParticleCompileMessage& msg) {
         return msg.severity == sev && (!matchId || msg.moduleId == moduleId);
     });
+}
+
+TEST(VfxProgramTest, RejectsEmptyAndDuplicateEmitterNames) {
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        ParticleEmitterAsset duplicate;
+        duplicate.name = "Main";
+        sys.emitters.push_back(std::move(duplicate));
+
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Error));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("must be unique") != std::string::npos;
+        }), messages.end());
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        ParticleEmitterAsset unnamed;
+        sys.emitters.push_back(std::move(unnamed));
+
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("must not be empty") != std::string::npos;
+        }), messages.end());
+    }
+}
+
+TEST(VfxProgramTest, RejectsDuplicateModuleIdsAcrossStagesAndDetachedNodes) {
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].particleUpdate.push_back(
+            MakeDefaultParticleModule(2U, ParticleModuleType::Gravity));
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("module IDs must be unique") != std::string::npos;
+        }), messages.end());
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].detached.push_back(
+            MakeDefaultParticleModule(3U, ParticleModuleType::SpriteRenderer));
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_NE(std::find_if(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+            return message.text.find("module IDs must be unique") != std::string::npos;
+        }), messages.end());
+    }
+}
+
+TEST(VfxProgramTest, EveryStarterTemplateIsValidAndCompilesAllEmitters) {
+    const auto& templates = GetParticleTemplates();
+    ASSERT_FALSE(templates.empty());
+
+    for (const ParticleTemplateInfo& info : templates) {
+        SCOPED_TRACE(std::string(info.name));
+        const ParticleSystemAsset system = CreateParticleTemplate(info.kind);
+
+        ASSERT_TRUE(IsParticleSystemAssetValid(system));
+        ASSERT_FALSE(system.emitters.empty());
+
+        for (std::size_t emitterIndex = 0U; emitterIndex < system.emitters.size(); ++emitterIndex) {
+            ParticleProgram program;
+            std::vector<ParticleCompileMessage> messages;
+            ASSERT_TRUE(CompileParticleEmitter(system, emitterIndex, program, messages));
+            EXPECT_FALSE(program.renderers.empty());
+            EXPECT_TRUE(std::none_of(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+                return message.severity == ParticleCompileMessage::Severity::Error;
+            }));
+        }
+    }
+}
+
+TEST(VfxProgramTest, EveryStarterTemplateSurvivesAefxSaveLoadAndCompiles) {
+    const auto dir = ::AE::Tests::MakeTestCaseDirectory("starter-template-roundtrip");
+
+    for (const ParticleTemplateInfo& info : GetParticleTemplates()) {
+        SCOPED_TRACE(std::string(info.name));
+        const ParticleSystemAsset original = CreateParticleTemplate(info.kind);
+        const std::filesystem::path assetPath =
+            dir / (std::string(info.name) + ".aefx");
+
+        ASSERT_TRUE(IsParticleSystemAssetValid(original));
+        ASSERT_TRUE(SaveParticleSystemAsset(original, assetPath));
+
+        ParticleSystemAsset loaded;
+        ASSERT_TRUE(LoadParticleSystemAsset(assetPath, loaded));
+        EXPECT_EQ(loaded, original);
+
+        for (std::size_t emitterIndex = 0U; emitterIndex < loaded.emitters.size(); ++emitterIndex) {
+            ParticleProgram program;
+            std::vector<ParticleCompileMessage> messages;
+            ASSERT_TRUE(CompileParticleEmitter(loaded, emitterIndex, program, messages));
+            EXPECT_FALSE(program.renderers.empty());
+            EXPECT_TRUE(std::none_of(messages.begin(), messages.end(), [](const ParticleCompileMessage& message) {
+                return message.severity == ParticleCompileMessage::Severity::Error;
+            }));
+        }
+    }
+
+    std::filesystem::remove_all(dir);
 }
 
 TEST(VfxProgramTest, ReportsAllRequiredCompileErrors) {
@@ -142,6 +250,44 @@ TEST(VfxProgramTest, ReportsAllRequiredCompileErrors) {
     }
 }
 
+TEST(VfxProgramTest, FailedCompilePreservesLastGoodProgram) {
+    auto validSystem = MakeCompilableBaseSystem();
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+    ASSERT_TRUE(CompileParticleEmitter(validSystem, 0U, program, messages));
+    ASSERT_EQ(program.emitterName, "Main");
+
+    const std::string previousEmitterName = program.emitterName;
+    const bool previousEnabled = program.enabled;
+    const Asset::ParticleSimSpace previousSpace = program.space;
+    const Asset::ParticleSimTarget previousTarget = program.target;
+    const std::uint32_t previousMaxParticles = program.maxParticles;
+    const std::uint32_t previousSeed = program.seed;
+    const VfxAttributeMask previousAttributeMask = program.attributeMask;
+    const std::size_t previousSpawnOpCount = program.particleSpawnOps.size();
+    const std::size_t previousUpdateOpCount = program.particleUpdateOps.size();
+    const std::size_t previousRendererCount = program.renderers.size();
+
+    auto invalidSystem = MakeCompilableBaseSystem();
+    invalidSystem.emitters[0].name = "Broken";
+    invalidSystem.emitters[0].target = Asset::ParticleSimTarget::Gpu;
+    invalidSystem.emitters[0].render.clear();
+
+    EXPECT_FALSE(CompileParticleEmitter(invalidSystem, 0U, program, messages));
+    EXPECT_FALSE(messages.empty());
+
+    EXPECT_EQ(program.emitterName, previousEmitterName);
+    EXPECT_EQ(program.enabled, previousEnabled);
+    EXPECT_EQ(program.space, previousSpace);
+    EXPECT_EQ(program.target, previousTarget);
+    EXPECT_EQ(program.maxParticles, previousMaxParticles);
+    EXPECT_EQ(program.seed, previousSeed);
+    EXPECT_EQ(program.attributeMask, previousAttributeMask);
+    EXPECT_EQ(program.particleSpawnOps.size(), previousSpawnOpCount);
+    EXPECT_EQ(program.particleUpdateOps.size(), previousUpdateOpCount);
+    EXPECT_EQ(program.renderers.size(), previousRendererCount);
+}
+
 TEST(VfxProgramTest, ReportsAllRequiredCompileWarnings) {
     ParticleProgram program;
     std::vector<ParticleCompileMessage> messages;
@@ -192,6 +338,75 @@ TEST(VfxProgramTest, ReportsAllRequiredCompileWarnings) {
         EXPECT_EQ(shapeCount, 1);
         EXPECT_EQ(keptShape, ParticleModuleType::ShapeBox);
     }
+}
+
+TEST(VfxProgramTest, RejectsUnavailableGpuAndRendererBackends) {
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].target = ParticleSimTarget::Gpu;
+        EXPECT_FALSE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Error));
+    }
+
+    {
+        auto sys = MakeCompilableBaseSystem();
+        sys.emitters[0].target = ParticleSimTarget::Auto;
+        ASSERT_TRUE(CompileParticleEmitter(sys, 0U, program, messages));
+        EXPECT_EQ(program.target, ParticleSimTarget::Cpu);
+        EXPECT_TRUE(HasSeverity(messages, ParticleCompileMessage::Severity::Warning));
+    }
+
+}
+
+TEST(VfxProgramTest, CompilesLightRendererAndRequestsParticleColorAttributes) {
+    auto sys = MakeCompilableBaseSystem();
+    auto light = MakeDefaultParticleModule(34U, ParticleModuleType::LightRenderer);
+    light.floats["Radius"].constant = 4.5F;
+    light.floats["Intensity"].constant = 3.25F;
+    sys.emitters[0].render[0] = std::move(light);
+
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+    ASSERT_TRUE(CompileParticleEmitter(sys, 0U, program, messages));
+    ASSERT_EQ(program.renderers.size(), 1U);
+    EXPECT_EQ(program.renderers[0].type, ParticleModuleType::LightRenderer);
+    EXPECT_FLOAT_EQ(program.renderers[0].radius.constant, 4.5F);
+    EXPECT_FLOAT_EQ(program.renderers[0].intensity.constant, 3.25F);
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Position));
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Color));
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST(VfxProgramTest, CompilesMeshRendererAndRetainsAssetAndOrientationSettings) {
+    const auto dir = ::AE::Tests::MakeTestCaseDirectory("prog-mesh-renderer");
+    {
+        std::ofstream meshFile(dir / "particle.aemodel", std::ios::binary);
+        meshFile << "test asset placeholder";
+    }
+
+    auto sys = MakeCompilableBaseSystem();
+    auto mesh = MakeDefaultParticleModule(33U, ParticleModuleType::MeshRenderer);
+    mesh.strings["Mesh"] = "particle.aemodel";
+    mesh.strings["Material"] = "";
+    mesh.ints["Orient"] = 1;
+    mesh.vectors["Axis"].constant = Math::Vector3{0.0F, 1.0F, 0.0F};
+    sys.emitters[0].render[0] = std::move(mesh);
+
+    ParticleProgram program;
+    std::vector<ParticleCompileMessage> messages;
+    ASSERT_TRUE(CompileParticleEmitter(sys, 0U, VfxCompileContext{dir}, program, messages));
+    ASSERT_EQ(program.renderers.size(), 1U);
+    EXPECT_EQ(program.renderers[0].type, ParticleModuleType::MeshRenderer);
+    EXPECT_EQ(program.renderers[0].meshPath, "particle.aemodel");
+    EXPECT_EQ(program.renderers[0].orient, 1);
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Position));
+    EXPECT_TRUE(HasVfxAttribute(program.attributeMask, VfxAttributeBit::Velocity));
+    EXPECT_TRUE(messages.empty());
+
+    std::filesystem::remove_all(dir);
 }
 
 TEST(VfxProgramTest, AllocatesMinimalAttributeMaskAndValidatesExistingTexture) {

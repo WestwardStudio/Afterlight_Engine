@@ -21,6 +21,19 @@ namespace AE::Retarget {
 ///   "pelvis"               -> "C|hips"
 [[nodiscard]] std::string MakeBoneKey(std::string_view name);
 
+/// Semantic role used by the Afterlight humanoid bone-name convention.
+enum class AfterlightBoneRole : unsigned char {
+    Normal,
+    Socket,
+    IK,
+    Helper,
+};
+
+/// Formats a canonical humanoid key as AE_Name_CE/LE/RE, with role prefixes AE/AES/AEI/AEH.
+[[nodiscard]] std::string MakeAfterlightBoneName(std::string_view key, AfterlightBoneRole role);
+/// Infers socket, IK, and helper roles from the canonical bone key; ordinary humanoid bones use AE.
+[[nodiscard]] std::string MakeAfterlightBoneName(std::string_view key);
+
 /// The humanoid reference's own name for a key: PascalCase words with an _L or _R side suffix
 /// ("L|upperarm twist 1" -> "UpperArmTwist1_L", "C|com" -> "CenterOfMass"). Keying the result
 /// gives the same key back.

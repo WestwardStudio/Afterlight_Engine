@@ -5,6 +5,9 @@
   "description": "Animation search and movement intelligence: pose search, environment-aware trajectories, traversal, interaction and takedown selection.",
   "category": "Animation",
   "author": "Westward Studio",
-  "libraries": { "linux": "libPoseDriveLibrary.so", "windows": "PoseDriveLibrary.dll" },
+  "libraries": {
+    "linux": "libPoseDriveLibrary.so",
+    "windows": "PoseDriveLibrary.dll"
+  },
   "experimental": true
 }

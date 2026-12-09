@@ -632,6 +632,78 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         targetSamples == m_allocatedMsaaSamples) {
         return true;
     }
+
+    // A splitter drag can change the viewport dimensions every frame. Keep the framebuffer,
+    // texture and renderbuffer objects alive when the attachment layout is unchanged; resize
+    // their storage in place instead of deleting and recreating every GL object on each pixel
+    // change. This avoids repeated driver object allocation/destruction on tile-based mobile GPUs.
+    const bool reusableSingleSample =
+        targetSamples <= 1 && m_sceneFbo != 0U && m_resolveFbo != 0U &&
+        m_sceneColorTexture != 0U && m_sceneDepthRb != 0U && m_msaaFbo == 0U;
+    const bool reusableMsaa =
+        targetSamples > 1 && m_sceneFbo != 0U && m_resolveFbo != 0U &&
+        m_sceneColorTexture != 0U && m_msaaFbo != 0U &&
+        m_msaaColorRb != 0U && m_msaaDepthRb != 0U && m_sceneDepthRb == 0U;
+    if (targetSamples == m_allocatedMsaaSamples && (reusableSingleSample || reusableMsaa)) {
+        // Resizing attachments is an internal operation: preserve the caller's GL bindings.
+        // Some mobile drivers are especially sensitive to leaving a different FBO/texture bound
+        // between editor panels that share the context.
+        GLint previousDrawFramebuffer = 0;
+        GLint previousReadFramebuffer = 0;
+        GLint previousTexture2D = 0;
+        GLint previousRenderbuffer = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture2D);
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFbo);
+        glBindTexture(GL_TEXTURE_2D, m_sceneColorTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (reusableSingleSample) {
+            glBindRenderbuffer(GL_RENDERBUFFER, m_sceneDepthRb);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_sceneDepthRb);
+        }
+        const bool sceneComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+        glBindFramebuffer(GL_FRAMEBUFFER, m_resolveFbo);
+        glBindTexture(GL_TEXTURE_2D, m_resolveColorTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        const bool resolveComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+        bool msaaComplete = true;
+        if (reusableMsaa) {
+            glBindFramebuffer(GL_FRAMEBUFFER, m_msaaFbo);
+            glBindRenderbuffer(GL_RENDERBUFFER, m_msaaColorRb);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, static_cast<GLsizei>(targetSamples),
+                                             GL_RGBA8, width, height);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, m_msaaColorRb);
+            glBindRenderbuffer(GL_RENDERBUFFER, m_msaaDepthRb);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, static_cast<GLsizei>(targetSamples),
+                                             GL_DEPTH24_STENCIL8, width, height);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_msaaDepthRb);
+            msaaComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        }
+
+        if (!sceneComplete || !resolveComplete || !msaaComplete) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
+            AE_ERROR("ae_editor_app: resized viewport framebuffer incomplete (scene={}, resolve={}, msaa={})",
+                     sceneComplete, resolveComplete, msaaComplete);
+            DestroyFramebuffers();
+            return false;
+        }
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture2D));
+        glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
+        m_framebufferWidth = width;
+        m_framebufferHeight = height;
+        return true;
+    }
+
     DestroyFramebuffers();
     m_framebufferWidth = width;
     m_framebufferHeight = height;

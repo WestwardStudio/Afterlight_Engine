@@ -121,13 +121,13 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     std::transform(extension.begin(), extension.end(), extension.begin(), [](const unsigned char character) {
         return static_cast<char>(std::tolower(character));
     });
-    if (extension == ".aescene") {
+    if (extension == ".aescene" || extension == ".ascn") {
         return AssetTableItemType::Scene;
     }
-    if (extension == ".aeprefab") {
+    if (extension == ".aeprefab" || extension == ".apfb") {
         return AssetTableItemType::Prefab;
     }
-    if (extension == ".aentity") {
+    if (extension == ".aentity" || extension == ".aent") {
         return AssetTableItemType::Entity;
     }
     if (extension == ".aebundle") {
@@ -136,10 +136,10 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     // Model sources are shown as what they are - a mesh - and imported automatically behind the
     // scenes (see QueueModelAutoImports); a rigged one is relabelled Model by the caller, which
     // knows the file's contents.
-    if (extension == ".aemodel" || IsModelSourcePath(entry.relativePath)) {
+    if (extension == ".aemodel" || extension == ".amdl" || IsModelSourcePath(entry.relativePath)) {
         return AssetTableItemType::Mesh;
     }
-    if (extension == ".aetex") {
+    if (extension == ".aetex" || extension == ".atex") {
         return AssetTableItemType::Texture;
     }
     // Raw, not-yet-imported source images. Godot-style engines preview these directly rather than
@@ -151,57 +151,57 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
         extension == ".tga") {
         return AssetTableItemType::Texture;
     }
-    if (extension == ".aeshader") {
+    if (extension == ".aeshader" || extension == ".ashd") {
         return AssetTableItemType::Shader;
     }
     // Both spellings: everything now writes `.aemat`, but a project made before the editor's "New Material"
     // flow moved to it still holds `.aematerial` files, which must keep classifying as materials.
-    if (extension == ".aemat" || extension == ".aematerial") {
+    if (extension == ".aemat" || extension == ".aematerial" || extension == ".amat") {
         return AssetTableItemType::Material;
     }
     if (extension == ".aesave") {
         return AssetTableItemType::Save;
     }
-    if (extension == ".aebp") {
+    if (extension == ".aebp" || extension == ".abp") {
         return AssetTableItemType::Blueprint;
     }
-    if (extension == ".aewbp") {
+    if (extension == ".aewbp" || extension == ".awbp") {
         return AssetTableItemType::WidgetBlueprint;
     }
     // A clip (a take imported from an FBX, or authored): the same Animation an animation-only
     // model source shows as.
-    if (extension == ".aeanim") {
+    if (extension == ".aeanim" || extension == ".aanm" || extension == ".aeskel" || extension == ".askl") {
         return AssetTableItemType::Animation;
     }
     // A library of clips: its own browser type so it opens in the Animation Library window.
-    if (extension == ".aeanimlib") {
+    if (extension == ".aeanimlib" || extension == ".aanl") {
         return AssetTableItemType::AnimationLibrary;
     }
-    if (extension == ".aeposedb") {
+    if (extension == ".aeposedb" || extension == ".apdb") {
         return AssetTableItemType::PoseDatabase;
     }
-    if (extension == ".aeposerouter") {
+    if (extension == ".aeposerouter" || extension == ".aprtr") {
         return AssetTableItemType::PoseRouter;
     }
-    if (extension == ".aetraversal") {
+    if (extension == ".aetraversal" || extension == ".atrv") {
         return AssetTableItemType::PoseTraversal;
     }
-    if (extension == ".aeenvironment") {
+    if (extension == ".aeenvironment" || extension == ".aenv") {
         return AssetTableItemType::PoseEnvironment;
     }
-    if (extension == ".aetakedown") {
+    if (extension == ".aetakedown" || extension == ".atkd") {
         return AssetTableItemType::PoseTakedown;
     }
-    if (extension == ".aeinteraction") {
+    if (extension == ".aeinteraction" || extension == ".aint") {
         return AssetTableItemType::PoseInteraction;
     }
-    if (extension == ".aefx") {
+    if (extension == ".aefx" || extension == ".avfx") {
         return AssetTableItemType::ParticleSystem;
     }
     if (extension == ".aematgraph") {
         return AssetTableItemType::MaterialGraph;
     }
-    if (extension == ".aemontage") {
+    if (extension == ".aemontage" || extension == ".amnt") {
         return AssetTableItemType::MotionMontage;
     }
     if (extension == ".aemontagelib") {
@@ -212,11 +212,11 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     // reads (compressed_audio_importer_ae.h). A container with no registered importer - .m4a, .aac,
     // .wma - deliberately stays a plain File: showing it as audio would promise playback the engine
     // cannot give it.
-    if (extension == ".aeaudio" || extension == ".wav" || extension == ".ogg" || extension == ".mp3" ||
+    if (extension == ".aeaudio" || extension == ".aaud" || extension == ".wav" || extension == ".ogg" || extension == ".mp3" ||
         extension == ".flac") {
         return AssetTableItemType::Audio;
     }
-    if (extension == ".ttf" || extension == ".otf") {
+    if (extension == ".ttf" || extension == ".otf" || extension == ".aefont" || extension == ".afnt") {
         return AssetTableItemType::Font;
     }
     return AssetTableItemType::File;
@@ -994,14 +994,19 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
             std::ranges::transform(extension, extension.begin(), [](const unsigned char c) {
                 return static_cast<char>(std::tolower(c));
             });
-            if (extension == ".aentity" || extension == ".aeprefab") {
+            if (extension == ".aentity" || extension == ".aent" || extension == ".aeprefab" || extension == ".apfb") {
                 if (cancellation.IsCancellationRequested()) return;
                 payload->entity = true;
                 const auto lookOf = [buildLook](const Asset::AssetGuid guid) { return buildLook(guid, true); };
                 const auto pose = [poseSnapshot, remember](
                     Asset::MeshAsset& model, const std::filesystem::path& file) {
                     std::filesystem::path skeletonFile = file;
-                    skeletonFile.replace_extension(".aeskel");
+                    skeletonFile.replace_extension(".askl");
+                    std::error_code skeletonError;
+                    if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
+                        skeletonFile.replace_extension(".aeskel");
+                        skeletonError.clear();
+                    }
                     std::vector<MeshThumbnailBone> unused;
                     const auto shown = poseSnapshot.find(file.filename().generic_string());
                     PoseMeshForThumbnail(model, skeletonFile, unused,
@@ -1020,7 +1025,12 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
                 Asset::MeshAsset mesh;
                 if (!Asset::LoadMeshAsset(absolutePath, mesh) || cancellation.IsCancellationRequested()) return;
                 std::filesystem::path skeletonFile = absolutePath;
-                skeletonFile.replace_extension(".aeskel");
+                skeletonFile.replace_extension(".askl");
+                std::error_code skeletonError;
+                if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
+                    skeletonFile.replace_extension(".aeskel");
+                    skeletonError.clear();
+                }
                 PoseMeshForThumbnail(mesh, skeletonFile, payload->bones);
                 remember(absolutePath);
                 remember(skeletonFile);

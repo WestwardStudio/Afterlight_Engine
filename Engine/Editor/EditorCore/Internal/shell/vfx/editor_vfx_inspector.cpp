@@ -128,6 +128,150 @@ constexpr float kCurveTimeEpsilon = 1e-4F;
 
 } // namespace
 
+bool RenameVfxEmitter(Asset::ParticleSystemAsset& system,
+                    const std::size_t emitterIndex,
+                    const std::string& newName) {
+    if (emitterIndex >= system.emitters.size() || newName.empty() ||
+        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\0') != std::string::npos) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < system.emitters.size(); ++i) {
+        if (i != emitterIndex && system.emitters[i].name == newName) {
+            return false;
+        }
+    }
+    Asset::ParticleEmitterAsset& renamedEmitter = system.emitters[emitterIndex];
+    if (renamedEmitter.name == newName) {
+        return true;
+    }
+    const std::string oldName = renamedEmitter.name;
+    renamedEmitter.name = newName;
+    for (Asset::ParticleEmitterAsset& emitter : system.emitters) {
+        for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate,
+                            &emitter.render, &emitter.detached}) {
+            for (Asset::ParticleModule& module : *stage) {
+                const auto target = module.strings.find("TargetEmitter");
+                if (target != module.strings.end() && target->second == oldName) {
+                    target->second = newName;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool RenameVfxUserParameter(Asset::ParticleSystemAsset& system,
+                              const std::size_t parameterIndex,
+                              const std::string& newName) {
+    if (parameterIndex >= system.parameters.size() || newName.empty() ||
+        newName.size() > Asset::kMaximumParticleNameBytes || newName.find('\0') != std::string::npos) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < system.parameters.size(); ++i) {
+        if (i != parameterIndex && system.parameters[i].name == newName) return false;
+    }
+    Asset::ParticleUserParameter& parameter = system.parameters[parameterIndex];
+    if (parameter.name == newName) return true;
+    const std::string oldName = parameter.name;
+    parameter.name = newName;
+    for (Asset::ParticleEmitterAsset& emitter : system.emitters) {
+        for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate, &emitter.render, &emitter.detached}) {
+            for (Asset::ParticleModule& module : *stage) {
+                for (auto& [pin, input] : module.floats)
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == oldName) input.parameter = newName;
+                for (auto& [pin, input] : module.vectors)
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == oldName) input.parameter = newName;
+                for (auto& [pin, input] : module.colors)
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == oldName) input.parameter = newName;
+            }
+        }
+    }
+    return true;
+}
+
+bool ChangeVfxUserParameterType(Asset::ParticleSystemAsset& system,
+                                  const std::size_t parameterIndex,
+                                  const Asset::ParticleUserParameterType newType) {
+    if (parameterIndex >= system.parameters.size() ||
+        static_cast<std::uint8_t>(newType) > static_cast<std::uint8_t>(Asset::ParticleUserParameterType::Int)) {
+        return false;
+    }
+
+    Asset::ParticleUserParameter& parameter = system.parameters[parameterIndex];
+    if (parameter.type == newType) {
+        return true;
+    }
+
+    const std::string& parameterName = parameter.name;
+    const Math::Color fallbackColor{parameter.value.x, parameter.value.y, parameter.value.z};
+    for (Asset::ParticleEmitterAsset& emitter : system.emitters) {
+        for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate,
+                            &emitter.render, &emitter.detached}) {
+            for (Asset::ParticleModule& module : *stage) {
+                for (auto& [pin, input] : module.floats) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameterName) {
+                        input.kind = Asset::ParticleValueKind::Constant;
+                        input.constant = parameter.value.x;
+                        input.parameter.clear();
+                        input.wireNode = 0U;
+                    }
+                }
+                for (auto& [pin, input] : module.vectors) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameterName) {
+                        input.kind = Asset::ParticleValueKind::Constant;
+                        input.constant = parameter.value;
+                        input.parameter.clear();
+                        input.wireNode = 0U;
+                    }
+                }
+                for (auto& [pin, input] : module.colors) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameterName) {
+                        input.kind = Asset::ParticleValueKind::Constant;
+                        input.constant = fallbackColor;
+                        input.alpha = parameter.alpha;
+                        input.parameter.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    parameter.type = newType;
+    return true;
+}
+
+bool DeleteVfxUserParameter(Asset::ParticleSystemAsset& system, const std::size_t parameterIndex) {
+    if (parameterIndex >= system.parameters.size()) return false;
+    const Asset::ParticleUserParameter parameter = system.parameters[parameterIndex];
+    const Math::Color fallbackColor{parameter.value.x, parameter.value.y, parameter.value.z};
+    for (Asset::ParticleEmitterAsset& emitter : system.emitters) {
+        for (auto* stage : {&emitter.emitterUpdate, &emitter.particleSpawn, &emitter.particleUpdate, &emitter.render, &emitter.detached}) {
+            for (Asset::ParticleModule& module : *stage) {
+                for (auto& [pin, input] : module.floats) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameter.name) {
+                        input.kind = Asset::ParticleValueKind::Constant; input.constant = parameter.value.x;
+                        input.parameter.clear(); input.wireNode = 0U;
+                    }
+                }
+                for (auto& [pin, input] : module.vectors) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameter.name) {
+                        input.kind = Asset::ParticleValueKind::Constant; input.constant = parameter.value;
+                        input.parameter.clear(); input.wireNode = 0U;
+                    }
+                }
+                for (auto& [pin, input] : module.colors) {
+                    if (input.kind == Asset::ParticleValueKind::UserParameter && input.parameter == parameter.name) {
+                        input.kind = Asset::ParticleValueKind::Constant; input.constant = fallbackColor;
+                        input.alpha = parameter.alpha; input.parameter.clear();
+                    }
+                }
+            }
+        }
+    }
+    system.parameters.erase(system.parameters.begin() + static_cast<std::ptrdiff_t>(parameterIndex));
+    return true;
+}
+
 // -----------------------------------------------------------------------------
 // Curve & Gradient Pure Helpers
 // -----------------------------------------------------------------------------
@@ -1224,7 +1368,7 @@ prism::Ref<prism::Widget> BuildVfxInspectorContent(
         grid->addRow(emCat, "Simulation Space", spaceCombo);
 
         auto targetCombo = prism::make<prism::ComboBox>(
-            std::vector<std::string>{"CPU", "GPU", "Auto"},
+            std::vector<std::string>{"CPU", "GPU (unavailable)", "Auto (CPU fallback)"},
             static_cast<int>(emitter.target));
         targetCombo->onChange = [&editor, selectedEmitterIndex, onAssetMutated](const int idx) {
             editor.EditVfxSystem([&](Asset::ParticleSystemAsset& s) {
@@ -1326,6 +1470,19 @@ prism::Ref<prism::Widget> BuildVfxInspectorContent(
         }));
 
     return prism::make<FitWidth>(grid);
+}
+
+std::optional<std::size_t> FindVfxParticleIndexById(
+    const std::vector<std::uint32_t>& particleIds,
+    const std::size_t liveCount,
+    const std::uint32_t particleId) noexcept {
+    const std::size_t count = std::min(liveCount, particleIds.size());
+    for (std::size_t index = 0U; index < count; ++index) {
+        if (particleIds[index] == particleId) {
+            return index;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace AE::Editor

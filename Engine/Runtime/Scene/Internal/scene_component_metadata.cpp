@@ -2267,11 +2267,11 @@ void DeclareAnimation(std::vector<TypeMetadataEntry>& entries) {
         MakeEntry("component.animation_player", "AnimationSequencerComponent", "AnimationSequencer", kSectionOrderTypeSpecific,
             {
                 WithTooltip(WithCustomDrawer(Declare<&P::clip>("clip", "Clip", kPropertyTypeAssetGuid),
-                                                   "asset:aeanim"),
-                               "The .aeanim clip to play."),
+                                                   "asset:aanm"),
+                               "The .aanm clip to play."),
                 WithTooltip(WithCustomDrawer(Declare<&P::libraryRef>("libraryRef", "Library", kPropertyTypeAssetGuid),
-                                                   "asset:aeanimlib"),
-                               "A .aeanimlib whose clips this player also offers, live: editing the file changes what the Timeline offers."),
+                                                   "asset:aanl"),
+                               "A .aanl whose clips this player also offers, live: editing the file changes what the Timeline offers."),
                 WithTooltip(Declare<&P::autoplay>("autoplay", "Autoplay", kPropertyTypeBool),
                                "Starts playing as soon as the scene runs."),
                 InGroup(WithTooltip(WithRange(Declare<&P::speed>("speed", "Speed", kPropertyTypeFloat),
@@ -2314,11 +2314,11 @@ void DeclareAnimation(std::vector<TypeMetadataEntry>& entries) {
     // MontageSequencer: the montages its script can play, by file name.
     using MP = MontageSequencerComponent;
     const auto montageSlot = [](auto property, const char* tip) {
-        return WithTooltip(WithCustomDrawer(std::move(property), "asset:aemontage"), tip);
+        return WithTooltip(WithCustomDrawer(std::move(property), "asset:amnt"), tip);
     };
     constexpr const char* kMontageTip =
         "An Motion Montage this object can play. Its script plays it by the file's name: "
-        "montage.play(\"Attack\") plays Attack.aemontage.";
+        "montage.play(\"Attack\") plays Attack.amnt.";
     AddValidated<MontageSequencerComponent, &IsMontageSequencerComponentValid>(
         entries,
         MakeEntry("component.montage_sequencer", "MontageSequencerComponent", "MontageSequencer", kSectionOrderTypeSpecific,
@@ -2698,7 +2698,7 @@ void DeclareMediaAndUI(std::vector<TypeMetadataEntry>& entries) {
                          Declare<&UIView3DComponent::rect>("rect", "Rect", kPropertyTypeRect),
                          WithTooltip(WithCustomDrawer(Declare<&UIView3DComponent::assetPath>(
                                                                 "assetPath", "Model", kPropertyTypeString),
-                                                            "file:aentity,aeprefab"),
+                                                            "file:aentity,aeprefab,aent,apfb"),
                                         "The entity asset stood on the Stage's ModelSpot: a character, a weapon, a car ... Empty shows the Stage alone"),
                          InGroup(Declare<&UIView3DComponent::yawDegrees>("yawDegrees", "Turn", kPropertyTypeFloat),
                                     "Motion"),

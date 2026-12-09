@@ -107,7 +107,7 @@ void Editor::OpenRetargetWindow(std::vector<std::filesystem::path> animations, s
                     continue;
                 }
                 const std::filesystem::path candidate = entry.path();
-                if (Lower(candidate.extension().string()) != ".aeanim") {
+                if ((Lower(candidate.extension().string()) != ".aeanim" && Lower(candidate.extension().string()) != ".aanm")) {
                     continue;
                 }
                 const std::string candidateStem = candidate.stem().string();
@@ -247,7 +247,7 @@ void Editor::OpenRetargetWindowForPaths(const std::vector<std::filesystem::path>
     for (const Asset::ProjectFileEntry& entry : project.entries) {
         if (entry.kind == Asset::ProjectFileEntryKind::Directory) {
             directoryEntries.insert(entry.relativePath.generic_string());
-        } else if (Lower(entry.relativePath.extension().string()) == ".aeanim") {
+        } else if ((Lower(entry.relativePath.extension().string()) == ".aeanim" || Lower(entry.relativePath.extension().string()) == ".aanm")) {
             dirUvanims[entry.relativePath.parent_path().generic_string()].push_back(project.contentRoot / entry.relativePath);
         }
     }
@@ -296,7 +296,7 @@ void Editor::OpenRetargetWindowForPaths(const std::vector<std::filesystem::path>
     const auto processFile = [&](const std::filesystem::path& relPath) {
         const std::string ext = Lower(relPath.extension().string());
         const std::filesystem::path absPath = project.contentRoot / relPath;
-        if (ext == ".aeanim") {
+        if (ext == ".aeanim" || ext == ".aanm") {
             addAnimation(absPath);
             return;
         }
@@ -655,7 +655,7 @@ void Editor::ReloadRetargetedFiles(const std::vector<std::filesystem::path>& fil
         }
         wanted.insert(identity(file));
         const std::string ext = Lower(file.extension().string());
-        if (ext == ".aemodel" || ext == ".aeskel") {
+        if (ext == ".aemodel" || ext == ".amdl" || ext == ".aeskel" || ext == ".askl") {
             static_cast<void>(database.Register(file));
         }
     }
@@ -983,7 +983,7 @@ bool Editor::UndoLastRetarget() {
         for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(modelFile.parent_path(), dirErr)) {
             const std::string name = entry.path().filename().string();
             const std::string extension = Lower(entry.path().extension().string());
-            if (entry.path() != modelFile && name.starts_with(prefix) && (extension == ".aemodel" || extension == ".aeskel")) {
+            if (entry.path() != modelFile && name.starts_with(prefix) && (extension == ".aemodel" || extension == ".amdl" || extension == ".aeskel" || extension == ".askl")) {
                 files.push_back(entry.path());
             }
         }

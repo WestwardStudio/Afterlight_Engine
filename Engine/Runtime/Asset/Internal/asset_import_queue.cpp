@@ -44,7 +44,7 @@ namespace {
     // For model files (.aemodel) imported from FBX, verify that the companion .aehierarchy
     // derived artifact exists beside the model. If an older cache lacks it, invalidate the
     // cache record so the importer re-runs and produces the authored hierarchy automatically.
-    if (request.destinationPath.extension() == ".aemodel") {
+    if (request.destinationPath.extension() == ".aemodel" || request.destinationPath.extension() == ".amdl") {
         const std::string ext = request.sourcePath.extension().string();
         const bool isFbx = (ext == ".fbx" || ext == ".FBX");
         if (isFbx) {

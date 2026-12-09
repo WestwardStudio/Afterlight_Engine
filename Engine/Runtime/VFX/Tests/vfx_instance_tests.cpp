@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,38 @@ using namespace Asset;
     return sys;
 }
 
+TEST(VfxInstanceTest, ReservesBoundedWarmStartStorageOnlyForRequiredAttributes) {
+    auto sys = MakeTestSystem(2.0F, true);
+    sys.emitters[0].maxParticles = 1000000U;
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+
+    const auto& state = instance.GetEmitterState(0U);
+    EXPECT_GE(state.id.capacity(), 128U);
+    EXPECT_GE(state.seed.capacity(), 128U);
+    EXPECT_GE(state.age.capacity(), 128U);
+    EXPECT_GE(state.lifetime.capacity(), 128U);
+    EXPECT_GE(state.posX.capacity(), 128U);
+    EXPECT_GE(state.normalizedAge.capacity(), 128U);
+
+    // The basic sprite emitter does not need velocity integration or collision bookkeeping.
+    EXPECT_EQ(state.velX.capacity(), 0U);
+    EXPECT_EQ(state.accX.capacity(), 0U);
+    EXPECT_EQ(state.collidedThisStep.capacity(), 0U);
+
+    instance.Tick(1.0F / 60.0F, VfxOwner{});
+    EXPECT_TRUE(instance.GetEmitterState(0U).collidedThisStep.empty());
+    EXPECT_EQ(instance.GetEmitterState(0U).collidedThisStep.capacity(), 0U);
+
+    // Reset must preserve the warm-start allocation rather than forcing another allocation burst.
+    instance.Reset();
+    const auto& resetState = instance.GetEmitterState(0U);
+    EXPECT_GE(resetState.id.capacity(), 128U);
+    EXPECT_GE(resetState.posX.capacity(), 128U);
+    EXPECT_EQ(resetState.collidedThisStep.capacity(), 0U);
+}
+
 TEST(VfxInstanceTest, SpawnRateCarriesFractions) {
     auto sys = MakeTestSystem(2.0F, true);
     auto rate = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnRate);
@@ -56,6 +89,92 @@ TEST(VfxInstanceTest, SpawnRateCarriesFractions) {
     const std::size_t live = instance.GetLiveCount();
     EXPECT_GE(live, 1004U);
     EXPECT_LE(live, 1006U);
+}
+
+TEST(VfxInstanceTest, RejectsNonFiniteFrameDeltaAndSanitizesSpawnScale) {
+    auto sys = MakeTestSystem(2.0F, true);
+    auto rate = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnRate);
+    rate.floats["Rate"] = ConstFloat(60.0F);
+    sys.emitters[0].emitterUpdate.push_back(std::move(rate));
+    auto life = MakeDefaultParticleModule(2U, ParticleModuleType::InitialLifetime);
+    life.floats["Lifetime"] = ConstFloat(5.0F);
+    sys.emitters[0].particleSpawn.push_back(std::move(life));
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+    const VfxOwner owner{};
+
+    instance.Tick(std::numeric_limits<float>::quiet_NaN(), owner);
+    instance.Tick(std::numeric_limits<float>::infinity(), owner);
+    instance.Tick(-1.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    instance.Tick(1.0F / 60.0F, owner,
+                  std::numeric_limits<float>::quiet_NaN());
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    instance.Tick(1.0F / 60.0F, owner,
+                  std::numeric_limits<float>::infinity());
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    instance.Tick(1.0F / 60.0F, owner, 1.0F);
+    EXPECT_EQ(instance.GetLiveCount(), 1U);
+    const auto& state = instance.GetEmitterState(0U);
+    ASSERT_EQ(state.liveCount, 1U);
+    EXPECT_TRUE(std::isfinite(state.posX[0]));
+    EXPECT_TRUE(std::isfinite(state.posY[0]));
+    EXPECT_TRUE(std::isfinite(state.posZ[0]));
+    EXPECT_TRUE(std::isfinite(state.age[0]));
+    EXPECT_TRUE(std::isfinite(state.lifetime[0]));
+}
+
+TEST(VfxInstanceTest, RejectsInvalidOwnerTransformWithoutPoisoningParticles) {
+    auto sys = MakeTestSystem(2.0F, true);
+    auto rate = MakeDefaultParticleModule(1U, ParticleModuleType::SpawnRate);
+    rate.floats["Rate"] = ConstFloat(60.0F);
+    sys.emitters[0].emitterUpdate.push_back(std::move(rate));
+    auto life = MakeDefaultParticleModule(2U, ParticleModuleType::InitialLifetime);
+    life.floats["Lifetime"] = ConstFloat(5.0F);
+    sys.emitters[0].particleSpawn.push_back(std::move(life));
+
+    VfxOwner invalidInitialOwner{};
+    invalidInitialOwner.rotation = {0.0F, 0.0F, 0.0F, 0.0F};
+    VfxInstance rejectedInstance;
+    std::vector<ParticleCompileMessage> initMessages;
+    EXPECT_FALSE(rejectedInstance.Initialize(sys, invalidInitialOwner, 1U, VfxCompileContext{}, &initMessages));
+    ASSERT_FALSE(initMessages.empty());
+    EXPECT_EQ(initMessages.front().severity, ParticleCompileMessage::Severity::Error);
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+
+    VfxOwner owner{};
+    owner.position.x = std::numeric_limits<float>::quiet_NaN();
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    owner = VfxOwner{};
+    owner.velocity.y = std::numeric_limits<float>::infinity();
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    owner = VfxOwner{};
+    owner.rotation = {0.0F, 0.0F, 0.0F, 0.0F};
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
+
+    owner = VfxOwner{};
+    instance.Tick(1.0F / 60.0F, owner);
+    ASSERT_EQ(instance.GetLiveCount(), 1U);
+    const auto& state = instance.GetEmitterState(0U);
+    EXPECT_TRUE(std::isfinite(state.posX[0]));
+    EXPECT_TRUE(std::isfinite(state.posY[0]));
+    EXPECT_TRUE(std::isfinite(state.posZ[0]));
+
+    VfxOwner invalidResetOwner{};
+    invalidResetOwner.position.z = std::numeric_limits<float>::infinity();
+    instance.Reset(invalidResetOwner);
+    EXPECT_EQ(instance.GetLiveCount(), 1U);
 }
 
 TEST(VfxInstanceTest, BurstFiresOncePerCycle) {
@@ -145,6 +264,45 @@ TEST(VfxInstanceTest, MaxParticlesIsNeverExceeded) {
         instance.Tick(0.05F, owner);
         EXPECT_LE(instance.GetLiveCount(), 45U);
     }
+}
+
+TEST(VfxInstanceTest, EmitterProfilingIsOptInAndReportsMeasuredSlices) {
+    ParticleSystemAsset sys = MakeTestSystem(2.0F, true);
+    ParticleEmitterAsset second;
+    second.name = "Secondary";
+    second.maxParticles = 5000U;
+    second.render.push_back(MakeDefaultParticleModule(200U, ParticleModuleType::SpriteRenderer));
+    sys.emitters.push_back(std::move(second));
+
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+    const VfxOwner owner{};
+
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_TRUE(instance.GetEmitterProfileSamples().empty());
+    EXPECT_FLOAT_EQ(instance.GetLastTickCpuMs(), 0.0F);
+
+    instance.SetProfilingEnabled(true);
+    EXPECT_TRUE(instance.IsProfilingEnabled());
+    instance.Tick(1.0F / 60.0F, owner);
+
+    const auto& samples = instance.GetEmitterProfileSamples();
+    ASSERT_EQ(samples.size(), 2U);
+    EXPECT_EQ(samples[0].emitterIndex, 0U);
+    EXPECT_EQ(samples[1].emitterIndex, 1U);
+    for (const VfxEmitterProfileSample& sample : samples) {
+        EXPECT_GE(sample.startMs, 0.0F);
+        EXPECT_GE(sample.durationMs, 0.0F);
+        EXPECT_LE(sample.startMs + sample.durationMs, instance.GetLastTickCpuMs() + 0.1F);
+    }
+    EXPECT_GE(instance.GetLastTickCpuMs(), 0.0F);
+
+    instance.SetProfilingEnabled(false);
+    EXPECT_FALSE(instance.IsProfilingEnabled());
+    EXPECT_TRUE(instance.GetEmitterProfileSamples().empty());
+    EXPECT_FLOAT_EQ(instance.GetLastTickCpuMs(), 0.0F);
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_TRUE(instance.GetEmitterProfileSamples().empty());
 }
 
 TEST(VfxInstanceTest, SameSeedSameState) {
@@ -340,6 +498,31 @@ TEST(VfxInstanceTest, EachTemplateCompilesAndRunsTenSeconds) {
                 instance.Tick(1.0F / 60.0F, owner);
             }
             EXPECT_GT(instance.GetLiveCount(), 0U) << info.name << " at s=" << second;
+            for (std::size_t emitterIndex = 0U; emitterIndex < asset.emitters.size(); ++emitterIndex) {
+                const auto& state = instance.GetEmitterState(emitterIndex);
+                EXPECT_LE(state.liveCount, asset.emitters[emitterIndex].maxParticles)
+                    << info.name << " emitter=" << asset.emitters[emitterIndex].name << " at s=" << second;
+                ASSERT_GE(state.posX.size(), state.liveCount);
+                ASSERT_GE(state.posY.size(), state.liveCount);
+                ASSERT_GE(state.posZ.size(), state.liveCount);
+                ASSERT_GE(state.velX.size(), state.liveCount);
+                ASSERT_GE(state.velY.size(), state.liveCount);
+                ASSERT_GE(state.velZ.size(), state.liveCount);
+                ASSERT_GE(state.age.size(), state.liveCount);
+                ASSERT_GE(state.lifetime.size(), state.liveCount);
+                for (std::size_t particleIndex = 0U; particleIndex < state.liveCount; ++particleIndex) {
+                    EXPECT_TRUE(std::isfinite(state.posX[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.posY[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.posZ[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.velX[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.velY[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.velZ[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.age[particleIndex]));
+                    EXPECT_TRUE(std::isfinite(state.lifetime[particleIndex]));
+                    EXPECT_GT(state.lifetime[particleIndex], 0.0F);
+                    EXPECT_GE(state.age[particleIndex], 0.0F);
+                }
+            }
             if (info.kind == ParticleTemplateKind::Fountain) {
                 std::cout << "  t=" << second << "s live=" << instance.GetLiveCount() << "\n";
             }
@@ -437,6 +620,78 @@ TEST(VfxInstanceTest, EventOnCollisionSpawnsTargetEmitterParticles) {
     }
     ASSERT_GE(instance.GetEmitterCount(), 2U);
     EXPECT_GT(instance.GetEmitterState(1U).liveCount, 0U);
+}
+
+
+TEST(VfxInstanceTest, CpuOwnedEmittersExposeStableCpuOwnershipAndContinueTicking) {
+    ParticleSystemAsset sys = CreateParticleTemplate(ParticleTemplateKind::Fountain);
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(sys));
+    ASSERT_EQ(instance.GetSimulationOwnership().GetEmitterCount(), instance.GetEmitterCount());
+
+    for (std::size_t i = 0U; i < instance.GetEmitterCount(); ++i) {
+        const VfxEmitterOwnership* ownership = instance.GetSimulationOwnership().TryGet(i);
+        ASSERT_NE(ownership, nullptr);
+        EXPECT_TRUE(ownership->CanSimulateCpu());
+        EXPECT_FALSE(ownership->CanSimulateGpu());
+    }
+
+    const VfxOwner owner{};
+    for (int frame = 0; frame < 6; ++frame) {
+        instance.Tick(1.0F / 60.0F, owner);
+    }
+    EXPECT_GT(instance.GetLiveCount(), 0U);
+}
+
+
+TEST(VfxInstanceTest, CpuSimulationPausesDuringGpuOwnershipAndResumesAfterHandoff) {
+    const ParticleSystemAsset asset = CreateParticleTemplate(ParticleTemplateKind::Fountain);
+    VfxInstance instance;
+    const VfxOwner owner{};
+    ASSERT_TRUE(instance.Initialize(asset, owner));
+    for (int frame = 0; frame < 8; ++frame) {
+        instance.Tick(1.0F / 60.0F, owner);
+    }
+    ASSERT_GT(instance.GetEmitterCount(), 0U);
+    ASSERT_GT(instance.GetEmitterState(0U).liveCount, 0U);
+
+    ASSERT_TRUE(instance.BeginEmitterSimulationTransfer(0U, VfxSimulationOwner::Gpu, 77U));
+    ASSERT_TRUE(instance.CompleteEmitterSimulationTransfer(0U, 77U, true));
+    const VfxEmitterState& gpuOwnedBefore = instance.GetEmitterState(0U);
+    ASSERT_GT(gpuOwnedBefore.liveCount, 0U);
+    const float frozenAge = gpuOwnedBefore.age[0U];
+    const std::size_t frozenCount = gpuOwnedBefore.liveCount;
+
+    for (int frame = 0; frame < 8; ++frame) {
+        instance.Tick(1.0F / 60.0F, owner);
+    }
+    EXPECT_EQ(instance.GetEmitterState(0U).liveCount, frozenCount);
+    EXPECT_FLOAT_EQ(instance.GetEmitterState(0U).age[0U], frozenAge);
+
+    ASSERT_TRUE(instance.BeginEmitterSimulationTransfer(0U, VfxSimulationOwner::Cpu, 78U));
+    ASSERT_TRUE(instance.CompleteEmitterSimulationTransfer(0U, 78U, true));
+    instance.Tick(1.0F / 60.0F, owner);
+    EXPECT_GT(instance.GetEmitterState(0U).age[0U], frozenAge);
+}
+
+TEST(VfxInstanceTest, GpuOwnedEmitterWaitsForBackendCompletionAfterStop) {
+    const auto asset = CreateParticleTemplate(ParticleTemplateKind::Sparks);
+    VfxInstance instance;
+    ASSERT_TRUE(instance.Initialize(asset));
+    ASSERT_GT(instance.GetEmitterCount(), 0U);
+    ASSERT_TRUE(instance.BeginEmitterSimulationTransfer(0U, VfxSimulationOwner::Gpu, 901U));
+    ASSERT_TRUE(instance.CompleteEmitterSimulationTransfer(0U, 901U, true));
+
+    instance.Stop();
+    EXPECT_TRUE(instance.IsAlive())
+        << "CPU-side zero particles cannot prove that the GPU buffer is empty";
+    EXPECT_TRUE(instance.UpdateGpuEmitterLiveCount(0U, 3U, true));
+    EXPECT_TRUE(instance.IsAlive());
+    EXPECT_EQ(instance.GetLiveCount(), 3U);
+
+    EXPECT_TRUE(instance.UpdateGpuEmitterLiveCount(0U, 0U, true));
+    EXPECT_FALSE(instance.IsAlive());
+    EXPECT_EQ(instance.GetLiveCount(), 0U);
 }
 
 } // namespace

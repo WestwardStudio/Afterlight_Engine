@@ -123,13 +123,21 @@ Asset::AssetGuid Editor::PublishTextureSource(const std::filesystem::path& absol
     std::string extension = absolutePath.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    if (extension == ".aetex") {
+    if (extension == ".aetex" || extension == ".atex") {
         return database.Register(absolutePath);
     }
     // The published form of this source, beside it - where the model importers publish a model's
     // textures too, and where the picker already looks for it when deciding which row to offer.
     const std::filesystem::path publishedPath =
-        absolutePath.parent_path() / (absolutePath.stem().string() + ".aetex");
+        absolutePath.parent_path() / (absolutePath.stem().string() + ".atex");
+    if (!std::filesystem::is_regular_file(publishedPath, error)) {
+        error.clear();
+        const std::filesystem::path legacyPublishedPath =
+            absolutePath.parent_path() / (absolutePath.stem().string() + ".aetex");
+        if (std::filesystem::is_regular_file(legacyPublishedPath, error)) {
+            return database.Register(legacyPublishedPath);
+        }
+    }
     if (std::filesystem::is_regular_file(publishedPath, error)) {
         return database.Register(publishedPath);
     }
@@ -264,7 +272,7 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
     std::string extension = absolutePath.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    if (extension == ".aemodel") {
+    if (extension == ".aemodel" || extension == ".amdl") {
         static_cast<void>(RegisterImportedModelArtifacts(absolutePath));
         return database.Register(absolutePath);
     }
@@ -305,7 +313,7 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
     }
 
     const std::filesystem::path importedPath = GetImportedModelPath(relative);
-    // If the imported .aemodel is already present and up to date, reuse it directly without
+    // If the imported .amdl is already present and up to date, reuse it directly without
     // triggering a full project file index rescan and thumbnail flush.
     if (std::filesystem::is_regular_file(importedPath, error)) {
         std::error_code timeError;

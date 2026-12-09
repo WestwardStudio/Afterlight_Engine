@@ -74,7 +74,8 @@ struct LightClusterGridData final {
 /// radiometric contribution at `viewPosition` with directional lights prioritized first.
 [[nodiscard]] std::vector<LightData> ExtractClusteredLightsForView(
     Scene::IEntityManager& entityManager, const Math::Vector3& viewPosition,
-    std::size_t maxLights = kMaxClusteredLights);
+    std::size_t maxLights = kMaxClusteredLights,
+    std::span<const LightData> additionalLights = {});
 
 /// Populates the 16x9x24 frustum cluster grid for `lights` in `outGrid`.
 void BuildLightClusterGrid(std::span<const LightData> lights, const LightShadowPlan* shadowPlan,

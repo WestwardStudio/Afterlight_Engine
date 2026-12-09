@@ -26,7 +26,7 @@ constexpr std::string_view kObjTemporarySuffix = ".ae_obj_tmp";
                                       const std::filesystem::path& destinationPath,
                                       IAssetDatabase& assetDatabase,
                                       const AssetImportSettings& /*settings*/) {
-    if (destinationPath.extension() != ".aemodel") {
+    if (destinationPath.extension() != ".aemodel" && destinationPath.extension() != ".amdl") {
         AE_ERROR("ObjImporter: destination \"{}\" must use the .aemodel extension",
                   destinationPath.string());
         return false;

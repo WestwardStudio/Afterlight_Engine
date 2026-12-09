@@ -446,6 +446,13 @@ struct MaterialGpuResources {
     Asset::AssetGuid assignedGraphGuid = Asset::kInvalidAssetGuid;
     Asset::AssetGuid shaderGraphGuid = Asset::kInvalidAssetGuid;
     bool graphCompileFailed = false;
+    /// Built-in lit instanced variants. Kept separate from the regular programs so the
+    /// renderer never submits multiple instances to a shader that only reads uModel.
+    std::shared_ptr<Shader::ShaderProgram> instancedProgram{};
+    std::shared_ptr<Shader::ShaderProgram> instancedBlendedProgram{};
+    /// GLES 3.0 bounded UBO variants; kept separate until the renderer's batch-local UBO pool is ready.
+    std::shared_ptr<Shader::ShaderProgram> instancedUboProgram{};
+    std::shared_ptr<Shader::ShaderProgram> instancedUboBlendedProgram{};
 };
 
 /// Picks the program a material draws with. `blended` is true for anything that must not write
@@ -467,6 +474,20 @@ struct MaterialGpuResources {
         return nullptr;
     }
     return resources.program.get();
+}
+
+/// Selects the built-in instanced variant. Never falls back to the non-instanced program:
+/// doing so would draw every instance with the same uModel and silently overlap the meshes.
+[[nodiscard]] inline Shader::ShaderProgram* MeshColorInstancedProgram(
+    const MaterialGpuResources& resources, bool blended) noexcept {
+    const auto& candidate = blended ? resources.instancedBlendedProgram : resources.instancedProgram;
+    return candidate != nullptr && candidate->IsValid() ? candidate.get() : nullptr;
+}
+
+[[nodiscard]] inline Shader::ShaderProgram* MeshColorInstancedUboProgram(
+    const MaterialGpuResources& resources, bool blended) noexcept {
+    const auto& candidate = blended ? resources.instancedUboBlendedProgram : resources.instancedUboProgram;
+    return candidate != nullptr && candidate->IsValid() ? candidate.get() : nullptr;
 }
 
 /// Fixed texture-unit slots used by the built-in lit path: three core material maps, shadow cascades
@@ -1211,6 +1232,8 @@ struct Renderer3D::Impl {
     /// The AE_INSTANCED build of the same shadow source. Null-checked at use; the non-instanced
     /// program is the fallback, so a link failure costs speed rather than shadows.
     std::shared_ptr<Shader::ShaderProgram> instancedShadowProgram;
+    /// Bounded std140 shadow variant for GLES devices without SSBO support.
+    std::shared_ptr<Shader::ShaderProgram> instancedShadowUboProgram;
     /// Batch scratch for the shadow cascades, one per cascade so consecutive cascades do not
     /// thrash a single set's capacity.
     std::array<RenderBatchSet, kShadowCascadeCount> shadowBatches;
@@ -1776,7 +1799,14 @@ struct Renderer3D::Impl {
         BufferHandle normalTransformBuffer = kInvalidBufferHandle;
         std::size_t capacity = 0U;
     };
+    static constexpr std::size_t kMaxInstanceUboBufferSlots = 512U;
     std::vector<InstancePassBuffers> instancePassBuffers;
+    /// Per-draw UBO slots: every recorded draw owns a distinct buffer until the present epoch
+    /// advances, so deferred command replay cannot observe a later batch's upload.
+    std::vector<BufferHandle> instanceUboBuffers;
+    std::size_t nextInstanceUboBufferIndex = 0U;
+    std::vector<Math::Matrix4x4> instanceUboStaging;
+    std::vector<BufferHandle> instanceUboBatchScratch;
     std::uint64_t lastPoolResetPresentEpoch = ~std::uint64_t{0U};
     std::size_t nextInstancePassBufferIndex = 0U;
     std::vector<BufferHandle> instanceBaseBuffers;
@@ -1857,6 +1887,10 @@ struct Renderer3D::Impl {
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitBlendedProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitEarlyZProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedBlendedProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitUboInstancedProgramsByProfile{};
+    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitUboInstancedBlendedProgramsByProfile{};
     RendererProfileResolution rendererProfileResolution{};
     /// Programs that already received this render pass's frame-wide lighting & shadow uniforms.
     std::vector<const Shader::ShaderProgram*> frameUniformUploadedPrograms;
@@ -2119,6 +2153,7 @@ struct Renderer3D::Impl {
     VfxSpriteRenderer vfxSpriteRenderer;
     VfxSpriteFrameContext vfxFrameContext{};
     std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MaterialAsset>> vfxMaterialHandles;
+    std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MeshAsset>> vfxMeshHandles;
     std::unordered_set<Asset::AssetGuid> vfxReferencedTextureGuids;
 
     Impl(IRenderDevice& renderDeviceIn, IRenderSystem& renderSystemIn, IMeshRenderer& meshRendererIn,
@@ -2319,6 +2354,68 @@ struct Renderer3D::Impl {
         }
         defaultLitMaterialResources.program = defaultLitProgramsByProfile[idx];
         defaultLitMaterialResources.blendedProgram = defaultLitBlendedProgramsByProfile[idx];
+        if (renderDevice.GetCapabilities().storageBuffers != RenderFeatureSupport::Unsupported) {
+            if (defaultLitInstancedProgramsByProfile[idx] == nullptr) {
+                Shader::ShaderProgramStagesDesc instancedDesc = MakeLitStagesDescForProfile(profile);
+                instancedDesc.vertexSource.extraDefines.emplace_back("AE_INSTANCED", "1");
+                instancedDesc.debugName = "BuiltInLit instanced (" +
+                    std::string(Platform::GetRendererProfileName(profile)) + ")";
+                defaultLitInstancedProgramsByProfile[idx] = shaderManager.CreateProgramFromStages(instancedDesc);
+
+                Shader::ShaderProgramStagesDesc instancedBlendedDesc = instancedDesc;
+                instancedBlendedDesc.depthWriteEnabled = false;
+                instancedBlendedDesc.blendMode = PipelineBlendMode::SourceAlphaOver;
+                instancedBlendedDesc.depthCompare = DepthCompare::LessOrEqual;
+                instancedBlendedDesc.debugName = instancedDesc.debugName + " blended";
+                defaultLitInstancedBlendedProgramsByProfile[idx] =
+                    shaderManager.CreateProgramFromStages(instancedBlendedDesc);
+            }
+            defaultLitMaterialResources.instancedProgram = defaultLitInstancedProgramsByProfile[idx];
+            defaultLitMaterialResources.instancedBlendedProgram =
+                defaultLitInstancedBlendedProgramsByProfile[idx];
+            defaultLitMaterialResources.supportsInstancing =
+                defaultLitMaterialResources.instancedProgram != nullptr &&
+                defaultLitMaterialResources.instancedBlendedProgram != nullptr;
+        } else {
+            defaultLitMaterialResources.instancedProgram.reset();
+            defaultLitMaterialResources.instancedBlendedProgram.reset();
+            defaultLitMaterialResources.supportsInstancing = false;
+
+            // GLES 3.0 exposes uniform blocks even when SSBOs are unavailable. Compile a bounded
+            // 32-instance variant only when the actual device limit can hold its 4 KiB std140 block.
+            constexpr std::uint32_t kUboInstanceBlockBytes =
+                2U * 32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
+            if (renderDevice.GetBackendName() == "OpenGL" &&
+                renderDevice.GetCapabilities().maxUniformBufferSizeBytes >= kUboInstanceBlockBytes) {
+                if (defaultLitUboInstancedProgramsByProfile[idx] == nullptr) {
+                    Shader::ShaderProgramStagesDesc uboDesc = MakeLitStagesDescForProfile(profile);
+                    uboDesc.vertexSource.extraDefines.emplace_back("AE_INSTANCED_UBO", "1");
+                    uboDesc.debugName = "BuiltInLit UBO instanced (" +
+                        std::string(Platform::GetRendererProfileName(profile)) + ")";
+                    defaultLitUboInstancedProgramsByProfile[idx] =
+                        shaderManager.CreateProgramFromStages(uboDesc);
+
+                    Shader::ShaderProgramStagesDesc uboBlendedDesc = uboDesc;
+                    uboBlendedDesc.depthWriteEnabled = false;
+                    uboBlendedDesc.blendMode = PipelineBlendMode::SourceAlphaOver;
+                    uboBlendedDesc.depthCompare = DepthCompare::LessOrEqual;
+                    uboBlendedDesc.debugName = uboDesc.debugName + " blended";
+                    defaultLitUboInstancedBlendedProgramsByProfile[idx] =
+                        shaderManager.CreateProgramFromStages(uboBlendedDesc);
+                }
+                defaultLitMaterialResources.instancedUboProgram =
+                    defaultLitUboInstancedProgramsByProfile[idx];
+                defaultLitMaterialResources.instancedUboBlendedProgram =
+                    defaultLitUboInstancedBlendedProgramsByProfile[idx];
+                defaultLitMaterialResources.supportsInstancing =
+                    defaultLitMaterialResources.instancedUboProgram != nullptr &&
+                    defaultLitMaterialResources.instancedUboBlendedProgram != nullptr;
+            } else {
+                defaultLitMaterialResources.instancedUboProgram.reset();
+                defaultLitMaterialResources.instancedUboBlendedProgram.reset();
+                defaultLitMaterialResources.supportsInstancing = false;
+            }
+        }
         if (defaultLitEarlyZProgramsByProfile[idx] == nullptr) {
             Shader::ShaderProgramStagesDesc earlyZDesc = MakeLitStagesDescForProfile(profile);
             earlyZDesc.fragmentSource.extraDefines.emplace_back("AE_EARLY_Z", "1");
@@ -2790,7 +2887,8 @@ struct Renderer3D::Impl {
     [[nodiscard]] bool CachedStateDependsOn(const Asset::AssetGuid guid) const {
         if (guid == skyTextureGuid || meshCache.contains(guid) || textureCache.contains(guid) ||
             failedTextureGuids.contains(guid) || materialCache.contains(guid) ||
-            vfxMaterialHandles.contains(guid) || vfxReferencedTextureGuids.contains(guid)) {
+            vfxMaterialHandles.contains(guid) || vfxMeshHandles.contains(guid) ||
+            vfxReferencedTextureGuids.contains(guid)) {
             return true;
         }
         // A shader asset has no cache entry of its own, but every material built from it does.
@@ -2813,6 +2911,7 @@ struct Renderer3D::Impl {
             skyTextureEnabled = false;
         }
         vfxMaterialHandles.erase(guid);
+        vfxMeshHandles.erase(guid);
         const auto meshIt = meshCache.find(guid);
         if (meshIt != meshCache.end()) {
             DestroyBufferIfValid(renderDevice, meshIt->second.vertexBuffer);
@@ -3658,8 +3757,16 @@ struct Renderer3D::Impl {
                 break;
             }
             bool meshItemsDrawnInstanced = false;
+            const RenderDeviceCapabilities shadowCaps = renderDevice.GetCapabilities();
+            const bool useUboShadowInstancing =
+                renderDevice.GetBackendName() == "OpenGL" &&
+                shadowCaps.storageBuffers == RenderFeatureSupport::Unsupported &&
+                shadowCaps.maxUniformBufferSizeBytes >=
+                    32U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
             const bool instancedShadows =
-                instancedShadowProgram != nullptr && instancedShadowProgram->IsValid();
+                useUboShadowInstancing
+                    ? instancedShadowUboProgram != nullptr && instancedShadowUboProgram->IsValid()
+                    : instancedShadowProgram != nullptr && instancedShadowProgram->IsValid();
             if (instancedShadows) {
                 BuildShadowBatches(*plainItems, batchSet);
                 // Counted here rather than at the draw loop below, because what is being reported
@@ -3667,39 +3774,100 @@ struct Renderer3D::Impl {
                 // mesh still tells the truth about the merge.
                 *counters.batchesRecorded += batchSet.batches.size();
                 *counters.batchedItems += plainItems->size();
-                InstancePassBuffers* const passBuffers =
-                    (!batchSet.batches.empty() &&
-                     batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
-                        ? AcquireInstancePassBuffers(batchSet.instanceMatrices.size(), false)
-                        : nullptr;
-                if (passBuffers != nullptr &&
-                    UploadShadowInstanceTransforms(passBuffers->transformBuffer,
-                                                   batchSet.instanceMatrices)) {
-                    instancedShadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                if (useUboShadowInstancing) {
+                    instancedShadowUboProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
                     for (const RenderBatch& batch : batchSet.batches) {
                         const MeshGpuResources& meshResources =
                             ResolveMeshGpuResources((*plainItems)[batch.firstItem]);
                         if (!IsValidMeshGpuResources(meshResources)) {
                             continue;
                         }
-                        const BufferHandle baseBuffer =
-                            AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
-                        if (baseBuffer == kInvalidBufferHandle) {
+                        if (batch.itemCount < 2U) {
+                            const RenderItem& item = (*plainItems)[batch.firstItem];
+                            shadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                            shadowProgram->SetMatrix4x4("uModel", item.worldMatrix);
+                            shadowProgram->ApplyTo(commandBuffer);
+                            commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
+                            commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
+                            commandBuffer.DrawIndexed(ResolveItemIndexCount(item, meshResources), 1U,
+                                                      ResolveItemFirstIndex(item));
+                            ++drawCalls;
                             continue;
                         }
-                        instancedShadowProgram->ApplyTo(commandBuffer);
-                        commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
-                        commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
-                        commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
-                        commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
-                        commandBuffer.DrawIndexed(
-                            ResolveItemIndexCount((*plainItems)[batch.firstItem], meshResources),
-                            static_cast<std::uint32_t>(batch.itemCount),
-                            ResolveItemFirstIndex((*plainItems)[batch.firstItem]));
-                        ++*counters.instancedDrawCalls;
-                        ++drawCalls;
+                        // The GLES block is deliberately bounded to 32 matrices. Split larger
+                        // compatible batches without changing their mesh/index/material state.
+                        for (std::size_t offset = 0U; offset < batch.itemCount; offset += 32U) {
+                            const std::size_t chunkCount = std::min<std::size_t>(32U, batch.itemCount - offset);
+                            const BufferHandle uboBuffer = AcquireInstanceUboBuffer();
+                            if (uboBuffer == kInvalidBufferHandle ||
+                                !UploadShadowInstanceUbo(uboBuffer, batchSet.instanceMatrices,
+                                                         batch.firstItem + offset, chunkCount)) {
+                                for (std::size_t i = 0U; i < chunkCount; ++i) {
+                                    const RenderItem& item = (*plainItems)[batch.firstItem + offset + i];
+                                    const MeshGpuResources& fallbackMesh = ResolveMeshGpuResources(item);
+                                    if (!IsValidMeshGpuResources(fallbackMesh)) {
+                                        continue;
+                                    }
+                                    shadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                                    shadowProgram->SetMatrix4x4("uModel", item.worldMatrix);
+                                    shadowProgram->ApplyTo(commandBuffer);
+                                    commandBuffer.BindVertexBuffer(fallbackMesh.vertexBuffer);
+                                    commandBuffer.BindIndexBuffer(fallbackMesh.indexBuffer);
+                                    commandBuffer.DrawIndexed(ResolveItemIndexCount(item, fallbackMesh), 1U,
+                                                              ResolveItemFirstIndex(item));
+                                    ++drawCalls;
+                                }
+                                continue;
+                            }
+                            instancedShadowUboProgram->SetInt("uInstanceBaseIndex", 0);
+                            instancedShadowUboProgram->ApplyTo(commandBuffer);
+                            commandBuffer.BindUniformBuffer(uboBuffer, 0U);
+                            commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
+                            commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
+                            commandBuffer.DrawIndexed(
+                                ResolveItemIndexCount((*plainItems)[batch.firstItem], meshResources),
+                                static_cast<std::uint32_t>(chunkCount),
+                                ResolveItemFirstIndex((*plainItems)[batch.firstItem]));
+                            ++*counters.instancedDrawCalls;
+                            ++drawCalls;
+                        }
                     }
                     meshItemsDrawnInstanced = true;
+                } else {
+                    InstancePassBuffers* const passBuffers =
+                        (!batchSet.batches.empty() &&
+                         batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
+                            ? AcquireInstancePassBuffers(batchSet.instanceMatrices.size(), false)
+                            : nullptr;
+                    if (passBuffers != nullptr &&
+                        UploadShadowInstanceTransforms(passBuffers->transformBuffer,
+                                                       batchSet.instanceMatrices)) {
+                        instancedShadowProgram->SetMatrix4x4("uLightSpaceMatrix", lightSpaceMatrix);
+                        for (const RenderBatch& batch : batchSet.batches) {
+                            const MeshGpuResources& meshResources =
+                                ResolveMeshGpuResources((*plainItems)[batch.firstItem]);
+                            if (!IsValidMeshGpuResources(meshResources)) {
+                                continue;
+                            }
+                            const BufferHandle baseBuffer =
+                                AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
+                            if (baseBuffer == kInvalidBufferHandle) {
+                                continue;
+                            }
+                            instancedShadowProgram->ApplyTo(commandBuffer);
+                            commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
+                            commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
+                            commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
+                            commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
+                            commandBuffer.DrawIndexed(
+                                ResolveItemIndexCount((*plainItems)[batch.firstItem], meshResources),
+                                static_cast<std::uint32_t>(batch.itemCount),
+                                ResolveItemFirstIndex((*plainItems)[batch.firstItem]));
+                            ++*counters.instancedDrawCalls;
+                            ++drawCalls;
+                        }
+                        meshItemsDrawnInstanced = true;
+                    }
                 }
             }
 
@@ -4717,6 +4885,70 @@ struct Renderer3D::Impl {
         return Math::ToMatrix3x3(worldMatrix);
     }
 
+    /// Acquires a unique per-draw uniform buffer slot for the current present epoch.
+    /// The fixed 4 KiB allocation covers the GLES 3.0 lit block (32 model + 32 normal matrices).
+    [[nodiscard]] BufferHandle AcquireInstanceUboBuffer() {
+        constexpr std::uint64_t kInstanceUboBytes =
+            64U * static_cast<std::uint64_t>(sizeof(Math::Matrix4x4));
+        const std::size_t slotIndex = nextInstanceUboBufferIndex++;
+        if (slotIndex >= kMaxInstanceUboBufferSlots) {
+            return kInvalidBufferHandle;
+        }
+        if (slotIndex >= instanceUboBuffers.size()) {
+            instanceUboBuffers.resize(slotIndex + 1U, kInvalidBufferHandle);
+        }
+        BufferHandle& handle = instanceUboBuffers[slotIndex];
+        if (handle == kInvalidBufferHandle) {
+            handle = renderDevice.CreateBuffer(
+                BufferDesc{kInstanceUboBytes, BufferUsage::Uniform, BufferMemory::Auto,
+                           BufferUpdateFrequency::Dynamic});
+        }
+        return handle;
+    }
+
+    /// Packs one batch into the fixed std140 layout: model[32], then normal[32].
+    /// The per-draw pool slot makes this upload safe for deferred command-buffer replay.
+    [[nodiscard]] bool UploadLitInstanceUbo(const BufferHandle buffer,
+                                            const std::vector<Math::Matrix4x4>& modelMatrices,
+                                            const std::size_t firstInstance,
+                                            const std::size_t instanceCount) {
+        constexpr std::size_t kUboInstanceCapacity = 32U;
+        if (buffer == kInvalidBufferHandle || instanceCount == 0U ||
+            instanceCount > kUboInstanceCapacity ||
+            firstInstance > modelMatrices.size() ||
+            instanceCount > modelMatrices.size() - firstInstance) {
+            return false;
+        }
+        instanceUboStaging.resize(kUboInstanceCapacity * 2U);
+        for (std::size_t i = 0U; i < instanceCount; ++i) {
+            const Math::Matrix4x4& model = modelMatrices[firstInstance + i];
+            instanceUboStaging[i] = Math::Transpose(model);
+            instanceUboStaging[kUboInstanceCapacity + i] =
+                Math::Transpose(Math::ToMatrix4x4(ComputeNormalMatrix(model)));
+        }
+        return renderDevice.UpdateBuffer(buffer, std::as_bytes(std::span(instanceUboStaging)));
+    }
+
+    /// Packs only model matrices for the depth-only std140 shadow block.
+    [[nodiscard]] bool UploadShadowInstanceUbo(const BufferHandle buffer,
+                                               const std::vector<Math::Matrix4x4>& modelMatrices,
+                                               const std::size_t firstInstance,
+                                               const std::size_t instanceCount) {
+        constexpr std::size_t kUboInstanceCapacity = 32U;
+        if (buffer == kInvalidBufferHandle || instanceCount == 0U ||
+            instanceCount > kUboInstanceCapacity ||
+            firstInstance > modelMatrices.size() ||
+            instanceCount > modelMatrices.size() - firstInstance) {
+            return false;
+        }
+        instanceTransposeStaging.clear();
+        instanceTransposeStaging.reserve(instanceCount);
+        for (std::size_t i = 0U; i < instanceCount; ++i) {
+            instanceTransposeStaging.push_back(Math::Transpose(modelMatrices[firstInstance + i]));
+        }
+        return renderDevice.UpdateBuffer(buffer, std::as_bytes(std::span(instanceTransposeStaging)));
+    }
+
     /// Acquires the next per-pass instance transform buffer slot for this frame, growing it to hold
     /// `instanceCount` transforms (and optionally normal matrices). Each pass gets its own slot so
     /// deferred-replay backends (Vulkan) never overwrite earlier passes before Present().
@@ -5175,7 +5407,11 @@ struct Renderer3D::Impl {
             const RenderItem& representative = items[batch.firstItem];
             const MaterialGpuResources* const materialResources =
                 ResolveMaterialGpuResources(representative.materialHandle);
-            if (materialResources == nullptr || !materialResources->supportsInstancing) {
+            if (materialResources == nullptr || !materialResources->supportsInstancing ||
+                materialResources == &defaultLitMaterialResources) {
+                // The built-in direct-instancing shader intentionally does not consume the
+                // indirect visible-index buffer. Keep it on the direct instanced path until its
+                // dedicated AE_INDIRECT_INSTANCED variant is available.
                 continue;
             }
             const MeshGpuResources& meshResources = ResolveMeshGpuResources(representative);
@@ -5184,7 +5420,7 @@ struct Renderer3D::Impl {
             }
             const Asset::MaterialAsset* const material = representative.materialHandle.TryGet();
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
-            if (material == nullptr || MeshColorProgram(*materialResources, blendedVariant) == nullptr) {
+            if (material == nullptr || MeshColorInstancedProgram(*materialResources, blendedVariant) == nullptr) {
                 continue;
             }
             FrustumCullIndirect* const cullIndirect = AcquireIndirectCull();
@@ -5238,13 +5474,22 @@ struct Renderer3D::Impl {
             }
         }
 
+        const RenderDeviceCapabilities instancingCaps = renderDevice.GetCapabilities();
+        constexpr std::uint32_t kLitInstanceUboBytes =
+            64U * static_cast<std::uint32_t>(sizeof(Math::Matrix4x4));
+        const bool useUboInstancing =
+            renderDevice.GetBackendName() == "OpenGL" &&
+            instancingCaps.storageBuffers == RenderFeatureSupport::Unsupported &&
+            instancingCaps.maxUniformBufferSizeBytes >= kLitInstanceUboBytes;
         InstancePassBuffers* const passBuffers =
-            (anyInstancedBatch && batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
+            (!useUboInstancing && anyInstancedBatch &&
+             batchSet.instanceMatrices.size() <= activeMaxInstancesPerFrame)
                 ? AcquireInstancePassBuffers(batchSet.instanceMatrices.size(), true)
                 : nullptr;
         const bool instancingUsable =
-            passBuffers != nullptr &&
-            UploadInstanceTransforms(*passBuffers, batchSet.instanceMatrices);
+            useUboInstancing ||
+            (passBuffers != nullptr &&
+             UploadInstanceTransforms(*passBuffers, batchSet.instanceMatrices));
 
         std::size_t drawCalls = 0U;
         for (std::size_t batchIndex = 0U; batchIndex < batchSet.batches.size(); ++batchIndex) {
@@ -5264,26 +5509,66 @@ struct Renderer3D::Impl {
             // MeshColorProgram returns, so folding it in here would swap an additive material for
             // the straight-alpha fade variant at full opacity.
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
-            Shader::ShaderProgram* const program = MeshColorProgram(*materialResources, blendedVariant);
-            if (material == nullptr || program == nullptr) {
-                continue; // Still compiling or invalid: never bind a stale raw material pipeline.
+            Shader::ShaderProgram* const instancedProgram =
+                materialResources->supportsInstancing
+                    ? (useUboInstancing
+                           ? MeshColorInstancedUboProgram(*materialResources, blendedVariant)
+                           : MeshColorInstancedProgram(*materialResources, blendedVariant))
+                    : nullptr;
+            if (material == nullptr) {
+                continue;
             }
-
-            if (!instancingUsable || !materialResources->supportsInstancing) {
-                // Correct, just not batched. Every item in the run still gets its own uModel.
+            if (!instancingUsable || !materialResources->supportsInstancing || instancedProgram == nullptr) {
+                // A variant that is still compiling is not a reason to hide geometry. The ordinary
+                // per-object program remains the safe path until the instanced pipeline is ready.
+                if (MeshColorProgram(*materialResources, blendedVariant) == nullptr) {
+                    continue;
+                }
                 drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
                                                          frameUniforms, commandBuffer,
                                                          outTrianglesRecorded);
                 continue;
             }
-
-            const BufferHandle baseBuffer =
-                AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
-            if (baseBuffer == kInvalidBufferHandle) {
-                drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
-                                                         frameUniforms, commandBuffer,
-                                                         outTrianglesRecorded);
-                continue;
+            Shader::ShaderProgram* const program = instancedProgram;
+            BufferHandle uboBuffer = kInvalidBufferHandle;
+            BufferHandle baseBuffer = kInvalidBufferHandle;
+            if (useUboInstancing) {
+                if (batch.itemCount < 2U) {
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
+                instanceUboBatchScratch.clear();
+                const std::size_t chunkCount = (batch.itemCount + 31U) / 32U;
+                instanceUboBatchScratch.reserve(std::min(chunkCount, kMaxInstanceUboBufferSlots));
+                bool uploadsReady = true;
+                for (std::size_t offset = 0U; offset < batch.itemCount; offset += 32U) {
+                    uboBuffer = AcquireInstanceUboBuffer();
+                    const std::size_t count = std::min<std::size_t>(32U, batch.itemCount - offset);
+                    if (!UploadLitInstanceUbo(uboBuffer, batchSet.instanceMatrices,
+                                              batch.firstItem + offset, count)) {
+                        uploadsReady = false;
+                        break;
+                    }
+                    instanceUboBatchScratch.push_back(uboBuffer);
+                }
+                if (!uploadsReady || instanceUboBatchScratch.size() != chunkCount) {
+                    instanceUboBatchScratch.clear();
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
+                program->SetInt("uInstanceBaseIndex", 0);
+            } else {
+                baseBuffer = AcquireInstanceBaseBuffer(static_cast<std::int32_t>(batch.firstItem));
+                if (baseBuffer == kInvalidBufferHandle) {
+                    drawCalls += RecordItemRangeUnbatched(items, batch.firstItem, batch.itemCount,
+                                                             frameUniforms, commandBuffer,
+                                                             outTrianglesRecorded);
+                    continue;
+                }
             }
 
             ApplyFrameAndMaterialUniforms(*program, *material, frameUniforms, blendedVariant);
@@ -5292,12 +5577,28 @@ struct Renderer3D::Impl {
             program->SetFloat("uSurfaceOpacity", representative.opacity);
             program->ApplyTo(commandBuffer);
             BindMaterialTextures(*materialResources, frameUniforms, commandBuffer);
-            commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
-            commandBuffer.BindStorageBuffer(passBuffers->normalTransformBuffer, kInstanceNormalTransformSlot);
-            commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
             commandBuffer.BindVertexBuffer(meshResources.vertexBuffer);
             commandBuffer.BindIndexBuffer(meshResources.indexBuffer);
             const std::uint32_t indexCount = ResolveItemIndexCount(representative, meshResources);
+            if (useUboInstancing) {
+                for (std::size_t chunk = 0U; chunk < instanceUboBatchScratch.size(); ++chunk) {
+                    const std::size_t offset = chunk * 32U;
+                    const std::size_t count = std::min<std::size_t>(32U, batch.itemCount - offset);
+                    commandBuffer.BindUniformBuffer(instanceUboBatchScratch[chunk], 0U);
+                    commandBuffer.DrawIndexed(indexCount, static_cast<std::uint32_t>(count),
+                                              ResolveItemFirstIndex(representative));
+                    ++drawCalls;
+                    ++instancedDrawCallsThisFrame;
+                    instancedObjectsThisFrame += count;
+                    if (outTrianglesRecorded != nullptr) {
+                        *outTrianglesRecorded += static_cast<std::size_t>(indexCount / 3U) * count;
+                    }
+                }
+                continue;
+            }
+            commandBuffer.BindStorageBuffer(passBuffers->transformBuffer, kInstanceTransformSlot);
+            commandBuffer.BindStorageBuffer(passBuffers->normalTransformBuffer, kInstanceNormalTransformSlot);
+            commandBuffer.BindStorageBuffer(baseBuffer, kInstanceBaseSlot);
             FrustumCullIndirect* const cullIndirect =
                 batchIndex < preparedIndirectCulls.size() ? preparedIndirectCulls[batchIndex] : nullptr;
             if (cullIndirect != nullptr) {
@@ -5958,8 +6259,13 @@ struct Renderer3D::Impl {
         };
 
         BuildPrimitiveBatches(items);
+        const bool primitiveSsboInstancingAvailable =
+            renderDevice.GetCapabilities().storageBuffers != RenderFeatureSupport::Unsupported;
         bool anyBatchableInstanced = false;
         for (const RenderBatch& batch : primitiveBatches.batches) {
+            if (!primitiveSsboInstancingAvailable) {
+                break;
+            }
             if (batch.itemCount < 2U) {
                 continue;
             }
@@ -6019,7 +6325,7 @@ struct Renderer3D::Impl {
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
             Shader::ShaderProgram* program =
                 material != nullptr && materialResources != nullptr
-                    ? MeshColorProgram(*materialResources, blendedVariant)
+                    ? MeshColorInstancedProgram(*materialResources, blendedVariant)
                     : nullptr;
             if (program == nullptr || !materialResources->supportsInstancing) {
                 recordRange(batch.firstItem, batch.itemCount);

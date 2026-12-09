@@ -225,6 +225,15 @@ bool VfxWorld::IsAlive(const VfxHandle handle) const noexcept {
     return slot != nullptr && slot->instance.IsAlive();
 }
 
+bool VfxWorld::SetProfilingEnabled(const VfxHandle handle, const bool enabled) noexcept {
+    InstanceSlot* const slot = ResolveSlot(handle);
+    if (slot == nullptr) {
+        return false;
+    }
+    slot->instance.SetProfilingEnabled(enabled);
+    return true;
+}
+
 bool VfxWorld::SetOwner(const VfxHandle handle, const VfxOwner& owner) noexcept {
     InstanceSlot* const slot = ResolveSlot(handle);
     if (slot == nullptr) {
@@ -389,6 +398,8 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
     }
 
     std::size_t liveParticlesBeforeTick = 0U;
+    m_activeSlotIndicesScratch.clear();
+    m_activeSlotIndicesScratch.reserve(m_slots.size());
     for (std::uint32_t idx = 0U; idx < static_cast<std::uint32_t>(m_slots.size()); ++idx) {
         InstanceSlot& slot = m_slots[idx];
         if (!slot.active) {
@@ -399,6 +410,7 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
             continue;
         }
         liveParticlesBeforeTick += slot.instance.GetLiveCount();
+        m_activeSlotIndicesScratch.push_back(idx);
     }
 
     float budgetScale = 1.0F;
@@ -409,17 +421,25 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
     }
     m_stats.lastBudgetScale = budgetScale;
 
-    for (std::uint32_t idx = 0U; idx < static_cast<std::uint32_t>(m_slots.size()); ++idx) {
+    for (const std::uint32_t idx : m_activeSlotIndicesScratch) {
         InstanceSlot& slot = m_slots[idx];
-        if (!slot.active) {
-            continue;
-        }
 
         VfxOwner effectiveOwner = slot.owner;
         effectiveOwner.qualityLevel = m_qualityLevel;
 
         float instanceSpawnScale = budgetScale;
         const Asset::ParticleScalability& scalability = slot.instance.GetScalability(m_qualityLevel);
+        const auto advanceInstance = [&](const float totalDt) {
+            const bool profiling = slot.instance.IsProfilingEnabled();
+            if (profiling) {
+                slot.instance.BeginProfilingFrame();
+            }
+            AdvanceInstanceByTotalDt(slot.instance, totalDt, effectiveOwner, instanceSpawnScale,
+                                     m_sceneColliders);
+            if (profiling) {
+                slot.instance.EndProfilingFrame();
+            }
+        };
         if (frameView.hasCamera && scalability.cullDistance > 0.0F) {
             const float distSq = Math::LengthSquared(effectiveOwner.position - frameView.cameraPosition);
             const float cullDistSq = scalability.cullDistance * scalability.cullDistance;
@@ -442,8 +462,7 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
             slot.accumulatedOutOfFrustumDt = 0.0F;
             slot.outOfFrustumFrameCounter = 0U;
             if (stepDt > 0.0F) {
-                AdvanceInstanceByTotalDt(slot.instance, stepDt, effectiveOwner, instanceSpawnScale,
-                                            m_sceneColliders);
+                advanceInstance(stepDt);
             }
         } else {
             slot.accumulatedOutOfFrustumDt += dt;
@@ -453,8 +472,7 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
                 slot.accumulatedOutOfFrustumDt = 0.0F;
                 slot.outOfFrustumFrameCounter = 0U;
                 if (stepDt > 0.0F) {
-                    AdvanceInstanceByTotalDt(slot.instance, stepDt, effectiveOwner, instanceSpawnScale,
-                                                m_sceneColliders);
+                    advanceInstance(stepDt);
                 }
             } else {
                 ++m_stats.quarterRateSkippedTicks;
@@ -467,6 +485,11 @@ void VfxWorld::Tick(const float dt, const VfxFrameView& frameView) {
     }
 
     UpdateSummaryStats();
+}
+
+VfxInstance* VfxWorld::TryGetInstance(const VfxHandle handle) noexcept {
+    InstanceSlot* const slot = ResolveSlot(handle);
+    return slot != nullptr ? &slot->instance : nullptr;
 }
 
 const VfxInstance* VfxWorld::TryGetInstance(const VfxHandle handle) const noexcept {

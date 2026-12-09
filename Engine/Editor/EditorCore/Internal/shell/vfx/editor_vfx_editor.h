@@ -16,6 +16,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace prism {
@@ -25,8 +27,10 @@ class Button;
 class ComboBox;
 class EngineView;
 class Label;
+class Profiler;
 class ScrollBox;
 class TableView;
+class TreeView;
 } // namespace prism
 
 namespace AE::Editor {
@@ -41,7 +45,7 @@ class VfxTimelineWidget;
 ///   [#1 logo] [title bar: File Edit Window Help | drag strip | - [] x]
 ///   [       ] [#2 the particle system's document tab                 ]
 ///   [ Save | Undo Redo | Compile | FixedSeed Grid Bounds | status    ]
-///   [ Left: 3D Preview + Transport + Timeline / Emitters | Centre: Particle Graph / Compile Results | Right: Inspector / User Parameters ]
+///   [ Left: 3D Preview + Transport + Timeline / Emitters | Centre: Particle Graph / Emitter Stack + Compile Results | Right: Inspector / User Parameters ]
 class EditorVfxEditor final {
 public:
     EditorVfxEditor(Editor& editor, EditorHost& host);
@@ -70,6 +74,8 @@ private:
     void RequestClose();
     void Refresh();
     void RebuildEmittersList();
+    void RebuildSystemOverview();
+    void RebuildStackList();
     void RebuildParametersList();
     void RebuildGraphFromAsset();
     void SyncGraphToAsset();
@@ -96,6 +102,7 @@ private:
     std::shared_ptr<prism::Widget> m_leftColumn;
     std::shared_ptr<prism::Widget> m_rightColumn;
     std::shared_ptr<prism::Widget> m_compilePanel;
+    std::shared_ptr<prism::Widget> m_stackPanel;
     bool m_graphFocus = false;
     void SetGraphFocus(bool on);
     std::shared_ptr<prism::ComboBox> m_speedCombo;
@@ -103,9 +110,16 @@ private:
     std::shared_ptr<prism::Label> m_previewStateBadge;
     std::shared_ptr<prism::Label> m_timecodeLabel;
     std::shared_ptr<prism::Label> m_compileSummaryLabel;
+    std::shared_ptr<prism::Label> m_lowerPanelTitle;
+    std::shared_ptr<prism::Label> m_particleDetailsLabel;
+    std::shared_ptr<prism::Profiler> m_vfxProfiler;
+    std::shared_ptr<prism::TableView> m_vfxProfilerTable;
     std::shared_ptr<prism::Label> m_status;
 
     std::shared_ptr<prism::ScrollBox> m_emittersScroll;
+    std::shared_ptr<prism::TreeView> m_hierarchyTree;
+    std::unordered_map<int, std::pair<std::size_t, std::uint32_t>> m_hierarchyModuleSelection;
+    std::shared_ptr<prism::ScrollBox> m_stackScroll;
     std::shared_ptr<prism::Button> m_addEmitterButton;
     std::shared_ptr<prism::ScrollBox> m_parametersScroll;
 
@@ -114,6 +128,16 @@ private:
     std::shared_ptr<prism::BlueprintGraph> m_graph;
     std::shared_ptr<VfxTimelineWidget> m_timeline;
     std::shared_ptr<prism::TableView> m_compileTable;
+    std::shared_ptr<prism::TableView> m_attributeTable;
+    std::shared_ptr<prism::Button> m_diagnosticsViewButton;
+    std::shared_ptr<prism::Button> m_attributesViewButton;
+    std::shared_ptr<prism::Button> m_profilerViewButton;
+    bool m_showAttributeSpreadsheet = false;
+    bool m_showProfiler = false;
+    std::uint64_t m_lastProfilerFrameSerial = 0U;
+    std::optional<std::uint32_t> m_selectedParticleId;
+    bool m_syncingParticleSelection = false;
+    std::size_t m_particleSelectionEmitter = static_cast<std::size_t>(-1);
     std::shared_ptr<prism::ScrollBox> m_inspectorScroll;
 
     std::uint32_t m_selectedModuleId = 0U;

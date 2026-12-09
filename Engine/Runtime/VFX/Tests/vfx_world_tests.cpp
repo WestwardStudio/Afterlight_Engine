@@ -13,6 +13,7 @@
 #include "particle_system_asset.h"
 #include "vfx_templates.h"
 #include "vfx_world.h"
+#include "vfx_simulation_ownership.h"
 
 namespace AE::VFX::Tests {
 namespace {
@@ -98,6 +99,36 @@ TEST(VfxWorldTest, HandleGenerationPreventsStaleAliasAfterKillAndSlotReuse) {
     EXPECT_EQ(VfxHandle::FromPackedInt64(second.ToPackedInt64()), second);
 }
 
+TEST(VfxWorldTest, ProfilingToggleRequiresLiveHandleAndForwardsToInstance) {
+    VfxWorld world;
+    const ParticleSystemAsset asset = BuildConfigurableRateSystem(40.0F);
+    const VfxHandle handle = world.SpawnFromAsset("profile_test", asset);
+    ASSERT_TRUE(handle.IsValid());
+
+    EXPECT_FALSE(world.SetProfilingEnabled(kInvalidVfxHandle, true));
+    EXPECT_TRUE(world.SetProfilingEnabled(handle, true));
+    const VfxInstance* instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    EXPECT_TRUE(instance->IsProfilingEnabled());
+
+    // VfxWorld splits 0.25s into three bounded instance ticks; profiling must aggregate
+    // all eight internal emitter substeps instead of retaining only the final Tick call.
+    world.Tick(0.25F);
+    instance = world.TryGetInstance(handle);
+    ASSERT_NE(instance, nullptr);
+    ASSERT_EQ(instance->GetEmitterProfileSamples().size(), 8U);
+    EXPECT_GE(instance->GetLastTickCpuMs(), 0.0F);
+    for (const VfxEmitterProfileSample& sample : instance->GetEmitterProfileSamples()) {
+        EXPECT_EQ(sample.emitterIndex, 0U);
+        EXPECT_GE(sample.startMs, 0.0F);
+        EXPECT_GE(sample.durationMs, 0.0F);
+        EXPECT_LE(sample.startMs + sample.durationMs, instance->GetLastTickCpuMs() + 0.1F);
+    }
+
+    ASSERT_TRUE(world.Kill(handle));
+    EXPECT_FALSE(world.SetProfilingEnabled(handle, false));
+}
+
 TEST(VfxWorldTest, StopAllowsExistingParticlesToExpireThenRetiresSlot) {
     VfxWorld world;
     ParticleSystemAsset asset = BuildConfigurableRateSystem(50.0F);
@@ -117,6 +148,28 @@ TEST(VfxWorldTest, StopAllowsExistingParticlesToExpireThenRetiresSlot) {
     }
     EXPECT_FALSE(world.IsAlive(handle));
     EXPECT_EQ(world.GetStats().activeInstanceCount, 0U);
+}
+
+TEST(VfxWorldTest, TickContinuesActiveInstancesAfterOtherSlotsAreRetired) {
+    VfxWorld world;
+    const ParticleSystemAsset asset = BuildConfigurableRateSystem(120.0F);
+    const VfxHandle retired = world.SpawnFromAsset("sparse_slots", asset, {}, 1ULL, 11U);
+    const VfxHandle active = world.SpawnFromAsset("sparse_slots", asset, {}, 2ULL, 22U);
+    ASSERT_TRUE(retired.IsValid());
+    ASSERT_TRUE(active.IsValid());
+
+    ASSERT_TRUE(world.Kill(retired));
+    ASSERT_FALSE(world.IsAlive(retired));
+    ASSERT_TRUE(world.IsAlive(active));
+
+    for (int frame = 0; frame < 4; ++frame) {
+        world.Tick(1.0F / 60.0F);
+    }
+
+    const VfxInstance* instance = world.TryGetInstance(active);
+    ASSERT_NE(instance, nullptr);
+    EXPECT_GT(instance->GetLiveCount(), 0U);
+    EXPECT_EQ(world.GetStats().activeInstanceCount, 1U);
 }
 
 TEST(VfxWorldTest, GlobalBudgetProportionallyScalesSpawningWhenOverLimit) {
@@ -234,6 +287,87 @@ TEST(VfxWorldTest, HotReloadRecompilesAndPreservesOverridesSafely) {
     }
     EXPECT_EQ(world.PollHotReload(), 0U);
     EXPECT_TRUE(world.IsAlive(handle));
+}
+
+
+TEST(VfxSimulationOwnershipTest, DefaultsEveryEmitterToCpuOwner) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(3U);
+    ASSERT_EQ(manager.GetEmitterCount(), 3U);
+    for (std::size_t i = 0U; i < manager.GetEmitterCount(); ++i) {
+        const VfxEmitterOwnership* entry = manager.TryGet(i);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_TRUE(entry->CanSimulateCpu());
+        EXPECT_FALSE(entry->CanSimulateGpu());
+    }
+    EXPECT_EQ(manager.TryGet(3U), nullptr);
+}
+
+TEST(VfxSimulationOwnershipTest, TransferBlocksBothSimulatorsUntilCommitted) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 17U));
+    const VfxEmitterOwnership* pending = manager.TryGet(0U);
+    ASSERT_NE(pending, nullptr);
+    EXPECT_EQ(pending->phase, VfxOwnershipPhase::TransferPending);
+    EXPECT_FALSE(pending->CanSimulateCpu());
+    EXPECT_FALSE(pending->CanSimulateGpu());
+
+    EXPECT_FALSE(manager.CompleteTransfer(0U, 16U, true));
+    EXPECT_TRUE(manager.CompleteTransfer(0U, 17U, true));
+    const VfxEmitterOwnership* committed = manager.TryGet(0U);
+    ASSERT_NE(committed, nullptr);
+    EXPECT_TRUE(committed->CanSimulateGpu());
+    EXPECT_FALSE(committed->CanSimulateCpu());
+}
+
+TEST(VfxSimulationOwnershipTest, FailedMigrationDoesNotResumeStaleCpuOrGpuState) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 21U));
+    ASSERT_TRUE(manager.CompleteTransfer(0U, 21U, false));
+    const VfxEmitterOwnership* failed = manager.TryGet(0U);
+    ASSERT_NE(failed, nullptr);
+    EXPECT_EQ(failed->phase, VfxOwnershipPhase::Unavailable);
+    EXPECT_FALSE(failed->CanSimulateCpu());
+    EXPECT_FALSE(failed->CanSimulateGpu());
+}
+
+TEST(VfxSimulationOwnershipTest, AbortedTransferRestoresPreviousOwner) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 31U));
+    EXPECT_FALSE(manager.AbortTransfer(0U, 30U));
+    ASSERT_TRUE(manager.AbortTransfer(0U, 31U));
+    const VfxEmitterOwnership* restored = manager.TryGet(0U);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_TRUE(restored->CanSimulateCpu());
+    EXPECT_FALSE(restored->CanSimulateGpu());
+}
+
+TEST(VfxSimulationOwnershipTest, GpuDeviceLossNeverFallsBackToStaleCpuState) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.BeginTransfer(0U, VfxSimulationOwner::Gpu, 41U));
+    ASSERT_TRUE(manager.CompleteTransfer(0U, 41U, true));
+    ASSERT_TRUE(manager.MarkGpuUnavailable(0U));
+    const VfxEmitterOwnership* lost = manager.TryGet(0U);
+    ASSERT_NE(lost, nullptr);
+    EXPECT_EQ(lost->phase, VfxOwnershipPhase::Unavailable);
+    EXPECT_FALSE(lost->CanSimulateCpu());
+    EXPECT_FALSE(lost->CanSimulateGpu());
+}
+
+
+TEST(VfxSimulationOwnershipTest, UnsupportedRequestedBackendCanBeHeldUnavailable) {
+    VfxSimulationOwnershipManager manager;
+    manager.Reset(1U);
+    ASSERT_TRUE(manager.MarkUnavailable(0U));
+    const VfxEmitterOwnership* entry = manager.TryGet(0U);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->phase, VfxOwnershipPhase::Unavailable);
+    EXPECT_FALSE(entry->CanSimulateCpu());
+    EXPECT_FALSE(entry->CanSimulateGpu());
 }
 
 } // namespace

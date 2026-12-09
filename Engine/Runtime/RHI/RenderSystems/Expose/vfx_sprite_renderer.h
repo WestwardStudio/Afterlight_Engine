@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -124,9 +125,15 @@ public:
 
     [[nodiscard]] bool AreOpaqueProgramsReady() const noexcept;
     [[nodiscard]] bool AreTranslucentProgramsReady() const noexcept;
-    [[nodiscard]] bool HasOpaqueBatches() const noexcept { return !m_opaqueRanges.empty(); }
+    [[nodiscard]] bool HasOpaqueBatches() const noexcept {
+        return !m_opaqueRanges.empty() ||
+               std::any_of(m_preparedGpuBatches.begin(), m_preparedGpuBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend == 2; });
+    }
     [[nodiscard]] bool HasTranslucentBatches() const noexcept {
-        return !m_translucentRanges.empty() || !m_ribbonRanges.empty();
+        return !m_translucentRanges.empty() || !m_ribbonRanges.empty() ||
+               std::any_of(m_preparedGpuBatches.begin(), m_preparedGpuBatches.end(),
+                           [](const VfxGpuSpriteBatch& batch) { return batch.appearance.blend != 2; });
     }
 
     /// Sorts translucent `Blend == 1` batches back-to-front and uploads all visible batches for the frame.
@@ -150,6 +157,19 @@ public:
                                                           std::size_t* outInstancesDrawn = nullptr,
                                                           std::size_t* outRibbonDrawCalls = nullptr,
                                                           std::size_t* outGpuIndirectDrawCalls = nullptr);
+
+    /// Records one GPU-owned emitter directly from its resident sprite-instance SSBO and
+    /// compute-generated indexed-indirect command. No particle count or instance data is read
+    /// back to the CPU. Call inside the appropriate opaque or VfxParticles render pass, after
+    /// the emitter's compute dispatch has been recorded earlier in the same command buffer.
+    [[nodiscard]] bool RecordGpuEmitterBatch(
+        ICommandBuffer& commandBuffer,
+        const VfxSpriteFrameContext& frameContext,
+        const VfxSpriteBatch& batch,
+        BufferHandle spriteInstanceBuffer,
+        BufferHandle indirectDrawCommandBuffer,
+        const AppearanceResolver& resolver,
+        std::size_t* outGpuIndirectDrawCalls = nullptr);
 
 private:
     struct PreparedBatchRange final {
@@ -203,6 +223,7 @@ private:
     SamplerHandle m_depthSampler = kInvalidSamplerHandle;
 
     std::vector<VfxSpriteBatch> m_preparedBatches;
+    std::vector<VfxGpuSpriteBatch> m_preparedGpuBatches;
     std::vector<VfxRibbonBatch> m_preparedRibbons;
     std::vector<PreparedBatchRange> m_opaqueRanges;
     std::vector<PreparedBatchRange> m_translucentRanges;
