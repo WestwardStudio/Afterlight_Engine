@@ -121,7 +121,8 @@ struct CategoryRule final {
 struct PoseDatabaseFile final {
     std::string databaseId;
     AssetId animationLibrary = 0U;
-    std::string schemaJson;
+    std::string schemaJson; // Legacy embedded schema; empty when schemaAsset is set.
+    AssetId schemaAsset = 0U;
     std::vector<ClipRule> clipRules;
     std::vector<CategoryRule> categories;
     std::string quantization = "float32";
@@ -209,6 +210,11 @@ public:
     [[nodiscard]] AssetId AnimationLibrary() const noexcept {
         return m_asset.animationLibrary;
     }
+    [[nodiscard]] AssetId SchemaAsset() const noexcept {
+        return m_asset.schemaAsset;
+    }
+    /// Links a validated standalone .aesc asset.
+    [[nodiscard]] DocumentResult SetSchemaAsset(AssetId guid, const std::filesystem::path& schemaPath);
     [[nodiscard]] const PoseSchema& Schema() const noexcept {
         return m_schema;
     }

@@ -138,7 +138,7 @@ std::string MirrorProblem(const std::string& axis, const std::vector<std::pair<s
 }
 
 bool IsPoseDatabaseFileValid(const PoseDatabaseFile& file) noexcept {
-    if (!GoodName(file.databaseId) || file.schemaJson.size() > kMaximumSchemaBytes ||
+    if (!GoodName(file.databaseId) || (file.schemaAsset != 0U && !file.schemaJson.empty()) || file.schemaJson.size() > kMaximumSchemaBytes ||
         file.schemaJson.find('\0') != std::string::npos || file.clipRules.size() > kMaximumRules ||
         !OneOf(file.quantization, kQuantizations) || !OneOf(file.index, kIndexes)) {
         return false;
@@ -183,6 +183,9 @@ std::string SerializePoseDatabaseFile(const PoseDatabaseFile& file) {
                   {"quantization", file.quantization},
                   {"index", file.index},
                   {"clipRules", Json::array()}};
+    if (file.schemaAsset != 0U) {
+        document["schemaAsset"] = file.schemaAsset;
+    }
     for (const ClipRule& rule : file.clipRules) {
         document["clipRules"].push_back({{"clip", rule.clip}, {"enabled", rule.enabled}, {"looping", rule.looping}, {"tags", rule.tags}});
         if (!rule.requirements.empty()) {
@@ -224,6 +227,7 @@ bool ParsePoseDatabaseFile(const std::string& payload, PoseDatabaseFile& out) {
         candidate.databaseId = document.at("databaseId").get<std::string>();
         candidate.animationLibrary = document.at("animationLibrary").get<std::uint64_t>();
         candidate.schemaJson = document.at("schemaJson").get<std::string>();
+        candidate.schemaAsset = document.value("schemaAsset", AssetId{0U});
         candidate.quantization = document.at("quantization").get<std::string>();
         candidate.index = document.at("index").get<std::string>();
         const Json& rules = document.at("clipRules");
@@ -402,7 +406,14 @@ DocumentResult PoseDatabaseDocument::Open(const std::filesystem::path& path) {
     }
     PoseSchema schema;
     std::string problem;
-    if (asset.schemaJson.empty()) {
+    if (asset.schemaAsset != 0U) {
+        const std::string schemaFile = m_io.resolve ? m_io.resolve(asset.schemaAsset) : std::string{};
+        const std::optional<std::string> schemaPayload = schemaFile.empty() || !m_io.read ? std::nullopt : m_io.read(schemaFile, kPoseSchemaKind);
+        if (!schemaPayload || !ParsePoseSchemaAsset(*schemaPayload, schema)) {
+            schema = PoseSchema{};
+            problem = "The referenced Pose Schema asset could not be read.";
+        }
+    } else if (asset.schemaJson.empty()) {
         schema = Api::MakeStarterSchema();
     } else if (const SchemaResult parsed = ParsePoseSchema(asset.schemaJson, schema); !parsed.IsValid()) {
         schema = PoseSchema{};
@@ -441,6 +452,32 @@ DocumentResult PoseDatabaseDocument::Save() {
         return Fail(DocumentCode::CannotWrite, "Could not write " + Utf8(m_path.filename()) + ".");
     }
     m_saved = m_asset;
+    return {};
+}
+
+DocumentResult PoseDatabaseDocument::SetSchemaAsset(const AssetId guid, const std::filesystem::path& schemaPath) {
+    if (guid == 0U || schemaPath.empty() || !m_io.read) {
+        return Fail(DocumentCode::CannotRead, "Choose a valid Pose Schema asset.");
+    }
+    const std::optional<std::string> payload = m_io.read(Utf8(schemaPath), kPoseSchemaKind);
+    PoseSchema schema;
+    if (!payload || !ParsePoseSchemaAsset(*payload, schema)) {
+        return Fail(DocumentCode::InvalidSchema, "The selected Pose Schema asset is unreadable or invalid.");
+    }
+    if (m_asset.schemaAsset == guid && m_schema == schema) {
+        return {};
+    }
+    Remember();
+    m_asset.schemaAsset = guid;
+    m_asset.schemaJson.clear();
+    m_schema = std::move(schema);
+    for (DocumentClip& clip : m_clips) {
+        std::erase_if(clip.tags, [&](const std::string& tag) {
+            return std::ranges::find(m_schema.tags, tag) == m_schema.tags.end();
+        });
+    }
+    StoreRules();
+    Revalidate();
     return {};
 }
 
@@ -654,6 +691,9 @@ void PoseDatabaseDocument::EditSchema(const std::function<void(PoseSchema&)>& ed
         return;
     }
     Remember();
+    // Editing from the legacy database inspector forks a shared schema rather than changing
+    // the standalone asset used by other databases.
+    m_asset.schemaAsset = 0U;
     m_schema = std::move(candidate);
     m_asset.schemaJson = SerializePoseSchema(m_schema);
     // A tag the schema no longer has cannot stay on a clip.
@@ -764,7 +804,7 @@ bool ParsePoseSchemaAsset(const std::string& payload, PoseSchema& out) {
 }
 
 bool CreateStarterPoseSchema(const DocumentIo& io, const std::filesystem::path& path) {
-    if (!io.write || path.extension() != kPoseSchemaExtension) {
+    if (!io.write || path.extension() != ".aesc") {
         return false;
     }
     const std::string payload = SerializePoseSchemaAsset(Api::MakeStarterSchema());

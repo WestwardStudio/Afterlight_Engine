@@ -491,7 +491,7 @@ TEST(PoseSchemaDocument, StandaloneAssetPersistsValidEditsAndUndo) {
         assets[path] = payload;
         return true;
     };
-    const std::filesystem::path path = "Humanoid_Locomotion.aeposeschema";
+    const std::filesystem::path path = "Humanoid_Locomotion.aesc";
     ASSERT_TRUE(CreateStarterPoseSchema(io, path));
     PoseSchemaDocument document(io);
     ASSERT_TRUE(document.Open(path).IsOk());
@@ -522,7 +522,7 @@ TEST(PoseSchemaDocument, InvalidSchemaCannotBeSavedAndCanBeUndone) {
         assets[path] = payload;
         return true;
     };
-    const std::filesystem::path path = "InvalidTest.aeposeschema";
+    const std::filesystem::path path = "InvalidTest.aesc";
     ASSERT_TRUE(CreateStarterPoseSchema(io, path));
     PoseSchemaDocument document(io);
     ASSERT_TRUE(document.Open(path).IsOk());
@@ -532,6 +532,48 @@ TEST(PoseSchemaDocument, InvalidSchemaCannotBeSavedAndCanBeUndone) {
     EXPECT_TRUE(document.Undo());
     EXPECT_TRUE(document.Validation().IsValid());
     EXPECT_TRUE(document.Save().IsOk());
+}
+
+
+TEST_F(PoseDatabaseDocumentTest, ADatabaseCanReferenceAReusableSchemaAndLegacyEditingForksIt) {
+    const std::filesystem::path schemaPath = root / "Humanoid.aesc";
+    ASSERT_TRUE(CreateStarterPoseSchema(Resolver(), schemaPath));
+    constexpr AssetId schemaGuid = 700U;
+    files[schemaGuid] = schemaPath;
+
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetSchemaAsset(schemaGuid, schemaPath).IsOk());
+    EXPECT_EQ(document.SchemaAsset(), schemaGuid);
+    EXPECT_TRUE(document.IsDirty());
+    ASSERT_TRUE(document.Save().IsOk());
+
+    PoseDatabaseDocument reopened(Resolver());
+    ASSERT_TRUE(reopened.Open(assetPath).IsOk());
+    EXPECT_EQ(reopened.SchemaAsset(), schemaGuid);
+    EXPECT_EQ(reopened.Schema(), Api::MakeStarterSchema());
+
+    reopened.EditSchema([](PoseSchema& schema) { schema.sampleRate = 60.0F; });
+    EXPECT_EQ(reopened.SchemaAsset(), 0U);
+    ASSERT_TRUE(reopened.Save().IsOk());
+    PoseDatabaseFile stored;
+    const auto payload = Resolver().read(PathToUtf8(assetPath), kPoseDatabaseKind);
+    ASSERT_TRUE(payload.has_value());
+    ASSERT_TRUE(ParsePoseDatabaseFile(*payload, stored));
+    EXPECT_EQ(stored.schemaAsset, 0U);
+    EXPECT_FALSE(stored.schemaJson.empty());
+}
+
+TEST(PoseDriveDocumentFile, SchemaAssetReferenceRoundTripsWithoutEmbeddedSchema) {
+    PoseDatabaseFile file;
+    file.databaseId = "shared";
+    file.schemaAsset = 77U;
+    PoseDatabaseFile parsed;
+    ASSERT_TRUE(ParsePoseDatabaseFile(SerializePoseDatabaseFile(file), parsed));
+    EXPECT_EQ(parsed.schemaAsset, 77U);
+    EXPECT_TRUE(parsed.schemaJson.empty());
+    file.schemaJson = SerializePoseSchema(Api::MakeStarterSchema());
+    EXPECT_FALSE(IsPoseDatabaseFileValid(file));
 }
 
 
