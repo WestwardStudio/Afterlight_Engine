@@ -46,7 +46,7 @@ struct AnimationLibraryLoadPayload final {
 
 [[nodiscard]] bool IsAnimClipPath(const std::filesystem::path& path) {
     const std::string extension = LowerAscii(Utf8GenericString(path.extension()));
-    return extension == ".aanm" || extension == ".aanm";
+    return extension == ".aanm" || extension == ".aeanim";
 }
 
 [[nodiscard]] std::string NormalizeRelativeFolderKey(const std::filesystem::path& folder) {
