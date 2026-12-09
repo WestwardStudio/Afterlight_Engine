@@ -540,6 +540,7 @@ TEST(ExtensionCatalogTest, FiltersPackagesToTheRunningPlatformAndRejectsUnsafeEn
       {"id":"ae.animation.fbx","displayName":"FBX Animation Importer","version":"1.2.0","category":"Animation",
        "description":"Imports animation clips.","packages":[
          {"platform":"android-arm64-v8a","url":"https://cdn.example/fbx-android.aepkg","sha256":")" + digest + R"(","bytes":1024},
+         {"platform":"android-x86_64","url":"https://cdn.example/fbx-android-x64.aepkg","sha256":")" + digest + R"(","bytes":1536},
          {"platform":"windows","url":"https://cdn.example/fbx-win.aepkg","sha256":")" + digest + R"(","bytes":2048}]},
       {"id":"Bad ID","displayName":"Unsafe","version":"1.0.0","packages":[]},
       {"id":"ae.bad-url","displayName":"Bad URL","version":"1.0.0","packages":[
@@ -550,7 +551,10 @@ TEST(ExtensionCatalogTest, FiltersPackagesToTheRunningPlatformAndRejectsUnsafeEn
     ASSERT_TRUE(error.empty()) << error;
     ASSERT_EQ(android.size(), 1U);
     EXPECT_EQ(android.front().id, "ae.animation.fbx");
-    ASSERT_EQ(android.front().packages.size(), 2U);
+    ASSERT_EQ(android.front().packages.size(), 3U);
+    const auto androidX64 = ParseExtensionCatalog(json, "android-x86_64", &error);
+    ASSERT_EQ(androidX64.size(), 1U);
+    EXPECT_EQ(androidX64.front().packages.size(), 3U);
     EXPECT_TRUE(ParseExtensionCatalog(json, "linux").empty());
 }
 
