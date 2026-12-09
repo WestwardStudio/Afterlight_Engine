@@ -194,7 +194,12 @@ void Editor::RebuildRetargetPreview(const RetargetPlan& plan, const std::filesys
                 prepared->meshRig = Retarget::RigFromMesh(prepared->mesh);
                 if (prepared->meshRig.has_value()) {
                     std::filesystem::path skeletonFile = modelFile;
-                    skeletonFile.replace_extension(".aeskel");
+                    skeletonFile.replace_extension(".askl");
+    std::error_code skeletonError;
+    if (!std::filesystem::is_regular_file(skeletonFile, skeletonError)) {
+        skeletonFile.replace_extension(".aeskel");
+        skeletonError.clear();
+    }
                     Asset::SkeletonAsset skeleton;
                     if (std::filesystem::is_regular_file(skeletonFile, error) &&
                         Asset::LoadSkeletonAsset(skeletonFile, skeleton) &&

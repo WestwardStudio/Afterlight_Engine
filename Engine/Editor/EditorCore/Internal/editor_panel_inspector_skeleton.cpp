@@ -88,7 +88,12 @@ namespace {
     Asset::MeshAsset mesh;
     const bool hasMesh = Asset::LoadMeshAsset(importedPath, mesh);
     std::filesystem::path skeletonPath = importedPath;
-    skeletonPath.replace_extension(".aeskel");
+    skeletonPath.replace_extension(".askl");
+        std::error_code skeletonError;
+        if (!std::filesystem::is_regular_file(skeletonPath, skeletonError)) {
+            skeletonPath.replace_extension(".aeskel");
+            skeletonError.clear();
+        }
     Asset::SkeletonAsset skeletonAsset;
     const bool hasSiblingSkeleton =
         std::filesystem::is_regular_file(skeletonPath, error) &&

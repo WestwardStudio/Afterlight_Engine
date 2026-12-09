@@ -273,7 +273,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         std::error_code listError;
         for (const fs::directory_entry& entry : fs::directory_iterator(request.model.parent_path(), listError)) {
             const std::string name = entry.path().filename().string();
-            if (entry.path().extension() == ".aemodel" && name.rfind(partPrefix, 0U) == 0U &&
+            if ((entry.path().extension() == ".aemodel" || entry.path().extension() == ".amdl") && name.rfind(partPrefix, 0U) == 0U &&
                 entry.is_regular_file(listError)) {
                 partFiles.push_back(entry.path());
             }
@@ -345,7 +345,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         // character stands in the A-pose without one vertex of its file moving, and clips conformed
         // to the humanoid play on it exactly.
         skeletonFile = request.model;
-        skeletonFile.replace_extension(".aeskel");
+        skeletonFile.replace_extension(request.model.extension() == ".amdl" ? ".askl" : ".aeskel");
         conformedSkeletonAsset.skeletonId = request.model.stem().string();
         conformedSkeletonAsset.joints.reserve(conformed->skeleton.bones.size());
         for (const RetargetBone& bone : conformed->skeleton.bones) {
