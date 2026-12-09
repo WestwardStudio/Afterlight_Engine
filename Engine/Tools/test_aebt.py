@@ -60,6 +60,43 @@ class ShipPluginsTest(unittest.TestCase):
             self.assertFalse((binary / "Plugins" / "Bad").exists(), "test fixtures are not shipped")
 
 
+    def test_uplugin_descriptor_is_shipped(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            plugin = root / "Engine" / "Plugins" / "Animation" / "PoseDrive"
+            plugin.mkdir(parents=True)
+            (plugin / "PoseDrive.uplugin").write_text('{"id":"ae.posedrive"}')
+            builder = aebt.EngineBuilder.__new__(aebt.EngineBuilder)
+            builder.repo_root = root
+            binary = root / "bin"
+            builder.ship_plugins(binary)
+            shipped = binary / "Plugins" / "PoseDrive" / "PoseDrive.uplugin"
+            self.assertTrue(shipped.is_file())
+            self.assertFalse((shipped.parent / "plugin.json").exists())
+
+
+class PluginModuleTargetTest(unittest.TestCase):
+    def test_android_in_process_editor_builds_standalone_plugins(self) -> None:
+        from types import SimpleNamespace
+        target = SimpleNamespace(name="AEditorAndroid", target_type="Program")
+        toolchain = SimpleNamespace(is_android=True)
+        self.assertTrue(aebt.should_build_plugin_modules(target, toolchain))
+
+    def test_android_runtime_program_does_not_become_a_plugin_editor_target(self) -> None:
+        from types import SimpleNamespace
+        target = SimpleNamespace(name="AEAndroid", target_type="Program")
+        toolchain = SimpleNamespace(is_android=True)
+        self.assertFalse(aebt.should_build_plugin_modules(target, toolchain))
+
+    def test_existing_desktop_editor_and_test_targets_still_build_plugins(self) -> None:
+        from types import SimpleNamespace
+        toolchain = SimpleNamespace(is_android=False)
+        for kind in ("Editor", "Test"):
+            self.assertTrue(aebt.should_build_plugin_modules(
+                SimpleNamespace(name="Desktop", target_type=kind), toolchain
+            ))
+
+
 class NestedPluginModuleTest(unittest.TestCase):
     """A folder with a plugin.json is a plugin root: the module that contains it must not swallow it."""
 

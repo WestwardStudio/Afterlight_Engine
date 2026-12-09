@@ -228,22 +228,27 @@ class Toolchain:
                 f"-DANDROID_ABI={self.abi}", f"-DANDROID_PLATFORM=android-{ANDROID_MIN_API_LEVEL}"]
 
 
-PLUGIN_ROOT_MARKER = "plugin.json"
-# Module types compiled the way an outside plugin is: against the plugin SDK headers and nothing of the engine.
-# `Plugin` links into a shared library of its own; `PluginCore` is a static library of such code (a plugin's engine-free
-# logic) that the plugin links and that tests and editor modules may use too.
+# Prefer an Afterlight .uplugin descriptor; keep plugin.json as a legacy fallback.
+PLUGIN_LEGACY_MANIFEST = "plugin.json"
 PLUGIN_MODULE_TYPES = ("Plugin", "PluginCore")
-# What of a plugin folder ships beside the binary (its sources stay behind): the manifest and its config.
-PLUGIN_SHIPPED_ENTRIES = ("plugin.json", "Config")
+PLUGIN_SHIPPED_ENTRIES = ("Config",)
+
+
+def plugin_manifest(folder: Path) -> Path | None:
+    """Returns the preferred descriptor in a plugin folder (.uplugin first, plugin.json second)."""
+    descriptors = sorted(folder.glob("*.uplugin"))
+    if descriptors:
+        return descriptors[0]
+    legacy = folder / PLUGIN_LEGACY_MANIFEST
+    return legacy if legacy.is_file() else None
+
+
+def is_plugin_root(folder: Path) -> bool:
+    return plugin_manifest(folder) is not None
 
 
 def is_nested_plugin_path(path: Path, mod_dir: Path) -> bool:
-    """Whether `path` lies inside a plugin folder that is itself inside `mod_dir`.
-
-    A folder holding a `plugin.json` is a plugin root: it is self-contained and owns its own modules (each with its
-    own *.Build.cs), so the module whose directory happens to contain it - `Plugins`, `Animation` - must not swallow
-    its sources or its Expose/Internal include folders. `mod_dir` itself is never a nested plugin.
-    """
+    """Whether path lies inside a plugin root nested beneath mod_dir."""
     try:
         relative_parts = path.relative_to(mod_dir).parts
     except ValueError:
@@ -251,9 +256,16 @@ def is_nested_plugin_path(path: Path, mod_dir: Path) -> bool:
     current = mod_dir
     for part in relative_parts:
         current = current / part
-        if (current / PLUGIN_ROOT_MARKER).is_file():
+        if is_plugin_root(current):
             return True
     return False
+
+
+def should_build_plugin_modules(target, toolchain) -> bool:
+    """Whether this target emits standalone plugin libraries, including the Android in-process editor."""
+    return target.target_type in ("Editor", "Test") or (
+        toolchain.is_android and target.name == "AEditorAndroid"
+    )
 
 
 class ModuleInfo:
@@ -371,7 +383,7 @@ class CSharpParser:
                     if not is_test_module:
                         dirnames[:] = [d for d in dirnames if d not in ("Tests", "tests", "Testing")]
                     # A nested plugin folder belongs to the plugin's own modules, not to this one.
-                    dirnames[:] = [d for d in dirnames if not (Path(root_dir) / d / PLUGIN_ROOT_MARKER).is_file()]
+                    dirnames[:] = [d for d in dirnames if not is_plugin_root(Path(root_dir) / d)]
                     rpath = Path(root_dir).resolve()
                     if rpath in seen_roots or ".git" in rpath.parts or "build" in rpath.parts or ".aebt" in rpath.parts:
                         continue
@@ -815,11 +827,11 @@ class EngineBuilder:
         return True
 
     def plugin_root_of(self, module):
-        """The folder of the plugin that owns `module`: the nearest one up the tree holding a plugin.json."""
+        """The folder of the plugin that owns module: the nearest ancestor with a supported descriptor."""
         for folder in [module.directory, *module.directory.parents]:
-            if (folder / PLUGIN_ROOT_MARKER).is_file():
+            if is_plugin_root(folder):
                 return folder
-        raise RuntimeError(f"[AEBT] Plugin module {module.name} is not inside a plugin folder (no {PLUGIN_ROOT_MARKER}).")
+        raise RuntimeError(f"[AEBT] Plugin module {module.name} is not inside a plugin folder (no .uplugin or plugin.json).")
 
     def build_plugin_rust(self, module, toolchain, configuration):
         """Builds the module's own Rust crate as a static library and returns its path (None without a crate).
@@ -895,12 +907,15 @@ class EngineBuilder:
         plugins_root = self.repo_root / "Engine" / "Plugins"
         if not plugins_root.is_dir():
             return
-        for manifest in sorted(plugins_root.rglob(PLUGIN_ROOT_MARKER)):
-            folder = manifest.parent
+        folders = sorted(path for path in plugins_root.rglob("*") if path.is_dir() and is_plugin_root(path))
+        for folder in folders:
             if "Tests" in folder.relative_to(plugins_root).parts:
                 continue   # test fixtures are not shipped
             destination = bin_dir / "Plugins" / folder.name
             destination.mkdir(parents=True, exist_ok=True)
+            manifest = plugin_manifest(folder)
+            if manifest is not None:
+                shutil.copy2(manifest, destination / manifest.name)
             for entry in PLUGIN_SHIPPED_ENTRIES:
                 source = folder / entry
                 if source.is_dir():
@@ -1215,7 +1230,7 @@ class EngineBuilder:
         ordered_modules = self.resolve_dependencies(target.extra_modules)
         # Plugin modules are libraries of their own, never a dependency: a target that ships plugins builds them too.
         plugin_modules = []
-        if any(m.name == "PluginSDK" for m in ordered_modules) and target.target_type in ("Editor", "Test"):
+        if any(m.name == "PluginSDK" for m in ordered_modules) and should_build_plugin_modules(target, toolchain):
             plugin_modules = [m for m in self.modules.values() if m.module_type == "Plugin"]
             ordered_modules = self.resolve_dependencies([m.name for m in ordered_modules] + [m.name for m in plugin_modules])
         print(f"[AEBT] Resolved {len(ordered_modules)} modules in dependency order:")

@@ -4,7 +4,7 @@ Animation search and movement intelligence for Afterlight Engine. Plan, audit an
 
 ```
 PoseDrive/
-  plugin.json          identity of the plugin; its presence makes this folder a plugin root (AEBT never gives its
+  PoseDrive.uplugin   Afterlight plugin descriptor; its presence makes this folder a plugin root (AEBT never gives its
                        files to the "Plugins" module that contains it)
   Config/              data files: posedrive.config.json (search cache, database limits, per-platform tiers)
   Rust/                the Rust search core (and StaticLib/, the plugin's own staticlib)
@@ -62,6 +62,8 @@ differs from the recorded run, so a fix can be proved against the run that faile
 
 ## Platforms
 
-Linux x86-64 is built and tested on every change. The Windows library is declared in `plugin.json` and the code uses
-no platform-specific calls, but it has not been built from here. The AArch64 (NEON) path compiles, tests included
-(`cargo check --tests --target aarch64-unknown-linux-gnu`) but has never run on hardware. Android is not currently a supported PoseDrive plugin target: AEBT does not link the plugin shared library for Android, so the manifest intentionally omits an Android library entry. The engine editor/runtime still builds for Android; PoseDrive remains unavailable there until its plugin target is implemented and verified.
+Linux x86-64 remains the continuously tested desktop target. The Windows library is declared, but its plugin binary still depends on the Windows CI link result. The Rust core has scalar, AVX2 and NEON kernels; NEON is selected only on AArch64 and the scalar path remains available as a fallback.
+
+Android is an opt-in plugin target on the same Android ABI matrix as Afterlight: `arm64-v8a` and `x86_64`. AEBT builds the plugin's Rust static library for the selected Android Rust target and links the plugin shared object into `Plugins/PoseDrive/libPoseDriveLibrary.so`; the Android package step validates the ELF machine against the package ABI. The CI Android release job is the build/package gate for both ABIs. This does not claim physical-device validation: the plugin must still be exercised on real Android hardware before declaring device-level verification complete.
+
+PoseDrive is disabled by default. A project must explicitly enable it in the Plugins window; it is not loaded merely because its library is present.

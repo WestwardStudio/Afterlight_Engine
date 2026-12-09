@@ -7,7 +7,9 @@
   "author": "Westward Studio",
   "libraries": {
     "linux": "libPoseDriveLibrary.so",
-    "windows": "PoseDriveLibrary.dll"
+    "windows": "PoseDriveLibrary.dll",
+    "android": "libPoseDriveLibrary.so"
   },
-  "experimental": true
+  "experimental": true,
+  "enabledByDefault": false
 }

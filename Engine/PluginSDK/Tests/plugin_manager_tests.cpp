@@ -176,6 +176,24 @@ TEST_F(PluginManagerTest, DiscoversPluginsNestedUnderCategoryFoldersIncludingAnd
     EXPECT_EQ(info->state, PluginState::Found);
 }
 
+TEST_F(PluginManagerTest, DiscoversUPluginDescriptorAndKeepsPoseDriveDisabledByDefault) {
+    const std::filesystem::path folder = root / "engine" / "Animation" / "PoseDrive";
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "PoseDrive.uplugin")
+        << R"({"id":"ae.posedrive","displayName":"PoseDrive","version":"0.1.0","enabledByDefault":false,"libraries":{"android":"libPoseDriveLibrary.so"}})";
+    PluginManager manager;
+    manager.Discover(root / "engine", "engine", "android");
+
+    ASSERT_EQ(manager.Plugins().size(), 1U);
+    const PluginInfo* info = manager.Find("ae.posedrive");
+    ASSERT_NE(info, nullptr);
+    EXPECT_EQ(info->library.filename(), "libPoseDriveLibrary.so");
+    EXPECT_FALSE(info->enabledByDefault);
+    EXPECT_FALSE(info->enabled);
+    manager.LoadAll();
+    EXPECT_EQ(manager.Find("ae.posedrive")->state, PluginState::Disabled);
+}
+
 TEST_F(PluginManagerTest, AMissingPluginsFolderIsNoPluginsNotAnError) {
     PluginManager manager;
     manager.Discover(root / "does-not-exist", "project", PluginManager::CurrentPlatform());
@@ -365,7 +383,7 @@ TEST_F(PluginManagerTest, ANewPluginStartsAsAFolderWithAManifestThatDiscoveryRea
     const PluginManager::CreateResult made = PluginManager::CreateSkeleton(root / "project", "My Tool", "Input", "Does a thing.");
     ASSERT_TRUE(made.created) << made.message;
     EXPECT_EQ(made.id, "local.my-tool");
-    EXPECT_TRUE(std::filesystem::is_regular_file(made.directory / "plugin.json"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(made.directory / "my-tool.uplugin"));
     PluginManager manager;
     manager.Discover(root / "project", "project", PluginManager::CurrentPlatform());
     const PluginInfo* info = manager.Find("local.my-tool");
