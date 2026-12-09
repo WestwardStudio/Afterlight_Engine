@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -476,6 +477,63 @@ TEST_F(PoseDatabaseDocumentTest, TheTagsOfAClipReachTheBuiltDatabase) {
 
     EXPECT_FALSE(std::filesystem::exists(document.OutputPath().string() + ".tmp"));
 }
+
+TEST(PoseSchemaDocument, StandaloneAssetPersistsValidEditsAndUndo) {
+    std::map<std::string, std::string> assets;
+    DocumentIo io;
+    io.read = [&](const std::string& path, const std::uint32_t kind) -> std::optional<std::string> {
+        if (kind != kPoseSchemaKind) return std::nullopt;
+        const auto found = assets.find(path);
+        return found == assets.end() ? std::nullopt : std::optional<std::string>{found->second};
+    };
+    io.write = [&](const std::string& path, const std::uint32_t kind, const std::string& payload) {
+        if (kind != kPoseSchemaKind) return false;
+        assets[path] = payload;
+        return true;
+    };
+    const std::filesystem::path path = "Humanoid_Locomotion.aeposeschema";
+    ASSERT_TRUE(CreateStarterPoseSchema(io, path));
+    PoseSchemaDocument document(io);
+    ASSERT_TRUE(document.Open(path).IsOk());
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_TRUE(document.Validation().IsValid());
+    document.Edit([](PoseSchema& schema) { schema.sampleRate = 60.0F; });
+    EXPECT_TRUE(document.IsDirty());
+    ASSERT_TRUE(document.Save().IsOk());
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_TRUE(document.Undo());
+    EXPECT_EQ(document.Schema().sampleRate, 30.0F);
+    EXPECT_TRUE(document.Redo());
+    EXPECT_EQ(document.Schema().sampleRate, 60.0F);
+    PoseSchemaDocument reopened(io);
+    ASSERT_TRUE(reopened.Open(path).IsOk());
+    EXPECT_EQ(reopened.Schema().sampleRate, 60.0F);
+}
+
+TEST(PoseSchemaDocument, InvalidSchemaCannotBeSavedAndCanBeUndone) {
+    std::map<std::string, std::string> assets;
+    DocumentIo io;
+    io.read = [&](const std::string& path, const std::uint32_t kind) -> std::optional<std::string> {
+        const auto found = assets.find(path);
+        return kind == kPoseSchemaKind && found != assets.end() ? std::optional<std::string>{found->second} : std::nullopt;
+    };
+    io.write = [&](const std::string& path, const std::uint32_t kind, const std::string& payload) {
+        if (kind != kPoseSchemaKind) return false;
+        assets[path] = payload;
+        return true;
+    };
+    const std::filesystem::path path = "InvalidTest.aeposeschema";
+    ASSERT_TRUE(CreateStarterPoseSchema(io, path));
+    PoseSchemaDocument document(io);
+    ASSERT_TRUE(document.Open(path).IsOk());
+    document.Edit([](PoseSchema& schema) { schema.rootJoint.clear(); });
+    EXPECT_FALSE(document.Validation().IsValid());
+    EXPECT_EQ(document.Save().code, DocumentCode::InvalidSchema);
+    EXPECT_TRUE(document.Undo());
+    EXPECT_TRUE(document.Validation().IsValid());
+    EXPECT_TRUE(document.Save().IsOk());
+}
+
 
 } // namespace
 } // namespace AE::PoseDrive

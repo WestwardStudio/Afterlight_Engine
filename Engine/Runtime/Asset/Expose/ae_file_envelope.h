@@ -74,6 +74,8 @@ enum class AssetKind : std::uint32_t {
     PoseInteraction = 24,
     /// `.aetakedown`: a Takedown Set, what one character does to another that cannot answer: rows chosen by where the two stand, each a pair of clips, an anchor and what happens at an end.
     PoseTakedown = 25,
+    /// `.aeposeschema`: a reusable PoseDrive feature schema shared by pose databases.
+    PoseSchema = 26,
 };
 
 /// The fixed-size portion of a `.ae*` file's header, returned by ReadAeFile() alongside the

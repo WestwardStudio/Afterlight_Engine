@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,46 @@ struct DocumentIo final {
 
 /// A new, valid `.aeposedb` at `path`: the id taken from the file name, the starter schema, no library yet.
 [[nodiscard]] bool CreateStarterPoseDatabase(const DocumentIo& io, const std::filesystem::path& path);
+
+/// The reusable schema asset kind. Asset kind numbers are global and never reused.
+inline constexpr std::uint32_t kPoseSchemaKind = 26U;
+inline constexpr std::string_view kPoseSchemaExtension = ".aesc";
+
+/// A standalone, reusable Pose Schema document. It owns validation, persistence and undo independently
+/// of any Pose Database; databases can reference the same schema asset.
+[[nodiscard]] bool CreateStarterPoseSchema(const DocumentIo& io, const std::filesystem::path& path);
+[[nodiscard]] std::string SerializePoseSchemaAsset(const PoseSchema& schema);
+[[nodiscard]] bool ParsePoseSchemaAsset(const std::string& payload, PoseSchema& out);
+
+class PoseSchemaDocument final {
+public:
+    explicit PoseSchemaDocument(DocumentIo io);
+    [[nodiscard]] DocumentResult Open(const std::filesystem::path& path);
+    [[nodiscard]] DocumentResult Save();
+    [[nodiscard]] bool IsOpen() const noexcept { return m_open; }
+    [[nodiscard]] bool IsDirty() const noexcept { return m_open && m_schema != m_saved; }
+    [[nodiscard]] const std::filesystem::path& Path() const noexcept { return m_path; }
+    [[nodiscard]] const PoseSchema& Schema() const noexcept { return m_schema; }
+    [[nodiscard]] const SchemaResult& Validation() const noexcept { return m_validation; }
+    void Edit(const std::function<void(PoseSchema&)>& edit);
+    [[nodiscard]] bool CanUndo() const noexcept { return !m_undo.empty(); }
+    [[nodiscard]] bool CanRedo() const noexcept { return !m_redo.empty(); }
+    bool Undo();
+    bool Redo();
+
+private:
+    void Revalidate();
+    void Remember();
+    DocumentIo m_io;
+    bool m_open = false;
+    std::filesystem::path m_path;
+    PoseSchema m_schema;
+    PoseSchema m_saved;
+    SchemaResult m_validation;
+    std::vector<PoseSchema> m_undo;
+    std::vector<PoseSchema> m_redo;
+    static constexpr std::size_t kMaximumUndo = 200U;
+};
 
 /// What a Pose Database stores (the engine's `.aeposedb` payload, "ae-pose-database-v1").
 inline constexpr std::size_t kMaximumRuleRequirements = 16U;

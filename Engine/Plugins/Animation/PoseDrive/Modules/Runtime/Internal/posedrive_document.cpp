@@ -728,4 +728,132 @@ DocumentResult PoseDatabaseDocument::PrepareBuild(Api::BuildRequest& outRequest)
     return {};
 }
 
+namespace {
+
+constexpr std::string_view kPoseSchemaAssetFormat = "ae-pose-schema-v1";
+constexpr std::size_t kMaximumPoseSchemaAssetBytes = 512U * 1024U;
+
+} // namespace
+
+std::string SerializePoseSchemaAsset(const PoseSchema& schema) {
+    if (!ValidatePoseSchema(schema).IsValid()) {
+        return {};
+    }
+    return Json{{"format", kPoseSchemaAssetFormat}, {"schema", SerializePoseSchema(schema)}}.dump();
+}
+
+bool ParsePoseSchemaAsset(const std::string& payload, PoseSchema& out) {
+    if (payload.empty() || payload.size() > kMaximumPoseSchemaAssetBytes) {
+        return false;
+    }
+    try {
+        const Json document = Json::parse(payload);
+        if (!document.is_object() || document.value("format", std::string{}) != kPoseSchemaAssetFormat ||
+            !document.contains("schema") || !document["schema"].is_string()) {
+            return false;
+        }
+        PoseSchema candidate;
+        if (!ParsePoseSchema(document["schema"].get<std::string>(), candidate).IsValid()) {
+            return false;
+        }
+        out = std::move(candidate);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool CreateStarterPoseSchema(const DocumentIo& io, const std::filesystem::path& path) {
+    if (!io.write || path.extension() != kPoseSchemaExtension) {
+        return false;
+    }
+    const std::string payload = SerializePoseSchemaAsset(Api::MakeStarterSchema());
+    return !payload.empty() && io.write(Utf8(path), kPoseSchemaKind, payload);
+}
+
+PoseSchemaDocument::PoseSchemaDocument(DocumentIo io) : m_io(std::move(io)) {}
+
+DocumentResult PoseSchemaDocument::Open(const std::filesystem::path& path) {
+    if (!m_io.read) {
+        return Fail(DocumentCode::CannotRead, "No asset reader is available.");
+    }
+    const std::optional<std::string> payload = m_io.read(Utf8(path), kPoseSchemaKind);
+    PoseSchema candidate;
+    if (!payload || !ParsePoseSchemaAsset(*payload, candidate)) {
+        return Fail(DocumentCode::CannotRead, "The Pose Schema asset could not be read or is invalid.");
+    }
+    m_path = path;
+    m_schema = std::move(candidate);
+    m_saved = m_schema;
+    m_open = true;
+    m_undo.clear();
+    m_redo.clear();
+    Revalidate();
+    return {};
+}
+
+DocumentResult PoseSchemaDocument::Save() {
+    if (!m_open || !m_io.write) {
+        return Fail(DocumentCode::CannotWrite, "The Pose Schema document is not open or has no asset writer.");
+    }
+    Revalidate();
+    if (!m_validation.IsValid()) {
+        return Fail(DocumentCode::InvalidSchema, m_validation.field + ": " + m_validation.message);
+    }
+    const std::string payload = SerializePoseSchemaAsset(m_schema);
+    if (payload.empty() || !m_io.write(Utf8(m_path), kPoseSchemaKind, payload)) {
+        return Fail(DocumentCode::CannotWrite, "The Pose Schema asset could not be saved.");
+    }
+    m_saved = m_schema;
+    return {};
+}
+
+void PoseSchemaDocument::Revalidate() {
+    m_validation = ValidatePoseSchema(m_schema);
+}
+
+void PoseSchemaDocument::Remember() {
+    m_undo.push_back(m_schema);
+    if (m_undo.size() > kMaximumUndo) {
+        m_undo.erase(m_undo.begin());
+    }
+    m_redo.clear();
+}
+
+void PoseSchemaDocument::Edit(const std::function<void(PoseSchema&)>& edit) {
+    if (!m_open || !edit) {
+        return;
+    }
+    PoseSchema candidate = m_schema;
+    edit(candidate);
+    if (candidate == m_schema) {
+        return;
+    }
+    Remember();
+    m_schema = std::move(candidate);
+    Revalidate();
+}
+
+bool PoseSchemaDocument::Undo() {
+    if (m_undo.empty()) {
+        return false;
+    }
+    m_redo.push_back(m_schema);
+    m_schema = std::move(m_undo.back());
+    m_undo.pop_back();
+    Revalidate();
+    return true;
+}
+
+bool PoseSchemaDocument::Redo() {
+    if (m_redo.empty()) {
+        return false;
+    }
+    m_undo.push_back(m_schema);
+    m_schema = std::move(m_redo.back());
+    m_redo.pop_back();
+    Revalidate();
+    return true;
+}
+
 } // namespace AE::PoseDrive
