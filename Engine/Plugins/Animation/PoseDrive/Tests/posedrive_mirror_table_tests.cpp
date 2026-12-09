@@ -106,14 +106,14 @@ TEST(PoseDriveMirrorTableTest, TheTableRoundTripsThroughJsonAndRefusesBadJson) {
 TEST(PoseDriveMirrorTableTest, PreviewSwapsPairedBonesThenReflectsTheMirrorPlane) {
     const std::vector<ClipBone> bones{
         ClipBone{"Hips", -1, {}}, ClipBone{"LeftFoot", 0, {}}, ClipBone{"RightFoot", 0, {}}};
-    std::vector<PosedJoint> pose{{1.0F, 0.0F, 2.0F, -1}, {2.0F, 1.0F, 3.0F, 0}, {-4.0F, 1.0F, 5.0F, 0}};
+    std::vector<Api::PosedJoint> pose{{1.0F, 0.0F, 2.0F, -1}, {2.0F, 1.0F, 3.0F, 0}, {-4.0F, 1.0F, 5.0F, 0}};
     MirrorTable table = FeetTable();
     MirrorPosedJoints(pose, bones, table);
     EXPECT_FLOAT_EQ(pose[0].x, -1.0F);
     EXPECT_FLOAT_EQ(pose[1].x, 4.0F);
     EXPECT_FLOAT_EQ(pose[1].z, 5.0F);
     EXPECT_FLOAT_EQ(pose[2].x, -2.0F);
-    EXPECT_FLOAT_EQ(pose[2].z, -3.0F);
+    EXPECT_FLOAT_EQ(pose[2].z, 3.0F);
     table.axis = MirrorAxis::Z;
     pose = {{1.0F, 0.0F, 2.0F, -1}, {2.0F, 1.0F, 3.0F, 0}, {-4.0F, 1.0F, 5.0F, 0}};
     MirrorPosedJoints(pose, bones, table);

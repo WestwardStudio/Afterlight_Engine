@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "posedrive_api.h"
 #include "posedrive_database_builder.h"
 #include "posedrive_feature_vector.h"
 
@@ -53,7 +54,7 @@ void MirrorSampled(SampledClip& sampled, MirrorAxis axis) noexcept;
 
 /// Swaps paired bones and reflects their posed positions for a skeletal editor preview. Parent indices stay in the
 /// source skeleton's order; a pair absent from this skeleton is left unchanged.
-void MirrorPosedJoints(std::span<PosedJoint> pose, std::span<const ClipBone> bones, const MirrorTable& table) noexcept;
+void MirrorPosedJoints(std::span<Api::PosedJoint> pose, std::span<const ClipBone> bones, const MirrorTable& table) noexcept;
 
 [[nodiscard]] std::string SerializeMirrorTable(const MirrorTable& table);
 /// Strict: unknown fields, a wrong type or an invalid table are refused with `problem`.

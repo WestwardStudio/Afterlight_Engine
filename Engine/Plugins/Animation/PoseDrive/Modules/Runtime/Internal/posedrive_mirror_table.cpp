@@ -60,7 +60,7 @@ bool MirrorCompiled(const CompiledSchema& compiled, const PoseSchema& schema, co
     return true;
 }
 
-void MirrorPosedJoints(const std::span<PosedJoint> pose, const std::span<const ClipBone> bones,
+void MirrorPosedJoints(const std::span<Api::PosedJoint> pose, const std::span<const ClipBone> bones,
                        const MirrorTable& table) noexcept {
     if (pose.size() != bones.size()) {
         return;
@@ -78,7 +78,7 @@ void MirrorPosedJoints(const std::span<PosedJoint> pose, const std::span<const C
         std::swap(pose[left].z, pose[right].z);
     }
     const bool reflectX = table.axis == MirrorAxis::X;
-    for (PosedJoint& joint : pose) {
+    for (Api::PosedJoint& joint : pose) {
         if (reflectX) joint.x = -joint.x;
         else joint.z = -joint.z;
     }
