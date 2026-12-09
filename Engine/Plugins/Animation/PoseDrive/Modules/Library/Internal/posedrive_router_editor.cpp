@@ -3,6 +3,7 @@
 #include "posedrive_router_editor.h"
 
 #include "posedrive_editor_io.h"
+#include "posedrive_pose_search_editor.h"
 
 #include <algorithm>
 #include <cctype>
@@ -209,6 +210,10 @@ ae::Widget RouterEditor::BuildToolbar() {
         }
     }));
     row.Add(m_redoButton, Centre());
+    row.Add(ae::Separator(), ae::Slot::Pad(4.0F));
+    ae::Widget previewWinner = ae::ToolButton("search", "Open the database selected by the current router test", "Preview Winner");
+    previewWinner.OnClick(Guard(weak, [](RouterEditor& self) { self.OpenWinningDatabase(); }));
+    row.Add(previewWinner, Centre());
     return row;
 }
 
@@ -465,6 +470,36 @@ void RouterEditor::RebuildTestStrip() {
         }));
         m_testRows.Add(Row(name, combo));
     }
+}
+
+void RouterEditor::OpenWinningDatabase() {
+    if (m_testStale) {
+        RunTest();
+    }
+    if (!m_test.match.Found() || m_test.match.database.empty()) {
+        SetStatus("The current router inputs do not select a database.", true);
+        return;
+    }
+    const std::string wanted = m_test.match.database;
+    const DocumentIo io = MakeEditorIo();
+    for (const ae::ProjectFile& file : ae::ListFiles(".aeposedb")) {
+        const std::string path = ContentPath(file.path);
+        const std::optional<std::string> payload = io.read ? io.read(path, kPoseDatabaseKind) : std::nullopt;
+        PoseDatabaseFile database;
+        if (!payload.has_value() || !ParsePoseDatabaseFile(*payload, database)) {
+            continue;
+        }
+        const std::string id = database.databaseId.empty() ? PathToUtf8(PathFromUtf8(file.path).stem()) : database.databaseId;
+        if (id == wanted) {
+            if (OpenPoseSearchInWindow(path)) {
+                SetStatus("Opened the router's winning database in Pose Search.");
+            } else {
+                SetStatus("The winning database could not be opened in Pose Search.", true);
+            }
+            return;
+        }
+    }
+    SetStatus("The router selected database '" + wanted + "', but its .aeposedb asset is not available in this project.", true);
 }
 
 void RouterEditor::RunTest() {

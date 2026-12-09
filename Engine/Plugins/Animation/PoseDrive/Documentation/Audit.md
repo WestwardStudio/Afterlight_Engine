@@ -874,3 +874,10 @@ A standalone Pose Search window can now be opened from a Pose Database editor. I
 The Pose Database editor retains its clip-authoring, schema compatibility, build and database-inspection responsibilities. Its toolbar saves pending database edits before opening the Pose Search workspace, preventing the preview window from silently loading stale on-disk content.
 
 **Current scope:** this workspace previews database clips and exposes movement/tag inspection. Router-backed source selection and actual live query/candidate-cost debugging remain the next Pose Search integration work. No CI run is available for this commit yet.
+
+
+### 21.28 Router-to-Pose-Search handoff (2026-12-10)
+
+The Router Editor now has a **Preview Winner** action. It evaluates the current router test inputs, resolves the winning database id against project `.aeposedb` assets, and opens that database in the dedicated Pose Search workspace. Missing routes and unresolved database ids are reported in the Router status line. This keeps route evaluation in `RouterDocument` and animation preview/search authoring in Pose Search rather than duplicating router rules.
+
+The handoff previews the database selected by the current Router Editor test; it does not yet live-bind Pose Search to changing graph runtime parameters. That runtime/debugger integration remains open.
