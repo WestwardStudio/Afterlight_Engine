@@ -139,6 +139,7 @@ struct Host {
             config.sharpeningAmount = 0.25F;
             config.ambientColor = {0.7F, 0.7F, 0.7F};
             config.shaderSourceRealDirectory = "shaders";
+            config.enginePluginsDirectory = std::filesystem::path(app->activity->internalDataPath) / "Plugins";
             std::optional<AE::Pack::ProjectRuntimeSetup> setup;
             if (!cookedProject.empty()) {
                 auto prepared = AE::Pack::PrepareProjectRuntime(cookedProject,config,
@@ -276,6 +277,76 @@ void ExtractProject(android_app* app) {
     std::filesystem::remove_all("cooked-project"); std::filesystem::rename(stage,"cooked-project");
     cookedProject = std::filesystem::absolute(std::filesystem::path("cooked-project")/manifest);
 }
+void CopyPlugins(android_app* app) {
+    AAsset* index = AAssetManager_open(app->activity->assetManager, "plugins-files.txt", AASSET_MODE_BUFFER);
+    if (index == nullptr) return; // A runtime without bundled engine plugins is valid.
+    const auto length = AAsset_getLength64(index);
+    if (length < 1 || length > 1024 * 1024) {
+        AAsset_close(index);
+        throw std::runtime_error("Invalid Android plugin index");
+    }
+    std::string names(static_cast<std::size_t>(length), '\0');
+    const auto read = AAsset_read(index, names.data(), names.size());
+    AAsset_close(index);
+    if (read != length) throw std::runtime_error("Truncated Android plugin index");
+
+    const auto safe = [](const std::filesystem::path& path) {
+        if (path.empty() || path.is_absolute() || path.lexically_normal() != path) return false;
+        for (const auto& part : path) if (part == ".." || part == ".") return false;
+        return true;
+    };
+    const std::filesystem::path root = app->activity->internalDataPath;
+    const std::filesystem::path stage = root / "Plugins.extracting";
+    const std::filesystem::path destination = root / "Plugins";
+    const std::filesystem::path backup = root / "Plugins.previous";
+    std::filesystem::remove_all(stage);
+    std::filesystem::create_directories(stage);
+
+    std::uint64_t total = 0U;
+    std::size_t count = 0U;
+    try {
+        std::istringstream lines(names);
+        std::string name;
+        while (std::getline(lines, name)) {
+            if (!safe(name) || ++count > 2048U) throw std::runtime_error("Invalid Android plugin path");
+            const std::filesystem::path relative(name);
+            const std::string packaged = "Plugins/" + name;
+            AAsset* asset = AAssetManager_open(app->activity->assetManager, packaged.c_str(), AASSET_MODE_STREAMING);
+            if (asset == nullptr) throw std::runtime_error("Android plugin asset missing: " + name);
+            const auto bytes = AAsset_getLength64(asset);
+            if (bytes < 0 || bytes > 512LL * 1024 * 1024 ||
+                total + static_cast<std::uint64_t>(bytes) > 1024ULL * 1024 * 1024) {
+                AAsset_close(asset);
+                throw std::runtime_error("Android plugin extraction budget exceeded");
+            }
+            total += static_cast<std::uint64_t>(bytes);
+            const std::filesystem::path outputPath = stage / relative;
+            std::filesystem::create_directories(outputPath.parent_path());
+            std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
+            std::array<char, 65536> buffer{};
+            std::int64_t copied = 0;
+            int chunk = 0;
+            while ((chunk = AAsset_read(asset, buffer.data(), buffer.size())) > 0) {
+                output.write(buffer.data(), chunk);
+                copied += chunk;
+            }
+            AAsset_close(asset);
+            if (chunk < 0 || copied != bytes || !output) {
+                throw std::runtime_error("Android plugin extraction failed: " + name);
+            }
+        }
+        std::filesystem::remove_all(backup);
+        if (std::filesystem::exists(destination)) std::filesystem::rename(destination, backup);
+        std::filesystem::rename(stage, destination);
+        std::filesystem::remove_all(backup);
+    } catch (...) {
+        std::filesystem::remove_all(stage);
+        if (!std::filesystem::exists(destination) && std::filesystem::exists(backup)) {
+            std::filesystem::rename(backup, destination);
+        }
+        throw;
+    }
+}
 void CopyShaders(android_app* app) {
     const std::filesystem::path directory = std::filesystem::path(app->activity->internalDataPath) / "shaders";
     std::filesystem::create_directories(directory);
@@ -301,7 +372,7 @@ void CopyShaders(android_app* app) {
 extern "C" void android_main(android_app* app) {
     Host host; host.app = app;
     app->userData = &host; app->onAppCmd = Command; app->onInputEvent = Input;
-    try { CopyShaders(app); ExtractProject(app); }
+    try { CopyShaders(app); CopyPlugins(app); ExtractProject(app); }
     catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_ERROR, "AfterlightEngine", "Assets failed: %s", error.what());
         host.Fail(error.what());
