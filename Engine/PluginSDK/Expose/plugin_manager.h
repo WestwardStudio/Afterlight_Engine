@@ -35,7 +35,7 @@ struct PluginDependency {
     [[nodiscard]] bool operator==(const PluginDependency&) const = default;
 };
 
-/// One plugin folder: what its `plugin.json` says and what became of it.
+/// One plugin folder: what its .uplugin (or legacy plugin.json) descriptor says and what became of it.
 struct PluginInfo {
     /// "ae.touch-controls": the id the author switches it on and off by.
     std::string id;
@@ -74,11 +74,12 @@ struct PluginInfo {
 /// Finds the plugins in the engine's and the project's `Plugins` folders, loads the ones that are
 /// switched on, and keeps every outcome for the editor's Plugins window.
 ///
-/// A plugin is a folder `Plugins/<name>/` holding `plugin.json`:
+/// A plugin is a folder `Plugins/<name>/` holding a `<name>.uplugin` JSON descriptor, or the legacy
+/// `plugin.json` descriptor:
 ///   { "id": "ae.touch-controls", "displayName": "Touch Controls", "version": "1.0.0",
 ///     "description": "...", "libraries": { "linux": "libtouch.so", "windows": "touch.dll", "android": "libtouch.so" } }
-/// and the shared library it names (a native plugin: the host's protocol 1). The library's own
-/// descriptor must agree with the manifest's id.
+/// The .uplugin descriptor takes precedence when both are present. The shared library it names is a native
+/// plugin (the host's protocol 1); the library's own descriptor must agree with the descriptor's id.
 ///
 /// Which plugins are switched off is the author's choice per project, kept as `{"disabled": [ids]}`
 /// in a small file (ReadDisabledIds / WriteDisabledIds). A change is picked up at the next start:
@@ -90,13 +91,13 @@ public:
     PluginManager(const PluginManager&) = delete;
     PluginManager& operator=(const PluginManager&) = delete;
 
-    /// Looks through the subfolders of `root` (sorted by name) for `plugin.json`, adding what it finds.
+    /// Looks through the subfolders of root for .uplugin descriptors, with plugin.json as a legacy fallback.
     /// `source` is shown in the window ("engine" / "project"); `platform` picks the library from the
     /// manifest. A missing `root` is no plugins, not an error. A folder whose manifest is wrong is
     /// listed as Failed with the reason, so nothing is silently left out.
     void Discover(const std::filesystem::path& root, std::string_view source, std::string_view platform);
 
-    /// The same for one plugin folder (a plugin that has just been made): added to the list when it holds a `plugin.json`.
+    /// The same for one plugin folder: added to the list when it holds a supported descriptor.
     void DiscoverFolder(const std::filesystem::path& folder, std::string_view source, std::string_view platform);
 
     /// The ids switched off, and the ids switched on that are off by default. Applies to what is

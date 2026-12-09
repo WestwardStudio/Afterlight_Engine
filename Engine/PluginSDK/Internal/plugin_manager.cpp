@@ -51,6 +51,22 @@ constexpr std::size_t kMaximumManifestBytes = 64U * 1024U;
            name != "." && name != "..";
 }
 
+[[nodiscard]] std::filesystem::path PluginManifestPath(const std::filesystem::path& folder) {
+    std::error_code error;
+    std::vector<std::filesystem::path> descriptors;
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        if (it->is_regular_file(error) && !error && it->path().extension() == ".uplugin") {
+            descriptors.push_back(it->path());
+        }
+    }
+    if (!descriptors.empty()) {
+        std::sort(descriptors.begin(), descriptors.end());
+        return descriptors.front();
+    }
+    const std::filesystem::path legacy = folder / "plugin.json";
+    return std::filesystem::is_regular_file(legacy, error) && !error ? legacy : std::filesystem::path{};
+}
+
 void Failure(PluginInfo& info, std::string reason) {
     info.state = PluginState::Failed;
     info.reason = std::move(reason);
@@ -160,8 +176,7 @@ void PluginManager::Discover(const std::filesystem::path& root, const std::strin
         if (it->is_symlink(entryError) && !entryError) {
             it.disable_recursion_pending();
         } else if (!entryError && it->is_directory(entryError) && !entryError) {
-            const std::filesystem::path manifest = it->path() / "plugin.json";
-            if (std::filesystem::is_regular_file(manifest, entryError) && !entryError) {
+            if (!PluginManifestPath(it->path()).empty()) {
                 folders.push_back(it->path());
                 it.disable_recursion_pending();
             }
@@ -179,8 +194,8 @@ void PluginManager::Discover(const std::filesystem::path& root, const std::strin
 
 void PluginManager::DiscoverFolder(const std::filesystem::path& folder, const std::string_view source, const std::string_view platform) {
     std::error_code error;
-    const std::filesystem::path manifestPath = folder / "plugin.json";
-    if (!std::filesystem::is_regular_file(manifestPath, error)) {
+    const std::filesystem::path manifestPath = PluginManifestPath(folder);
+    if (manifestPath.empty()) {
         return;
     }
     PluginInfo info;
@@ -189,7 +204,7 @@ void PluginManager::DiscoverFolder(const std::filesystem::path& folder, const st
     info.source = std::string(source);
     info.directory = folder;
     const auto fail = [&](const std::string& why) {
-        Failure(info, "plugin.json: " + why);
+        Failure(info, manifestPath.filename().string() + ": " + why);
         m_plugins.push_back(info);
     };
     const std::uintmax_t size = std::filesystem::file_size(manifestPath, error);
@@ -334,7 +349,7 @@ void PluginManager::LoadAll(const NativePluginCapabilityPolicy& policy) {
             info.reason = "Switched off for this project.";
         } else if (info.library.empty()) {
             info.state = PluginState::NoLibrary;
-            info.reason = "plugin.json names no library for " + std::string(CurrentPlatform()) + ".";
+            info.reason = "The plugin descriptor names no library for " + std::string(CurrentPlatform()) + ".";
         }
     }
     const auto find = [this](const std::string& id) -> PluginInfo* {
@@ -388,7 +403,7 @@ void PluginManager::LoadAll(const NativePluginCapabilityPolicy& policy) {
             if (result.pluginId != info.id) {
                 // The library is another plugin than its folder says: put it back and say so.
                 static_cast<void>(m_host.Unload(result.pluginId));
-                Failure(info, "The library declares the id " + result.pluginId + ", plugin.json says " + info.id + ".");
+                Failure(info, "The library declares the id " + result.pluginId + ", but the plugin descriptor says " + info.id + ".");
                 continue;
             }
             info.state = PluginState::Loaded;
@@ -449,11 +464,11 @@ PluginManager::CreateResult PluginManager::CreateSkeleton(const std::filesystem:
     json["category"] = category.empty() ? std::string("Other") : std::string(category).substr(0U, 40U);
     json["description"] = std::string(description).substr(0U, 400U);
     json["libraries"] = nlohmann::json::object();
-    std::ofstream stream(directory / "plugin.json", std::ios::trunc);
+    std::ofstream stream(directory / (slug + ".uplugin"), std::ios::trunc);
     stream << json.dump(2) << '\n';
     if (!stream) {
         std::filesystem::remove_all(directory, error);
-        result.message = "plugin.json could not be written.";
+        result.message = "The .uplugin descriptor could not be written.";
         return result;
     }
     result.created = true;

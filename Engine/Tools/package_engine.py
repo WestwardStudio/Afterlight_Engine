@@ -298,8 +298,16 @@ def stage_files(bin_dir: Path, target: str, stems: tuple[str, ...], directories:
         copy_linux_shared_libs(stage)
 
 
+def plugin_manifests(root: Path) -> list[Path]:
+    """Returns preferred .uplugin descriptors and legacy plugin.json files without double-reading a folder."""
+    descriptors = sorted(root.rglob("*.uplugin"))
+    folders_with_descriptors = {path.parent for path in descriptors}
+    legacy = [path for path in sorted(root.rglob("plugin.json")) if path.parent not in folders_with_descriptors]
+    return descriptors + legacy
+
+
 def stage_plugins(bin_dir: Path, stage: Path, android_abi: str | None = None) -> None:
-    """Copies built plugin manifests and libraries; Android plugin libraries must match the package ABI."""
+    """Copies built plugin descriptors and libraries; Android plugin libraries must match the package ABI."""
     source = bin_dir / PLUGINS_DIRECTORY
     if not source.is_dir():
         return
@@ -308,12 +316,12 @@ def stage_plugins(bin_dir: Path, stage: Path, android_abi: str | None = None) ->
     if android_abi is None:
         return
 
-    for manifest in sorted(destination.rglob("plugin.json")):
+    for manifest in plugin_manifests(destination):
         try:
             metadata = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            raise PackagingError(f"invalid plugin manifest {manifest}: {error}") from error
-        libraries = metadata.get("libraries", {}) if isinstance(metadata, dict) else {}
+            raise PackagingError(f"invalid plugin descriptor {manifest}: {error}") from error
+        libraries = metadata.get("libraries", {}) if isinstance(metadata, dict) else None
         library_name = libraries.get("android") if isinstance(libraries, dict) else None
         if library_name is None:
             continue

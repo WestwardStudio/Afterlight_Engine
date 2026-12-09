@@ -834,3 +834,14 @@ The clips table has a Needs column (the clip's requirements, e.g. `env.wallDista
 ### 21.23 Windows link of the plugin library (2026-12-07)
 
 The Windows release job failed at "Linking plugin PoseDriveLibrary": the plugin link added `-ldl`, which does not exist on that platform. `link_plugin_library` now links the libraries the Rust standard library of the windows-gnu target reports (`rustc --print native-static-libs`: kernel32, ntdll, userenv, ws2_32, dbghelp) instead of `-ldl`. Honest limit: checked by reading the reported list for the pinned toolchain 1.97.0 here (Linux host, windows-gnu std installed), not by a Windows link; the Windows CI job is the proof.
+
+
+### 21.24 Android plugin build and descriptor migration (2026-12-09)
+
+PoseDrive now uses the Afterlight `.uplugin` JSON descriptor. AEBT, PluginManager and the package builder prefer `.uplugin` while retaining `plugin.json` as a legacy fallback; AEBT ships only the preferred descriptor for a plugin folder. Newly created plugins use `.uplugin`.
+
+The Android editor target is a `Program`, not an `Editor` target. AEBT previously selected standalone plugin modules only for `Editor` and `Test`, which excluded `AEditorAndroid`. The target selection now explicitly includes the in-process Android editor, so its plugin modules and Rust static libraries are built for the selected ABI. The existing Android CI matrix builds `AEditorAndroid` for `arm64-v8a` and `x86_64`; Android packaging now reads the `.uplugin` descriptor and rejects a missing or wrong-ABI plugin shared library.
+
+PoseDrive declares `libPoseDriveLibrary.so` for Android and is disabled by default (`enabledByDefault: false`). The plugin package test covers both Android ELF machine types and legacy descriptor discovery.
+
+Honest limit: CI build and package verification prove that the two ABI-specific shared libraries are built and packaged with the matching ELF machine. They do not prove runtime `dlopen` and plugin initialization on a physical Android device. Real-device validation remains outstanding.

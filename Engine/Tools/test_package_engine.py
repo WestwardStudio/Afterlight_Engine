@@ -68,7 +68,7 @@ class PackageEngineTest(unittest.TestCase):
             (bin_dir / package_engine.ANDROID_EDITOR_LIBRARY).write_bytes(b"\x7fELF")
             plugin = bin_dir / package_engine.PLUGINS_DIRECTORY / "PoseDrive"
             plugin.mkdir(parents=True)
-            (plugin / "plugin.json").write_text(json.dumps({
+            (plugin / "PoseDrive.uplugin").write_text(json.dumps({
                 "id": "ae.posedrive", "version": "0.1.0",
                 "libraries": {"android": "libPoseDriveLibrary.so"}
             }))
@@ -88,7 +88,7 @@ class PackageEngineTest(unittest.TestCase):
             self.assertIn("ae_editor", members)
             self.assertEqual(members["ae_editor"].mode, package_engine.ANDROID_LIBRARY_MODE)
             self.assertIn("prism_assets/file.txt", members)
-            self.assertIn("Plugins/PoseDrive/plugin.json", members)
+            self.assertIn("Plugins/PoseDrive/PoseDrive.uplugin", members)
             self.assertIn("Plugins/PoseDrive/libPoseDriveLibrary.so", members)
             self.assertEqual(members["Plugins/PoseDrive/libPoseDriveLibrary.so"].mode,
                              package_engine.ANDROID_LIBRARY_MODE)
@@ -107,6 +107,13 @@ class PackageEngineTest(unittest.TestCase):
             bin_dir = root / "bin"
             bin_dir.mkdir()
             (bin_dir / package_engine.ANDROID_EDITOR_LIBRARY).write_bytes(fake_elf(183))  # EM_AARCH64
+            plugin = bin_dir / package_engine.PLUGINS_DIRECTORY / "PoseDrive"
+            plugin.mkdir(parents=True)
+            (plugin / "PoseDrive.uplugin").write_text(json.dumps({
+                "id": "ae.posedrive", "version": "0.1.0",
+                "libraries": {"android": "libPoseDriveLibrary.so"}
+            }))
+            (plugin / "libPoseDriveLibrary.so").write_bytes(fake_elf(183))
             for directory in package_engine.DATA_DIRECTORIES:
                 (bin_dir / directory).mkdir()
                 (bin_dir / directory / "file.txt").write_text("data")
@@ -116,7 +123,12 @@ class PackageEngineTest(unittest.TestCase):
                 package_engine.build_package(bin_dir, "android-arm64-v8a", "v0.3.0-beta", root / "dist",
                                              check_version=False, require_runtime=True)
 
-            # Wrong ABI ELF is rejected.
+            # The plugin shared object is validated independently against the package ABI.
+            with tempfile.TemporaryDirectory() as plugin_stage:
+                with self.assertRaises(package_engine.PackagingError):
+                    package_engine.stage_plugins(bin_dir, Path(plugin_stage), android_abi="x86_64")
+
+            # The editor and plugin ELF must both match the requested ABI.
             with self.assertRaises(package_engine.PackagingError):
                 package_engine.build_package(bin_dir, "android-x86_64", "v0.3.0-beta", root / "dist",
                                              check_version=False)
@@ -131,6 +143,26 @@ class PackageEngineTest(unittest.TestCase):
             self.assertEqual(manifest["target"], "android-arm64-v8a")
             self.assertEqual(members["ae_editor"].mode, 0o555)
             self.assertEqual(members[package_engine.ANDROID_RUNTIME_LIBRARY].mode, 0o555)
+            self.assertEqual(members["Plugins/PoseDrive/libPoseDriveLibrary.so"].mode, 0o555)
+
+            # The x86_64 build uses the same plugin name but a different ABI-specific binary.
+            (bin_dir / package_engine.ANDROID_EDITOR_LIBRARY).write_bytes(fake_elf(62))
+            (bin_dir / package_engine.ANDROID_RUNTIME_LIBRARY).write_bytes(fake_elf(62))
+            (plugin / "libPoseDriveLibrary.so").write_bytes(fake_elf(62))
+            x86_archive = package_engine.build_package(bin_dir, "android-x86_64", "v0.3.0-beta", root / "dist",
+                                                       check_version=False, require_runtime=True)
+            self.assertEqual(x86_archive.name, "afterlight-engine-0.3.0+build.0-android-x86_64.aepackage")
+
+    def test_android_manifest_discovery_keeps_legacy_plugin_json_support(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            plugin = root / "Plugins" / "Legacy"
+            plugin.mkdir(parents=True)
+            (plugin / "plugin.json").write_text(json.dumps({
+                "id": "legacy.plugin", "libraries": {"android": "liblegacy.so"}
+            }))
+            self.assertEqual(package_engine.plugin_manifests(root), [plugin / "plugin.json"])
+
 
     def test_linux_system_lib_filter(self) -> None:
         for system_lib in ("libc.so.6", "libGL.so.1", "libX11.so.6", "libstdc++.so.6", "libcurl.so.4", "libz.so.1"):
