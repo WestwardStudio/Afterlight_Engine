@@ -2,6 +2,8 @@
 #include "editor_plugins_window.h"
 
 #include "editor.h"
+#include "extension_catalog.h"
+#include "extension_installer.h"
 #include "prism/Menu.h"
 #include "prism/Font.h"
 #include "process_launcher.h"
@@ -30,6 +32,9 @@
 #include <optional>
 #include <sstream>
 #include <filesystem>
+#include <fstream>
+#include <future>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -512,11 +517,41 @@ struct CardHandlers {
 
 
 /// What the window holds: the manager's list, what is selected and searched, and the widgets that show them.
+
+[[nodiscard]] std::string CurrentExtensionTarget() {
+#if defined(__ANDROID__)
+#if defined(__aarch64__)
+    return "android-arm64-v8a";
+#elif defined(__x86_64__)
+    return "android-x86_64";
+#else
+    return {};
+#endif
+#elif defined(_WIN32)
+    return "windows";
+#elif defined(__linux__)
+    return "linux";
+#else
+    return {};
+#endif
+}
+
 struct EditorPluginsWindow::Impl {
-    Impl(Editor& editorRef, Plugins::PluginManager& managerRef) : editor(editorRef), manager(managerRef) {}
+    Impl(Editor& editorRef, Plugins::PluginManager& managerRef) : editor(editorRef), manager(managerRef) {
+        if (!manager.SettingsFile().empty()) {
+            catalogUrlFile = manager.SettingsFile().parent_path() / ".extension_catalog_url";
+            std::ifstream input(catalogUrlFile, std::ios::binary);
+            if (input) std::getline(input, catalogUrl);
+        }
+    }
     Editor& editor;
     Plugins::PluginManager& manager;
     std::string search;
+    std::filesystem::path catalogUrlFile;
+    std::string catalogUrl;
+    std::future<Online::ExtensionCatalogResult> catalogFuture;
+    bool catalogLoading = false;
+    std::unique_ptr<Online::ExtensionDownload> activeDownload;
     PluginScope scope;
     PluginFilter filter = PluginFilter::All;
     PluginViewOptions options;
@@ -657,6 +692,137 @@ struct EditorPluginsWindow::Impl {
         }
     }
 
+
+    void SearchOnlineCatalog(const std::string& url) {
+        const std::string target = CurrentExtensionTarget();
+        if (catalogLoading || target.empty() || url.empty() || !url.starts_with("https://")) {
+            if (status) status->setText(target.empty() ? "Online extensions are unavailable for this CPU target." :
+                (catalogLoading ? "Catalog search is already running." : "Enter a valid HTTPS catalog URL."));
+            return;
+        }
+        catalogUrl = url;
+        if (!catalogUrlFile.empty()) {
+            std::ofstream output(catalogUrlFile, std::ios::binary | std::ios::trunc);
+            if (output) output << catalogUrl << '\\n';
+        }
+        catalogLoading = true;
+        if (status) status->setText("Connecting to extension catalog...");
+        catalogFuture = std::async(std::launch::async, [url, target] {
+            std::unique_ptr<Online::IHttpClient> client = Online::CreatePlatformHttpClient();
+            if (!client) {
+                Online::ExtensionCatalogResult result;
+                result.state = Online::ExtensionCatalogState::Failed;
+                result.message = "The platform HTTP client is unavailable.";
+                return result;
+            }
+            return Online::FetchExtensionCatalog(*client, Online::ExtensionCatalogSource{url}, target);
+        });
+    }
+
+    void OpenCatalogResults(Online::ExtensionCatalogResult result) {
+        if (result.state != Online::ExtensionCatalogState::Online) {
+            if (status) status->setText(result.message.empty() ? "The extension catalog could not be loaded." : result.message);
+            auto message = prism::make<prism::Label>(result.message.empty() ? "No extensions were returned." : result.message,
+                                                      prism::FontRole::Regular);
+            prism::showDialog("Online Extensions", message, {prism::DialogButton{"Close", true, {}}}, 480.0F);
+            return;
+        }
+        auto list = prism::vbox(8.0F);
+        list->setPadding(prism::Margin(4.0F));
+        const std::string target = CurrentExtensionTarget();
+        std::size_t available = 0U;
+        for (const Online::ExtensionListing& listing : result.extensions) {
+            const auto package = std::find_if(listing.packages.begin(), listing.packages.end(),
+                [&target](const Online::ExtensionPackage& candidate) { return candidate.platform == target; });
+            if (package == listing.packages.end()) continue;
+            ++available;
+            auto row = prism::hbox(10.0F);
+            auto details = prism::vbox(2.0F);
+            details->add(prism::make<prism::Label>(listing.displayName + "  " + listing.version, prism::FontRole::Regular));
+            details->add(prism::make<prism::Label>(listing.description, prism::FontRole::Small));
+            auto install = prism::make<prism::Button>("Install", prism::Icon::Download, prism::ButtonStyle::Primary);
+            install->onClick = [this, listing, selected = *package] { StartInstall(listing, selected); };
+            row->add(details, prism::Slot{1.0F});
+            row->add(install);
+            list->add(row);
+            list->add(prism::make<prism::Border>());
+        }
+        if (available == 0U) {
+            list->add(prism::make<prism::Label>(
+                "No packages are available for " + target + ".", prism::FontRole::Regular));
+        }
+        auto scroll = prism::make<prism::ScrollView>();
+        scroll->setContent(list);
+        prism::showDialog("Online Extensions", scroll, {prism::DialogButton{"Close", true, {}}}, 620.0F);
+        if (status) status->setText(std::to_string(available) + " compatible extensions found.");
+    }
+
+    void StartInstall(const Online::ExtensionListing& listing, const Online::ExtensionPackage& package) {
+        if (activeDownload && activeDownload->GetState() == Online::ExtensionDownload::State::Running) {
+            if (status) status->setText("An extension is already downloading.");
+            return;
+        }
+        const std::filesystem::path root = manager.SettingsFile().parent_path();
+        if (root.empty()) {
+            if (status) status->setText("The project Plugins folder is unavailable.");
+            return;
+        }
+        std::unique_ptr<Online::IHttpClient> client = Online::CreatePlatformHttpClient();
+        if (!client) {
+            if (status) status->setText("The platform HTTP client is unavailable.");
+            return;
+        }
+        activeDownload = std::make_unique<Online::ExtensionDownload>(
+            std::move(client), listing, package, root);
+        if (status) status->setText("Downloading and verifying " + listing.displayName + "...");
+    }
+
+    void PollOnline() {
+        if (catalogLoading && catalogFuture.valid() &&
+            catalogFuture.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+            catalogLoading = false;
+            OpenCatalogResults(catalogFuture.get());
+        }
+        if (activeDownload) {
+            const Online::ExtensionDownload::State state = activeDownload->GetState();
+            if (state == Online::ExtensionDownload::State::Running) {
+                if (status) {
+                    status->setText("Downloading extension: " +
+                        std::to_string(static_cast<int>(activeDownload->Progress() * 100.0F)) + "%");
+                }
+            } else {
+                activeDownload->Wait();
+                const std::string message = activeDownload->Message();
+                if (state == Online::ExtensionDownload::State::Installed) {
+                    const std::filesystem::path installed = activeDownload->GetState() == Online::ExtensionDownload::State::Installed
+                        ? manager.SettingsFile().parent_path() / ".staging" : std::filesystem::path{};
+                    static_cast<void>(installed);
+                    const std::filesystem::path pluginFolder =
+                        manager.SettingsFile().parent_path() / activeDownload->Message();
+                    static_cast<void>(pluginFolder);
+                    if (status) status->setText(message + " Restart the editor to load the extension.");
+                } else if (status) {
+                    status->setText(message);
+                }
+                activeDownload.reset();
+                RebuildAll();
+            }
+        }
+    }
+
+    void OpenOnlineCatalogDialog() {
+        auto field = prism::make<prism::TextInput>(catalogUrl, "https://host/path/extension-catalog.json");
+        auto help = prism::make<prism::Label>(
+            "Enter a public HTTPS catalog URL. Packages are downloaded, SHA-256 verified and checked for this platform before installation.",
+            prism::FontRole::Small);
+        auto form = prism::vbox(8.0F);
+        form->add(help);
+        form->add(field);
+        const auto searchCatalog = [this, field] { SearchOnlineCatalog(field->text()); };
+        prism::showDialog("Online Extensions", form,
+            {prism::DialogButton{"Cancel", false, {}}, prism::DialogButton{"Search", true, searchCatalog}}, 560.0F);
+    }
+
     /// Switches `id` on or off. A plugin that needs others, is needed by others or is marked experimental
     /// asks first; "yes" changes the others with it.
     void Toggle(const std::string& id, const bool enable) {
@@ -743,6 +909,9 @@ prism::Ref<prism::Widget> EditorPluginsWindow::Build() {
         items.push_back(std::move(fresh));
         prism::showMenu(std::move(items), button->rect(), prism::PopupPlacement::Below);
     };
+    auto online = prism::make<prism::Button>("Online", prism::Icon::Globe, prism::ButtonStyle::Toolbar);
+    online->setTooltip("Browse and install extensions from a public HTTPS catalog");
+    online->onClick = [this] { m_impl->OpenOnlineCatalogDialog(); };
     impl.searchBox = prism::makeSearchField("Search plugins by name, description, author or capability");
     impl.searchBox->onChanged = [this](const std::string& text) {
         m_impl->search = text;
@@ -777,6 +946,7 @@ prism::Ref<prism::Widget> EditorPluginsWindow::Build() {
     auto toolbar = prism::hbox(8.0F);
     toolbar->setPadding(prism::Margin(8.0F, 6.0F, 8.0F, 6.0F));
     toolbar->add(add);
+    toolbar->add(online);
     toolbar->add(impl.searchBox, prism::Slot{1.0F});
     toolbar->add(settings);
 
@@ -917,6 +1087,7 @@ void EditorPluginsWindow::Frame() {
             }
         }
     }
+    if (m_impl != nullptr) m_impl->PollOnline();
     m_host.RenderWindow(m_window, {});
 }
 
