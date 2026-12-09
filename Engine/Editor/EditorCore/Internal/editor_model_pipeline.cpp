@@ -123,7 +123,7 @@ std::filesystem::path Editor::GetImportedModelPath(const std::filesystem::path& 
     const std::filesystem::path cacheRoot = m_services->GetDerivedArtifactCache().GetCacheRoot();
     std::filesystem::path importedRoot = cacheRoot.has_filename() ? cacheRoot.parent_path() : cacheRoot.parent_path().parent_path();
     importedRoot /= "Imported";
-    return (importedRoot / relativeSource).concat(".aemodel").lexically_normal();
+    return (importedRoot / relativeSource).concat(".amdl").lexically_normal();
 }
 
 namespace {
@@ -1482,7 +1482,7 @@ Asset::AssetGuid Editor::RegisterImportedModelArtifacts(const std::filesystem::p
         // Everything an import publishes beside the mesh it converted. Registering a GUID twice is
         // how the database answers an existing path, so this is idempotent by construction.
         if (extension == ".aemat" || extension == ".aematerial" || extension == ".aetex" ||
-            extension == ".aeskel") {
+            extension == ".aeskel" || extension == ".askl" || extension == ".amat" || extension == ".atex") {
             static_cast<void>(database.Register(it->path()));
         }
         it.increment(error);
