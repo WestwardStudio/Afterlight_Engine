@@ -46,7 +46,7 @@ using Math::Vector3;
         clip.rest.push_back(Asset::AnimationAssetRestBone{bone.name, bone.parent, bone.position, bone.rotation,
                                                              Vector3{1.0F, 1.0F, 1.0F}});
     }
-    for (const char* name : {"Hips", "UpperArm_L", "ForeArm_L", "IKFoot_L", "Root"}) {
+    for (const char* name : {"AE_Hips_CE", "AE_UpperArm_LE", "AE_ForeArm_LE", "AEI_IKFoot_LE", "AE_Root_CE"}) {
         const std::int32_t index = Retarget::FindBone(reference.skeleton, name);
         const Retarget::RetargetBone& bone = reference.skeleton.bones[static_cast<std::size_t>(index)];
         Asset::AnimationAssetBoneTrack track;
