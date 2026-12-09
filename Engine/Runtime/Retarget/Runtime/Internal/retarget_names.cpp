@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -214,7 +215,34 @@ std::string MakeBoneKey(const std::string_view rawName) {
     if (const auto cut = name.find_last_of(":|"); cut != std::string_view::npos) {
         name = name.substr(cut + 1U);
     }
-    const std::string lowered = Lower(name);
+    std::string lowered = Lower(name);
+    // Afterlight's own names carry an explicit semantic role and side. Strip those markers before
+    // matching the underlying humanoid key, while preserving the side so AE_* names round-trip.
+    std::optional<char> afterlightSide;
+    if (lowered.starts_with("aes_") || lowered.starts_with("aei_") || lowered.starts_with("aeh_")) {
+        name.remove_prefix(4U);
+    } else if (lowered.starts_with("ae_")) {
+        name.remove_prefix(3U);
+    } else {
+        // Non-Afterlight rigs keep their original naming and side rules.
+        name = name;
+    }
+    const bool afterlightName = name != rawName.substr(
+        rawName.find_last_of(":|") == std::string_view::npos ? 0U : rawName.find_last_of(":|") + 1U);
+    if (afterlightName) {
+        lowered = Lower(name);
+        if (lowered.ends_with("_le")) {
+            name.remove_suffix(3U);
+            afterlightSide = 'L';
+        } else if (lowered.ends_with("_re")) {
+            name.remove_suffix(3U);
+            afterlightSide = 'R';
+        } else if (lowered.ends_with("_ce")) {
+            name.remove_suffix(3U);
+            afterlightSide = 'C';
+        }
+        lowered = Lower(name);
+    }
     // Call of Duty XMODEL rigs: the joints that stand for a humanoid bone are that bone, whatever the game calls them
     // (j_mainroot is the hips, j_spineupper the chest, j_spine4 the upper chest ...).
     if (const char* const slot = CodHumanoidSlot(lowered); slot != nullptr) {
@@ -306,6 +334,9 @@ std::string MakeBoneKey(const std::string_view rawName) {
             continue;
         }
         parts.push_back(canonical);
+    }
+    if (afterlightSide.has_value()) {
+        side = *afterlightSide;
     }
     if (rigify) {
         ApplyRigifyRules(parts);
