@@ -1730,7 +1730,7 @@ TEST_F(SceneSerializerTest, CaptureThenRestore_ExternalGraphNodesKeepTheirTypeAn
 
 TEST_F(SceneSerializerTest, Restore_LegacyPoseDriveTraversalNodeMigratesToPoseSearch) {
     const std::string payloadText =
-        R"({"entities":[{"localId":0,"components":{"AnimationGraphComponent":{"parameters":[],"nodes":[{"id":1,"kind":0,"name":"Output","inputs":[2]},{"id":2,"kind":4,"name":"Traversal","inputs":[],"externalType":"posedrive.traversal_search","externalParameters":[{"name":"database","kind":2,"value":0.0,"text":"moves"},{"name":"traversal.rules","kind":2,"value":0.0,"text":"course"},{"name":"probe.position","kind":2,"value":0.0,"text":"feet"}]}]}}}]})";
+        R"({"entities":[{"localId":0,"components":{"AnimationGraphComponent":{"parameters":[],"nodes":[{"id":1,"kind":0,"name":"Output","inputs":[2]},{"id":2,"kind":19,"name":"Traversal","inputs":[],"externalType":"posedrive.traversal_search","externalParameters":[{"name":"database","kind":2,"value":0.0,"text":"moves"},{"name":"traversal.rules","kind":2,"value":0.0,"text":"course"},{"name":"probe.position","kind":2,"value":0.0,"text":"feet"}]}]}}}]})";
     const auto* const payloadBytes = reinterpret_cast<const std::byte*>(payloadText.data());
     const SceneSnapshot snapshot{
         Asset::EncodeAeFileEnvelope(SceneAssetType::Scene,
