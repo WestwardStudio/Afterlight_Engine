@@ -1728,6 +1728,27 @@ TEST_F(SceneSerializerTest, CaptureThenRestore_ExternalGraphNodesKeepTheirTypeAn
     EXPECT_TRUE(restoredManager.GetComponent<AnimationGraphComponent>(roots[0]).HasSameSettings(graph));
 }
 
+TEST_F(SceneSerializerTest, Restore_LegacyPoseDriveTraversalNodeMigratesToPoseSearch) {
+    const std::string payloadText =
+        R"({"entities":[{"localId":0,"components":{"AnimationGraphComponent":{"parameters":[],"nodes":[{"id":1,"kind":0,"name":"Output","inputs":[2]},{"id":2,"kind":4,"name":"Traversal","inputs":[],"externalType":"posedrive.traversal_search","externalParameters":[{"name":"database","kind":2,"value":0.0,"text":"moves"},{"name":"traversal.rules","kind":2,"value":0.0,"text":"course"},{"name":"probe.position","kind":2,"value":0.0,"text":"feet"}]}]}}}]})";
+    const auto* const payloadBytes = reinterpret_cast<const std::byte*>(payloadText.data());
+    const SceneSnapshot snapshot{
+        Asset::EncodeAeFileEnvelope(SceneAssetType::Scene,
+                                    std::vector<std::byte>{payloadBytes, payloadBytes + payloadText.size()}),
+        SceneAssetType::Scene};
+    const std::vector<Entity> roots = serializer.Restore(entityManager, snapshot);
+    ASSERT_EQ(roots.size(), 1U);
+    const AnimationGraphComponent& graph = entityManager.GetComponent<AnimationGraphComponent>(roots[0]);
+    ASSERT_EQ(graph.nodes.size(), 2U);
+    const AnimationGraphNode& migrated = graph.nodes[1];
+    EXPECT_EQ(migrated.externalType, "posedrive.pose_search");
+    const auto only = std::ranges::find(migrated.externalParameters, std::string("traversal.only"),
+                                        &AnimationExternalParameter::name);
+    ASSERT_NE(only, migrated.externalParameters.end());
+    EXPECT_EQ(only->kind, AnimationExternalValueKind::Bool);
+    EXPECT_FLOAT_EQ(only->value, 1.0F);
+}
+
 TEST_F(SceneSerializerTest, Restore_GraphsSavedBeforeExternalNodesStillLoad) {
     // The node JSON has none of the external keys an older save would lack.
     const std::string payloadText =
