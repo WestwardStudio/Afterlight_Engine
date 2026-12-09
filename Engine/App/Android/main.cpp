@@ -278,8 +278,14 @@ void ExtractProject(android_app* app) {
     cookedProject = std::filesystem::absolute(std::filesystem::path("cooked-project")/manifest);
 }
 void CopyPlugins(android_app* app) {
+    const std::filesystem::path root = app->activity->internalDataPath;
+    const std::filesystem::path destination = root / "Plugins";
     AAsset* index = AAssetManager_open(app->activity->assetManager, "plugins-files.txt", AASSET_MODE_BUFFER);
-    if (index == nullptr) return; // A runtime without bundled engine plugins is valid.
+    if (index == nullptr) {
+        // Remove plugins left by an older APK so an upgrade cannot keep loading stale binaries.
+        std::filesystem::remove_all(destination);
+        return; // A runtime without bundled engine plugins is valid.
+    }
     const auto length = AAsset_getLength64(index);
     if (length < 1 || length > 1024 * 1024) {
         AAsset_close(index);
@@ -295,9 +301,7 @@ void CopyPlugins(android_app* app) {
         for (const auto& part : path) if (part == ".." || part == ".") return false;
         return true;
     };
-    const std::filesystem::path root = app->activity->internalDataPath;
     const std::filesystem::path stage = root / "Plugins.extracting";
-    const std::filesystem::path destination = root / "Plugins";
     const std::filesystem::path backup = root / "Plugins.previous";
     std::filesystem::remove_all(stage);
     std::filesystem::create_directories(stage);
