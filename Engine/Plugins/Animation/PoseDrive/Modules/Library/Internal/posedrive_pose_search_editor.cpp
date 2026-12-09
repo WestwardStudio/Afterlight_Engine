@@ -190,6 +190,8 @@ void PoseSearchEditor::RefreshTags() {
 }
 
 void PoseSearchEditor::Refresh() {
+    if (m_shownRevision == m_revision) return;
+    m_shownRevision = m_revision;
     m_clips.Rows(static_cast<int>(m_document.Clips().size())).Refresh();
     m_clipSummary.Text(std::to_string(m_document.EnabledClipCount())+" of "+std::to_string(m_document.Clips().size())+" clips searchable");
     m_save.Enabled(m_document.IsDirty());m_undo.Enabled(m_document.CanUndo());m_redo.Enabled(m_document.CanRedo());
@@ -201,7 +203,7 @@ void PoseSearchEditor::Frame() {
     TickPreview();Refresh();
     if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}
 }
-void PoseSearchEditor::Changed(){Refresh();if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
+void PoseSearchEditor::Changed(){++m_revision;Refresh();if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
 void PoseSearchEditor::SetStatus(const std::string& text,bool error){if(m_status)m_status.Text(text).Color(error?"error":"dim");}
 void PoseSearchEditor::Save(){const auto r=m_document.Save();SetStatus(r.IsOk()?"Pose Database saved.":r.message,!r.IsOk());Changed();}
 std::vector<ae::MenuItem> PoseSearchEditor::Menus(){auto w=weak_from_this();return{

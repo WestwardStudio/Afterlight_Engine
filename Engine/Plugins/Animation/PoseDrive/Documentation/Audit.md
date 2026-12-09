@@ -865,3 +865,12 @@ Pose Database files can reference a schema by asset GUID. On open, the document 
 The engine asset extension registry and cooker recognize `.aesc`; the cooker validates the versioned envelope payload shape before including it in runtime content. Tests cover schema document persistence/undo, invalid schema refusal, database schema references, legacy embedded compatibility, plugin asset registration and asset extension/cooker classification.
 
 **Verification limit:** code is committed to `fix/posedrive-android-mobile-support`, but no Actions run or combined status is available for the current commits. This work is not build-verified until the PoseDrive and Asset test targets and Windows/Linux/Android builds pass.
+
+
+### 21.27 Dedicated Pose Search workspace and Movement ownership (2026-12-10)
+
+A standalone Pose Search window can now be opened from a Pose Database editor. It opens the same saved database document in its own workspace and viewport, lists the database's animation clips and authored tags, previews/scrubs the selected animation, highlights schema-read joints, and hosts the Movement categories and test panel. The Movement pane is no longer built into the Pose Database editor; its category data remains serialized in the database document and is edited through the Pose Search workspace.
+
+The Pose Database editor retains its clip-authoring, schema compatibility, build and database-inspection responsibilities. Its toolbar saves pending database edits before opening the Pose Search workspace, preventing the preview window from silently loading stale on-disk content.
+
+**Current scope:** this workspace previews database clips and exposes movement/tag inspection. Router-backed source selection and actual live query/candidate-cost debugging remain the next Pose Search integration work. No CI run is available for this commit yet.

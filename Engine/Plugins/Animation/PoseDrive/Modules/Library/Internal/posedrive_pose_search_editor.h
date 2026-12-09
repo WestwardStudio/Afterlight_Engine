@@ -49,6 +49,7 @@ private:
     double m_time = 0.0;
     std::chrono::steady_clock::time_point m_lastTick{};
     bool m_ticked = false;
+    std::uint64_t m_revision = 1U, m_shownRevision = 0U;
     std::shared_ptr<const PoseClip> m_previewClip;
     ae::View m_view;
     std::shared_ptr<MovementPane> m_movement;
