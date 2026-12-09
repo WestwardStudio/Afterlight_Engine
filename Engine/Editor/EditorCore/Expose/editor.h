@@ -1818,7 +1818,7 @@ public:
     /// Computes the elevated world-space origin above the y = 0 studio floor for a VFX system's fixed bounds.
     [[nodiscard]] static Math::Vector3 ResolveVfxPreviewOrigin(const Math::Aabb& fixedBounds) noexcept;
 
-    /// Opens the `.aefx` at `absolutePath` in the VFX Editor (replacing any open document).
+    /// Opens the `.avfx` at `absolutePath` in the VFX Editor (replacing any open document).
     [[nodiscard]] bool OpenVfxEditor(const std::filesystem::path& absolutePath);
     /// Background-loads a particle-system document, then publishes it on the editor thread.
     [[nodiscard]] bool RequestOpenVfxEditor(const std::filesystem::path& absolutePath);
@@ -1850,11 +1850,11 @@ public:
     [[nodiscard]] std::uint64_t RenderVfxPreview(const Math::Vector2& size, Math::Vector2& outUsed,
                                                     const EditorViewportInput& input);
     [[nodiscard]] VfxEditSession* VfxEditSessionPtr() noexcept { return m_vfxEdit.get(); }
-    /// Creates a new `.aefx` in `directory` from a built-in template; returns its path (empty on failure).
+    /// Creates a new `.avfx` in `directory` from a built-in template; returns its path (empty on failure).
     [[nodiscard]] std::filesystem::path CreateParticleSystemAsset(const std::filesystem::path& directory,
                                                                      const std::string& name,
                                                                      VFX::ParticleTemplateKind kind);
-    /// The Asset Table thumbnail of a `.aefx`: its particles at 60% of the duration.
+    /// The Asset Table thumbnail of a `.avfx`: its particles at 60% of the duration.
     [[nodiscard]] std::uintptr_t GetVfxThumbnail(const std::filesystem::path& relativePath);
     void ClearVfxThumbnailCache() noexcept;
     void InvalidateVfxThumbnailCache(const std::filesystem::path& absolutePath);
@@ -2384,7 +2384,7 @@ private:
         WidgetBlueprint,
         Audio,
         Font,
-        /// A Particle System (`.aefx`): opens in the VFX / Particle Graph Editor.
+        /// A Particle System (`.avfx`): opens in the VFX / Particle Graph Editor.
         ParticleSystem,
         /// A Material Graph (`.aematgraph`): opens in the Material Graph Editor.
         MaterialGraph,

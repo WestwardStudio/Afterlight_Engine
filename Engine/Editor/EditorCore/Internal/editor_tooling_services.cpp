@@ -39,11 +39,19 @@ namespace {
 }
 
 [[nodiscard]] bool IsSearchableAssetExt(const std::string& ext) {
-    return ext == ".aescene" || ext == ".ascn" || ext == ".aematerial" || ext == ".aemat" ||
+    return ext == ".aescene" || ext == ".ascn" || ext == ".aematerial" || ext == ".aemat" || ext == ".amat" ||
            ext == ".aeprefab" || ext == ".apfb" || ext == ".aentity" || ext == ".aent" ||
-           ext == ".aematgraph" || ext == ".aebp" || ext == ".abp" || ext == ".aefx" ||
-           ext == ".avfx" || ext == ".aeanim" || ext == ".aanm" ||
-           ext == ".json" || ext == ".glsl" || ext == ".aeproject";
+           ext == ".aewbp" || ext == ".awbp" || ext == ".aematgraph" || ext == ".aebp" || ext == ".abp" ||
+           ext == ".aefx" || ext == ".avfx" || ext == ".aeanim" || ext == ".aanm" ||
+           ext == ".aeanimlib" || ext == ".aanl" || ext == ".aeskel" || ext == ".askl" ||
+           ext == ".aemontage" || ext == ".amnt" || ext == ".aefont" || ext == ".afnt" ||
+           ext == ".aeaudio" || ext == ".aaud" || ext == ".aetable" || ext == ".atbl" ||
+           ext == ".aeposedb" || ext == ".apdb" || ext == ".aeposerouter" || ext == ".aprtr" ||
+           ext == ".aetraversal" || ext == ".atrv" || ext == ".aeenvironment" || ext == ".aenv" ||
+           ext == ".aeinteraction" || ext == ".aint" || ext == ".aetakedown" || ext == ".atkd" ||
+           ext == ".aeshader" || ext == ".ashd" || ext == ".aetex" || ext == ".atex" ||
+           ext == ".aemodel" || ext == ".amdl" || ext == ".aebp" || ext == ".abp" ||
+           ext == ".aemat" || ext == ".amat" || ext == ".json" || ext == ".glsl" || ext == ".aeproject";
 }
 
 } // namespace

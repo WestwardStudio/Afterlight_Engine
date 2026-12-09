@@ -2293,7 +2293,7 @@ void EditorAssetTable::CreateParticleSystem() {
     };
 
     auto form = prism::vbox(8.0F);
-    auto intro = prism::make<prism::Label>("Choose a name and starting template for the new VFX asset (.aefx).", prism::FontRole::Small);
+    auto intro = prism::make<prism::Label>("Choose a name and starting template for the new VFX asset (.avfx).", prism::FontRole::Small);
     intro->setColor(prism::ThemeColor(&prism::Theme::textDim));
     form->add(intro);
     form->add(makeFieldBlock("Asset Name", name));
