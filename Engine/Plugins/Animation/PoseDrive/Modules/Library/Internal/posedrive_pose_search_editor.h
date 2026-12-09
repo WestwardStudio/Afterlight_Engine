@@ -3,9 +3,9 @@
 #pragma once
 
 #include "ae_plugin.hpp"
+#include "posedrive_api.h"
 #include "posedrive_document.h"
 #include "posedrive_movement_pane.h"
-#include "posedrive_mirror_table.h"
 
 #include <chrono>
 #include <functional>
@@ -74,7 +74,8 @@ private:
     std::vector<PoseSearchMatch> m_matches;
     AssetId m_previewGuid = 0U;
     bool m_previewLooping = false, m_previewMirrored = false;
-    MirrorTable m_previewMirrorTable;
+    bool m_previewMirrorX = true;
+    std::vector<std::pair<std::string, std::string>> m_previewMirrorPairs;
     std::string m_filterTag;
     ae::View m_view;
     std::shared_ptr<MovementPane> m_movement;

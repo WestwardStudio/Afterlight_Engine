@@ -244,6 +244,27 @@ void WaitForBuilds() {
     DatabaseBuildJob::WaitForAllJobs();
 }
 
+void MirrorPreviewPose(const std::span<PosedJoint> pose, const std::span<const ClipBone> bones,
+                       const std::span<const std::pair<std::string, std::string>> pairs, const bool reflectX) noexcept {
+    if (pose.size() != bones.size()) return;
+    for (const auto& [leftName, rightName] : pairs) {
+        std::size_t left = bones.size();
+        std::size_t right = bones.size();
+        for (std::size_t i = 0U; i < bones.size(); ++i) {
+            if (bones[i].name == leftName) left = i;
+            else if (bones[i].name == rightName) right = i;
+        }
+        if (left == bones.size() || right == bones.size()) continue;
+        std::swap(pose[left].x, pose[right].x);
+        std::swap(pose[left].y, pose[right].y);
+        std::swap(pose[left].z, pose[right].z);
+    }
+    for (PosedJoint& joint : pose) {
+        if (reflectX) joint.x = -joint.x;
+        else joint.z = -joint.z;
+    }
+}
+
 std::vector<PosedJoint> SamplePose(const PoseClip& clip, const double timeSeconds, const bool looping) {
     const std::vector<PoseDrive::PosedJoint> pose = SampleClipPose(clip, timeSeconds, looping);
     std::vector<PosedJoint> out;
