@@ -57,6 +57,6 @@ The final side token is:
 | `LE` | Left |
 | `RE` | Right |
 
-Examples: `AE_Pelvis_CE`, `AE_Spine_CE`, `AE_UpperArm_LE`, `AE_UpperArm_RE`, `AES_Hand_LE`, `AEI_Foot_RE`, `AEH_Knee_LE`.
+Examples: `AE_Hips_CE`, `AE_Spine_CE`, `AE_UpperArm_LE`, `AE_UpperArm_RE`, `AES_Hand_LE`, `AEI_Foot_RE`, `AEH_Knee_LE`.
 
 Use `MakeAfterlightBoneName()` to format a canonical retarget bone key. The existing `MakeBoneKey()` and `MakeHumanoidBoneName()` contracts remain intact for reference-skeleton and imported-rig compatibility. Imported Mixamo, Unreal, and Call of Duty bone names are source data: map them through the retarget matcher rather than renaming source joints in place.
