@@ -1150,7 +1150,7 @@ void TakedownEditor::TickPreview() {
 
 std::vector<std::string> TakedownEditor::ProjectLibraries() const {
     std::vector<std::string> paths;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeanimlib")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".acast")) {
         paths.push_back(file.path);
     }
     std::ranges::sort(paths);
