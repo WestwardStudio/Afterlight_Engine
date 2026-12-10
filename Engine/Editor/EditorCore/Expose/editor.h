@@ -2831,7 +2831,7 @@ private:
     [[nodiscard]] std::optional<Asset::AssetGuid> DrawAssetPicker(const char* id, Asset::AssetGuid value,
                                                                       const std::string& extension,
                                                                       const std::string& title = {});
-    /// The texture asset a slot should hold for the file the author picked: the published `.aetex`
+    /// The texture asset a slot should hold for the file the author picked: the published `.asset`
     /// beside a source image when one is already there, otherwise the source imported to one now,
     /// otherwise the source itself registered - the last case is a slot that still draws (the
     /// runtime loader decodes a source image) rather than one silently left empty.
@@ -2845,7 +2845,7 @@ private:
     [[nodiscard]] static std::filesystem::path FindTextureSource(const std::filesystem::path& texturePath);
     /// How the source image `source` is imported: its `.aeimport` sidecar when it has one, else the defaults.
     [[nodiscard]] static Asset::TextureImportSettings LoadTextureImportSettings(const std::filesystem::path& source);
-    /// Saves `settings` as `source`'s sidecar and imports it again to the `.aetex` beside it, so every
+    /// Saves `settings` as `source`'s sidecar and imports it again to the `.asset` beside it, so every
     /// material and slot using that texture shows the new import. False when the import fails.
     [[nodiscard]] bool ReimportTexture(const std::filesystem::path& source, const Asset::TextureImportSettings& settings);
     /// The mesh of a model file: a `.asset` is registered as it stands, and a model source
@@ -2860,7 +2860,7 @@ private:
     /// source as a fallback and here it cannot, so a conversion that fails yields no GUID at all
     /// rather than a reference that is guaranteed to stay invisible.
     [[nodiscard]] Asset::AssetGuid PublishModelSource(const std::filesystem::path& absolutePath);
-    /// The normal map a colour picture implies, published beside it as <stem>_normal.aetex: slope
+    /// The normal map a colour picture implies, published beside it as <stem>_normal.asset: slope
     /// derived from the picture's own light and shade, so a material that only has an albedo still
     /// catches a light the way a surface does. An already derived map beside the albedo is reused
     /// rather than derived again. Empty when the texture cannot be read or the map cannot be saved.
@@ -3847,7 +3847,7 @@ private:
     /// checking reads and decodes the file.
     std::optional<std::string> m_scriptLoadCheckedPath;
     std::string m_scriptLoadProblem;
-    /// A `.aeshader` asset currently open for in-inspector editing.
+    /// A `.ashd` asset currently open for in-inspector editing.
     struct ShaderAssetEditState final {
         std::filesystem::path path;
         Asset::ShaderAsset shader;
@@ -3859,7 +3859,7 @@ private:
         bool isOpen = false;
         bool openRequested = false;
         std::filesystem::path targetDirectory;
-        std::string shaderPathText = "NewShader.aeshader";
+        std::string shaderPathText = "NewShader.ashd";
         int shaderTypeIndex = 0;
         std::function<void(const std::filesystem::path&)> onShaderCreated = nullptr;
     };
