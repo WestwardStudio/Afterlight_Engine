@@ -15,6 +15,7 @@
 
 #include "editor.h"
 #include "material_asset.h"
+#include "material_graph_asset.h"
 
 #include "prism/Application.h"
 #include "prism/Menu.h"
@@ -131,15 +132,18 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
 }
 
 Asset::AssetGuid EditorDetails::PublishPicked(const std::filesystem::path& absolute) {
-    // What a slot holds is always the asset the runtime reads: a model source becomes a typed .asset,
-    // an image a typed .asset Texture, anything else is registered as it is.
-    if (HasExtension(kModelSources, absolute) || Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Mesh) {
+    // Raw sources are imported; already-published typed assets are registered as-is.
+    if (HasExtension(kModelSources, absolute)) {
         return m_editor.PublishModelSource(absolute);
     }
     if (HasExtension(kImageSources, absolute)) {
         return m_editor.PublishTextureSource(absolute);
     }
     if (Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Shader) {
+        Asset::MaterialGraphAsset graph;
+        if (!Asset::LoadMaterialGraphAsset(absolute, graph)) {
+            return {};
+        }
         return MaterialForGraph(absolute);
     }
     const Asset::AssetGuid guid = m_editor.m_services->GetAssetDatabase().Register(absolute);
