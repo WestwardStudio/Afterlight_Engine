@@ -68,6 +68,7 @@ private:
         std::string title;                    ///< "Mesh", "Material", "Texture" ...
         std::vector<std::string> listed;      ///< project files shown, by extension
         std::vector<std::string> loadable;    ///< what Load... / Import... accept
+        std::vector<Asset::AssetKind> assetKinds; ///< envelope kinds accepted when several types share an extension
         bool shapes = false;                  ///< built-in shapes (a MeshInstance3D's mesh)
         bool newMaterial = false;
     };
@@ -147,7 +148,7 @@ private:
 /// Wraps an asset slot so a file dragged from the Asset Library onto it is used (`use`), when its
 /// extension is one of `kinds`. The slot highlights while a usable file is over it.
 [[nodiscard]] prism::Ref<prism::Widget> WithAssetDrop(std::function<std::filesystem::path()> contentRoot, prism::Ref<prism::Widget> slot,
-                                                         std::vector<std::string> kinds,
+                                                         std::vector<std::string> kinds, std::vector<Asset::AssetKind> assetKinds,
                                                          std::function<void(const std::filesystem::path&)> use);
 
 } // namespace AE::Editor
