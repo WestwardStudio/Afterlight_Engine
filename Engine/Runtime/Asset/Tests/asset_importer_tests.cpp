@@ -139,11 +139,11 @@ TEST_F(AssetImporterTest, CanonicalExtensionsAreOnlyTheCurrentAssetFormats) {
         EXPECT_EQ(*actual, extension);
         EXPECT_EQ(CanonicalAssetExtensionForExtension("." + std::string{extension}), extension);
     }
-    constexpr std::array<std::string_view, 24> kRetired{{
+    constexpr std::array<std::string_view, 25> kRetired{{
         "aescene", "aentity", "aeprefab", "aemodel", "aetex", "aemat", "aeshader",
         "aeanim", "aeskel", "aeanimlib", "aebp", "aewbp", "aefx", "aeaudio",
         "aefont", "aetable", "aemontage", "aeposedb", "aeposerouter", "aetraversal",
-        "aeenvironment", "aeinteraction", "aetakedown", "aesc",
+        "aeenvironment", "aeinteraction", "aetakedown", "aesc", "aemontagelib",
     }};
     for (const std::string_view extension : kRetired) {
         EXPECT_EQ(CanonicalAssetExtensionForExtension(extension), std::nullopt) << extension;
@@ -228,10 +228,10 @@ TEST_F(AssetImporterTest, Import_RegistrationFailureReturnsInvalidAfterSuccessfu
     std::filesystem::remove(destinationPath);
 }
 
-TEST_F(AssetImporterTest, PoseSchemaExtensionMapsToItsDedicatedEnvelopeKind) {
-    EXPECT_EQ(ExpectedAssetKindForExtension(".aesc"), AssetKind::PoseSchema);
-    EXPECT_TRUE(IsCookableNativeEnvelopeExtension(".aesc"));
-    EXPECT_EQ(ClassifyImportSourceKindForExtension(".aesc"), AssetImportSourceKind::PoseSchemaEnvelope);
+TEST_F(AssetImporterTest, PoseSchemaUsesGenericAssetEnvelope) {
+    EXPECT_EQ(ExpectedAssetKindForExtension(".asset"), std::nullopt);
+    EXPECT_TRUE(IsCookableNativeEnvelopeExtension(".asset"));
+    EXPECT_EQ(ClassifyImportSourceKindForExtension(".asset"), AssetImportSourceKind::GenericAssetEnvelope);
     EXPECT_EQ(AssetImportSourceKindLabel(AssetImportSourceKind::PoseSchemaEnvelope), "poseSchemaEnvelope");
 }
 
@@ -253,9 +253,9 @@ TEST_F(AssetImporterTest, Import_GenericImporter_CopiesFileAndRegistersGuid) {
 }
 
 TEST_F(AssetImporterTest, Import_GenericImporter_CreatesMissingDestinationDirectories) {
-    const std::filesystem::path sourcePath = "ae_asset_importer_nested_source.aemodel";
+    const std::filesystem::path sourcePath = "ae_asset_importer_nested_source.asset";
     const std::filesystem::path destinationDirectory = "ae_asset_importer_nested_destination";
-    const std::filesystem::path destinationPath = destinationDirectory / "nested" / "asset.aemodel";
+    const std::filesystem::path destinationPath = destinationDirectory / "nested" / "asset.asset";
     std::filesystem::remove(sourcePath);
     std::filesystem::remove_all(destinationDirectory);
     WriteFixtureFile(sourcePath, "typed AE envelope import");
@@ -383,8 +383,8 @@ TEST(AssetImportSettingsTest, TextImportSettings_CacheVersionIsStable) {
 }
 
 TEST_F(AssetImporterTest, Import_TypedAEEnvelopeExtensions_CopyAndRegisterGuid) {
-    constexpr std::array<std::string_view, 4> kTypedEnvelopeExtensions = {
-        ".aemodel", ".aetex", ".aeshader", ".aemat"};
+    constexpr std::array<std::string_view, 7> kTypedEnvelopeExtensions = {
+        ".asset", ".arig", ".acast", ".astd", ".aorm", ".ashd", ".acpp"};
 
     for (const std::string_view extension : kTypedEnvelopeExtensions) {
         const std::filesystem::path sourcePath =
@@ -421,7 +421,7 @@ TEST_F(AssetImporterTest, Import_RawShaderSource_InfersStageAndPublishesTypedEnv
         const std::filesystem::path sourcePath =
             std::string("ae_asset_importer_raw_shader_source") + std::string(expected.extension);
         const std::filesystem::path destinationPath =
-            std::string("ae_asset_importer_raw_shader_destination") + std::string(expected.extension) + ".aeshader";
+            std::string("ae_asset_importer_raw_shader_destination") + std::string(expected.extension) + ".ashd";
         std::filesystem::remove(sourcePath);
         std::filesystem::remove(destinationPath);
         WriteFixtureFile(sourcePath, "#version 450\nvoid main() {}\n");
@@ -442,7 +442,7 @@ TEST_F(AssetImporterTest, Import_RawShaderSource_InfersStageAndPublishesTypedEnv
 
 TEST_F(AssetImporterTest, Import_RawShaderSource_RejectsEmptySourceAndPreservesDestination) {
     const std::filesystem::path sourcePath = "ae_asset_importer_raw_shader_empty.vert";
-    const std::filesystem::path destinationPath = "ae_asset_importer_raw_shader_empty.aeshader";
+    const std::filesystem::path destinationPath = "ae_asset_importer_raw_shader_empty.ashd";
     std::filesystem::remove(sourcePath);
     std::filesystem::remove(destinationPath);
     WriteFixtureFile(destinationPath, "prior typed shader");
