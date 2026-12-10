@@ -25,12 +25,23 @@ PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
 - **Pose search**: a Pose Database (cooked from clips by a schema) is searched by a Rust core (scalar, AVX2 and NEON
   kernels; linear scan, KD-tree and VP-tree, chosen by measurement). The Pose Search graph node, the Pose Router and the
   traversal node use it. Numbers: `Documentation/Benchmarks.md`.
-- **Movement, traversal, interaction, takedown**: data assets (`.aerouter`, `.aetraversal`, `.aeenvironment`,
-  `.aeinteraction`, `.aetakedown`) with editors, and runtime code that picks and runs them.
 
-## Starting a takedown from the game
+## Canonical asset formats
 
-A takedown needs no animation and no node on the characters: PoseDrive plays the row's clips on both of them over
+- `.asset`: general engine assets; the envelope AssetKind distinguishes scenes, prefabs, meshes, textures, audio, VFX, data tables and PoseDrive data.
+- `.arig`: rig and bone hierarchy.
+- `.acast`: animation clips, animation libraries, motion montages and montage libraries, distinguished by AssetKind.
+- `.astd`: standard materials.
+- `.aorm`: packed occlusion/roughness/metallic texture data.
+- `.ashd`: shaders and shader graphs.
+- `.acpp`: C++-authored Blueprint graphs.
+- `.plugin`: plugin manifest.
+- **Movement, traversal and interaction**: typed `.asset` data files. Their internal asset kinds keep Pose Database,
+  Pose Router, Traversal Rules, Environment Profile and Interaction data distinct without inventing per-feature extensions.
+
+## Current interaction runtime note
+
+The current directed-interaction implementation (still named Takedown in this branch pending the approved consolidation) needs no animation and no node on the characters: PoseDrive plays the row's clips on both of them over
 `ae.character.v1`, places them, and hands them over (release or ragdoll, `ae.ragdoll.v1`) as the row says. The game
 calls plugin commands (`ae.commands.v1`); a Blueprint or script calls them with the **Call Plugin Command** node
 (`plugin.call` in script) and reads the answer with the Plugins nodes. The characters are named by their entity id
