@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -114,9 +116,12 @@ public:
     [[nodiscard]] std::size_t Count() const;
     /// The names of the registered types, in order.
     [[nodiscard]] std::vector<std::string> Names() const;
+    /// Changes when a type is added or removed, including reloads under the same name.
+    [[nodiscard]] std::uint64_t Revision() const noexcept { return m_revision.load(); }
 
 private:
     mutable std::mutex m_mutex;
+    std::atomic<std::uint64_t> m_revision{0U};
     std::unordered_map<std::string, std::shared_ptr<const IAnimationExternalNodeType>> m_types;
 };
 

@@ -13,12 +13,20 @@ bool AnimationExternalNodeRegistry::Register(std::shared_ptr<const IAnimationExt
         return false;
     }
     std::lock_guard lock(m_mutex);
-    return m_types.emplace(std::string{type->TypeName()}, std::move(type)).second;
+    if (!m_types.emplace(std::string{type->TypeName()}, std::move(type)).second) {
+        return false;
+    }
+    ++m_revision;
+    return true;
 }
 
 bool AnimationExternalNodeRegistry::Unregister(const std::string_view typeName) {
     std::lock_guard lock(m_mutex);
-    return m_types.erase(std::string{typeName}) > 0U;
+    if (m_types.erase(std::string{typeName}) == 0U) {
+        return false;
+    }
+    ++m_revision;
+    return true;
 }
 
 std::shared_ptr<const IAnimationExternalNodeType> AnimationExternalNodeRegistry::Find(const std::string_view typeName) const {

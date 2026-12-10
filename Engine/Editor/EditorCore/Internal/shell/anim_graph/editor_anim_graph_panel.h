@@ -139,6 +139,7 @@ private:
     Editor& m_editor;
     Editor::AnimationGraphPanelView m_view;
     std::shared_ptr<prism::BlueprintGraph> m_graph;
+    std::uint64_t m_nodeLibraryRevision = 0U;
     std::shared_ptr<prism::StackSwitcher> m_canvas;
     std::shared_ptr<StateMachineView> m_stateView;
     std::shared_ptr<BlendSpaceView> m_spaceView;

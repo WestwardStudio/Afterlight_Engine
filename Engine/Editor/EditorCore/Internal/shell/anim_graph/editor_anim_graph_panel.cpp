@@ -160,6 +160,7 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::Build() {
     features.comments = true;            // C: a comment box around the selection
     m_graph->setFeatures(features);
     m_graph->clear();
+    m_nodeLibraryRevision = Scene::AnimationExternalNodes().Revision();
     m_graph->setNodeLibrary(NodeLibrary());
     m_graph->onSpawn = [this](const prism::BlueprintNodeSpec& spec, const prism::Vec2 world) { return Spawn(spec, world); };
     m_graph->onCommit = [this](const std::string&) { ApplyGraphEdit(); };
@@ -396,7 +397,7 @@ std::vector<prism::BlueprintNodeSpec> EditorAnimGraphPanel::NodeLibrary() const 
         prism::BlueprintNodeSpec spec;
         spec.category = "Plugins";
         spec.name = ExternalNodeLabel(type);
-        spec.keywords = AnimationGraphKindHelp(Kind::External);
+        spec.keywords = type + " " + AnimationGraphKindHelp(Kind::External);
         spec.make = [this, type] {
             Node node;
             node.id = 1U;
@@ -599,7 +600,12 @@ int EditorAnimGraphPanel::Spawn(const prism::BlueprintNodeSpec& spec, const pris
             added = AddAnimationGraphNode(g.nodes, *kind, Math::Vector2{world.x, world.y});
             if (added != 0U && !externalType.empty()) {
                 if (const auto made = std::ranges::find(g.nodes, added, &Node::id); made != g.nodes.end()) {
-                    Scene::InitializeAnimationExternalNode(*made, externalType);
+                    if (!Scene::InitializeAnimationExternalNode(*made, externalType)) {
+                        // A plugin can unload while a palette created from its types is still open.
+                        g.nodes.erase(made);
+                        added = 0U;
+                        return;
+                    }
                     made->name = ExternalNodeLabel(externalType);
                 }
             }
@@ -715,6 +721,14 @@ void EditorAnimGraphPanel::Refresh(const double deltaSeconds, const bool shown) 
     }
     if (!shown || !m_graph) {
         return;
+    }
+    const std::uint64_t revision = Scene::AnimationExternalNodes().Revision();
+    if (revision != m_nodeLibraryRevision) {
+        m_graph->setNodeLibrary(NodeLibrary());
+        m_nodeLibraryRevision = revision;
+        // Existing External nodes may have gained or lost their setting fields too.
+        m_shown.reset();
+        m_sideDirty = true;
     }
     m_view = m_editor.SyncAnimationGraphView();
     const Graph* graph = GraphPtr();
