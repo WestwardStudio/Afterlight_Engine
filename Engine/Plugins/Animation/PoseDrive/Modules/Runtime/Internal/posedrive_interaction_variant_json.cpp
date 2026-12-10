@@ -116,18 +116,21 @@ Handoff LegacyExit(const InteractionExit& exit) {
     return {type, exit.clip, exit.blendSeconds, exit.impulse};
 }
 
+TakedownRow ToCompatibilityRow(const InteractionSet& pair, const DirectedInteractionProfile& directed) {
+    const auto anchor = directed.anchor == InteractionAnchor::Initiator ? AnchorSide::Attacker :
+                        directed.anchor == InteractionAnchor::Recipient ? AnchorSide::Victim : AnchorSide::Between;
+    return TakedownRow{pair.id, directed.initiator, directed.recipient, pair, anchor,
+                       directed.approachDistanceTolerance, directed.approachAngleTolerance,
+                       {LegacyExit(directed.completed.initiator), LegacyExit(directed.completed.recipient)},
+                       {LegacyExit(directed.interrupted.initiator), LegacyExit(directed.interrupted.recipient)}};
+}
+
 std::string ValidateDirected(const InteractionSet& pair, const DirectedInteractionProfile& directed) {
     // Keep the existing directed-runtime rules until the runtime migration lands.
     if (AnchorName(directed.anchor).empty() || ExitName(directed.completed.initiator.kind).empty() ||
         ExitName(directed.completed.recipient.kind).empty() || ExitName(directed.interrupted.initiator.kind).empty() ||
         ExitName(directed.interrupted.recipient.kind).empty()) return "invalid anchor or exit kind";
-    const auto anchor = directed.anchor == InteractionAnchor::Initiator ? AnchorSide::Attacker :
-                        directed.anchor == InteractionAnchor::Recipient ? AnchorSide::Victim : AnchorSide::Between;
-    const TakedownRow row{pair.id, directed.initiator, directed.recipient, pair, anchor,
-                          directed.approachDistanceTolerance, directed.approachAngleTolerance,
-                          {LegacyExit(directed.completed.initiator), LegacyExit(directed.completed.recipient)},
-                          {LegacyExit(directed.interrupted.initiator), LegacyExit(directed.interrupted.recipient)}};
-    return ValidateTakedownSet(TakedownSet{pair.id, {}, {row}});
+    return ValidateTakedownSet(TakedownSet{pair.id, {}, {ToCompatibilityRow(pair, directed)}});
 }
 
 } // namespace
@@ -148,6 +151,21 @@ std::string ValidateInteractionVariants(const InteractionVariants& asset) {
     identity.id = asset.id;
     identity.library = asset.library;
     return ValidateInteractionSet(identity);
+}
+
+bool ProjectDirectedInteractions(const InteractionVariants& asset, TakedownSet& playback) {
+    if (!ValidateInteractionVariants(asset).empty()) {
+        return false;
+    }
+    TakedownSet converted{asset.id, asset.library, {}};
+    for (const auto& variant : asset.variants) {
+        if (variant.directed) converted.rows.push_back(ToCompatibilityRow(variant.pair, *variant.directed));
+    }
+    if (converted.rows.empty()) {
+        return false;
+    }
+    playback = std::move(converted);
+    return true;
 }
 
 InteractionResult ParseInteractionVariants(const std::string_view source, InteractionVariants& out) {

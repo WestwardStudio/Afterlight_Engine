@@ -65,6 +65,10 @@ struct InteractionVariants final {
 [[nodiscard]] std::string SelectRegularInteraction(const InteractionVariants& asset, std::string_view selection,
                                                    InteractionSet& out);
 
+struct TakedownSet;
+/// Adapt directed variants to the compatibility session implementation. There is one session owner.
+[[nodiscard]] bool ProjectDirectedInteractions(const InteractionVariants& asset, TakedownSet& playback);
+
 /// Read the old single-interaction file into one variant. Does not write or modify the source.
 [[nodiscard]] InteractionResult ImportSingleInteraction(std::string_view source, InteractionVariants& out);
 /// Read the old directed-interaction file into variants. Does not write or modify the source.

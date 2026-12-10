@@ -182,6 +182,22 @@ TEST(InteractionVariantsTest, ProjectsSelectedOrdinaryVariantUsingSharedAssetIde
     EXPECT_EQ(view.roles[0].clip, "return-clip");
 }
 
+TEST(InteractionVariantsTest, ProjectsOnlyDirectedRowsIntoTheCompatibilitySession) {
+    TakedownSet legacy = MakeSet();
+    legacy.library = "Animations/moves.acast";
+    InteractionVariants converted;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(legacy), converted).IsValid());
+    InteractionSet ordinary = converted.variants.front().pair;
+    ordinary.id = "regular";
+    converted.variants.push_back({ordinary, std::nullopt});
+    TakedownSet playback;
+    ASSERT_TRUE(ProjectDirectedInteractions(converted, playback));
+    EXPECT_EQ(playback, legacy);
+    converted.variants.erase(converted.variants.begin(), converted.variants.begin() + 2);
+    EXPECT_FALSE(ProjectDirectedInteractions(converted, playback));
+    EXPECT_EQ(playback, legacy);
+}
+
 TEST(TakedownSetTest, OptionalPartsHaveDefaults) {
     const std::string json = R"({"schemaVersion":1,"id":"x","rows":[{"id":"r","attacker":"a","victim":"v","pair":{"roles":[
         {"id":"a","clip":"ca"},{"id":"v","clip":"cv"}]}}]})";
