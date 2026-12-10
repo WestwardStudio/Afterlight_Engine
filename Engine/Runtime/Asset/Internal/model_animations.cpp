@@ -258,7 +258,7 @@ bool SplitEmbeddedClipPath(const std::filesystem::path& path, std::filesystem::p
         return false;
     }
     const std::string file = text.substr(0U, hash);
-    if (file.size() < 8U || file.compare(file.size() - 8U, 8U, ".aemodel") != 0) {
+    if (file.size() < 8U || file.compare(file.size() - 8U, 8U, ".asset") != 0) {
         return false;
     }
     outModel = std::filesystem::path{std::u8string_view{reinterpret_cast<const char8_t*>(file.data()), file.size()}};
@@ -276,7 +276,7 @@ std::string AssetDisplayName(const std::filesystem::path& path) {
     if (!SplitEmbeddedClipPath(path, model, take)) {
         return utf8Of(path.stem());
     }
-    // "Hero.fbx.aemodel" reads as "Hero".
+    // "Hero.fbx.asset" reads as "Hero".
     std::filesystem::path owner = model.stem();
     while (owner.has_extension()) {
         owner = owner.stem();
