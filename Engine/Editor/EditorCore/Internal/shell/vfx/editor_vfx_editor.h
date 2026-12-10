@@ -35,6 +35,8 @@ class TreeView;
 
 namespace AE::Editor {
 
+namespace Tests { struct EditorAccess; }
+
 class Editor;
 class EditorHost;
 class DocumentTab;
@@ -64,6 +66,7 @@ public:
     [[nodiscard]] prism::BlueprintGraph* GraphWidget() noexcept { return m_graph.get(); }
 
 private:
+    friend struct Tests::EditorAccess;
     [[nodiscard]] prism::Ref<prism::Widget> Build();
     [[nodiscard]] prism::Ref<prism::Widget> BuildTitleBar();
     [[nodiscard]] prism::Ref<prism::Widget> BuildToolbar();
@@ -98,12 +101,10 @@ private:
     std::shared_ptr<prism::Button> m_seedButton;
     std::shared_ptr<prism::Button> m_gridButton;
     std::shared_ptr<prism::Button> m_boundsButton;
-    // Focus: the graph alone (phones), with the side columns and the compile results hidden.
+    // Hide the direct splitter panes so Focus releases their allocated space.
     std::shared_ptr<prism::Widget> m_leftColumn;
     std::shared_ptr<prism::Widget> m_rightColumn;
-    std::shared_ptr<prism::Widget> m_compilePanel;
-    std::shared_ptr<prism::Widget> m_stackPanel;
-    bool m_graphFocus = false;
+    std::shared_ptr<prism::Widget> m_lowerSplit;
     void SetGraphFocus(bool on);
     std::shared_ptr<prism::ComboBox> m_speedCombo;
     std::shared_ptr<prism::Border> m_previewStatePill;
