@@ -142,10 +142,34 @@ private:
         std::string extension = std::filesystem::path{*relative}.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](const unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        if (std::find(m_kinds.begin(), m_kinds.end(), extension) == m_kinds.end()) {
-            return std::nullopt;
+        const std::filesystem::path candidate =
+            (m_contentRoot ? m_contentRoot() : std::filesystem::path{}) / std::filesystem::path{*relative};
+        const auto allowsKind = [&](const Asset::AssetKind kind) {
+            const auto has = [&](const char* token) {
+                return std::find(m_kinds.begin(), m_kinds.end(), std::string(token)) != m_kinds.end();
+            };
+            switch (kind) {
+                case Asset::AssetKind::Mesh: return has(".aemodel") || has(".amdl");
+                case Asset::AssetKind::Texture: return has(".aetex") || has(".atex") || has(".png");
+                case Asset::AssetKind::Material: return has(".aemat") || has(".aematerial") || has(".amat");
+                case Asset::AssetKind::Shader: return has(".aematgraph") || has(".aeshader") || has(".ashd");
+                case Asset::AssetKind::Audio: return has(".aeaudio") || has(".aaud") || has(".wav");
+                case Asset::AssetKind::Animation: return has(".aeanim") || has(".aanm");
+                case Asset::AssetKind::AnimationLibrary: return has(".aeanimlib") || has(".aanl");
+                case Asset::AssetKind::MotionMontage: return has(".aemontage") || has(".amnt");
+                case Asset::AssetKind::MontageLibrary: return has(".aemontagelib");
+                case Asset::AssetKind::Skeleton: return has(".aeskel") || has(".arig");
+                case Asset::AssetKind::Blueprint: return has(".aebp") || has(".acpp");
+                default: return false;
+            }
+        };
+        if (extension == ".asset" || extension == ".acast" || extension == ".arig" ||
+            extension == ".astd" || extension == ".aorm" || extension == ".ashd" || extension == ".acpp") {
+            const auto kind = Asset::ExpectedAssetKindForPath(candidate);
+            return kind.has_value() && allowsKind(*kind) ? std::optional<std::filesystem::path>{candidate} : std::nullopt;
         }
-        return (m_contentRoot ? m_contentRoot() : std::filesystem::path{}) / std::filesystem::path{*relative};
+        if (std::find(m_kinds.begin(), m_kinds.end(), extension) == m_kinds.end()) return std::nullopt;
+        return candidate;
     }
     std::function<std::filesystem::path()> m_contentRoot;
     std::vector<std::string> m_kinds;
@@ -165,13 +189,13 @@ private:
     const auto has = [&](const char* kind) {
         return std::find(extensions.begin(), extensions.end(), std::string(kind)) != extensions.end();
     };
-    if (has(".aemat") || has(".aematerial")) {
+    if (has(".aemat") || has(".aematerial") || has(".amat")) {
         return AssetThumbnail::Kind::Material;
     }
-    if (has(".aemodel")) {
+    if (has(".aemodel") || has(".amdl")) {
         return AssetThumbnail::Kind::Mesh;
     }
-    if (has(".aetex") || has(".png")) {
+    if (has(".aetex") || has(".atex") || has(".png")) {
         return AssetThumbnail::Kind::Texture;
     }
     return std::nullopt;
@@ -1111,7 +1135,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
             const std::function<void(const std::filesystem::path&)> useFile = [this, e, p, scriptSlot, skySlot](const std::filesystem::path& picked) {
                 // A shader graph picked for a material slot stands for the material made for it.
                 std::filesystem::path absolute = picked;
-                if (Lower(picked.extension().string()) == ".aematgraph") {
+                if (Lower(picked.extension().string()) == ".ashd") {
                     absolute = PathOfGuid(MaterialForGraph(picked));
                     if (absolute.empty()) {
                         return;
