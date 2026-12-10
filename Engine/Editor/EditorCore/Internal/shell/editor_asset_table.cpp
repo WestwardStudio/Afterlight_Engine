@@ -84,8 +84,8 @@ void Hash(std::uint64_t& h, const std::string& s) {
 }
 
 [[nodiscard]] bool IsEntityAsset(const std::filesystem::path& path) {
-    const std::string extension = LowerExtension(path);
-    return extension == ".aentity" || extension == ".aent" || extension == ".aeprefab" || extension == ".apfb";
+    const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(path);
+    return kind == Asset::AssetKind::Prefab;
 }
 
 /// `path` is `folder` or lies inside it (generic content-relative paths).
@@ -1845,16 +1845,18 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     // Asset types a plugin registered go under the submenu they name (Pose Database sits with the libraries).
     std::vector<prism::MenuItem> pluginGroups;
     const auto extensionIcon = [](const EditorAssetTypeExtension& extension) {
-        if (extension.extension == ".aetraversal" || extension.extension == ".atrv") {
+        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseTraversal)) {
             return prism::Icon::PoseTraversal;
         }
-        if (extension.extension == ".aeenvironment" || extension.extension == ".aenv") {
+        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseEnvironment)) {
             return prism::Icon::PoseEnvironment;
         }
-        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseTakedown) || extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseInteraction)) {
+        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseRouter) ||
+            extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseInteraction) ||
+            extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseTakedown)) {
             return prism::Icon::PoseRouter;
         }
-        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseRouter)) return prism::Icon::PoseRouter;\n        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseTraversal)) return prism::Icon::PoseTraversal;\n        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseEnvironment)) return prism::Icon::PoseEnvironment;\n        return prism::Icon::PoseDatabase;
+        return prism::Icon::PoseDatabase;
     };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
         prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension, kind = extension.assetKind] { CreateExtensionAsset(ext, kind); },
@@ -2095,8 +2097,10 @@ void EditorAssetTable::CreateBlueprint() {
     std::vector<std::filesystem::path> entities;
     std::vector<std::string> labels;
     for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-        if (entry.kind == Asset::ProjectFileEntryKind::File && (LowerExtension(entry.relativePath) == ".aentity" || LowerExtension(entry.relativePath) == ".aent")) {
-            entities.push_back(snapshot.contentRoot / entry.relativePath);
+        const std::filesystem::path absolute = snapshot.contentRoot / entry.relativePath;
+        if (entry.kind == Asset::ProjectFileEntryKind::File &&
+            Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Prefab) {
+            entities.push_back(absolute);
             const std::string where = entry.relativePath.parent_path().generic_string();
             labels.push_back(entry.relativePath.stem().string() + (where.empty() ? std::string{} : "   (" + where + ")"));
         }
@@ -2300,7 +2304,7 @@ void EditorAssetTable::CreateParticleSystem() {
     };
 
     auto form = prism::vbox(8.0F);
-    auto intro = prism::make<prism::Label>("Choose a name and starting template for the new VFX asset (.avfx).", prism::FontRole::Small);
+    auto intro = prism::make<prism::Label>("Choose a name and starting template for the new VFX asset (.asset).", prism::FontRole::Small);
     intro->setColor(prism::ThemeColor(&prism::Theme::textDim));
     form->add(intro);
     form->add(makeFieldBlock("Asset Name", name));
