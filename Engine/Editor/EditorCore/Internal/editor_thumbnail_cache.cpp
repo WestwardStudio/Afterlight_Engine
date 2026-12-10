@@ -151,8 +151,8 @@ Editor::AssetTableItemType Editor::GetAssetTableEntryType(
             case Asset::AssetKind::Shader: return AssetTableItemType::Shader;
             case Asset::AssetKind::Material: return AssetTableItemType::Material;
             case Asset::AssetKind::Save: return AssetTableItemType::Save;
-            case Asset::AssetKind::Animation:
-            case Asset::AssetKind::Skeleton: return AssetTableItemType::Animation;
+            case Asset::AssetKind::Animation: return AssetTableItemType::Animation;
+            case Asset::AssetKind::Skeleton: return AssetTableItemType::Rig;
             case Asset::AssetKind::AnimationLibrary: return AssetTableItemType::AnimationLibrary;
             case Asset::AssetKind::MotionMontage: return AssetTableItemType::MotionMontage;
             case Asset::AssetKind::MontageLibrary: return AssetTableItemType::MontageLibrary;
@@ -166,9 +166,9 @@ Editor::AssetTableItemType Editor::GetAssetTableEntryType(
             case Asset::AssetKind::Blueprint: return AssetTableItemType::Blueprint;
             case Asset::AssetKind::Audio: return AssetTableItemType::Audio;
             case Asset::AssetKind::Font: return AssetTableItemType::Font;
+            case Asset::AssetKind::PoseSchema: return AssetTableItemType::PoseSchema;
             case Asset::AssetKind::Blob:
-            case Asset::AssetKind::DataTable:
-            case Asset::AssetKind::PoseSchema: return AssetTableItemType::File;
+            case Asset::AssetKind::DataTable: return AssetTableItemType::File;
         }
     }
     if (!IsModelSourcePath(entry.relativePath)) return extensionType;
@@ -195,6 +195,8 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Mesh";
         case AssetTableItemType::Model:
             return "Model";
+        case AssetTableItemType::Rig:
+            return "Rig";
         case AssetTableItemType::Texture:
             return "Texture";
         case AssetTableItemType::Shader:
@@ -209,6 +211,8 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
             return "Animation Library";
         case AssetTableItemType::PoseDatabase:
             return "Pose Database";
+        case AssetTableItemType::PoseSchema:
+            return "Pose Schema";
         case AssetTableItemType::PoseRouter:
             return "Pose Router";
         case AssetTableItemType::PoseTraversal:
