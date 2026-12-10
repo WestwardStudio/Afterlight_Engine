@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
+#include "asset_type_registry.h"
 
 // The metadata-driven half of the Inspector: one drawer per declared component type, built from
 // what the type says about itself rather than from a hand-written form per type.
