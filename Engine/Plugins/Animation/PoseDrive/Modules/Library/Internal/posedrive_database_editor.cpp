@@ -1403,7 +1403,7 @@ void DatabaseEditor::ShowLibraryMenu() {
     const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
     std::vector<ae::MenuItem> items;
     const std::string root = ae::ContentRoot();
-    for (const ae::ProjectFile& file : ae::ListFiles(".acast")) {
+    for (const ae::ProjectFile& file : ae::ListAssets(AE_ASSET_KIND_ANIMATION_LIBRARY)) {
         const std::uint64_t guid = file.guid;
         const std::string absolute = root + "/" + file.path;
         items.push_back(ae::MenuItem::Item(file.path, Guard(weak, [guid, absolute](DatabaseEditor& self) {
