@@ -699,7 +699,7 @@ void TraversalEditor::AddTagDialog(const int rule) {
 std::vector<std::string> TraversalEditor::ProjectDatabases() const {
     std::vector<std::string> ids;
     const DocumentIo io = MakeEditorIo();
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeposedb")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::optional<std::string> payload = io.read(ContentPath(file.path), kPoseDatabaseKind);
         PoseDatabaseFile parsed;
         std::string id = payload.has_value() && ParsePoseDatabaseFile(*payload, parsed) ? parsed.databaseId : std::string{};
