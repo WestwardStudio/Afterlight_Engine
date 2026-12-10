@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include "asset_database.h"
 #include "asset_type_registry.h"
+#include "material_graph_asset.h"
 #include "config_manager.h"
 #include "font_asset.h"
 #include "skeleton_asset.h"
@@ -122,6 +123,14 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
         std::ifstream input(path,std::ios::binary);
         const std::string content{std::istreambuf_iterator<char>(input),{}};
         return !input.bad() && content.find('\0') == std::string::npos;
+    }
+    // .ashd also stores authoring shader graphs as validated JSON; native compiled shader
+    // envelopes continue through the normal envelope loader below.
+    if (extension == ".ashd") {
+        Asset::MaterialGraphAsset graph;
+        if (Asset::LoadMaterialGraphAsset(path, graph)) {
+            return Asset::CompileMaterialGraphToGlsl(graph).ok;
+        }
     }
     auto envelope = Asset::ReadAeFile(path);
     if (!envelope) return false;
