@@ -1122,7 +1122,7 @@ bool KeyframeView::onDragOver(const prism::DragDropEvent& e) {
                                   : nullptr;
     bool isAnim = false;
     if (path != nullptr) {
-        const ProjectFileSnapshot snapshot = m_panel.EditorRef().m_services->GetProjectFileIndex().GetSnapshot();
+        const Asset::ProjectFileSnapshot snapshot = m_panel.EditorRef().m_services->GetProjectFileIndex().GetSnapshot();
         const std::filesystem::path absolute = snapshot.contentRoot / std::filesystem::path{*path};
         isAnim = Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Animation;
     }
