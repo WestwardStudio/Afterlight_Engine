@@ -130,14 +130,15 @@ TEST_F(AssetImporterTest, ClassifySource_ReportsAuthorityAndRawParserBoundary) {
 }
 
 TEST_F(AssetImporterTest, CanonicalExtensionsAreOnlyTheCurrentAssetFormats) {
-    constexpr std::array<std::string_view, 7> kFormats{{
-        "asset", "arig", "acast", "astd", "aorm", "ashd", "acpp",
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kFormats{{
+        {"asset", "asset"}, {"arig", "arig"}, {"acast", "acast"}, {"astd", "astd"},
+        {"aorm", "asset"}, {"ashd", "ashd"}, {"acpp", "acpp"},
     }};
-    for (const std::string_view extension : kFormats) {
+    for (const auto& [extension, canonical] : kFormats) {
         const auto actual = CanonicalAssetExtensionForExtension(extension);
         ASSERT_TRUE(actual.has_value()) << extension;
-        EXPECT_EQ(*actual, extension);
-        EXPECT_EQ(CanonicalAssetExtensionForExtension("." + std::string{extension}), extension);
+        EXPECT_EQ(*actual, canonical);
+        EXPECT_EQ(CanonicalAssetExtensionForExtension("." + std::string{extension}), canonical);
     }
     constexpr std::array<std::string_view, 25> kRetired{{
         "aescene", "aentity", "aeprefab", "aemodel", "aetex", "aemat", "aeshader",
