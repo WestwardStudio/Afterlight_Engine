@@ -745,9 +745,10 @@ void ShowRouterMenu(const std::shared_ptr<EntityState>& state) {
         items.push_back(ae::MenuItem::Item("Clear", [state] { UnlinkRouter(state); }, "", "close"));
         items.push_back(ae::MenuItem::Sep());
     }
-    std::vector<ae::ProjectFile> routerFiles = ae::ListFiles(std::string(kPoseRouterExtension));
-    const std::vector<ae::ProjectFile> legacyRouterFiles = ae::ListFiles(".aeposerouter");
-    routerFiles.insert(routerFiles.end(), legacyRouterFiles.begin(), legacyRouterFiles.end());
+    std::vector<ae::ProjectFile> routerFiles;
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
+        if (ae::ReadAssetFile(ContentPath(file.path), kPoseRouterKind).has_value()) routerFiles.push_back(file);
+    }
     bool any = false;
     for (const ae::ProjectFile& file : routerFiles) {
         any = true;
@@ -771,9 +772,10 @@ void ShowEntityMenu(const std::shared_ptr<EntityState>& state) {
         items.push_back(ae::MenuItem::Item("Clear", [state] { Unlink(state); }, "", "close"));
         items.push_back(ae::MenuItem::Sep());
     }
-    std::vector<ae::ProjectFile> databaseFiles = ae::ListFiles(std::string(kPoseDatabaseExtension));
-    const std::vector<ae::ProjectFile> legacyDatabaseFiles = ae::ListFiles(".aeposedb");
-    databaseFiles.insert(databaseFiles.end(), legacyDatabaseFiles.begin(), legacyDatabaseFiles.end());
+    std::vector<ae::ProjectFile> databaseFiles;
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
+        if (ae::ReadAssetFile(ContentPath(file.path), kPoseDatabaseKind).has_value()) databaseFiles.push_back(file);
+    }
     bool any = false;
     for (const ae::ProjectFile& file : databaseFiles) {
         any = true;
@@ -889,6 +891,7 @@ bool WriteEntityRouterLink(const std::string& entityAsset, const std::string& re
 bool RegisterEditor() {
     ae::AssetType type;
     type.extension = std::string(kPoseDatabaseExtension);
+    type.assetKind = kPoseDatabaseKind;
     type.label = "Pose Database";
     type.group = "Animation";
     type.create = [](const std::string& path) { return CreateStarterPoseDatabase(MakeEditorIo(), PathFromUtf8(path)); };
@@ -898,6 +901,7 @@ bool RegisterEditor() {
     }
     ae::AssetType schema;
     schema.extension = std::string(kPoseSchemaExtension);
+    schema.assetKind = kPoseSchemaKind;
     schema.label = "Pose Schema";
     schema.group = "Animation";
     schema.create = [](const std::string& path) { return CreateStarterPoseSchema(MakeEditorIo(), PathFromUtf8(path)); };
@@ -907,6 +911,7 @@ bool RegisterEditor() {
     }
     ae::AssetType router;
     router.extension = std::string(kPoseRouterExtension);
+    router.assetKind = kPoseRouterKind;
     router.label = "Pose Router";
     router.group = "Animation";
     router.create = [](const std::string& path) { return CreateStarterPoseRouter(MakeEditorIo(), PathFromUtf8(path)); };
@@ -916,6 +921,7 @@ bool RegisterEditor() {
     }
     ae::AssetType traversal;
     traversal.extension = std::string(kPoseTraversalExtension);
+    traversal.assetKind = kPoseTraversalKind;
     traversal.label = "Traversal Rules";
     traversal.group = "Animation";
     traversal.create = [](const std::string& path) { return CreateStarterTraversalRules(MakeEditorIo(), PathFromUtf8(path)); };
@@ -925,6 +931,7 @@ bool RegisterEditor() {
     }
     ae::AssetType takedown;
     takedown.extension = std::string(kPoseTakedownExtension);
+    takedown.assetKind = kPoseTakedownKind;
     takedown.label = "Takedown";
     takedown.group = "Animation";
     takedown.create = [](const std::string& path) { return CreateStarterTakedownSet(MakeEditorIo(), PathFromUtf8(path)); };
@@ -935,6 +942,7 @@ bool RegisterEditor() {
 
     ae::AssetType interaction;
     interaction.extension = std::string(kPoseInteractionExtension);
+    interaction.assetKind = kPoseInteractionKind;
     interaction.label = "Interaction";
     interaction.group = "Animation";
     interaction.create = [](const std::string& path) { return CreateStarterInteractionSet(MakeEditorIo(), PathFromUtf8(path)); };
@@ -944,6 +952,7 @@ bool RegisterEditor() {
     }
     ae::AssetType environment;
     environment.extension = std::string(kPoseEnvironmentExtension);
+    environment.assetKind = kPoseEnvironmentKind;
     environment.label = "Environment Profile";
     environment.group = "Animation";
     environment.create = [](const std::string& path) { return CreateStarterEnvironmentProfile(MakeEditorIo(), PathFromUtf8(path)); };
