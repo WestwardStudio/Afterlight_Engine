@@ -32,6 +32,7 @@
 #include "skeleton_3d.h"
 #include "blueprint_asset.h"
 #include "i_asset_database.h"
+#include "asset_type_registry.h"
 #include "i_asset_import_queue.h"
 #include "i_project_file_index.h"
 #include "i_project_change_watcher.h"
@@ -461,6 +462,8 @@ struct FilePickerRequest final {
     FilePickerMode mode = FilePickerMode::Open;
     std::string title;
     std::vector<std::string> extensions;
+    /// When opening native files, shared suffixes still have to match this envelope kind.
+    std::optional<Asset::AssetKind> requiredAssetKind;
     std::filesystem::path startDirectory;
     std::string saveName;
     /// Quick Import: the picked file is copied into a Content folder first, and the copy is picked.
@@ -469,6 +472,10 @@ struct FilePickerRequest final {
     bool allowMultiSelect = false;
     std::function<void(const std::filesystem::path&)> onPick;
     std::function<void(const std::vector<std::filesystem::path>&)> onPickMany;
+
+    [[nodiscard]] bool MatchesRequiredAssetKind(const std::filesystem::path& path) const {
+        return !requiredAssetKind || Asset::ExpectedAssetKindForPath(path) == requiredAssetKind;
+    }
 };
 
 /// The picker's live state: the request plus its navigation.

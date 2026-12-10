@@ -844,6 +844,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
         case AnimationTimelineBrowse::AddClip:
             request.title = "Add Animation";
             request.extensions = {".acast"};
+            request.requiredAssetKind = Asset::AssetKind::Animation;
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestAddClipToAnimationSequencer(player, path);
             };
@@ -851,6 +852,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
         case AnimationTimelineBrowse::ImportLibrary:
             request.title = "Import Library";
             request.extensions = {".acast"};
+            request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestImportAnimationLibraryIntoSequencer(player, path);
             };
@@ -858,6 +860,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
         case AnimationTimelineBrowse::LinkLibrary:
             request.title = "Link Library";
             request.extensions = {".acast"};
+            request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestLinkAnimationLibraryToSequencer(player, path);
             };
