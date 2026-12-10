@@ -655,7 +655,7 @@ TEST_F(AssetImporterTest, CanonicalAssetExtensionsUseTypedEnvelopeKinds) {
         EXPECT_TRUE(IsCookableNativeEnvelopeExtension(extension));
         EXPECT_EQ(CanonicalAssetExtensionForExtension(extension).value_or(""), NormalizeAssetExtension(extension));
     }
-    constexpr std::array<std::string_view, 43> kRetiredExtensions{{
+    constexpr std::array<std::string_view, 49> kRetiredExtensions{{
         ".aescene", ".aeprefab", ".aentity", ".aent", ".aewbp", ".awbp",
         ".aemodel", ".amdl", ".aetex", ".atex", ".aemat", ".aematerial", ".amat",
         ".aeshader", ".aeanim", ".aanm", ".aeskel", ".askl", ".aeanimlib", ".aanl",
@@ -663,6 +663,7 @@ TEST_F(AssetImporterTest, CanonicalAssetExtensionsUseTypedEnvelopeKinds) {
         ".aefx", ".avfx", ".aeaudio", ".aaud", ".aetable", ".atbl",
         ".aeposedb", ".apdb", ".aeposerouter", ".aprtr", ".aetraversal", ".atrv",
         ".aeenvironment", ".aenv", ".aeinteraction", ".aint", ".aetakedown",
+        ".atkd", ".aesc", ".aerouter", ".acastlib", ".feature",
     }};
     for (const std::string_view retired : kRetiredExtensions) {
         EXPECT_FALSE(IsCookableNativeEnvelopeExtension(retired));
