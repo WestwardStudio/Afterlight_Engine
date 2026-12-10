@@ -76,7 +76,7 @@ TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAsse
     ASSERT_NE(libraryGuid.value, 0U);
     ASSERT_NE(clipGuid.value, 0U);
     Asset::ProjectFileIndex index(root);
-    ASSERT_TRUE(index.Refresh(database));
+    EXPECT_EQ(index.GetRefreshGeneration(), 0U); // Standalone startup has no editor tick.
 
     Argument() = library.generic_string();
     Plugins::PluginServiceRegistry services;
@@ -89,6 +89,7 @@ TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAsse
     Plugins::NativePluginHost host(registry, &services);
     const Plugins::NativePluginLoadResult loaded = host.Load(kProjectPluginPath);
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+    EXPECT_EQ(index.GetRefreshGeneration(), 1U) << "only the first enumeration primes the snapshot";
 
     const auto noted = [](const std::string& line) { return std::ranges::find(Notes(), line) != Notes().end(); };
     EXPECT_TRUE(noted("root " + index.GetSnapshot().contentRoot.generic_string()));
@@ -102,6 +103,34 @@ TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAsse
     EXPECT_TRUE(noted("missing file: nothing"));
 
     EXPECT_TRUE(host.Unload("ae.test-project"));
+    UnbindProject(&index);
+    UnregisterRuntimePluginServices(services);
+    std::filesystem::remove_all(root);
+}
+
+TEST(PluginProjectService, TypedFirstEnumerationPrimesOnlyOnceAndKeepsExplicitRefresh) {
+    const auto root = std::filesystem::temp_directory_path() / "ae_plugin_project_typed_first";
+    std::filesystem::remove_all(root);
+    ASSERT_TRUE(WriteText(root / "initial.txt", "initial"));
+    Asset::AssetDatabase database;
+    Asset::ProjectFileIndex index(root);
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(RegisterRuntimePluginServices(services));
+    const auto* table = static_cast<const AeProjectService*>(services.Find(AE_SERVICE_PROJECT).table);
+    ASSERT_NE(table, nullptr);
+    BindProject(&index, &database);
+    char rootText[1024]{};
+    EXPECT_GT(table->copyContentRoot(nullptr, rootText, sizeof(rootText)), 0U);
+    EXPECT_EQ(index.GetRefreshGeneration(), 0U) << "root lookup itself should not scan";
+    const auto visitor = [](void*, const char*, std::uint64_t) {};
+    EXPECT_EQ(table->listAssets(nullptr, AE_ASSET_KIND_ANIMATION_LIBRARY, visitor, nullptr), 0U);
+    EXPECT_EQ(index.GetRefreshGeneration(), 1U);
+    EXPECT_TRUE(WriteText(root / "later.txt", "later"));
+    EXPECT_EQ(table->listFiles(nullptr, ".txt", visitor, nullptr), 1U);
+    EXPECT_EQ(index.GetRefreshGeneration(), 1U);
+    EXPECT_TRUE(index.Refresh(database));
+    EXPECT_EQ(table->listFiles(nullptr, ".txt", visitor, nullptr), 2U);
+    EXPECT_EQ(index.GetRefreshGeneration(), 2U);
     UnbindProject(&index);
     UnregisterRuntimePluginServices(services);
     std::filesystem::remove_all(root);

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "asset_cooker.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -11,6 +12,7 @@
 #include "ae_file_envelope.h"
 #include "editor_project_package.h"
 #include "particle_system_asset.h"
+#include "pose_database_asset.h"
 namespace AE::Pack::Tests {
 namespace {
 class AssetCookerTest : public ::testing::Test {
@@ -53,6 +55,57 @@ TEST_F(AssetCookerTest, AndroidProfileBoundsTexturesPreservesGuidAndRelocatesWit
     EXPECT_EQ(db.Resolve(guid),std::filesystem::canonical(output/"content/hero.asset"));
     EXPECT_TRUE(Asset::LoadTextureAsset(db.Resolve(guid),texture));
 }
+TEST_F(AssetCookerTest, ShipsOnlyPoseDatabaseSidecarsPairedWithTypedAuthoredAssets) {
+    Asset::PoseDatabaseAsset authored;
+    authored.databaseId = "Locomotion";
+    ASSERT_TRUE(Asset::SavePoseDatabaseAsset(authored, root / "content/Locomotion.asset"));
+    ASSERT_TRUE(Asset::SavePoseDatabaseAsset(authored, root / "content/Unbuilt.asset"));
+    // Minimal opaque bytes to exercise pairing and package accounting, not plugin image validation.
+    const std::string marker = "PDDBopaque-sidecar";
+    std::ofstream(root / "content/Locomotion.pddb", std::ios::binary) << marker;
+    std::ofstream(root / "content/hero.pddb", std::ios::binary) << marker; // texture, not a Pose Database
+    std::ofstream(root / "content/orphan.pddb", std::ios::binary) << marker;
+    std::filesystem::create_directories(root / "Plugins");
+    std::ofstream(root / "Plugins/plugins.json") << R"({"enabled":["ae.posedrive"],"disabled":["ae.example"]})";
+    std::ofstream(root / "Plugins/authoring-only.so") << "not part of the project's plugin selection";
+    const auto cooked = CookProjectAssets(root / "game.aeproject", output, CookTarget::Android);
+    ASSERT_TRUE(cooked.success) << cooked.message;
+    std::ifstream image(output / "content/Locomotion.pddb", std::ios::binary);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(image), {}), marker);
+    EXPECT_FALSE(std::filesystem::exists(output / "content/hero.pddb"));
+    EXPECT_FALSE(std::filesystem::exists(output / "content/orphan.pddb"));
+    EXPECT_FALSE(std::filesystem::exists(output / "content/Unbuilt.pddb"));
+    std::ifstream report(output / "cooked.json");
+    const auto runtimeFiles = nlohmann::json::parse(report).at("runtimeFiles");
+    EXPECT_NE(std::find(runtimeFiles.begin(), runtimeFiles.end(), "content/Locomotion.pddb"), runtimeFiles.end());
+    EXPECT_NE(std::find(runtimeFiles.begin(), runtimeFiles.end(), "Plugins/plugins.json"), runtimeFiles.end());
+    std::ifstream pluginSelection(output / "Plugins/plugins.json");
+    const auto selection = nlohmann::json::parse(pluginSelection);
+    EXPECT_EQ(selection.at("enabled"), nlohmann::json::array({"ae.posedrive"}));
+    EXPECT_EQ(selection.at("disabled"), nlohmann::json::array({"ae.example"}));
+    EXPECT_FALSE(std::filesystem::exists(output / "Plugins/authoring-only.so"));
+}
+
+TEST_F(AssetCookerTest, MalformedPairedPoseDatabaseSidecarDoesNotPublish) {
+    Asset::PoseDatabaseAsset authored;
+    authored.databaseId = "Locomotion";
+    ASSERT_TRUE(Asset::SavePoseDatabaseAsset(authored, root / "content/Locomotion.asset"));
+    std::ofstream(root / "content/Locomotion.pddb", std::ios::binary) << "invalid header";
+    const auto cooked = CookProjectAssets(root / "game.aeproject", output, CookTarget::Linux);
+    EXPECT_FALSE(cooked.success);
+    EXPECT_NE(cooked.message.find("Invalid Pose Database sidecar"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(output));
+}
+
+TEST_F(AssetCookerTest, MalformedProjectPluginSelectionDoesNotPublish) {
+    std::filesystem::create_directories(root / "Plugins");
+    std::ofstream(root / "Plugins/plugins.json") << R"({"enabled":"ae.posedrive"})";
+    const auto cooked = CookProjectAssets(root / "game.aeproject", output, CookTarget::Android);
+    EXPECT_FALSE(cooked.success);
+    EXPECT_NE(cooked.message.find("Invalid project plugin selection"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(output));
+}
+
 TEST_F(AssetCookerTest, RepeatCookingProducesIdenticalCatalogAndTextureBytes) {
     const auto other=::AE::Tests::ScratchPath("cook-second");
     ASSERT_TRUE(CookProjectAssets(root/"game.aeproject",output,CookTarget::Windows).success);

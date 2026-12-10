@@ -187,7 +187,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{"empty", R"({"schemaVersion":1,"id":"empty","rows":[]})"}, root / "Empty.asset"));
 
     Asset::ProjectFileIndex index(root);
-    ASSERT_TRUE(index.Refresh(database));
+    EXPECT_EQ(index.GetRefreshGeneration(), 0U); // No editor has enumerated this project.
     Plugins::PluginServiceRegistry services;
     ASSERT_TRUE(PluginRuntime::RegisterRuntimePluginServices(services));
     PluginRuntime::BindProject(&index, &database);
@@ -195,6 +195,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     Plugins::NativePluginHost host(registry, &services);
     const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+    EXPECT_EQ(index.GetRefreshGeneration(), 1U);
 
     const auto type = Scene::AnimationExternalNodes().Find(std::string(kPoseSearchNodeType));
     ASSERT_NE(type, nullptr);

@@ -38,6 +38,13 @@ PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
    stopping or pausing Play disconnects the source without discarding the inspectable history. Preview-only graphs cannot
    become live sources.
 
+When testing a standalone game, build each used Pose Database before cooking. Cooking includes the .pddb search image beside
+its typed .asset descriptor; stray .pddb files do not ship. The runtime discovers the pair without opening the editor.
+The project’s plugin selection also ships in the cooked content. The destination still needs the matching PoseDrive binary
+from the engine’s plugin bundle.
+A cooked Android payload can be validated on a desktop host for content completeness, but that does not measure performance
+or verify playback on an Android device.
+
 ## Canonical asset formats
 
 - `.asset`: general engine assets; the envelope AssetKind distinguishes scenes, prefabs, meshes, textures, audio, VFX, data tables and PoseDrive data.
