@@ -6,6 +6,7 @@
 #include "shell/widget/editor_widget_icons.h"
 #include "logging_macros.h"
 #include "animation_clip_asset.h"
+#include "asset_type_registry.h"
 #include "animation_library_asset.h"
 #include "asset_import_queue.h"
 #include "montage_library_asset.h"
