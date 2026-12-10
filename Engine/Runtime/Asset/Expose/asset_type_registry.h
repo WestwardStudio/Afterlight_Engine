@@ -16,7 +16,7 @@ namespace AE::Asset {
 /// Returns the canonical extension for a recognized native asset format; unknown or retired extensions return nullopt.
 [[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForExtension(std::string_view extension);
 
-/// Strips an optional leading '.' and lowercases ASCII characters ("AEMaterial" / ".AEMaterial" -> "aematerial").
+/// Strips an optional leading '.' and lowercases ASCII characters ("ASTD" / ".ASTD" -> "astd").
 [[nodiscard]] std::string NormalizeAssetExtension(std::string_view extension);
 
 /// Extracts and normalizes `path.extension()` without touching the filesystem.
@@ -30,7 +30,7 @@ namespace AE::Asset {
 [[nodiscard]] std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path);
 
 /// True when `extension` (with or without leading '.', case-insensitive) names a native `.ae*`
-/// envelope asset that ships in cooked project content (excludes `.aesave` and `.aebundle`).
+/// envelope asset that ships in cooked project content (excludes internal save and bundle containers).
 [[nodiscard]] bool IsCookableNativeEnvelopeExtension(std::string_view extension);
 
 /// True when `extension` names a text/script/shader source file that ships in cooked project content
