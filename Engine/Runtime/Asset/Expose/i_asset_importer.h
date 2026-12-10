@@ -17,6 +17,7 @@ namespace AE::Asset {
 /// classification rather than hiding parser authority inside generic copy behavior.
 enum class AssetImportSourceKind {
     Unknown,
+    GenericAssetEnvelope,
     PlainText,
     SceneEnvelope,
     PrefabEnvelope,
