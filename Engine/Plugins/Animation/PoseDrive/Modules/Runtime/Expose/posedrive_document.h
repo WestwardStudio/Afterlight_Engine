@@ -59,7 +59,7 @@ struct DocumentIo final {
 
 /// The reusable schema asset kind. Asset kind numbers are global and never reused.
 inline constexpr std::uint32_t kPoseSchemaKind = 26U;
-inline constexpr std::string_view kPoseSchemaExtension = ".aesc";
+inline constexpr std::string_view kPoseSchemaExtension = ".asset";
 
 /// A standalone, reusable Pose Schema document. It owns validation, persistence and undo independently
 /// of any Pose Database; databases can reference the same schema asset.
