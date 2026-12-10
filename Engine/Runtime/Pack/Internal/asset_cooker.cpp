@@ -55,7 +55,7 @@ bool EmbeddedClip(const std::filesystem::path& path, std::filesystem::path& mode
     return Asset::SplitEmbeddedClipPath(path, model, take);
 }
 bool RuntimePath(const std::filesystem::path& path) {
-    if (std::filesystem::path model; EmbeddedClip(path, model)) return Extension(model) == ".aemodel";
+    if (std::filesystem::path model; EmbeddedClip(path, model)) return Extension(model) == ".asset";
     return Asset::IsCookableRuntimeExtension(Extension(path));
 }
 void CheckGuid(Asset::AssetGuid guid, const Asset::AssetDatabase& db) {
@@ -379,7 +379,9 @@ AssetCookResult CookProjectAssets(const std::filesystem::path& projectFile,
             std::filesystem::create_directories(dest.parent_path());
             const auto extension = Extension(source);
             if (Asset::IsCookableRuntimeExtension(extension) && !Validate(source,db,contentPrefix)) throw std::runtime_error("Corrupt native content: " + source.string());
-            if (extension == ".aetex") CookTexture(source,dest,textureSizeLimit);
+            const auto cookedEnvelope = Asset::ReadAeFile(source);
+            if (cookedEnvelope && cookedEnvelope->first.assetType == Asset::AssetKind::Texture)
+                CookTexture(source,dest,textureSizeLimit);
             else std::filesystem::copy_file(source,dest);
             result.sourceBytes += std::filesystem::file_size(source);
             result.cookedBytes += std::filesystem::file_size(dest);

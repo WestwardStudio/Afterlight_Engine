@@ -24,7 +24,7 @@ protected:
         std::filesystem::create_directories(root/"content");
         package.revision=1; package.projectId="cook-test"; package.displayName="Cook Test";
         package.productMetadata.name="Cook Test"; package.productMetadata.shortName="cook-test";
-        package.contentRoot="content"; package.startupScenePath="main.aescene";
+        package.contentRoot="content"; package.startupScenePath="main.asset";
         package.settingsPath="project.aesettings";package.assetDatabasePath=".aeassetdb";
         ASSERT_TRUE(Platform::EditorProjectPackageCodec::Save(root/"game.aeproject",package).IsAccepted());
         const std::string scene="{\"entities\":[]}";
@@ -32,7 +32,7 @@ protected:
         ASSERT_TRUE(Asset::WriteAeFile(root/"content/main.aescene",Asset::AssetKind::Scene,{bytes,bytes+scene.size()}));
         Asset::TextureAsset texture; texture.width=2048;texture.height=4;
         texture.pixels.resize(2048*4*4,std::byte{255});
-        ASSERT_TRUE(Asset::SaveTextureAsset(texture,root/"content/hero.aetex"));
+        ASSERT_TRUE(Asset::SaveTextureAsset(texture,root/"content/hero.asset"));
         Asset::AssetDatabase db;guid=db.Register("content/hero.aetex"); ASSERT_TRUE(db.Save(root/".aeassetdb"));
         std::ofstream(root/"content/authoring.png")<<"not runtime content";
         std::ofstream(root/"content/player.glsl")<<"void main() {}\n";

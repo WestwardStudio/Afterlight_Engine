@@ -68,7 +68,7 @@ TEST_F(AssetImporterTest, ClassifySource_ReportsAuthorityAndRawParserBoundary) {
         std::string_view diagnostic;
     };
 
-    constexpr std::array<ClassificationCase, 39> kCases = {{
+    constexpr std::array<ClassificationCase, 44> kCases = {{
         {"Readme.TXT", AssetImportSourceKind::PlainText, "txt", true, false,
          "built-in text parser is registered"},
         {"Character.AEMODEL", AssetImportSourceKind::MeshEnvelope, "aemodel", true, false,
