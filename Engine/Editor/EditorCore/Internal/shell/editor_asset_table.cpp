@@ -2997,6 +2997,11 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Database Editor.";
             }
             break;
+        case ItemType::PoseSchema:
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseSchema)); !handler.open || !handler.open(full)) {
+                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Schema Editor.";
+            }
+            break;
         case ItemType::PoseRouter:
             if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseRouter)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Router Editor.";
