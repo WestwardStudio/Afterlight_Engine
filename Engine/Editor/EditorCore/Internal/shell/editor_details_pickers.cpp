@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
