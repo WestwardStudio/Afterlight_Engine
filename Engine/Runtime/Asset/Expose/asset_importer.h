@@ -15,8 +15,8 @@ inline constexpr std::size_t kMaximumShaderSourceBytes = 16U * 1024U * 1024U;
 
 /// AssetImporter is the concrete, engine-standard implementation of IAssetImporter. Its
 /// constructor registers built-in importers for plain project documents, the existing typed AE
-/// envelopes including `.aeanim`, and bounded raw BMP/PNG/TGA-to-`.aetex`, OBJ-to-`.aemodel`, MTL-to-`.aemat`,
-/// glTF/GLB-to-`.aemodel`, FBX-to-`.aemodel` (static mesh), JPEG-to-`.aetex`, and explicit `.vert`/`.frag`/`.comp` shader-source-
+/// envelopes including `.acast`, and bounded raw BMP/PNG/TGA-to-`.asset`, OBJ-to-`.asset`, MTL-to-`.astd`,
+/// glTF/GLB-to-`.asset`, FBX-to-`.asset` (static mesh), JPEG-to-`.asset`, and explicit `.vert`/`.frag`/`.comp` shader-source-
 /// to-`.aeshader` bridges.
 /// Envelope imports are deterministic reimport/copy contracts; the source importers decode/convert
 /// only their documented bounded forms, while raw audio, FBX skins/materials/animation, ambiguous combined `.glsl`, broader glTF

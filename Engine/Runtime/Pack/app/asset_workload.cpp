@@ -92,7 +92,8 @@ int main(int argc,char** argv) {
         const auto begin=std::chrono::steady_clock::now();
         Require(manager.GetLoadedAssetCount()==0);
         for(const auto& record:db.GetRegisteredAssets()) {
-            if (record.path.extension() != ".asset") continue;
+            const auto envelope = Asset::ReadAeFile(record.path);
+            if (!envelope || envelope->first.assetType != Asset::AssetKind::Texture) continue;
             const auto start=std::chrono::steady_clock::now();
             {
                 auto h=manager.Load<Asset::TextureAsset>(record.guid,db);
