@@ -46,7 +46,7 @@ typedef struct AeProjectService {
     uint32_t (*readAssetFile)(const AeHost* host, const char* absolutePath, uint32_t kind, uint8_t* data, uint32_t capacity);
 } AeProjectService;
 
-/* The kind numbers of asset files a plugin meets (the `kind` of readAssetFile and of ae.assets' writeAssetFile). */
+/* Stable kind numbers used by typed asset registration and project read/write services. (the `kind` of readAssetFile and of ae.assets' writeAssetFile). */
 #define AE_ASSET_KIND_ANIMATION_LIBRARY 14u /* `.aeanimlib`: JSON payload "ae-animation-library-v1" */
 #define AE_ASSET_KIND_POSE_DATABASE 20u     /* `.aeposedb` */
 #define AE_ASSET_KIND_POSE_ROUTER 21u       /* `.aeposerouter`: JSON payload, the plugin reads it */
