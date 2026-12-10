@@ -23,7 +23,7 @@ struct ExtensionInstallOutcome final {
 };
 
 /// Verifies and installs one catalog extension into the engine Plugins root.
-/// The archive must contain exactly one root-level .uplugin or plugin.json descriptor
+/// The archive must contain exactly one root-level .plugin descriptor
 /// whose id/version/platform library agree with the trusted catalog listing.
 [[nodiscard]] ExtensionInstallOutcome InstallExtensionPackage(
     const std::filesystem::path& archive,
