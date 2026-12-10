@@ -1852,7 +1852,7 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
         return (extension.extension == ".aeposerouter" || extension.extension == ".aprtr") ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
     };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
-        prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension] { CreateExtensionAsset(ext); },
+        prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension, kind = extension.assetKind] { CreateExtensionAsset(ext, kind); },
                                                       "", extensionIcon(extension));
         if (const EditorIcons::Image image = m_icons.ContentType(extension.label, 16, extensionIcon(extension)); image) {
             entry.withImage(image.pixels, image.size);
@@ -2993,32 +2993,32 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
             }
             break;
         case ItemType::PoseDatabase:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".apdb"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseDatabase)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Database Editor.";
             }
             break;
         case ItemType::PoseRouter:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aprtr"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseRouter)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Pose Router Editor.";
             }
             break;
         case ItemType::PoseTraversal:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".atrv"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseTraversal)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Traversal Rules Editor.";
             }
             break;
         case ItemType::PoseEnvironment:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aenv"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseEnvironment)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Environment Profile Editor.";
             }
             break;
         case ItemType::PoseTakedown:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".atkd"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseTakedown)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Takedown Editor.";
             }
             break;
         case ItemType::PoseInteraction:
-            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".aint"); !handler.open || !handler.open(full)) {
+            if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseInteraction)); !handler.open || !handler.open(full)) {
                 m_editor.m_contentStatusMessage = "Could not open " + name + " in the Interaction Editor.";
             }
             break;
