@@ -232,6 +232,7 @@ private:
 
     std::vector<Scene::Entity> m_lastSelectedEntities;
     Scene::Entity m_lastSelectedEntity = Scene::kInvalidEntity;
+    std::uint64_t m_selectionGeometryRevision = 0;
     std::vector<ae::render::SelectionOutlineVertex> m_cachedSelectionTriangles;
     std::vector<std::uint8_t> m_lastMask;
     Scene::Entity m_hoverEntity = Scene::kInvalidEntity;

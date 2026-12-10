@@ -863,6 +863,7 @@ void ViewportSceneInteraction::RenderSelectedOutline(
     if (needsRebuild) {
         m_cachedSelectionTriangles =
             ae::integration::CollectSelectionOutlineTriangles(m_entityManager, selected, active);
+        ++m_selectionGeometryRevision;
         m_lastSelectedEntities = selected;
         m_lastSelectedEntity = active;
         m_lastSelectedSnapshots.clear();
@@ -895,8 +896,7 @@ void ViewportSceneInteraction::RenderSelectedOutline(
         mixKey(&viewProjection, sizeof(viewProjection));
         const int sizes[2] = {width, height};
         mixKey(sizes, sizeof(sizes));
-        mixKey(m_cachedSelectionTriangles.data(),
-               m_cachedSelectionTriangles.size() * sizeof(m_cachedSelectionTriangles.front()));
+        mixKey(&m_selectionGeometryRevision, sizeof(m_selectionGeometryRevision));
 
         bool maskRead = false;
         if (maskKey == m_lastMaskKey && !m_lastMask.empty()) {
