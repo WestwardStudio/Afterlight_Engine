@@ -55,7 +55,7 @@ std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind k
         case AssetKind::MotionMontage:
         case AssetKind::MontageLibrary: return "acast";
         case AssetKind::Material: return "astd";
-        case AssetKind::Texture: return "aorm";
+        case AssetKind::Texture: return "asset";
         case AssetKind::Shader: return "ashd";
         case AssetKind::Blueprint: return "acpp";
         case AssetKind::Bundle:
@@ -85,7 +85,7 @@ std::optional<std::string_view> CanonicalAssetExtensionForExtension(const std::s
     if (normalized == "arig") return "arig";
     if (normalized == "acast") return "acast";
     if (normalized == "astd") return "astd";
-    if (normalized == "aorm") return "aorm";
+    if (normalized == "aorm") return "asset";
     if (normalized == "ashd") return "ashd";
     if (normalized == "acpp") return "acpp";
     return std::nullopt;
