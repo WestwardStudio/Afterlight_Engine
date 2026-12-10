@@ -106,16 +106,65 @@ void SchemaEditor::EditChannel(int row){
     std::vector<std::string> names;int selected=0;for(std::size_t i=0;i<Kinds.size();++i){names.emplace_back(ChannelKindName(Kinds[i]));if(Kinds[i]==old.kind)selected=static_cast<int>(i);}
     const auto id=ae::TextInput(old.id,"Unique id");const auto kind=ae::Combo(names,selected);const auto joint=ae::TextInput(old.joint,"Joint");const auto other=ae::TextInput(old.otherJoint,"Second joint");
     const auto offsets=ae::TextInput(Offsets(old.offsetsSeconds),"Offsets in seconds");const auto weight=ae::TextInput(F(old.weight),"Weight");const auto height=ae::TextInput(F(old.height),"Foot contact height");
-    const auto signal=ae::TextInput(old.signal,"Marker or curve");const auto horizon=ae::TextInput(F(old.horizon),"Marker horizon");const auto align=ae::TextInput(std::to_string(old.alignTo),"1, 2, 4, 8 or 16");
+    const auto signal = ae::TextInput(old.signal, "Marker or curve");
+    const auto horizon = ae::TextInput(F(old.horizon), "Marker horizon");
+    constexpr std::array<std::uint32_t, 5> alignments{1U, 2U, 4U, 8U, 16U};
+    const auto oldAlignment = std::ranges::find(alignments, old.alignTo);
+    const int alignmentIndex = oldAlignment == alignments.end() ? 0 : static_cast<int>(oldAlignment - alignments.begin());
+    const auto align = ae::Combo({"1", "2", "4", "8", "16"}, alignmentIndex);
     auto form=ae::VBox(5);form.Padding(8);form.Add(Row("Id",id));form.Add(Row("Kind",kind));form.Add(Row("Joint",joint));form.Add(Row("Other joint",other));form.Add(Row("Offsets",offsets));form.Add(Row("Weight",weight));form.Add(Row("Height",height));form.Add(Row("Signal",signal));form.Add(Row("Horizon",horizon));form.Add(Row("Align",align));
-    auto weak=weak_from_this();ae::ShowDialog(fresh?"Add Feature Channel":"Edit Feature Channel",form,{{"Cancel",false,{}},{fresh?"Add":"Apply",true,Guard(weak,[row,fresh,id,kind,joint,other,offsets,weight,height,signal,horizon,align](SchemaEditor& s){
-        FeatureChannel c;c.id=Trim(id.GetText());c.kind=Kinds[static_cast<std::size_t>(std::clamp(kind.SelectedIndex(),0,static_cast<int>(Kinds.size()-1)))];
-        if(ChannelKindUsesJoint(c.kind))c.joint=Trim(joint.GetText());if(ChannelKindUsesOtherJoint(c.kind))c.otherJoint=Trim(other.GetText());if(ChannelKindUsesSignal(c.kind))c.signal=Trim(signal.GetText());
-        if(!Number(weight.GetText(),c.weight))c.weight=1;if(c.kind==ChannelKind::FootContact&&!Number(height.GetText(),c.height))c.height=0;
-        if(c.kind==ChannelKind::TimeToMarker&&!Number(horizon.GetText(),c.horizon))c.horizon=0;float a=1;if(Number(align.GetText(),a))c.alignTo=static_cast<std::uint32_t>(std::max(1.0F,a));
-        for(const auto& item:Split(offsets.GetText())){float v=0;if(!Number(item,v)){s.SetStatus("Invalid channel offset.",true);return;}c.offsetsSeconds.push_back(v);}if(c.offsetsSeconds.empty())c.offsetsSeconds.push_back(0);
-        s.m_document.Edit([&](PoseSchema& p){if(fresh)p.channels.push_back(c);else if(row>=0&&row<static_cast<int>(p.channels.size()))p.channels[static_cast<std::size_t>(row)]=c;});s.Changed();
-    })}});
+    const auto weak = weak_from_this();
+    ae::ShowDialog(fresh ? "Add Feature Channel" : "Edit Feature Channel", form,
+                   {{"Cancel", false, {}},
+                    {fresh ? "Add" : "Apply", true,
+                     Guard(weak, [row, fresh, id, kind, joint, other, offsets, weight, height, signal, horizon,
+                                  align, alignments](SchemaEditor& s) {
+                         FeatureChannel c;
+                         c.id = Trim(id.GetText());
+                         c.kind = Kinds[static_cast<std::size_t>(
+                             std::clamp(kind.SelectedIndex(), 0, static_cast<int>(Kinds.size() - 1U)))];
+                         if (ChannelKindUsesJoint(c.kind)) {
+                             c.joint = Trim(joint.GetText());
+                         }
+                         if (ChannelKindUsesOtherJoint(c.kind)) {
+                             c.otherJoint = Trim(other.GetText());
+                         }
+                         if (ChannelKindUsesSignal(c.kind)) {
+                             c.signal = Trim(signal.GetText());
+                         }
+                         if (!Number(weight.GetText(), c.weight) ||
+                             (c.kind == ChannelKind::FootContact && !Number(height.GetText(), c.height)) ||
+                             (c.kind == ChannelKind::TimeToMarker && !Number(horizon.GetText(), c.horizon))) {
+                             s.SetStatus("Channel weight, foot height and marker horizon must be numbers when used.", true);
+                             return;
+                         }
+                         const int alignment = align.SelectedIndex();
+                         if (alignment < 0 || static_cast<std::size_t>(alignment) >= alignments.size()) {
+                             s.SetStatus("Pick a channel alignment.", true);
+                             return;
+                         }
+                         c.alignTo = alignments[static_cast<std::size_t>(alignment)];
+                         for (const auto& item : Split(offsets.GetText())) {
+                             float value = 0.0F;
+                             if (!Number(item, value)) {
+                                 s.SetStatus("Invalid channel offset.", true);
+                                 return;
+                             }
+                             c.offsetsSeconds.push_back(value);
+                         }
+                         if (c.offsetsSeconds.empty()) {
+                             c.offsetsSeconds.push_back(0.0F);
+                         }
+                         s.m_document.Edit([&](PoseSchema& p) {
+                             if (fresh) {
+                                 p.channels.push_back(c);
+                             } else if (row >= 0 && row < static_cast<int>(p.channels.size())) {
+                                 p.channels[static_cast<std::size_t>(row)] = c;
+                             }
+                         });
+                         s.SetStatus("", false);
+                         s.Changed();
+                     })}});
 }
 void SchemaEditor::RemoveChannel(int row){if(row<0||row>=static_cast<int>(m_document.Schema().channels.size()))return;m_document.Edit([row](PoseSchema& p){const auto id=p.channels[static_cast<std::size_t>(row)].id;p.channels.erase(p.channels.begin()+row);for(auto& g:p.groups)std::erase(g.channels,id);std::erase_if(p.groups,[](const ChannelGroup& g){return g.channels.empty();});});Changed();}
 void SchemaEditor::EditGroup(int row){
