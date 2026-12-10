@@ -116,6 +116,9 @@ TEST(PluginProjectService, WithoutAProjectTheQueriesAnswerNothing) {
     EXPECT_EQ(table->copyContentRoot(nullptr, buffer, sizeof(buffer)), 0U);
     EXPECT_EQ(table->resolveGuid(nullptr, 5U, buffer, sizeof(buffer)), 0U);
     EXPECT_EQ(table->listFiles(nullptr, ".aeanim", nullptr, nullptr), 0U);
+    ASSERT_EQ(table->header.version, 2U);
+    ASSERT_NE(table->listAssets, nullptr);
+    EXPECT_EQ(table->listAssets(nullptr, AE_ASSET_KIND_ANIMATION_LIBRARY, nullptr, nullptr), 0U);
     UnregisterRuntimePluginServices(services);
 }
 
