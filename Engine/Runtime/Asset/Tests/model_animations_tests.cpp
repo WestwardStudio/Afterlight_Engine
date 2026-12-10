@@ -42,7 +42,7 @@ namespace {
 TEST(ModelAnimationsTest, TakesLiveInTheModelAndReadByTheirPath) {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "ae_model_takes_test";
     std::filesystem::create_directories(dir);
-    const std::filesystem::path model = dir / "Hero.aemodel";
+    const std::filesystem::path model = dir / "Hero.asset";
     ASSERT_TRUE(SaveMeshAsset(Triangle(), model));
     EXPECT_TRUE(ListModelAnimations(model).empty()) << "a model saved before takes has none";
 
@@ -59,7 +59,7 @@ TEST(ModelAnimationsTest, TakesLiveInTheModelAndReadByTheirPath) {
     EXPECT_EQ(mesh.vertices.size(), 3U);
     EXPECT_TRUE(mesh.joints.empty());
 
-    // "Hero.aemodel#Run" is a clip like any file.
+    // "Hero.asset#Run" is a clip like any file.
     AnimationClipAsset run;
     ASSERT_TRUE(LoadAnimationClipAsset(MakeEmbeddedClipPath(model, "Run"), run));
     EXPECT_EQ(run.clipId, "Run");
@@ -84,7 +84,7 @@ TEST(ModelAnimationsTest, TakesLiveInTheModelAndReadByTheirPath) {
     EXPECT_TRUE(SplitEmbeddedClipPath(MakeEmbeddedClipPath(model, "A Take"), file, take));
     EXPECT_EQ(take, "A Take");
     EXPECT_EQ(file, model);
-    EXPECT_FALSE(SplitEmbeddedClipPath(dir / "Walk.aeanim", file, take));
+    EXPECT_FALSE(SplitEmbeddedClipPath(dir / "Walk.acast", file, take));
     std::filesystem::remove_all(dir);
 }
 
@@ -92,7 +92,7 @@ TEST(ModelAnimationsTest, TakesLiveInTheModelAndReadByTheirPath) {
 } // namespace AE::Asset
 
 TEST(ModelAnimationsTest, DisplayNameReadsModelAndTake) {
-    EXPECT_EQ(AE::Asset::AssetDisplayName("Imported/Hero.fbx.aemodel#Walk"), "Hero / Walk");
-    EXPECT_EQ(AE::Asset::AssetDisplayName("Imported/Jogging.fbx.aemodel#Jogging"), "Jogging");
-    EXPECT_EQ(AE::Asset::AssetDisplayName("Content/Run.aeanim"), "Run");
+    EXPECT_EQ(AE::Asset::AssetDisplayName("Imported/Hero.fbx.asset#Walk"), "Hero / Walk");
+    EXPECT_EQ(AE::Asset::AssetDisplayName("Imported/Jogging.fbx.asset#Jogging"), "Jogging");
+    EXPECT_EQ(AE::Asset::AssetDisplayName("Content/Run.acast"), "Run");
 }
