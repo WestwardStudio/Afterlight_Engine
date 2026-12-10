@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
+#include "asset_type_registry.h"
 // The Details panel's asset pickers: one menu for every slot that names a file - a mesh, a
 // material, a texture, an animation, a sound - in the same order everywhere:
 //
