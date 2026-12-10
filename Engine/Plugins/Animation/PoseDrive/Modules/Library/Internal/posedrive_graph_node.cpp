@@ -323,7 +323,7 @@ public:
         for (const auto& set : LoadedInteractions()->All()) {
             sets.push_back(set->id);
         }
-        return {ChoiceField("interaction.set", "Interaction", "The interaction (an .aeinteraction asset) this character plays a role of", std::move(sets))};
+        return {ChoiceField("interaction.set", "Interaction", "The interaction (an .asset asset) this character plays a role of", std::move(sets))};
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         return Resolve(node).problem;
@@ -394,7 +394,7 @@ public:
         for (const auto& set : LoadedTakedowns()->All()) {
             sets.push_back(set->id);
         }
-        return {ChoiceField("takedown.set", "Takedown", "The takedown (an .aetakedown asset) this character plays a side of", std::move(sets))};
+        return {ChoiceField("takedown.set", "Takedown", "The takedown (an .asset asset) this character plays a side of", std::move(sets))};
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         const Resolved resolved = Resolve(node);
