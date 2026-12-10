@@ -3,6 +3,7 @@
 #include "plugin_runtime_internal.h"
 
 #include "ae_file_envelope.h"
+#include "asset_type_registry.h"
 #include "i_asset_database.h"
 #include "i_project_file_index.h"
 #include "plugin_services_runtime.h"
@@ -95,7 +96,8 @@ std::uint32_t ListAssets(const AeHost*, const std::uint32_t kind, AeProjectFileF
     const Asset::ProjectFileSnapshot snapshot = bound.index->GetSnapshot();
     std::uint32_t count = 0U;
     for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-        if (entry.kind != Asset::ProjectFileEntryKind::File || !entry.registeredAssetGuid.has_value()) {
+        if (entry.kind != Asset::ProjectFileEntryKind::File || !entry.registeredAssetGuid.has_value() ||
+            !Asset::IsCookableNativeEnvelopeExtension(entry.relativePath.extension().string())) {
             continue;
         }
         const std::optional<Asset::AeFileHeader> header =
