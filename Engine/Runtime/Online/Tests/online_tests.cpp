@@ -602,7 +602,7 @@ TEST(ExtensionInstallerTest, VerifiesAndAtomicallyInstallsAPlatformPlugin) {
     TarGzWriter writer;
     const std::string manifest =
         R"({"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.2.0","platforms":["linux"],"libraries":{"linux":"libpose.so"}})";
-    writer.AddFile("plugin.json", manifest);
+    writer.AddFile("plugin.plugin", manifest);
     writer.AddFile("libpose.so", "native-plugin-binary");
     const std::filesystem::path archive = root / "pose.aepkg";
     writer.Write(archive);
@@ -623,7 +623,7 @@ TEST(ExtensionInstallerTest, VerifiesAndAtomicallyInstallsAPlatformPlugin) {
     const ExtensionInstallOutcome result = InstallExtensionPackage(archive, listing, package, plugins);
     ASSERT_TRUE(result.installed) << result.message;
     EXPECT_TRUE(result.verified);
-    EXPECT_TRUE(std::filesystem::is_regular_file(plugins / listing.id / "plugin.json"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(plugins / listing.id / "plugin.plugin"));
     EXPECT_EQ(ReadText(plugins / listing.id / "libpose.so"), "native-plugin-binary");
     std::filesystem::remove_all(root);
 }
@@ -633,7 +633,7 @@ TEST(ExtensionInstallerTest, RejectsTamperedPackagesAndManifestIdentityMismatch)
     const std::filesystem::path plugins = root / "Plugins";
     std::filesystem::create_directories(plugins);
     TarGzWriter writer;
-    writer.AddFile("plugin.json",
+    writer.AddFile("plugin.plugin",
         R"({"id":"ae.other-plugin","displayName":"Other","version":"1.0.0","platforms":["linux"],"libraries":{"linux":"libother.so"}})");
     writer.AddFile("libother.so", "binary");
     const std::filesystem::path archive = root / "other.aepkg";
@@ -666,7 +666,7 @@ TEST(ExtensionInstallerTest, RequiresDeclaredPlatformLibraryAndPreservesExisting
     std::filesystem::create_directories(plugins / "ae.pose-tools");
     std::ofstream(plugins / "ae.pose-tools" / "keep.txt") << "previous";
     TarGzWriter writer;
-    writer.AddFile("plugin.json",
+    writer.AddFile("plugin.plugin",
         R"({"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","platforms":["windows"],"libraries":{"windows":"pose.dll"}})");
     writer.AddFile("pose.dll", "binary");
     const std::filesystem::path archive = root / "unsupported.aepkg";
@@ -696,7 +696,7 @@ TEST(ExtensionDownloadTest, DownloadsWithoutCredentialsAndInstallsOnWorkerThread
     const std::filesystem::path plugins = root / "Plugins";
     std::filesystem::create_directories(plugins);
     TarGzWriter writer;
-    writer.AddFile("plugin.json",
+    writer.AddFile("plugin.plugin",
         R"({"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","platforms":["linux"],"libraries":{"linux":"libpose.so"}})");
     writer.AddFile("libpose.so", "binary");
     const std::filesystem::path archive = root / "source.aepkg";
@@ -737,7 +737,7 @@ TEST(ExtensionInstallerTest, RejectsAndroidLibrariesWithTheWrongElfAbi) {
     const std::filesystem::path plugins = root / "Plugins";
     std::filesystem::create_directories(plugins);
     TarGzWriter writer;
-    writer.AddFile("plugin.json",
+    writer.AddFile("plugin.plugin",
         R"({"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","platforms":["android"],"libraries":{"android":"libpose.so"}})");
     writer.AddFile("libpose.so", "not-an-elf-library");
     const std::filesystem::path archive = root / "wrong-abi.aepkg";
@@ -767,7 +767,7 @@ TEST(ExtensionDownloadTest, StopsWhenTheServerExceedsTheCatalogDeclaredSize) {
     const std::filesystem::path plugins = root / "Plugins";
     std::filesystem::create_directories(plugins);
     TarGzWriter writer;
-    writer.AddFile("plugin.json",
+    writer.AddFile("plugin.plugin",
         R"({"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","platforms":["linux"],"libraries":{"linux":"libpose.so"}})");
     writer.AddFile("libpose.so", "binary");
     const std::filesystem::path archive = root / "oversize.aepkg";
@@ -810,7 +810,7 @@ TEST(ExtensionInstallerTest, AcceptsAndroidArm64PluginLibrariesWithMatchingElfHe
     elf[18] = static_cast<char>(183);
     elf[19] = 0;
     TarGzWriter writer;
-    writer.AddFile("plugin.json",
+    writer.AddFile("plugin.plugin",
         R"({"id":"ae.pose-tools","displayName":"Pose Tools","version":"1.0.0","platforms":["android"],"libraries":{"android":"libpose.so"}})");
     writer.AddFile("libpose.so", elf);
     const std::filesystem::path archive = root / "arm64.aepkg";
