@@ -264,6 +264,12 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
             published.contains(Utf8Generic(file.relativePath.parent_path() / file.relativePath.stem()))) {
             continue;
         }
+        const std::filesystem::path absolute = snapshot.contentRoot / file.relativePath;
+        if (const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(absolute);
+            kind.has_value() && !spec.assetKinds.empty() &&
+            std::find(spec.assetKinds.begin(), spec.assetKinds.end(), *kind) == spec.assetKinds.end()) {
+            continue;
+        }
         const bool modelSource = Editor::IsModelSourcePath(file.relativePath);
         if (modelSource && spec.title == "Mesh") {
             // An animation-only file has no mesh to show.
@@ -271,7 +277,6 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
                 continue;
             }
         }
-        const std::filesystem::path absolute = snapshot.contentRoot / file.relativePath;
         const bool isCurrent = !shared->current.empty() &&
                                (shared->current == absolute ||
                                 (modelSource && shared->current == m_editor.GetImportedModelPath(file.relativePath)));
