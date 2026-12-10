@@ -44,6 +44,10 @@ typedef struct AeProjectService {
      * file is missing, is not an envelope of `kind` (AE_ASSET_KIND_*), or is empty. Only what fits in `capacity` is
      * copied: call again with a bigger buffer when the size is larger. */
     uint32_t (*readAssetFile)(const AeHost* host, const char* absolutePath, uint32_t kind, uint8_t* data, uint32_t capacity);
+
+    /* Minor version 2: calls `callback` for registered project assets whose envelope header has `kind`.
+     * Reads only the fixed-size asset header, never the payload. */
+    uint32_t (*listAssets)(const AeHost* host, uint32_t kind, AeProjectFileFn callback, void* user);
 } AeProjectService;
 
 /* Stable kind numbers used by typed asset registration and project read/write services. */
