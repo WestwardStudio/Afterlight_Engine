@@ -38,8 +38,9 @@
 # Every build compiles through ccache (AEBT_COMPILER_LAUNCHER) with the cache kept between runs, so a
 # run recompiles only what changed since the last one instead of the whole tree.
 #
-# CI hands out no builds of its own: the only uploads are the release hand-over between jobs (deleted
-# once published) and, when the DIAGNOSTIC_ARTIFACTS variable is 'true', the test log of a failed run.
+# Successful PR runs publish a combined, downloadable Actions artifact only after the full CI gate is green.
+# It is retained on the PR workflow run for testing and is never sent to the Dev releases repository.
+# Master and version-tag runs hand packages to the protected publish job; failed runs expose no PR package.
 name: CI
 
 # Nothing in the checks needs more than reading the repository; a job that needs more asks for it.
