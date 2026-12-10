@@ -255,6 +255,10 @@ ae::Widget InteractionEditor::BuildToolbar() {
         row.Add(ae::Label("Variant"), Centre());
         row.Add(m_variantCombo, Centre());
     }
+    m_directedSetupButton = ae::ToolButton("settings", "Roles, placement anchor and approach tolerances", "Directed Setup");
+    m_directedSetupButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.DirectedSetupDialog(); }));
+    m_directedSetupButton.Visible(m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value());
+    row.Add(m_directedSetupButton, Centre());
     return row;
 }
 
@@ -519,6 +523,7 @@ void InteractionEditor::Refresh() {
     }
     if (m_shownRevision != m_revision) {
         m_shownRevision = m_revision;
+        m_directedSetupButton.Visible(m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value());
         std::string structure;
         for (const std::string& name : GraphNumbersRead()) {
             structure += name + ";";
@@ -990,6 +995,63 @@ void InteractionEditor::CorrectionDialog() {
                          self.Report(self.m_document.SetCorrection(a, b));
                      })}},
                    420.0F);
+}
+
+void InteractionEditor::DirectedSetupDialog() {
+    const std::size_t selected = m_document.SelectedVariant();
+    const auto& directed = m_document.Variants().variants[selected].directed;
+    if (!directed) {
+        return;
+    }
+    std::vector<std::string> roles;
+    for (const auto& role : m_document.Set().roles) {
+        roles.push_back(role.id);
+    }
+    const auto indexOf = [&roles](const std::string& id) {
+        return static_cast<int>(std::ranges::find(roles, id) - roles.begin());
+    };
+    const ae::Widget initiator = ae::Combo(roles, indexOf(directed->initiator));
+    const ae::Widget recipient = ae::Combo(roles, indexOf(directed->recipient));
+    const ae::Widget anchor = ae::Combo({"Between the roles", "Initiator", "Recipient"}, static_cast<int>(directed->anchor));
+    const float originalDistance = directed->approachDistanceTolerance;
+    const float originalAngle = directed->approachAngleTolerance;
+    const std::string shownDistance = FormatNumber(originalDistance);
+    const std::string shownAngle = FormatNumber(originalAngle);
+    const ae::Widget distance = ae::TextInput(shownDistance, "metres");
+    const ae::Widget angle = ae::TextInput(shownAngle, "radians");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Row("Initiator", initiator));
+    form.Add(Row("Recipient", recipient));
+    form.Add(Row("Placement anchor", anchor));
+    form.Add(Row("Distance tolerance (m)", distance));
+    form.Add(Row("Angle tolerance (rad)", angle));
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog("Directed Setup", form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [selected, roles = std::move(roles), initiator, recipient, anchor, distance, angle,
+                                                       originalDistance, originalAngle, shownDistance, shownAngle](InteractionEditor& self) {
+                         if (self.m_document.SelectedVariant() != selected) {
+                             return;
+                         }
+                         const int a = initiator.SelectedIndex();
+                         const int b = recipient.SelectedIndex();
+                         const int location = anchor.SelectedIndex();
+                         const std::string enteredDistance = distance.GetText();
+                         const std::string enteredAngle = angle.GetText();
+                         float metres = originalDistance;
+                         float radians = originalAngle;
+                         if (a < 0 || b < 0 || static_cast<std::size_t>(a) >= roles.size() ||
+                             static_cast<std::size_t>(b) >= roles.size() || location < 0 || location > 2 ||
+                             (enteredDistance != shownDistance && !ParseFloat(enteredDistance, metres)) ||
+                             (enteredAngle != shownAngle && !ParseFloat(enteredAngle, radians))) {
+                             self.SetStatus("Choose two roles and enter numeric tolerances.", true);
+                             return;
+                         }
+                         self.Report(self.m_document.SetDirectedApproach(roles[static_cast<std::size_t>(a)],
+                             roles[static_cast<std::size_t>(b)], static_cast<InteractionAnchor>(location), metres, radians));
+                     })}},
+                   520.0F);
 }
 
 // ------------------------------------------------------------------------------------------------ preview

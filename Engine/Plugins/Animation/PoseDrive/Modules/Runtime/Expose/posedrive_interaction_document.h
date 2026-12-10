@@ -83,6 +83,10 @@ public:
     /// Changes what is edited, not the asset or its undo history.
     [[nodiscard]] bool SelectVariant(std::size_t index);
 
+    /// Changes the selected directed variant's roles and approach settings without changing either exit profile.
+    [[nodiscard]] std::string SetDirectedApproach(const std::string& initiator, const std::string& recipient,
+                                                   InteractionAnchor anchor, float distanceTolerance, float angleTolerance);
+
     // Edits. Each is one undo step and returns the reason it was refused (the set is then unchanged), or empty.
     [[nodiscard]] std::string SetId(const std::string& id);
     /// The role that starts it; empty: the first.
@@ -129,6 +133,7 @@ public:
 
 private:
     [[nodiscard]] std::string Apply(const std::function<std::string(InteractionSet&)>& edit);
+    [[nodiscard]] std::string ApplyVariant(const std::function<std::string(InteractionVariant&)>& edit);
 
     DocumentIo m_io;
     bool m_open = false;

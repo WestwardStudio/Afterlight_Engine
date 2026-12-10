@@ -100,6 +100,7 @@ private:
     void LinkDialog(int link);
     void ConditionDialog(int condition);
     void CorrectionDialog();
+    void DirectedSetupDialog();
 
     [[nodiscard]] std::vector<std::string> ProjectLibraries() const;
     /// The clip names of the animation library chosen (empty when none).
@@ -152,6 +153,7 @@ private:
     ae::Table m_conditions;
     ae::Table m_links;
     ae::Widget m_correctionLabel;
+    ae::Widget m_directedSetupButton;
     ae::Widget m_numberRows;
     ae::Widget m_clipRows;
     std::vector<ae::Widget> m_clipCombos;

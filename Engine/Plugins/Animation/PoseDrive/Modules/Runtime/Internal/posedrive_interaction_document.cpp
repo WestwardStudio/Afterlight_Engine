@@ -191,23 +191,27 @@ DocumentResult InteractionDocument::Save() {
 }
 
 std::string InteractionDocument::Apply(const std::function<std::string(InteractionSet&)>& edit) {
+    return ApplyVariant([&](InteractionVariant& variant) { return edit(variant.pair); });
+}
+
+std::string InteractionDocument::ApplyVariant(const std::function<std::string(InteractionVariant&)>& edit) {
     if (!m_open) {
         return "There is no interaction set open.";
     }
-    InteractionSet pair = m_set;
-    if (std::string problem = edit(pair); !problem.empty()) {
+    InteractionVariants copy = m_asset;
+    InteractionVariant& variant = copy.variants[m_selected];
+    variant.pair.library = m_asset.library;
+    if (std::string problem = edit(variant); !problem.empty()) {
         return problem;
     }
-    if (pair == m_set) {
+    if (!m_versionTwo) {
+        copy.id = variant.pair.id;
+    }
+    copy.library = std::move(variant.pair.library);
+    variant.pair.library.clear();
+    if (copy == m_asset) {
         return {};
     }
-    InteractionVariants copy = m_asset;
-    if (!m_versionTwo) {
-        copy.id = pair.id;
-    }
-    copy.library = std::move(pair.library);
-    pair.library.clear();
-    copy.variants[m_selected].pair = std::move(pair);
     if (std::string problem = ValidateInteractionVariants(copy); !problem.empty()) {
         return problem;
     }
@@ -262,9 +266,33 @@ std::string InteractionDocument::SetLibrary(const std::string& path) {
     });
 }
 
+std::string InteractionDocument::SetDirectedApproach(const std::string& initiator, const std::string& recipient,
+                                                       const InteractionAnchor anchor, const float distanceTolerance,
+                                                       const float angleTolerance) {
+    return ApplyVariant([&](InteractionVariant& variant) -> std::string {
+        if (!variant.directed) {
+            return "The selected variant is not directed.";
+        }
+        if (initiator == recipient || FindRole(variant.pair, initiator) == nullptr ||
+            FindRole(variant.pair, recipient) == nullptr) {
+            return "Choose two different roles for the directed variant.";
+        }
+        variant.directed->initiator = initiator;
+        variant.directed->recipient = recipient;
+        variant.directed->anchor = anchor;
+        variant.directed->approachDistanceTolerance = distanceTolerance;
+        variant.directed->approachAngleTolerance = angleTolerance;
+        variant.pair.leader = initiator;
+        return {};
+    });
+}
+
 std::string InteractionDocument::SetLeader(const std::string& roleId) {
-    return Apply([&](InteractionSet& set) -> std::string {
-        set.leader = roleId;
+    return ApplyVariant([&](InteractionVariant& variant) -> std::string {
+        if (variant.directed && variant.directed->initiator != roleId) {
+            return "Use Directed Setup to change which role initiates this variant.";
+        }
+        variant.pair.leader = roleId;
         return {};
     });
 }
@@ -298,7 +326,8 @@ std::string InteractionDocument::RemoveRole(const std::size_t role) {
 }
 
 std::string InteractionDocument::RenameRole(const std::size_t role, const std::string& id) {
-    return Apply([&](InteractionSet& set) -> std::string {
+    return ApplyVariant([&](InteractionVariant& variant) -> std::string {
+        InteractionSet& set = variant.pair;
         if (role >= set.roles.size()) {
             return OutOfRange(role, set.roles.size(), "role");
         }
@@ -319,6 +348,14 @@ std::string InteractionDocument::RenameRole(const std::size_t role, const std::s
         }
         if (set.leader == old) {
             set.leader = id;
+        }
+        if (variant.directed) {
+            if (variant.directed->initiator == old) {
+                variant.directed->initiator = id;
+            }
+            if (variant.directed->recipient == old) {
+                variant.directed->recipient = id;
+            }
         }
         return {};
     });
