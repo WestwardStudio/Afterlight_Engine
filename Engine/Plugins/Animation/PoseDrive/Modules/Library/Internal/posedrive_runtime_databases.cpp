@@ -35,19 +35,19 @@ struct State final {
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> loaded;
     /// Files that could not be used, and what they looked like then: said once, not at every scan.
     std::map<std::filesystem::path, Stamp> refused;
-    /// The same for the routers (`.aeposerouter`), by router id.
+    /// The same for the routers (typed `.asset` Pose Router), by router id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> routersLoaded;
     std::map<std::filesystem::path, Stamp> routersRefused;
-    /// The same for the traversal rule sets (`.aetraversal`), by rule set id.
+    /// The same for the traversal rule sets (typed `.asset` Traversal Rules), by rule set id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> traversalsLoaded;
     std::map<std::filesystem::path, Stamp> traversalsRefused;
-    /// The same for the environment profiles (`.aeenvironment`), by profile id.
+    /// The same for the environment profiles (typed `.asset` Environment Profile), by profile id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> environmentsLoaded;
     std::map<std::filesystem::path, Stamp> environmentsRefused;
-    /// The same for the interaction sets (`.aeinteraction`), by set id.
+    /// The same for the interaction sets (typed `.asset` Interaction Set), by set id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> interactionsLoaded;
     std::map<std::filesystem::path, Stamp> interactionsRefused;
-    /// The same for the takedown sets (`.aetakedown`), by set id.
+    /// The same for the takedown sets (typed `.asset` legacy Interaction/Takedown data), by set id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> takedownsLoaded;
     std::map<std::filesystem::path, Stamp> takedownsRefused;
     std::chrono::steady_clock::time_point lastScan{};
@@ -129,7 +129,7 @@ bool LoadOne(State& state, const std::filesystem::path& pddb, const std::string&
 /// Loads the project's routers the same way: by id, again only when the file changed, dropped when it went away.
 void ScanRouters(State& state, const std::string& root) {
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeposerouter")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         Stamp stamp;
         if (!StampOf(absolute, stamp)) {
@@ -178,7 +178,7 @@ void ScanRouters(State& state, const std::string& root) {
 /// Loads the project's traversal rule sets the same way: by id, again only when the file changed, dropped when it went away.
 void ScanTraversals(State& state, const std::string& root) {
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aetraversal")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         Stamp stamp;
         if (!StampOf(absolute, stamp)) {
@@ -227,7 +227,7 @@ void ScanTraversals(State& state, const std::string& root) {
 /// Loads the project's environment profiles the same way.
 void ScanEnvironments(State& state, const std::string& root) {
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeenvironment")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         Stamp stamp;
         if (!StampOf(absolute, stamp)) {
@@ -276,7 +276,7 @@ void ScanEnvironments(State& state, const std::string& root) {
 /// Loads the project's interaction sets the same way.
 void ScanInteractions(State& state, const std::string& root) {
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeinteraction")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         Stamp stamp;
         if (!StampOf(absolute, stamp)) {
@@ -325,7 +325,7 @@ void ScanInteractions(State& state, const std::string& root) {
 /// Loads the project's takedown sets the same way.
 void ScanTakedowns(State& state, const std::string& root) {
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aetakedown")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         Stamp stamp;
         if (!StampOf(absolute, stamp)) {
@@ -376,7 +376,7 @@ std::size_t Scan(State& state) {
     state.lastScan = std::chrono::steady_clock::now();
     const std::string root = ae::ContentRoot();
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeposedb")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), kPoseDatabaseKind);
         PoseDatabaseFile asset;
