@@ -953,18 +953,21 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
         return Asset::SaveAnimationClipAsset(clip, path);
     };
 
-    ASSERT_TRUE(writeClip(content / "Locomotion" / "Idle.aeanim", "idle", 1.0));
+    ASSERT_TRUE(writeClip(content / "Locomotion" / "Idle.acast", "idle", 1.0));
     ASSERT_TRUE(writeClip(content / "Locomotion" / "Walk.acast", "walk", 0.8));
-    ASSERT_TRUE(writeClip(content / "Locomotion" / "Run.aeanim", "run", 0.6));
+    ASSERT_TRUE(writeClip(content / "Locomotion" / "Run.acast", "run", 0.6));
+    Asset::AnimationLibraryAsset otherLibrary;
+    otherLibrary.libraryId = "other";
+    ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(otherLibrary, content / "Locomotion" / "Other.acast"));
     {
         std::ofstream notes(content / "Locomotion" / "Notes.txt");
         notes << "not an animation";
     }
     // Nested subfolder animations MUST NOT be included when creating a library from "Locomotion".
     ASSERT_TRUE(writeClip(content / "Locomotion" / "Combat" / "Slash.acast", "slash", 0.5));
-    ASSERT_TRUE(writeClip(content / "Locomotion" / "Combat" / "Block.aeanim", "block", 0.4));
+    ASSERT_TRUE(writeClip(content / "Locomotion" / "Combat" / "Block.acast", "block", 0.4));
     // A folder whose animations only live inside a child subfolder MUST report 0 direct clips.
-    ASSERT_TRUE(writeClip(content / "OnlySubfolders" / "Nested" / "Jump.aeanim", "jump", 0.7));
+    ASSERT_TRUE(writeClip(content / "OnlySubfolders" / "Nested" / "Jump.acast", "jump", 0.7));
 
     Core::EngineCore engine(MakeCatalogueEditorConfig(root));
     engine.Init();
@@ -974,6 +977,7 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
         editor.Init();
         Core::EngineServices& services = engine.GetServices();
         ASSERT_TRUE(services.GetProjectFileIndex().Refresh(services.GetAssetDatabase()));
+        ASSERT_FALSE(services.GetProjectFileIndex().GetSnapshot().entries.empty());
 
         EXPECT_TRUE(editor.CollectAnimationClipsInFolder("NoAnimations").empty());
         EXPECT_FALSE(editor.CreateAnimationLibraryFromFolder("NoAnimations").has_value());
@@ -983,8 +987,8 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
 
         const std::vector<std::filesystem::path> directClips = editor.CollectAnimationClipsInFolder("Locomotion");
         ASSERT_EQ(directClips.size(), 3U);
-        EXPECT_EQ(directClips[0].filename().string(), "Idle.aeanim");
-        EXPECT_EQ(directClips[1].filename().string(), "Run.aeanim");
+        EXPECT_EQ(directClips[0].filename().string(), "Idle.acast");
+        EXPECT_EQ(directClips[1].filename().string(), "Run.acast");
         EXPECT_EQ(directClips[2].filename().string(), "Walk.acast");
 
         const auto created = editor.CreateAnimationLibraryFromFolder("Locomotion");

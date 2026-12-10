@@ -449,14 +449,15 @@ std::vector<std::filesystem::path> Editor::CollectAnimationClipsInFolder(
 
     if (!snapshot.entries.empty()) {
         for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-            if (entry.kind != Asset::ProjectFileEntryKind::File || !IsAnimClipPath(entry.relativePath)) {
+            // Search direct children only, and inspect their headers using actual on-disk paths.
+            if (entry.kind != Asset::ProjectFileEntryKind::File ||
+                NormalizeRelativeFolderKey(entry.relativePath.parent_path()) != targetFolder) {
                 continue;
             }
-            // Strictly direct `.acast` files inside `relativeFolder` — nested subfolders are excluded.
-            if (NormalizeRelativeFolderKey(entry.relativePath.parent_path()) != targetFolder) {
-                continue;
+            const std::filesystem::path absolute = (snapshot.contentRoot / entry.relativePath).lexically_normal();
+            if (IsAnimClipPath(absolute)) {
+                clips.push_back(absolute);
             }
-            clips.push_back((snapshot.contentRoot / entry.relativePath).lexically_normal());
         }
     } else if (!snapshot.contentRoot.empty()) {
         const std::filesystem::path folderAbs =
