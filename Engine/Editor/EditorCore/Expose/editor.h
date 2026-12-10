@@ -2354,6 +2354,7 @@ private:
         Mesh,
         /// A model source with a skeleton (mesh plus bones), as opposed to a static Mesh.
         Model,
+        Rig,
         Texture,
         Shader,
         Material,
@@ -2378,6 +2379,7 @@ private:
         PoseTakedown,
         /// Interactions (`.aint`, legacy `.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
         PoseInteraction,
+        PoseSchema,
         /// A Blueprint Class (`.abp`, legacy `.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
         /// A Widget Blueprint (`.awbp`, legacy `.aewbp`): UI widgets and their graph, edited in the Widget Editor.
