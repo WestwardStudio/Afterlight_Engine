@@ -3,6 +3,7 @@
 #include "plugin_services_internal.h"
 
 #include "ae_file_envelope.h"
+#include "editor.h"
 #include "editor_asset_type_extension.h"
 #include "plugin_host_context.h"
 #include "plugin_services_editor.h"
@@ -92,10 +93,37 @@ AeResult WriteAssetFile(const AeHost* host, const char* absolutePath, const std:
                                                                                                                       : AE_ERR_FAILED;
 }
 
+AeResult RegisterProjectAsset(const AeHost* host, const char* absolutePath, const std::uint32_t kind) {
+    Plugins::PluginHostContext* const context = Plugins::PluginHostContext::From(host);
+    Editor::Editor* const editor = BoundEditor();
+    if (context == nullptr || absolutePath == nullptr) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    if (editor == nullptr) {
+        return AE_ERR_UNSUPPORTED;
+    }
+    if (context->IsShuttingDown()) {
+        return AE_ERR_SHUTTING_DOWN;
+    }
+    const std::filesystem::path path = FromUtf8(absolutePath);
+    if (!path.is_absolute()) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    {
+        std::lock_guard lock(g_ownedMutex);
+        const auto owned = Owned().find(context);
+        if (owned == Owned().end() || !owned->second.contains(path.extension().string() + "#" + std::to_string(kind))) {
+            return AE_ERR_DENIED;
+        }
+    }
+    return editor->RegisterExistingProjectAsset(path, kind) ? AE_OK : AE_ERR_FAILED;
+}
+
 const AeAssetsService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeAssetsService)), 1U},
+    {static_cast<std::uint32_t>(sizeof(AeAssetsService)), 2U},
     &RegisterAssetType,
     &WriteAssetFile,
+    &RegisterProjectAsset,
 };
 
 } // namespace

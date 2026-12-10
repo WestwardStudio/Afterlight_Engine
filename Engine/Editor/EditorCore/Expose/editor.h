@@ -1916,6 +1916,8 @@ public:
     /// only; they neither alter input routing nor claim any ECS mutation succeeded.
     [[nodiscard]] EditorToolSessionPhase GetToolSessionPhase() const noexcept;
     [[nodiscard]] EditorToolSessionOutcome GetLastToolSessionOutcome() const noexcept;
+    /// Registers an existing file inside project content and refreshes the Asset Table index. Never writes the file.
+    [[nodiscard]] bool RegisterExistingProjectAsset(const std::filesystem::path& path, std::uint32_t kind);
     /// Returns the selected registered asset record when the selected project-file entry is a currently
     /// correlated file. Directories and unregistered files return std::nullopt.
     [[nodiscard]] const std::optional<Asset::AssetRecord>& GetSelectedAsset() const noexcept;

@@ -57,7 +57,11 @@ bool CreateStarterInteractionSet(const DocumentIo& io, const std::filesystem::pa
 }
 
 DocumentResult ExportLegacyInteractionCopy(const DocumentIo& io, const std::filesystem::path& source,
-                                           const std::function<bool(const std::string&)>& interactionIdInUse) {
+                                           const std::function<bool(const std::string&)>& interactionIdInUse,
+                                           std::filesystem::path* const createdPath) {
+    if (createdPath != nullptr) {
+        createdPath->clear();
+    }
     namespace fs = std::filesystem;
     if (!source.is_absolute() || source.extension() != ".asset" || !io.read) {
         return Fail(DocumentCode::CannotRead, "Choose a saved legacy .asset to export.");
@@ -122,6 +126,9 @@ DocumentResult ExportLegacyInteractionCopy(const DocumentIo& io, const std::file
     }
     if (ec) {
         return Fail(DocumentCode::CannotWrite, "This folder could not publish the Interaction without replacing files.");
+    }
+    if (createdPath != nullptr) {
+        *createdPath = destination;
     }
     return {DocumentCode::Ok, "Created " + PathToUtf8(destination.filename()) + ". The original was kept."};
 }

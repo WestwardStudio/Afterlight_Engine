@@ -1105,6 +1105,14 @@ struct ProjectFile final {
     return payload;
 }
 
+/// Indexes an already-written native asset and assigns it a project GUID. Not available on v1 service hosts.
+[[nodiscard]] inline bool RegisterWrittenProjectAsset(const std::string& absolutePath, const std::uint32_t kind) {
+    const AeAssetsService* const assets = Plugin::Assets();
+    return assets != nullptr && assets->header.version >= 2U && assets->header.structSize >= sizeof(AeAssetsService) &&
+           assets->registerProjectAsset != nullptr &&
+           assets->registerProjectAsset(Plugin::Host(), absolutePath.c_str(), kind) == AE_OK;
+}
+
 /// Writes `payload` as an asset file of `kind`. Only the extensions the plugin registered as its own asset types.
 inline bool WriteAssetFile(const std::string& absolutePath, const std::uint32_t kind, const std::string& payload) {
     return Plugin::Assets() != nullptr && Plugin::Assets()->writeAssetFile != nullptr &&

@@ -140,8 +140,10 @@ TEST(InteractionVariantsTest, ExplicitExportCopiesSavedRowsAndNeverReplacesAsset
     EXPECT_FALSE(ExportLegacyInteractionCopy(corrupt, source, unused).IsOk());
     EXPECT_FALSE(fs::exists(dest));
 
-    const auto copied = ExportLegacyInteractionCopy(io, source, unused);
+    fs::path createdPath;
+    const auto copied = ExportLegacyInteractionCopy(io, source, unused, &createdPath);
     ASSERT_TRUE(copied.IsOk()) << copied.message;
+    EXPECT_EQ(createdPath, dest);
     InteractionVariants expected, actual;
     ASSERT_TRUE(ImportLegacyDirectedInteraction(legacy, expected).IsValid());
     ASSERT_TRUE(ParseInteractionVariants(read(dest), actual).IsValid());

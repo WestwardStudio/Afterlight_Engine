@@ -6,6 +6,7 @@
 #include "shell/widget/editor_widget_icons.h"
 #include "logging_macros.h"
 #include "animation_clip_asset.h"
+#include "ae_file_envelope.h"
 #include "asset_type_registry.h"
 #include "animation_library_asset.h"
 #include "asset_import_queue.h"
@@ -1884,6 +1885,41 @@ void Editor::PollModelImportJobs() {
             m_importBatchCompleted = 0U;
         }
     }
+}
+
+bool Editor::RegisterExistingProjectAsset(const std::filesystem::path& path, const std::uint32_t kind) {
+    namespace fs = std::filesystem;
+    if (m_services == nullptr || !path.is_absolute()) {
+        return false;
+    }
+    const fs::path content = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    if (!content.is_absolute()) {
+        return false;
+    }
+    std::error_code ec;
+    const fs::path root = fs::canonical(content, ec);
+    if (ec) {
+        return false;
+    }
+    const fs::path resolved = fs::canonical(path, ec);
+    if (ec || !fs::is_regular_file(resolved, ec) || ec) {
+        return false;
+    }
+    const fs::path relative = resolved.lexically_relative(root);
+    if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || relative == ".") {
+        return false;
+    }
+    const auto header = Asset::ReadAeFileHeader(resolved);
+    if (!header || static_cast<std::uint32_t>(header->assetType) != kind || path.extension() != resolved.extension()) {
+        return false;
+    }
+    auto& database = m_services->GetAssetDatabase();
+    if (database.Register((content / relative).lexically_normal()) == Asset::kInvalidAssetGuid) {
+        return false;
+    }
+    const bool saved = database.Save();
+    RefreshProjectFileIndex();
+    return saved && m_projectFileLastRefreshSucceeded;
 }
 
 void Editor::RefreshProjectFileIndex() {

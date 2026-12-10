@@ -31,7 +31,7 @@ inline constexpr std::uint32_t kPoseInteractionKind = 24U;
 /// destination. The caller supplies the current project Interaction ID lookup to prevent hiding an existing asset.
 [[nodiscard]] DocumentResult ExportLegacyInteractionCopy(
     const DocumentIo& io, const std::filesystem::path& source,
-    const std::function<bool(const std::string&)>& interactionIdInUse);
+    const std::function<bool(const std::string&)>& interactionIdInUse, std::filesystem::path* createdPath = nullptr);
 
 /// One thing wrong or worth knowing about the set.
 struct InteractionProblem final {

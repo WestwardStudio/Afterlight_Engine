@@ -52,6 +52,9 @@ typedef struct AeAssetsService {
     /* Writes `data` as the payload of an envelope of `kind` at `absolutePath` (whole, or not at all). Only a file of
      * an asset type this plugin registered may be written: AE_ERR_DENIED for any other. */
     AeResult (*writeAssetFile)(const AeHost* host, const char* absolutePath, uint32_t kind, const uint8_t* data, uint32_t size);
+    /* Minor version 2: register an already-written native asset owned by this plugin, inside the open project's
+     * content root. The file is checked before registration. Does not create, move, or overwrite a file. */
+    AeResult (*registerProjectAsset)(const AeHost* host, const char* absolutePath, uint32_t kind);
 } AeAssetsService;
 
 #ifdef __cplusplus
