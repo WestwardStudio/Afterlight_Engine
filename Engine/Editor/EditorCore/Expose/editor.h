@@ -300,7 +300,7 @@ struct EditorModelSourceInfo final {
     bool animationOnly = false;
     /// A one-line description for the Asset Table tooltip ("162 bones, 1 animation, 0.27 s").
     std::string summary;
-    /// Takes in the file: each is imported as a `.aeanim` clip beside it.
+    /// Takes in the file: each is imported as a `.acast` clip beside it.
     std::size_t animationCount = 0U;
 };
 
@@ -413,7 +413,7 @@ struct RetargetWindowState final {
     bool focusPending = true;
 };
 
-/// The Animation Library window's state: one open `.aeanimlib`, saved on every edit.
+/// The Animation Library window's state: one open `.acast`, saved on every edit.
 struct AnimationLibraryWindowState final {
     /// The library file (absolute path).
     std::filesystem::path assetPath;
@@ -489,7 +489,7 @@ struct FilePickerState final {
 /// The Entity Class picker's state: where the body goes, what is picked, and the last line it said.
 /// The list itself is the catalogue's.
 struct EntityClassPickerState final {
-    /// Absolute: where the body's `.aentity` will be written.
+    /// Absolute: where the body's `.asset` will be written.
     std::filesystem::path directory;
     std::string search;
     /// The catalogue id of the picked body; empty picks nothing.
@@ -1049,12 +1049,12 @@ public:
     /// were written; a failure is reported in the Content status line.
     std::size_t SaveAll();
 
-    /// Saves the sole selected document subtree as a canonical `.aeprefab` and registers its source
+    /// Saves the sole selected document subtree as a canonical `.asset` and registers its source
     /// GUID through the existing PrefabSystem. This command never runs during Play or a viewport gesture.
     [[nodiscard]] bool SaveSelectedPrefab(const std::filesystem::path& path);
 
     /// Makes what the Content catalogue item `itemId` stands for inside `directory`: a folder, a
-    /// `.aentity` holding the item's object tree, or a `.aescene` with a SceneRoot and a Viewport -
+    /// `.asset` holding the item's object tree, or a `.asset` with a SceneRoot and a Viewport -
     /// 2D or 3D, as the item asks, and recorded in the file. Names never collide ("Character",
     /// "Character 2", ...). The document is not touched and no undo step is recorded. Returns the new
     /// path, or nothing in Play, for an unknown item or a failed write.
@@ -1067,7 +1067,7 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> CreateWidgetBlueprintAsset(const std::filesystem::path& directory,
                                                                                     std::string_view stem = "WBP_NewWidget");
 
-    /// Brings the entity asset (`.aentity` or `.aeprefab`) at `path` into the scene under
+    /// Brings the entity asset (`.asset` or `.asset`) at `path` into the scene under
     /// `parent` - or, when that is invalid, where a new object would go - selects it and records one
     /// undo step. Returns the new root, or kInvalidEntity.
     [[nodiscard]] Scene::Entity PlaceEntityAsset(const std::filesystem::path& path,
@@ -1081,13 +1081,13 @@ public:
     void RequestAddClipToAnimationSequencer(Scene::Entity player, const std::filesystem::path& absoluteClip);
     void RequestImportAnimationLibraryIntoSequencer(Scene::Entity player, const std::filesystem::path& absoluteLibrary);
     void RequestLinkAnimationLibraryToSequencer(Scene::Entity player, const std::filesystem::path& absoluteLibrary);
-    /// Imports every clip in the `.aeanimlib` file into the player's list as one undo step,
+    /// Imports every clip in the `.acast` file into the player's list as one undo step,
     /// skipping clips already there. The current clip only changes when the player has none.
     bool ImportAnimationLibraryIntoSequencer(Scene::Entity player, const std::filesystem::path& absoluteLibrary);
     /// Writes the player's list (and its clip, when it is not listed) to `absoluteLibrary`.
     /// Missing clips keep their GUIDs with a "(missing)" name, so importing back restores the list.
     bool ExportAnimationSequencerToLibrary(Scene::Entity player, const std::filesystem::path& absoluteLibrary);
-    /// Links the player to the `.aeanimlib` file as one undo step: the Timeline offers the file's
+    /// Links the player to the `.acast` file as one undo step: the Timeline offers the file's
     /// clips alongside the owned list, live. Linking elsewhere switches the link.
     bool LinkAnimationLibraryToSequencer(Scene::Entity player, const std::filesystem::path& absoluteLibrary);
     /// Clears the player's library link as one undo step; the owned list is untouched.
@@ -1131,7 +1131,7 @@ public:
     ///   |     +- <File> Mesh      (MeshInstance3D, when the file has a mesh)
     ///   +- AnimationSequencer        playing the file's first take, looping (when it has takes)
     /// and a file without bones becomes one MeshInstance3D. Refused while the converted mesh a
-    /// file needs is not imported yet. `relativeClip`, one of the file's `.aeanim` takes, is the
+    /// file needs is not imported yet. `relativeClip`, one of the file's `.acast` takes, is the
     /// one the AnimationSequencer plays instead of the first.
     [[nodiscard]] Scene::Entity PlaceModelSource(const std::filesystem::path& relativeSource,
                                                        Scene::Entity parent = Scene::kInvalidEntity,
@@ -1172,7 +1172,7 @@ public:
     /// Queues `path` for background parsing and opens it on the editor thread when ready.
     /// A dirty montage is never replaced; false means the request was refused.
     bool OpenMontageEditor(const std::filesystem::path& path);
-    /// Opens `path` (a `.aematgraph`) in the Material Graph Editor, which takes the request on its next frame.
+    /// Opens `path` (a `.ashd`) in the Material Graph Editor, which takes the request on its next frame.
     /// A graph already open with unsaved changes stays open; the status line says so.
     bool OpenMaterialGraphEditor(const std::filesystem::path& path);
     [[nodiscard]] bool IsMontageEditorOpen() const noexcept { return m_montageEdit.has_value(); }
@@ -1224,7 +1224,7 @@ public:
     [[nodiscard]] bool IsEntityEditorOpen() const noexcept;
     [[nodiscard]] bool IsEntityEditorLoading() const noexcept;
 
-    /// Opens the Retarget window for `animations` (absolute `.aeanim` paths). `target` is the
+    /// Opens the Retarget window for `animations` (absolute `.acast` paths). `target` is the
     /// character's content-relative model source or `.aemodel`, or empty to choose in the window.
     void OpenRetargetWindow(std::vector<std::filesystem::path> animations, std::filesystem::path target = {});
     /// Opens the Retarget window for an explicit multi-selection of content-relative files/folders:
@@ -1234,7 +1234,7 @@ public:
     void OpenRetargetWindowForFolder(const std::filesystem::path& relativeFolder);
     [[nodiscard]] bool IsRetargetWindowOpen() const noexcept { return m_retargetWindow.has_value(); }
     void CloseRetargetWindow();
-    /// Opens `assetPath` (absolute `.aeanimlib`) in the Animation Library window. File I/O and
+    /// Opens `assetPath` (absolute `.acast`) in the Animation Library window. File I/O and
     /// parsing run asynchronously; true means the request was accepted, while a later window
     /// status reports load failure. Opening another library cancels the previous window session.
     bool OpenAnimationLibrary(const std::filesystem::path& assetPath);
@@ -1243,7 +1243,7 @@ public:
     /// Re-reads the open library from `libraryAbsolute` when it is the open file; anything else is
     /// a no-op. Drops onto the file in Content call this so the window never shows stale entries.
     void RefreshAnimationLibraryWindow(const std::filesystem::path& libraryAbsolute);
-    /// Appends `clipAbsolutePaths` to the library file, writing once: only `.aeanim` files that
+    /// Appends `clipAbsolutePaths` to the library file, writing once: only `.acast` files that
     /// load and whose GUIDs are not already listed join. Returns how many entries were added.
     std::size_t AppendClipsToAnimationLibrary(const std::filesystem::path& libraryAbsolute,
                                                  const std::vector<std::filesystem::path>& clipAbsolutePaths);
@@ -1255,13 +1255,13 @@ public:
     /// Returns true while more clips remain in the queue.
     bool PollAnimationLibraryAddQueue(std::size_t maxClips = 1U, double maxBudgetSeconds = 0.004);
     [[nodiscard]] bool IsAnimationLibraryAddQueueActive() const noexcept;
-    /// Collects `.aeanim` animation files directly inside `relativeFolder` (non-recursive: nested
+    /// Collects `.acast` animation files directly inside `relativeFolder` (non-recursive: nested
     /// subfolders are excluded).
     [[nodiscard]] std::vector<std::filesystem::path> CollectAnimationClipsInFolder(
         const std::filesystem::path& relativeFolder) const;
-    /// Creates a unique `.aeanimlib` inside `relativeFolder` from the direct `.aeanim` files in that
+    /// Creates a unique `.acast` inside `relativeFolder` from the direct `.acast` files in that
     /// folder, opens the Animation Library window, and queues paced 1-by-1 ingestion. Returns nullopt
-    /// when authoring is disallowed or `relativeFolder` has no direct `.aeanim` files.
+    /// when authoring is disallowed or `relativeFolder` has no direct `.acast` files.
     [[nodiscard]] std::optional<std::filesystem::path> CreateAnimationLibraryFromFolder(
         const std::filesystem::path& relativeFolder);
     [[nodiscard]] std::size_t CachedAnimationIconCount() const noexcept { return m_animationIcons.size(); }
@@ -1282,7 +1282,7 @@ public:
     /// clean instances of the entity in the scene are refreshed from the file.
     bool CloseEntityEditor(bool save);
 
-    /// Imports every take of the FBX at `absoluteSource` as a skeletal `.aeanim` beside it, named
+    /// Imports every take of the FBX at `absoluteSource` as a skeletal `.acast` beside it, named
     /// "<file>_<take>.aeanim". A clip newer than the FBX is left alone, so this is cheap to call on
     /// every refresh. Returns the paths written.
     std::vector<std::filesystem::path> ImportModelAnimations(const std::filesystem::path& absoluteSource);
@@ -1381,7 +1381,7 @@ public:
     /// Unsaved edits anywhere in the Entity Editor: the tree or the open Blueprint.
     [[nodiscard]] bool HasEntityEditorUnsavedChanges() const noexcept;
 
-    /// Stores `contentRelativePath` (a `.aentity`) as the project's Default Player and saves the
+    /// Stores `contentRelativePath` (a `.asset`) as the project's Default Player and saves the
     /// project settings. An empty path clears it.
     [[nodiscard]] bool SetDefaultPlayerEntity(const std::filesystem::path& contentRelativePath);
     [[nodiscard]] std::string GetDefaultPlayerEntity() const;
@@ -1421,7 +1421,7 @@ public:
     /// remains outside the document root set.
     [[nodiscard]] bool LoadScene();
 
-    /// Makes a Asset Table `.aescene` the active scene and loads it. The caller supplies an
+    /// Makes a Asset Table `.asset` the active scene and loads it. The caller supplies an
     /// existing regular scene file; the current document is recovered by LoadScene() if the
     /// replacement fails.
     [[nodiscard]] bool OpenSceneAsset(const std::filesystem::path& path);
@@ -1818,7 +1818,7 @@ public:
     /// Computes the elevated world-space origin above the y = 0 studio floor for a VFX system's fixed bounds.
     [[nodiscard]] static Math::Vector3 ResolveVfxPreviewOrigin(const Math::Aabb& fixedBounds) noexcept;
 
-    /// Opens the `.avfx` at `absolutePath` in the VFX Editor (replacing any open document).
+    /// Opens the `.asset` at `absolutePath` in the VFX Editor (replacing any open document).
     [[nodiscard]] bool OpenVfxEditor(const std::filesystem::path& absolutePath);
     /// Background-loads a particle-system document, then publishes it on the editor thread.
     [[nodiscard]] bool RequestOpenVfxEditor(const std::filesystem::path& absolutePath);
@@ -1850,11 +1850,11 @@ public:
     [[nodiscard]] std::uint64_t RenderVfxPreview(const Math::Vector2& size, Math::Vector2& outUsed,
                                                     const EditorViewportInput& input);
     [[nodiscard]] VfxEditSession* VfxEditSessionPtr() noexcept { return m_vfxEdit.get(); }
-    /// Creates a new `.avfx` in `directory` from a built-in template; returns its path (empty on failure).
+    /// Creates a new `.asset` in `directory` from a built-in template; returns its path (empty on failure).
     [[nodiscard]] std::filesystem::path CreateParticleSystemAsset(const std::filesystem::path& directory,
                                                                      const std::string& name,
                                                                      VFX::ParticleTemplateKind kind);
-    /// The Asset Table thumbnail of a `.avfx`: its particles at 60% of the duration.
+    /// The Asset Table thumbnail of a `.asset`: its particles at 60% of the duration.
     [[nodiscard]] std::uintptr_t GetVfxThumbnail(const std::filesystem::path& relativePath);
     void ClearVfxThumbnailCache() noexcept;
     void InvalidateVfxThumbnailCache(const std::filesystem::path& absolutePath);
@@ -2347,7 +2347,7 @@ private:
         Folder,
         Scene,
         Prefab,
-        /// An `.aent` (legacy `.aentity`) prefab envelope made from the Content "+ Add" catalogue. It opens as
+        /// An `.aent` (legacy `.asset`) prefab envelope made from the Content "+ Add" catalogue. It opens as
         /// a tree (Open Tree) rather than as a plain prefab.
         Entity,
         Bundle,
@@ -2361,34 +2361,34 @@ private:
         Save,
         /// Motion without a mesh: a model source that holds only a skeleton and its animation.
         Animation,
-        /// A named, ordered collection of animation clips (`.aeanimlib`) that sequencers load from.
+        /// A named, ordered collection of animation clips (`.acast`) that sequencers load from.
         AnimationLibrary,
-        /// A Motion Montage (`.amnt`, legacy `.aemontage`): opens in the Motion Montage Editor.
+        /// A Motion Montage (`.acast`): opens in the Motion Montage Editor.
         MotionMontage,
-        /// A named list of montages (`.aemontagelib`) MontageSequencers link to.
+        /// A named list of montages (`.acast`) MontageSequencers link to.
         MontageLibrary,
-        /// A Pose Database (`.apdb`, legacy `.aeposedb`): opens in the editor its plugin registered (editor_asset_type_extension.h).
+        /// A Pose Database (`.asset`): opens in the editor its plugin registered (editor_asset_type_extension.h).
         PoseDatabase,
-        /// A Pose Router (`.aprtr`, legacy `.aeposerouter`): a table that picks the Pose Database to search; opens in its plugin's editor.
+        /// A Pose Router (`.asset`): a table that picks the Pose Database to search; opens in its plugin's editor.
         PoseRouter,
-        /// Traversal rules (`.atrv`, legacy `.aetraversal`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
+        /// Traversal rules (`.asset`): which obstacle shapes a vault, a mantle or a climb fits; opens in its plugin's editor.
         PoseTraversal,
-        /// An Environment Profile (`.aenv`, legacy `.aeenvironment`): the distances a character's probes look with; opens in its plugin's editor.
+        /// An Environment Profile (`.asset`): the distances a character's probes look with; opens in its plugin's editor.
         PoseEnvironment,
-        /// Takedowns (`.atkd`, legacy `.aetakedown`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
+        /// Takedowns (`.asset`): two characters' clips played together, when each row fits and what each does at the end; opens in its plugin's editor.
         PoseTakedown,
-        /// Interactions (`.aint`, legacy `.aeinteraction`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
+        /// Interactions (`.asset`): what two or more characters do together, which contacts meet and when it fits; opens in its plugin's editor.
         PoseInteraction,
         PoseSchema,
-        /// A Blueprint Class (`.abp`, legacy `.aebp`): an object's gameplay as a node graph, edited in the Entity Editor.
+        /// A Blueprint Class (`.acpp`): an object's gameplay as a node graph, edited in the Entity Editor.
         Blueprint,
-        /// A Widget Blueprint (`.awbp`, legacy `.aewbp`): UI widgets and their graph, edited in the Widget Editor.
+        /// A Widget Blueprint (`.acpp`): UI widgets and their graph, edited in the Widget Editor.
         WidgetBlueprint,
         Audio,
         Font,
-        /// A Particle System (`.avfx`): opens in the VFX / Particle Graph Editor.
+        /// A Particle System (`.asset`): opens in the VFX / Particle Graph Editor.
         ParticleSystem,
-        /// A Material Graph (`.aematgraph`): opens in the Material Graph Editor.
+        /// A Material Graph (`.ashd`): opens in the Material Graph Editor.
         MaterialGraph,
         File,
     };
@@ -3060,7 +3060,7 @@ private:
     [[nodiscard]] Asset::AssetGuid RegisterImportedModelArtifacts(const std::filesystem::path& importedModel);
     /// What the last project refresh read from a model source's file, or null if it is not one.
     [[nodiscard]] const EditorModelSourceInfo* FindModelSourceInfo(const std::filesystem::path& relativeSource) const;
-    /// The animation-only model source a `.aeanim` clip was imported from (`<source>.aeanim` or
+    /// The animation-only model source a `.acast` clip was imported from (`<source>.aeanim` or
     /// `<source>_<take>.aeanim` beside it), by content-relative path; empty when it has none.
     [[nodiscard]] std::filesystem::path FindAnimationClipSource(const std::filesystem::path& relativeClip) const;
     /// What a model source's file holds, read now if the last refresh did not cover it.
@@ -3441,7 +3441,7 @@ private:
         std::string pickerSearch;
         bool renameClipRequested = false;
         std::string clipName;
-        /// The linked `.aeanimlib`'s cache: the link this was read for, the file's stem, its clip
+        /// The linked `.acast`'s cache: the link this was read for, the file's stem, its clip
         /// GUIDs in file order, and whether a set link is unreadable. Refreshed when the picker
         /// opens and whenever the link changes, so the section always shows the file as it is.
         Asset::AssetGuid linkedLibraryRef{};
