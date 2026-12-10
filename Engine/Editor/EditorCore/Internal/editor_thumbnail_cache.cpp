@@ -473,10 +473,10 @@ bool DecodeRawImageThumbnailPixels(const std::filesystem::path& absolutePath, st
 namespace {
 
 /// Decodes one texture a material references into the RGBA8 bytes a material preview samples,
-/// reusing the exact lookup GetTextureThumbnail uses: a `.aetex` asset when the file is one,
+/// reusing the exact lookup GetTextureThumbnail uses: a `.asset` asset when the file is one,
 /// otherwise a raw PNG/JPEG/BMP/TGA source (the formats the material inspector's texture picker
 /// accepts, which stay un-imported until something needs them). `rawImageSrgb` is the colour space
-/// assumed only for those raw sources; a `.aetex` carries its own. A missing, unreadable or
+/// assumed only for those raw sources; a `.asset` carries its own. A missing, unreadable or
 /// unsupported file simply leaves `outImage` invalid, and the preview falls back to the material's
 /// flat value for that slot - a preview must never hide the rest of a material because one map is
 /// broken.
