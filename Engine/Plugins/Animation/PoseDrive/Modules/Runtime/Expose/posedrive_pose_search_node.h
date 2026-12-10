@@ -8,6 +8,7 @@
 #include "posedrive_environment_profile.h"
 #include "posedrive_traversal_library.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -148,6 +149,46 @@ struct PoseSearchDecision final {
     std::string message;
 };
 
+inline constexpr std::size_t kPoseSearchTraceCapacity = 256U;
+
+/// A row in the active database for this decision. A negative row means no row was selected or comparable.
+struct PoseSearchTraceRow final {
+    std::int64_t row = -1;
+    ClipGuid clip = 0U;
+    std::string clipId;
+    float timeSeconds = 0.0F;
+    bool operator==(const PoseSearchTraceRow&) const = default;
+};
+
+/// One actual runtime decision. A router's pending match need not be the database that was searched.
+struct PoseSearchTraceFrame final {
+    std::uint64_t inputFrame = 0U;
+    PoseSearchReason reason = PoseSearchReason::None;
+    std::string matchedRoute;
+    std::string requestedDatabase;
+    std::string activeRoute;
+    std::string activeDatabase;
+    ClipGuid playingClip = 0U;
+    double playingTimeSeconds = 0.0;
+    PoseSearchTraceRow continuing;
+    PoseSearchTraceRow candidate;
+    PoseSearchTraceRow selected;
+    float continuingCost = -1.0F;
+    float candidateCost = -1.0F;
+    std::uint32_t candidatesConsidered = 0U;
+    std::uint32_t rowsEvaluated = 0U;
+    bool searched = false;
+    bool fromCache = false;
+    bool switched = false;
+    bool operator==(const PoseSearchTraceFrame&) const = default;
+};
+
+struct PoseSearchTraceSnapshot final {
+    std::vector<PoseSearchTraceFrame> frames;   // oldest to newest
+    std::uint64_t dropped = 0U;
+    bool operator==(const PoseSearchTraceSnapshot&) const = default;
+};
+
 /// One setting of a node: what the graph author typed.
 enum class SettingKind : std::uint8_t { Float, Bool, Text };
 
@@ -196,6 +237,10 @@ public:
     [[nodiscard]] virtual std::optional<Playback> Step(const StepInput& input) = 0;
     [[nodiscard]] virtual std::string Explain() const = 0;
     [[nodiscard]] virtual const PoseSearchDecision& LastDecision() const noexcept = 0;
+    /// Opt-in, per-instance capture; call on the same thread as Step. Disabling releases its history.
+    /// Clones start unarmed and the snapshot is an independent copy.
+    virtual void SetTraceCapture(bool enabled) = 0;
+    [[nodiscard]] virtual PoseSearchTraceSnapshot TraceSnapshot() const = 0;
     [[nodiscard]] virtual std::uint64_t Searches() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t CacheHits() const noexcept = 0;
     /// The movement category the last search used (empty when the node has none or none fit).

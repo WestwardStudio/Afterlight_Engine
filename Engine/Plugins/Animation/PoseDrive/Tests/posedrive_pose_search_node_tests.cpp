@@ -305,7 +305,17 @@ TEST_F(PoseSearchNodeTest, EveryFieldTheEditorOffersIsASettingTheNodeAcceptsAtIt
             break;
         case SearchFieldKind::Switch:
             EXPECT_EQ(problem(FieldSetting(field, 0.0)), "") << field.name;
-            EXPECT_EQ(problem(FieldSetting(field, 1.0)), "") << field.name;
+            if (field.name == "traversal.only") {
+                EXPECT_NE(problem(FieldSetting(field, 1.0)).find("traversal.rules"), std::string::npos);
+                auto traversalSettings = Standard();
+                traversalSettings.push_back(FieldSetting(field, 1.0));
+                traversalSettings.push_back(Text("traversal.rules", "course"));
+                traversalSettings.push_back(Text("probe.position", "feet"));
+                const TraversalLibrary traversals;
+                EXPECT_EQ(ValidatePoseSearchSettings(traversalSettings, *library, SearchSettings{}, nullptr, &traversals), "");
+            } else {
+                EXPECT_EQ(problem(FieldSetting(field, 1.0)), "") << field.name;
+            }
             break;
         case SearchFieldKind::Text:
             EXPECT_EQ(problem(Text(std::string(field.name), "")), "") << field.name << " empty: not used";
@@ -1293,6 +1303,99 @@ TEST_F(RouterNodeTest, AChangeOfRouteHasToHoldBeforeItIsFollowed) {
     Step();
     EXPECT_EQ(Node().DatabaseName(), "run_set");
     EXPECT_EQ(playingClip, kFastGuid);
+}
+
+TEST_F(RouterNodeTest, AWalkSprintStopCaptureReplaysThroughFreshRuntimeNodes) {
+    LoadBoth();
+    constexpr ClipGuid kStopGuid = 9U;
+    const std::vector<LibraryClip> idleBinding{{"idle", kStopGuid}};
+    ASSERT_TRUE(library->Add("stop_set", BuildOne(MakeClip("idle", 0.0F)), idleBinding).IsOk());
+    const auto gait = routers->Find("gait");
+    ASSERT_NE(gait, nullptr);
+    Router router = *gait;
+    router.inputs.front().values.push_back({"Stop", 2.0});
+    const RouterCell stop{RouterCellOp::Is, {"Stop"}, 0.0, 0.0};
+    router.routes.push_back(RouterRoute{"stop", {stop}, "stop_set", {}});
+    ASSERT_EQ(routers->Set(router), "");
+
+    const auto run = [&]() {
+        MakeRouted(0.25F);
+        if (!node) return PoseSearchTraceSnapshot{};
+        node->SetTraceCapture(true);
+        for (const auto [gaitValue, speed] : {std::pair{0.0, 0.5F}, std::pair{1.0, 2.0F}, std::pair{2.0, 0.0F}}) {
+            numbers["gait"] = gaitValue;
+            SetMove(speed);
+            for (int frame = 0; frame != 4; ++frame) EXPECT_TRUE(Step());
+        }
+        return node->TraceSnapshot();
+    };
+    const PoseSearchTraceSnapshot first = run();
+    ASSERT_EQ(first.frames.size(), 12U);
+    EXPECT_EQ(first, run());
+    EXPECT_EQ(first.dropped, 0U);
+    EXPECT_EQ(first.frames.front().reason, PoseSearchReason::Initial);
+    EXPECT_EQ(first.frames.front().candidate.clip, kSlowGuid);
+    EXPECT_EQ(first.frames.front().selected, first.frames.front().candidate);
+    const auto& pendingSprint = first.frames[4];
+    EXPECT_EQ(pendingSprint.matchedRoute, "gait/run");
+    EXPECT_EQ(pendingSprint.requestedDatabase, "run_set");
+    EXPECT_EQ(pendingSprint.activeRoute, "gait/walk");
+    EXPECT_EQ(pendingSprint.activeDatabase, "walk_set");
+    EXPECT_EQ(pendingSprint.continuing.clip, kSlowGuid);
+    const auto& stopped = first.frames[10];
+    EXPECT_TRUE(stopped.searched);
+    EXPECT_TRUE(stopped.switched);
+    EXPECT_EQ(stopped.reason, PoseSearchReason::RouteChanged);
+    EXPECT_EQ(stopped.playingClip, kFastGuid);
+    EXPECT_EQ(stopped.continuing.row, -1) << "the previous clip is not in stop_set";
+    EXPECT_EQ(stopped.candidate.clip, kStopGuid);
+    EXPECT_EQ(stopped.selected.clip, kStopGuid);
+    EXPECT_EQ(stopped.activeRoute, "gait/stop");
+}
+
+TEST_F(PoseSearchNodeTest, CaptureDistinguishesACandidateFromThePoseThatContinues) {
+    Load();
+    auto settings = Standard();
+    const auto minimum = std::ranges::find(settings, "minimumSwitch", &NodeSetting::name);
+    ASSERT_NE(minimum, settings.end());
+    minimum->value = 1.0F;
+    MakeNode(settings);
+    node->SetTraceCapture(true);
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    SetMove(2.0F);
+    ASSERT_TRUE(Step());
+    const auto trace = node->TraceSnapshot();
+    ASSERT_EQ(trace.frames.size(), 2U);
+    const auto& keep = trace.frames.back();
+    EXPECT_EQ(keep.reason, PoseSearchReason::KeepCurrent);
+    EXPECT_EQ(keep.continuing.clip, kSlowGuid);
+    EXPECT_EQ(keep.candidate.clip, kFastGuid);
+    EXPECT_EQ(keep.selected, keep.continuing);
+    EXPECT_LT(keep.candidateCost, keep.continuingCost);
+    EXPECT_FALSE(keep.switched);
+}
+
+TEST_F(RouterNodeTest, DecisionCaptureIsOptInBoundedAndNotCopiedToClones) {
+    LoadBoth();
+    MakeRouted();
+    Step();  // no route and capture disabled
+    EXPECT_TRUE(node->TraceSnapshot().frames.empty());
+    node->SetTraceCapture(true);
+    for (std::size_t i = 0U; i < kPoseSearchTraceCapacity + 9U; ++i) Step();
+    const auto capture = node->TraceSnapshot();
+    ASSERT_EQ(capture.frames.size(), kPoseSearchTraceCapacity);
+    EXPECT_EQ(capture.dropped, 9U);
+    EXPECT_EQ(capture.frames.front().inputFrame, 11U);
+    EXPECT_EQ(capture.frames.back().inputFrame, 1U + kPoseSearchTraceCapacity + 9U);
+    EXPECT_EQ(capture.frames.back().reason, PoseSearchReason::NoRoute);
+    EXPECT_FALSE(capture.frames.back().searched);
+    auto clone = node->Clone();
+    ASSERT_NE(clone, nullptr);
+    EXPECT_TRUE(clone->TraceSnapshot().frames.empty());
+    EXPECT_EQ(node->TraceSnapshot(), capture);
+    node->SetTraceCapture(false);
+    EXPECT_TRUE(node->TraceSnapshot().frames.empty());
 }
 
 TEST_F(RouterNodeTest, WhenNoRowHoldsTheNodeSaysWhyAndKeepsPlaying) {
