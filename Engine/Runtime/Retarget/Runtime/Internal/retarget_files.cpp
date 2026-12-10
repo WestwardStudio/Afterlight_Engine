@@ -273,7 +273,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         std::error_code listError;
         for (const fs::directory_entry& entry : fs::directory_iterator(request.model.parent_path(), listError)) {
             const std::string name = entry.path().filename().string();
-            if ((entry.path().extension() == ".asset" || entry.path().extension() == ".asset") && name.rfind(partPrefix, 0U) == 0U &&
+            if (entry.path().extension() == ".asset" && name.rfind(partPrefix, 0U) == 0U &&
                 entry.is_regular_file(listError)) {
                 partFiles.push_back(entry.path());
             }
