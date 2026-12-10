@@ -2,7 +2,6 @@
 
 #include "posedrive_document.h"
 
-#include "animation_clip_asset.h"
 
 #include "posedrive_clip_names.h"
 #include "posedrive_mirror_table.h"
@@ -394,18 +393,20 @@ namespace {
         const std::string file = io.resolve ? io.resolve(entry.clip) : std::string{};
         clip.missing = file.empty() || !std::filesystem::is_regular_file(PathFromUtf8(file), error);
         if (!clip.missing) {
-            const Asset::AnimationClipSummary summary = Asset::InspectAnimationClipFileSummary(PathFromUtf8(file));
-            clip.metadataValid = summary.valid;
-            clip.conformed = summary.conformed;
-            clip.hasRest = summary.hasRest;
-            clip.hasBones = summary.hasBones;
-            clip.durationSeconds = summary.durationSeconds;
-            clip.objectSampleCount = summary.objectSampleCount;
-            clip.eventCount = summary.eventCount;
-            clip.boneTrackCount = summary.boneTrackCount;
-            clip.objectTrackCount = summary.objectTrackCount;
-            clip.restBoneCount = summary.restBoneCount;
-            clip.morphTrackCount = summary.morphTrackCount;
+            ClipFileSummary summary;
+            if (io.inspectClip && io.inspectClip(file, summary)) {
+                clip.metadataValid = summary.valid;
+                clip.conformed = summary.conformed;
+                clip.hasRest = summary.hasRest;
+                clip.hasBones = summary.hasBones;
+                clip.durationSeconds = summary.durationSeconds;
+                clip.objectSampleCount = summary.objectSampleCount;
+                clip.eventCount = summary.eventCount;
+                clip.boneTrackCount = summary.boneTrackCount;
+                clip.objectTrackCount = summary.objectTrackCount;
+                clip.restBoneCount = summary.restBoneCount;
+                clip.morphTrackCount = summary.morphTrackCount;
+            }
         }
         out.push_back(std::move(clip));
     }
