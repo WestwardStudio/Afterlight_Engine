@@ -26,6 +26,11 @@
 #include "Support/test_scratch.h"
 
 #include "editor_icon_set.h"
+#include "editor_host.h"
+#include "editor_vfx_editor.h"
+#include "prism/Application.h"
+#include "prism/BlueprintGraph.h"
+#include "prism/Controls.h"
 
 #include <GL/gl.h>
 
@@ -85,6 +90,7 @@ void WaitForEntityEditorReady(Editor& editor) {
 
 
 struct EditorAccess final {
+    static prism::Ref<prism::Widget> BuildVfxWindow(EditorVfxEditor& window) { return window.Build(); }
     // The folder new level objects go to (the Outliner allows objects only inside folders).
     [[nodiscard]] static Scene::Entity GetObjectFolder(Editor& editor) { return editor.ResolveObjectFolder(); }
     [[nodiscard]] static Scene::Entity GetViewport(Editor& editor) { return editor.GetDocumentViewport(); }
@@ -392,6 +398,78 @@ TEST(EditorTest, Init_StartsRunningWithEmptyDocumentRootsAndSupportsHeadlessLife
         EXPECT_EQ(editor.GetState(), EditorState::Shutdown);
     }
 
+    engine.Shutdown();
+}
+
+TEST(EditorTest, VfxFocusFillsWindowAfterResizeAndRestoresInspector) {
+    Core::EngineCore engine(MakeEditorTestConfig());
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    {
+        Editor editor(engine.GetServices());
+        EditorHost host;
+        prism::Application app;
+        ASSERT_TRUE(app.initHosted({1600, 720,
+            (::AE::Tests::RepositoryRoot() / "Engine/Runtime/Prism/assets").string()}));
+        EditorVfxEditor window(editor, host);
+        auto root = EditorAccess::BuildVfxWindow(window);
+        app.setRoot(root);
+        app.tick();
+
+        prism::Button* focus = nullptr;
+        prism::Label* inspector = nullptr;
+        auto visit = [&](auto&& self, prism::Widget& widget) -> void {
+            if (auto* button = dynamic_cast<prism::Button*>(&widget); button && button->text() == "Focus") {
+                focus = button;
+            }
+            if (auto* label = dynamic_cast<prism::Label*>(&widget); label && label->text() == "Inspector") {
+                inspector = label;
+            }
+            for (const auto& child : widget.children()) {
+                self(self, *child);
+            }
+        };
+        visit(visit, *root);
+        ASSERT_NE(focus, nullptr);
+        ASSERT_NE(inspector, nullptr);
+        auto toggle = [&] {
+            const auto point = focus->rect().center();
+            app.hostMouseButton(point, prism::MouseButton::Left, true);
+            app.hostMouseButton(point, prism::MouseButton::Left, false);
+            app.tick();
+        };
+        const auto* graph = window.GraphWidget();
+        ASSERT_NE(graph, nullptr);
+        auto inspectorVisible = [&] {
+            for (prism::Widget* pane = inspector; pane != nullptr; pane = pane->parent()) {
+                if (!pane->visible()) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        EXPECT_TRUE(inspectorVisible());
+        const prism::Rect normalGraph = graph->rect();
+        const prism::Rect normalInspector = inspector->rect();
+        EXPECT_LT(normalGraph.right(), normalInspector.x);
+        EXPECT_LT(normalGraph.bottom(), 700.0F);
+        toggle();
+        EXPECT_TRUE(focus->checked());
+        EXPECT_FALSE(inspectorVisible());
+        EXPECT_NEAR(graph->rect().bottom(), 720.0F, 3.0F);
+        EXPECT_NEAR(graph->rect().w, 1600.0F, 6.0F);
+        app.hostResize(1440, 860);
+        app.tick();
+        EXPECT_NEAR(graph->rect().bottom(), 860.0F, 3.0F);
+        EXPECT_NEAR(graph->rect().w, 1440.0F, 6.0F);
+        app.hostResize(1600, 720);
+        app.tick();
+        toggle();
+        EXPECT_FALSE(focus->checked());
+        EXPECT_TRUE(inspectorVisible());
+        EXPECT_TRUE(graph->rect() == normalGraph);
+        EXPECT_TRUE(inspector->rect() == normalInspector);
+    }
     engine.Shutdown();
 }
 

@@ -205,7 +205,7 @@ void EditorVfxEditor::Sync() {
         m_emittersScroll.reset();
         m_hierarchyTree.reset();
         m_stackScroll.reset();
-        m_stackPanel.reset();
+        m_lowerSplit.reset();
         m_addEmitterButton.reset();
         m_parametersScroll.reset();
         m_inspectorScroll.reset();
@@ -450,8 +450,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildTitleBar() {
 }
 
 void EditorVfxEditor::SetGraphFocus(const bool on) {
-    m_graphFocus = on;
-    for (const std::shared_ptr<prism::Widget>& panel : {m_leftColumn, m_rightColumn, m_compilePanel, m_stackPanel}) {
+    for (const std::shared_ptr<prism::Widget>& panel : {m_leftColumn, m_rightColumn, m_lowerSplit}) {
         if (panel) {
             panel->setVisible(!on);
         }
@@ -761,6 +760,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     graphHeader->add(frameAllBtn, CentreSlot());
 
     m_graph = prism::make<prism::BlueprintGraph>();
+    m_graph->setWatermark("Particle System", "Particle graph", prism::Icon::VfxGraph);
     prism::BlueprintGraph::Features graphFeatures = m_graph->features();
     graphFeatures.toolbar = false;
     graphFeatures.crumbs = false;
@@ -1131,15 +1131,14 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     auto stackBox = prism::vbox(0.0F);
     stackBox->add(MakeSectionHeader(std::move(stackHeader)));
     stackBox->add(m_stackScroll, prism::Slot{1.0F});
-    m_stackPanel = Panel(stackBox);
 
     auto lowerSplit = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
-    lowerSplit->add(m_stackPanel, prism::Splitter::Pane{360.0F, 220.0F, 1e9F, false});
-    m_compilePanel = Panel(compileBox);
-    lowerSplit->add(m_compilePanel, prism::Splitter::Pane{500.0F, 220.0F, 1e9F, true});
+    lowerSplit->add(Panel(stackBox), prism::Splitter::Pane{360.0F, 220.0F, 1e9F, false});
+    lowerSplit->add(Panel(compileBox), prism::Splitter::Pane{500.0F, 220.0F, 1e9F, true});
 
     auto centreSplit = prism::make<prism::Splitter>(prism::Orientation::Vertical);
     centreSplit->add(Panel(graphBox), prism::Splitter::Pane{590.0F, 300.0F, 1e9F, true});
+    m_lowerSplit = lowerSplit;
     centreSplit->add(lowerSplit, prism::Splitter::Pane{245.0F, 170.0F, 420.0F, false});
     EditorLayoutStore::Instance().BindSplitter("vfx.centre", *centreSplit);
     return centreSplit;
