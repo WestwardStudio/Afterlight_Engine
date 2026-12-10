@@ -39,7 +39,7 @@ std::vector<NodeSetting> ReadSettings(const ae::GraphNode& node) {
         setting.name = node.SettingName(i, &kind);
         if (kind == AE_GRAPH_SETTING_TEXT) {
             setting.kind = SettingKind::Text;
-            node.Text(setting.name.c_str(), setting.text);
+            static_cast<void>(node.Text(setting.name.c_str(), setting.text));
         } else {
             setting.kind = kind == AE_GRAPH_SETTING_BOOL ? SettingKind::Bool : SettingKind::Float;
             setting.value = static_cast<float>(node.NumberOr(setting.name.c_str(), 0.0));
@@ -267,7 +267,7 @@ public:
 
 RoleSettings ReadRoleSettings(const ae::GraphNode& node) {
     RoleSettings settings;
-    node.Text("interaction.set", settings.set);
+    static_cast<void>(node.Text("interaction.set", settings.set));
     if (std::string parameters; node.Text("interaction.parameters", parameters) && !parameters.empty()) {
         settings.parameters = std::move(parameters);
     }
@@ -369,7 +369,7 @@ private:
 
 TakedownRoleSettings ReadTakedownRoleSettings(const ae::GraphNode& node) {
     TakedownRoleSettings settings;
-    node.Text("takedown.set", settings.set);
+    static_cast<void>(node.Text("takedown.set", settings.set));
     if (std::string parameters; node.Text("takedown.parameters", parameters) && !parameters.empty()) {
         settings.parameters = std::move(parameters);
     }
