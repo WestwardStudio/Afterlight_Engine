@@ -56,25 +56,25 @@ enum class AssetKind : std::uint32_t {
     AnimationLibrary = 14,
     Font = 15,
     MotionMontage = 16,
-    /// `.aemontagelib`: a named list of montages a MontageSequencer can link to.
+    /// A named list of montages stored in `.acast` that MontageSequencers can link to.
     MontageLibrary = 17,
-    /// `.aebp`: a Blueprint Class, an object's gameplay as a graph (runs as Blueprint).
+    /// `.acpp`: a C++-implemented Blueprint graph.
     Blueprint = 18,
-    /// `.aefx`: a Particle System asset defining emitters, module graphs, curves and renderers.
+    /// A Particle System asset stored in `.asset`, defining emitters, module graphs, curves and renderers.
     ParticleSystem = 19,
-    /// `.aeposedb`: a Pose Database definition (the animation library it is built from, its schema and per-clip rules).
+    /// `.asset`: a Pose Database definition (the animation library it is built from, its schema and per-clip rules).
     PoseDatabase = 20,
-    /// `.aeposerouter`: a Pose Router, the table that says which pose database a character searches from its state.
+    /// `.asset`: a Pose Router, the table that says which pose database a character searches from its state.
     PoseRouter = 21,
-    /// `.aetraversal`: a Traversal Rule set, the table that says which obstacle shapes a vault, a mantle or a climb fits.
+    /// `.asset`: a Traversal Rule set, the table that says which obstacle shapes a vault, a mantle or a climb fits.
     PoseTraversal = 22,
-    /// `.aeenvironment`: an Environment Profile, the distances a character's probes look with and a test scene to try them on.
+    /// `.asset`: an Environment Profile, the distances a character's probes look with and a test scene to try them on.
     PoseEnvironment = 23,
-    /// `.aeinteraction`: an Interaction Set, what two characters do together: the roles, the clip and anchor of each, the contacts and when it can start.
+    /// `.asset`: an Interaction Set, what two characters do together: the roles, the clip and anchor of each, the contacts and when it can start.
     PoseInteraction = 24,
-    /// `.aetakedown`: a Takedown Set, what one character does to another that cannot answer: rows chosen by where the two stand, each a pair of clips, an anchor and what happens at an end.
+    /// `.asset`: a Takedown Set, what one character does to another that cannot answer: rows chosen by where the two stand, each a pair of clips, an anchor and what happens at an end.
     PoseTakedown = 25,
-    /// `.aeposeschema`: a reusable PoseDrive feature schema shared by pose databases.
+    /// `.asset`: a reusable PoseDrive feature schema shared by pose databases.
     PoseSchema = 26,
 };
 
