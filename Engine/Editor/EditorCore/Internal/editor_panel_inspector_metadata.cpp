@@ -123,21 +123,13 @@ Asset::AssetGuid Editor::PublishTextureSource(const std::filesystem::path& absol
     std::string extension = absolutePath.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    if (extension == ".aetex" || extension == ".atex") {
+    if (extension == ".asset" && Asset::ExpectedAssetKindForPath(absolutePath) == Asset::AssetKind::Texture) {
         return database.Register(absolutePath);
     }
     // The published form of this source, beside it - where the model importers publish a model's
     // textures too, and where the picker already looks for it when deciding which row to offer.
     const std::filesystem::path publishedPath =
-        absolutePath.parent_path() / (absolutePath.stem().string() + ".atex");
-    if (!std::filesystem::is_regular_file(publishedPath, error)) {
-        error.clear();
-        const std::filesystem::path legacyPublishedPath =
-            absolutePath.parent_path() / (absolutePath.stem().string() + ".aetex");
-        if (std::filesystem::is_regular_file(legacyPublishedPath, error)) {
-            return database.Register(legacyPublishedPath);
-        }
-    }
+        absolutePath.parent_path() / (absolutePath.stem().string() + ".asset");
     if (std::filesystem::is_regular_file(publishedPath, error)) {
         return database.Register(publishedPath);
     }
