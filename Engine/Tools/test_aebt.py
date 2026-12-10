@@ -51,12 +51,12 @@ class ShipPluginsTest(unittest.TestCase):
             (plugin / "Source" / "code.cpp").write_text("")
             fixture = root / "Engine" / "Plugins" / "Tests" / "Fixtures" / "Bad"
             fixture.mkdir(parents=True)
-            (fixture / "plugin.json").write_text("{}")
+            (fixture / "plugin.plugin").write_text("{}")
             builder = aebt.EngineBuilder.__new__(aebt.EngineBuilder)
             builder.repo_root = root
             binary = root / "bin"
             builder.ship_plugins(binary)
-            self.assertTrue((binary / "Plugins" / "Thing" / "plugin.json").is_file())
+            self.assertTrue((binary / "Plugins" / "Thing" / "plugin.plugin").is_file())
             self.assertTrue((binary / "Plugins" / "Thing" / "Config" / "thing.json").is_file())
             self.assertFalse((binary / "Plugins" / "Thing" / "Source").exists(), "sources are not shipped")
             self.assertFalse((binary / "Plugins" / "Bad").exists(), "test fixtures are not shipped")
@@ -72,9 +72,9 @@ class ShipPluginsTest(unittest.TestCase):
             builder.repo_root = root
             binary = root / "bin"
             builder.ship_plugins(binary)
-            shipped = binary / "Plugins" / "PoseDrive" / "PoseDrive.uplugin"
+            shipped = binary / "Plugins" / "PoseDrive" / "PoseDrive.plugin"
             self.assertTrue(shipped.is_file())
-            self.assertFalse((shipped.parent / "plugin.json").exists())
+            self.assertFalse((shipped.parent / "plugin.plugin").exists())
 
 
 class AndroidPluginStagingTest(unittest.TestCase):
@@ -82,7 +82,7 @@ class AndroidPluginStagingTest(unittest.TestCase):
     def _write_plugin(root: Path, machine: int = 183) -> Path:
         plugin = root / "Plugins" / "PoseDrive"
         plugin.mkdir(parents=True)
-        (plugin / "PoseDrive.uplugin").write_text(
+        (plugin / "PoseDrive.plugin").write_text(
             '{"id":"ae.posedrive","libraries":{"android":"libPoseDriveLibrary.so"}}',
             encoding="utf-8",
         )
@@ -177,7 +177,7 @@ class NestedPluginModuleTest(unittest.TestCase):
         self._write(parent / "Expose" / "parent.h")
         plugin = parent / "Category" / "Plug"
         if with_marker:
-            self._write(plugin / "plugin.json", "{}")
+            self._write(plugin / "plugin.plugin", "{}")
         child = plugin / "Modules" / "Runtime"
         self._write(child / "Child.Build.cs", self.BUILD_CS.format(name="Child"))
         self._write(child / "Internal" / "child.cpp")

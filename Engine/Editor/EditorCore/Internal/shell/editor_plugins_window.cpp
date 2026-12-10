@@ -868,7 +868,7 @@ struct EditorPluginsWindow::Impl {
                           460.0F);
     }
 
-    /// Add > New plugin: asks for a name and a category, makes the folder with its plugin.json and lists it.
+    /// Add > New plugin: asks for a name and a category, makes the folder with its <name>.plugin and lists it.
     void NewPlugin() {
         const std::filesystem::path root = manager.SettingsFile().parent_path();
         if (root.empty() || !prism::Application::exists()) {
@@ -877,7 +877,7 @@ struct EditorPluginsWindow::Impl {
         auto name = prism::make<prism::TextInput>("", "Name, for example My Tool");
         auto category = prism::make<prism::TextInput>("", "Category, for example Input");
         auto form = prism::vbox(8.0F);
-        form->add(prism::make<prism::Label>("A new plugin is a folder in this project's Plugins folder, with a plugin.json to fill in.", prism::FontRole::Small));
+        form->add(prism::make<prism::Label>("A new plugin is a folder in this project's Plugins folder, with a <name>.plugin to fill in.", prism::FontRole::Small));
         form->add(name);
         form->add(category);
         const auto create = [this, root, name, category] {
@@ -1019,7 +1019,7 @@ prism::Ref<prism::Widget> EditorPluginsWindow::Build() {
         return items;
     }});
     desc.menus.push_back({"Help", [] {
-        return std::vector<prism::MenuItem>{prism::MenuItem::Item("A plugin is a folder with a plugin.json and its library", {}).disabled()};
+        return std::vector<prism::MenuItem>{prism::MenuItem::Item("A plugin is a folder with a <name>.plugin and its library", {}).disabled()};
     }});
 
     // The body: the tree on the left, the cards on the right.

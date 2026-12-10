@@ -30,9 +30,9 @@ std::filesystem::path PluginRoot() {
 }
 
 TEST(PoseDrivePluginTest, PluginJsonAgreesWithTheCodeIdentity) {
-    const std::filesystem::path manifestPath = PluginRoot() / "plugin.json";
+    const std::filesystem::path manifestPath = PluginRoot() / "PoseDrive.plugin";
     std::ifstream stream(manifestPath);
-    ASSERT_TRUE(stream.good()) << "No plugin.json at " << manifestPath.string();
+    ASSERT_TRUE(stream.good()) << "No PoseDrive.plugin at " << manifestPath.string();
     const nlohmann::json json = nlohmann::json::parse(stream, nullptr, /*allow_exceptions=*/false);
     ASSERT_TRUE(json.is_object());
 

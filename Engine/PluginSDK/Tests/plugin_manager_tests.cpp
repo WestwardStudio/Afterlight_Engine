@@ -150,7 +150,7 @@ TEST_F(PluginManagerTest, TheSameIdTwiceKeepsTheFirstAndFailsTheSecond) {
     MakePlugin("test", Manifest("ae.test-plugin"), kValidPlugin);
     const std::filesystem::path other = root / "project" / "copy";
     std::filesystem::create_directories(other);
-    std::ofstream(other / "plugin.json") << Manifest("ae.test-plugin");
+    std::ofstream(other / "plugin.plugin") << Manifest("ae.test-plugin");
     PluginManager manager;
     manager.Discover(root / "engine", "engine", PluginManager::CurrentPlatform());
     manager.Discover(root / "project", "project", PluginManager::CurrentPlatform());

@@ -109,7 +109,7 @@ class PackageEngineTest(unittest.TestCase):
             (bin_dir / package_engine.ANDROID_EDITOR_LIBRARY).write_bytes(fake_elf(183))  # EM_AARCH64
             plugin = bin_dir / package_engine.PLUGINS_DIRECTORY / "PoseDrive"
             plugin.mkdir(parents=True)
-            (plugin / "PoseDrive.uplugin").write_text(json.dumps({
+            (plugin / "PoseDrive.plugin").write_text(json.dumps({
                 "id": "ae.posedrive", "version": "0.1.0",
                 "libraries": {"android": "libPoseDriveLibrary.so"}
             }))
@@ -158,10 +158,10 @@ class PackageEngineTest(unittest.TestCase):
             root = Path(scratch)
             plugin = root / "Plugins" / "Legacy"
             plugin.mkdir(parents=True)
-            (plugin / "plugin.json").write_text(json.dumps({
+            (plugin / "plugin.plugin").write_text(json.dumps({
                 "id": "legacy.plugin", "libraries": {"android": "liblegacy.so"}
             }))
-            self.assertEqual(package_engine.plugin_manifests(root), [plugin / "plugin.json"])
+            self.assertEqual(package_engine.plugin_manifests(root), [plugin / "plugin.plugin"])
 
 
     def test_linux_system_lib_filter(self) -> None:
