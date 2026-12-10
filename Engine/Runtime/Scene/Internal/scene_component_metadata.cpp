@@ -1045,7 +1045,7 @@ void DeclareRendering(std::vector<TypeMetadataEntry>& entries) {
                                             0.01, 3600.0, 0.01),
                                WithTooltip(Declare<&ParticleEmitterComponent::systemAssetPath>(
                                                   "systemAssetPath", "Particle System", kPropertyTypeString),
-                                              "Optional .aefx particle system asset. Empty keeps the simple built-in emitter."),
+                                              "Optional .asset particle system asset. Empty keeps the simple built-in emitter."),
                                WithTooltip(Declare<&ParticleEmitterComponent::autoPlay>(
                                                   "autoPlay", "Auto Play", kPropertyTypeBool),
                                               "Start playing the Particle System automatically when the scene starts."),
@@ -2268,10 +2268,10 @@ void DeclareAnimation(std::vector<TypeMetadataEntry>& entries) {
             {
                 WithTooltip(WithCustomDrawer(Declare<&P::clip>("clip", "Clip", kPropertyTypeAssetGuid),
                                                    "asset:aanm"),
-                               "The .aanm clip to play."),
+                               "The .acast clip to play."),
                 WithTooltip(WithCustomDrawer(Declare<&P::libraryRef>("libraryRef", "Library", kPropertyTypeAssetGuid),
                                                    "asset:aanl"),
-                               "A .aanl whose clips this player also offers, live: editing the file changes what the Timeline offers."),
+                               "A .acast whose clips this player also offers, live: editing the file changes what the Timeline offers."),
                 WithTooltip(Declare<&P::autoplay>("autoplay", "Autoplay", kPropertyTypeBool),
                                "Starts playing as soon as the scene runs."),
                 InGroup(WithTooltip(WithRange(Declare<&P::speed>("speed", "Speed", kPropertyTypeFloat),
@@ -2318,7 +2318,7 @@ void DeclareAnimation(std::vector<TypeMetadataEntry>& entries) {
     };
     constexpr const char* kMontageTip =
         "An Motion Montage this object can play. Its script plays it by the file's name: "
-        "montage.play(\"Attack\") plays Attack.amnt.";
+        "montage.play(\"Attack\") plays Attack.acast.";
     AddValidated<MontageSequencerComponent, &IsMontageSequencerComponentValid>(
         entries,
         MakeEntry("component.montage_sequencer", "MontageSequencerComponent", "MontageSequencer", kSectionOrderTypeSpecific,
@@ -2333,7 +2333,7 @@ void DeclareAnimation(std::vector<TypeMetadataEntry>& entries) {
                 InGroup(montageSlot(Declare<&MP::montage8>("montage8", "Montage 8", kPropertyTypeAssetGuid), kMontageTip), "Montages"),
                 WithTooltip(WithCustomDrawer(Declare<&MP::libraryRef>("libraryRef", "Library", kPropertyTypeAssetGuid),
                                                    "asset:aemontagelib"),
-                               "A .aemontagelib whose montages this player also plays by name, live: editing the file changes "
+                               "A .acast whose montages this player also plays by name, live: editing the file changes "
                                "what it offers."),
                 InGroup(DeclareRuntimeState<&MP::playingName>("playingName", "Playing", kPropertyTypeString), "State"),
             }));
