@@ -57,7 +57,8 @@ int32_t Initialize(const AeHost* host) {
     g_host = host;
     AeAssetTypeDesc type{};
     type.structSize = sizeof(type);
-    type.extension = ".aetest";
+    type.extension = ".asset";
+    type.assetKind = AE_ASSET_KIND_POSE_DATABASE;
     type.label = "Test Asset";
     type.addGroup = "Tests";
     type.create = &Create;
