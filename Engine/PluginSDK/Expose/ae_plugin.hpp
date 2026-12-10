@@ -991,6 +991,7 @@ struct AssetType final {
     std::string extension; // with its dot, lower case
     std::string label;
     std::string group;
+    std::uint32_t assetKind = 0U;
     std::function<bool(const std::string& path)> create;
     std::function<bool(const std::string& path)> open;
 };
@@ -1008,6 +1009,7 @@ inline bool RegisterAssetType(AssetType type) {
     desc.extension = hooks->type.extension.c_str();
     desc.label = hooks->type.label.c_str();
     desc.addGroup = hooks->type.group.c_str();
+    desc.assetKind = hooks->type.assetKind;
     desc.create = [](void* user, const char* path) -> AeResult {
         return static_cast<Hooks*>(user)->type.create(path) ? AE_OK : AE_ERR_FAILED;
     };
