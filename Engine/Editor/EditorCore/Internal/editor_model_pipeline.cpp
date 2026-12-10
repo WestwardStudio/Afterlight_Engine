@@ -1479,10 +1479,11 @@ Asset::AssetGuid Editor::RegisterImportedModelArtifacts(const std::filesystem::p
         std::string extension = it->path().extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
-        // Everything an import publishes beside the mesh it converted. Registering a GUID twice is
-        // how the database answers an existing path, so this is idempotent by construction.
-        if (extension == ".aemat" || extension == ".aematerial" || extension == ".aetex" ||
-            extension == ".aeskel" || extension == ".askl" || extension == ".amat" || extension == ".atex") {
+        // Register every typed native artifact the model importer publishes beside the mesh.
+        // The envelope kind, not the filename suffix, distinguishes mesh, texture, material and rig assets.
+        if (const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(it->path());
+            kind == Asset::AssetKind::Mesh || kind == Asset::AssetKind::Texture ||
+            kind == Asset::AssetKind::Material || kind == Asset::AssetKind::Skeleton) {
             static_cast<void>(database.Register(it->path()));
         }
         it.increment(error);
