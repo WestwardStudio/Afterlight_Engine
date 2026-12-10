@@ -231,11 +231,21 @@ TEST(AeFileEnvelopeTest, ReadAeFile_OversizedDeclaredPayload_ReturnsNulloptWitho
 }
 
 
-TEST(AssetTypeRegistryTest, CanonicalTextureExtensionMatchesTypedEnvelopeRegistry) {
-    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Texture), "aorm");
+TEST(AssetTypeRegistryTest, TextureUsesGenericAssetExtensionAndRetainsLegacyReadSupport) {
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Texture), "asset");
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Mesh), "asset");
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Skeleton), "arig");
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Animation), "acast");
+    EXPECT_EQ(CanonicalAssetExtensionForExtension("aorm"), "asset");
+    EXPECT_EQ(ExpectedAssetKindForExtension("aorm"), AssetKind::Texture);
+}
+
+TEST(AssetTypeRegistryTest, TextureAssetEnvelopeIsResolvedFromHeader) {
+    const std::filesystem::path path = "ae_file_envelope_tests_texture.asset";
+    std::filesystem::remove(path);
+    ASSERT_TRUE(WriteAeFile(path, AssetKind::Texture, MakePayload("texture payload")));
+    EXPECT_EQ(ExpectedAssetKindForPath(path), AssetKind::Texture);
+    std::filesystem::remove(path);
 }
 
 } // namespace
