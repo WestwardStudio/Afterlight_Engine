@@ -123,7 +123,7 @@ std::filesystem::path Editor::GetImportedModelPath(const std::filesystem::path& 
     const std::filesystem::path cacheRoot = m_services->GetDerivedArtifactCache().GetCacheRoot();
     std::filesystem::path importedRoot = cacheRoot.has_filename() ? cacheRoot.parent_path() : cacheRoot.parent_path().parent_path();
     importedRoot /= "Imported";
-    return (importedRoot / relativeSource).concat(".amdl").lexically_normal();
+    return (importedRoot / relativeSource).concat(".asset").lexically_normal();
 }
 
 namespace {
@@ -237,7 +237,7 @@ std::filesystem::path Editor::FindAnimationClipSource(const std::filesystem::pat
         }
         const std::filesystem::path source(key);
         const std::string stem = source.stem().string();
-        // The longest stem wins: "Hero_Run.aeanim" is Hero_Run.fbx's own clip before a take of Hero.fbx.
+        // The longest stem wins: "Hero_Run.acast" is Hero_Run.fbx's own clip before a take of Hero.fbx.
         if (stem.size() > foundStemSize && source.parent_path().generic_string() == folder &&
             (clipStem == stem || clipStem.starts_with(stem + "_"))) {
             found = source;
@@ -298,7 +298,7 @@ namespace {
     std::error_code walkError;
     for (std::filesystem::recursive_directory_iterator walk(backupRoot, walkError), end; !walkError && walk != end;
          walk.increment(walkError)) {
-        if (walk->is_regular_file(walkError) && (walk->path().extension() == ".aeanim" || walk->path().extension() == ".aanm")) {
+        if (walk->is_regular_file(walkError) && (walk->path().extension() == ".acast" || walk->path().extension() == ".acast")) {
             const std::filesystem::path rel = std::filesystem::relative(walk->path(), backupRoot, walkError);
             if (!walkError && rel.begin() != rel.end()) {
                 // <stamp>/<path in Content>: the part after the stamp folder.
@@ -395,7 +395,7 @@ struct ExtractedModelAnimations final {
     const std::string stem = absoluteSource.stem().string();
     const std::string prefix = stem + "_";
     const std::filesystem::path primaryDestination =
-        absoluteSource.parent_path() / (stem + ".aanm");
+        absoluteSource.parent_path() / (stem + ".acast");
     const std::filesystem::file_time_type existingPrimary = std::filesystem::last_write_time(primaryDestination, error);
     if (!keepInModel && !error && existingPrimary >= sourceTime) {
         return result; // fast-path: primary clip already imported since FBX last changed
@@ -406,7 +406,7 @@ struct ExtractedModelAnimations final {
         if (keepInModel) {
             break;
         }
-        if (!entry.is_regular_file() || (entry.path().extension() != ".aeanim" && entry.path().extension() != ".aanm")) {
+        if (!entry.is_regular_file() || (entry.path().extension() != ".acast" && entry.path().extension() != ".acast")) {
             continue;
         }
         const std::string entryStem = entry.path().stem().string();
@@ -493,10 +493,10 @@ struct ExtractedModelAnimations final {
 
     // Clean up any stale duplicate take001 files that might have been created previously
     {
-        const std::filesystem::path p1 = absoluteSource.parent_path() / "take001.aanm";
-        const std::filesystem::path p2 = absoluteSource.parent_path() / "Take 001.aanm";
-        const std::filesystem::path p3 = absoluteSource.parent_path() / (absoluteSource.stem().string() + "_Take 001.aanm");
-        const std::filesystem::path p4 = absoluteSource.parent_path() / (absoluteSource.stem().string() + "_take001.aanm");
+        const std::filesystem::path p1 = absoluteSource.parent_path() / "take001.acast";
+        const std::filesystem::path p2 = absoluteSource.parent_path() / "Take 001.acast";
+        const std::filesystem::path p3 = absoluteSource.parent_path() / (absoluteSource.stem().string() + "_Take 001.acast");
+        const std::filesystem::path p4 = absoluteSource.parent_path() / (absoluteSource.stem().string() + "_take001.acast");
         for (const auto& stale : {p1, p2, p3, p4}) {
             std::error_code rmErr;
             if (std::filesystem::exists(stale, rmErr)) {
@@ -505,17 +505,17 @@ struct ExtractedModelAnimations final {
         }
     }
 
-    // The animation is named after its file, everywhere: one take is "<FBX>.aanm"; several are
-    // "<FBX>_<take>.aanm", the take without its "Armature|"-style prefix. The DCC tool's own take
-    // label ("Take 001", an exporter's name) is suppressed or mapped to <FBX>.aanm.
+    // The animation is named after its file, everywhere: one take is "<FBX>.acast"; several are
+    // "<FBX>_<take>.acast", the take without its "Armature|"-style prefix. The DCC tool's own take
+    // label ("Take 001", an exporter's name) is suppressed or mapped to <FBX>.acast.
     const auto clipPath = [&absoluteSource, &takes](const std::string& clipId) {
         if (takes.size() == 1U) {
-            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".aanm");
+            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".acast");
         }
         const std::size_t bar = clipId.find_last_of('|');
         const std::string take = bar == std::string::npos ? clipId : clipId.substr(bar + 1U);
         if (IsGenericTakeName(take)) {
-            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".aanm");
+            return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".acast");
         }
         std::string safe;
         for (const char character : take) {
@@ -524,7 +524,7 @@ struct ExtractedModelAnimations final {
                               character == ' ';
             safe.push_back(keep ? character : '_');
         }
-        return absoluteSource.parent_path() / (absoluteSource.stem().string() + "_" + safe + ".aanm");
+        return absoluteSource.parent_path() / (absoluteSource.stem().string() + "_" + safe + ".acast");
     };
     std::vector<std::filesystem::path> allDestinations;
     for (Asset::AnimationClipAsset clip : takes) {
@@ -565,10 +565,10 @@ struct ExtractedModelAnimations final {
         for (const std::string& take : embeddedTakes) {
             const std::filesystem::path embedded = Asset::MakeEmbeddedClipPath(importedModel, take);
             const std::string looseStem = take == stem ? stem : stem + "_" + take;
-            std::filesystem::path loose = absoluteSource.parent_path() / (looseStem + ".aanm");
+            std::filesystem::path loose = absoluteSource.parent_path() / (looseStem + ".acast");
             std::error_code looseError;
             if (!std::filesystem::is_regular_file(loose, looseError)) {
-                loose = absoluteSource.parent_path() / (looseStem + ".aeanim");
+                loose = absoluteSource.parent_path() / (looseStem + ".acast");
                 looseError.clear();
             }
             if (std::filesystem::is_regular_file(loose, looseError)) {
