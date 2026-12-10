@@ -3,7 +3,6 @@
 #include "posedrive_editor_io.h"
 
 #include "ae_plugin.hpp"
-#include "animation_clip_asset.h"
 #include "posedrive_ae_clip.h"
 
 namespace AE::PoseDrive {
@@ -17,18 +16,18 @@ DocumentIo MakeEditorIo() {
     io.resolve = [](const AssetId guid) { return ae::ResolveGuid(guid); };
     io.loadClip = [](const std::string& path) { return LoadPoseClip(path); };
     io.inspectClip = [](const std::string& path, ClipFileSummary& out) {
-        const Asset::AnimationClipSummary summary = Asset::InspectAnimationClipFileSummary(PathFromUtf8(path));
-        out.valid = summary.valid;
-        out.conformed = summary.conformed;
-        out.hasRest = summary.hasRest;
-        out.hasBones = summary.hasBones;
-        out.durationSeconds = summary.durationSeconds;
-        out.objectSampleCount = summary.objectSampleCount;
-        out.eventCount = summary.eventCount;
-        out.boneTrackCount = summary.boneTrackCount;
-        out.objectTrackCount = summary.objectTrackCount;
-        out.restBoneCount = summary.restBoneCount;
-        out.morphTrackCount = summary.morphTrackCount;
+        const std::shared_ptr<const PoseClip> clip = LoadPoseClip(path);
+        if (!clip) {
+            return false;
+        }
+        out.valid = true;
+        out.conformed = clip->Conformed();
+        out.hasRest = !clip->Bones().empty();
+        out.hasBones = clip->Skeletal() && !clip->Bones().empty();
+        out.durationSeconds = clip->Duration();
+        out.eventCount = clip->Markers().size();
+        out.restBoneCount = clip->Bones().size();
+        // The public animation service exposes the skeleton and markers, not per-track or object/morph counts.
         return true;
     };
     return io;
