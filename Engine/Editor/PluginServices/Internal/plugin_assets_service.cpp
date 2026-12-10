@@ -62,8 +62,8 @@ AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
         std::lock_guard lock(g_ownedMutex);
         Owned()[context].insert(ownedKey);
     }
-    context->OnUnload([context, extension] {
-        Editor::EditorAssetTypes().Unregister(extension);
+    context->OnUnload([context, extension, assetKind, ownedKey] {
+        Editor::EditorAssetTypes().Unregister(extension, assetKind);
         std::lock_guard lock(g_ownedMutex);
         if (auto owned = Owned().find(context); owned != Owned().end()) { owned->second.erase(ownedKey); if (owned->second.empty()) Owned().erase(owned); }
     });
