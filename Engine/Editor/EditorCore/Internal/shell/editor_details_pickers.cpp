@@ -63,20 +63,17 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
     };
     if (has(".mesh")) {
         spec.title = "Mesh";
-        // A model source is published as a typed .asset Mesh; raw sources remain importable.
         spec.listed = {".asset", ".glb", ".gltf", ".fbx", ".obj"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Mesh};
-    } else if (has(".material") || has(".astd") || has(".ashd")) {
+    } else if (has(".material")) {
         spec.title = "Material";
-        // Standard materials and shader graphs are separate typed formats.
         spec.listed = {".astd", ".ashd"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Material, Asset::AssetKind::Shader};
         spec.newMaterial = true;
-    } else if (has(".texture") || has(".aorm") || has(".png")) {
+    } else if (has(".texture")) {
         spec.title = "Texture";
-        // Images publish as typed .asset Texture files; packed ORM maps use .aorm.
         spec.listed = {".asset", ".aorm", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Texture};
@@ -85,17 +82,17 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Animation};
-    } else if (has(".animation-library")) {
+    } else if (has(".animationlibrary")) {
         spec.title = "Animation Library";
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::AnimationLibrary};
-    } else if (has(".montage-library")) {
+    } else if (has(".montagelibrary")) {
         spec.title = "Motion Montage Library";
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::MontageLibrary};
-    } else if (has(".motion-montage")) {
+    } else if (has(".motionmontage")) {
         spec.title = "Motion Montage";
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
@@ -105,16 +102,21 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.listed = {".asset", ".wav", ".ogg", ".mp3", ".flac"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Audio};
-    } else if (has(".entity")) {
-        spec.title = "Entity";
-        spec.listed = {".asset"};
-        spec.loadable = spec.listed;
-        spec.assetKinds = {Asset::AssetKind::Prefab};
     } else if (has(".blueprint")) {
         spec.title = "Blueprint";
         spec.listed = {".acpp"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Blueprint};
+    } else if (has(".rig")) {
+        spec.title = "Rig";
+        spec.listed = {".arig"};
+        spec.loadable = spec.listed;
+        spec.assetKinds = {Asset::AssetKind::Skeleton};
+    } else if (has(".shader")) {
+        spec.title = "Shader";
+        spec.listed = {".ashd"};
+        spec.loadable = spec.listed;
+        spec.assetKinds = {Asset::AssetKind::Shader};
     } else {
         spec.title = extensions.empty() ? std::string("File") : extensions.front().substr(1);
         spec.listed = extensions;
