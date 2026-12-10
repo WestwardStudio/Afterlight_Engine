@@ -272,6 +272,10 @@ const char* Editor::GetAssetTableFocusLabel(const AssetTableTypeFocus focus) noe
             return "Registered";
         case AssetTableTypeFocus::OtherFiles:
             return "Other Files";
+        case AssetTableTypeFocus::Animation:
+            return "Animation";
+        case AssetTableTypeFocus::AnimationLibrary:
+            return "Animation Library";
     }
     return "All";
 }
@@ -303,6 +307,10 @@ bool Editor::DoesAssetTableEntryMatchFocus(const Asset::ProjectFileEntry& entry)
             return entry.kind == Asset::ProjectFileEntryKind::File && entry.registeredAssetGuid.has_value();
         case AssetTableTypeFocus::OtherFiles:
             return type == AssetTableItemType::File;
+        case AssetTableTypeFocus::Animation:
+            return type == AssetTableItemType::Animation;
+        case AssetTableTypeFocus::AnimationLibrary:
+            return type == AssetTableItemType::AnimationLibrary;
     }
     return false;
 }
