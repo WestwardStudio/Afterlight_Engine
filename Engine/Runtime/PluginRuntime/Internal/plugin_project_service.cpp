@@ -87,8 +87,30 @@ std::uint32_t ResolveGuid(const AeHost*, const std::uint64_t guid, char* buffer,
     return path.empty() ? 0U : CopyOut(Utf8(path), buffer, capacity);
 }
 
+std::uint32_t ListAssets(const AeHost*, const std::uint32_t kind, AeProjectFileFn callback, void* user) {
+    const Bound bound = Current();
+    if (bound.index == nullptr || callback == nullptr) {
+        return 0U;
+    }
+    const Asset::ProjectFileSnapshot snapshot = bound.index->GetSnapshot();
+    std::uint32_t count = 0U;
+    for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
+        if (entry.kind != Asset::ProjectFileEntryKind::File || !entry.registeredAssetGuid.has_value()) {
+            continue;
+        }
+        const std::optional<Asset::AeFileHeader> header =
+            Asset::ReadAeFileHeader(snapshot.contentRoot / entry.relativePath);
+        if (!header.has_value() || static_cast<std::uint32_t>(header->assetType) != kind) {
+            continue;
+        }
+        const std::string relative = Utf8(entry.relativePath);
+        callback(user, relative.c_str(), entry.registeredAssetGuid->value);
+        ++count;
+    }
+    return count;
+}
+
 std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::uint32_t kind, std::uint8_t* data,
-                            const std::uint32_t capacity) {
     if (absolutePath == nullptr) {
         return 0U;
     }
@@ -104,11 +126,12 @@ std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::
 }
 
 const AeProjectService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeProjectService)), 1U},
+    {static_cast<std::uint32_t>(sizeof(AeProjectService)), 2U},
     &CopyContentRoot,
     &ListFiles,
     &ResolveGuid,
     &ReadAssetFile,
+    &ListAssets,
 };
 
 } // namespace
