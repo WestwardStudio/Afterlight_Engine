@@ -119,6 +119,9 @@ DecodeAeFileEnvelope(const std::vector<std::byte>& envelope,
 /// value, or an unsupported compression method — never throws and never crashes. It does not validate
 /// `assetType` against any specific expected value; callers that care (e.g. `SceneSerializer` rejecting
 /// a Bundle file, or vice versa) check `AeFileHeader::assetType` themselves.
+/// Reads and validates only the fixed envelope header; does not load the asset payload.
+[[nodiscard]] std::optional<AeFileHeader> ReadAeFileHeader(const std::filesystem::path& path);
+
 [[nodiscard]] std::optional<std::pair<AeFileHeader, std::vector<std::byte>>>
 ReadAeFile(const std::filesystem::path& path);
 
