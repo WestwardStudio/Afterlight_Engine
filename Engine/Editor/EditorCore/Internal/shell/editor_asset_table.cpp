@@ -2012,7 +2012,7 @@ struct EntityFileObject {
     int depth = 0;
 };
 
-/// The objects of an `.aent`, root first, each followed by the objects under it.
+/// The objects in a typed `.asset` Prefab envelope, root first, each followed by its children.
 [[nodiscard]] std::vector<EntityFileObject> ReadEntityFileObjects(const std::filesystem::path& file,
                                                                        const std::filesystem::path& projectRoot) {
     std::ifstream in(file, std::ios::binary);
@@ -2052,7 +2052,7 @@ struct EntityFileObject {
         if (const nlohmann::json* const sc = findComp("ScriptComponent")) {
             const std::string path = sc->value("scriptAssetPath", std::string{});
             std::error_code error;
-            if ((path.ends_with(".aebp") || path.ends_with(".abp")) && std::filesystem::is_regular_file(projectRoot / path, error)) {
+            if (path.ends_with(".acpp") && std::filesystem::is_regular_file(projectRoot / path, error)) {
                 node.graph = path;
             }
         }
@@ -2226,7 +2226,7 @@ void EditorAssetTable::CreateBlueprint() {
             return;
         }
         *made = true;
-        const std::filesystem::path file = Editor::MakeUniqueContentPath(folder, n->text(), ".abp");
+        const std::filesystem::path file = Editor::MakeUniqueContentPath(folder, n->text(), ".acpp");
         m_editor.m_pendingBlueprintCreate =
             Editor::PendingBlueprintCreate{file, state->objects[static_cast<std::size_t>(state->object)].path};
         if (!m_editor.OpenEntityEditor(entities[static_cast<std::size_t>(state->entity)])) {
