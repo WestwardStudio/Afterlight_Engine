@@ -257,8 +257,13 @@ ae::Widget InteractionEditor::BuildToolbar() {
     }
     m_directedSetupButton = ae::ToolButton("settings", "Roles, placement anchor and approach tolerances", "Directed Setup");
     m_directedSetupButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.DirectedSetupDialog(); }));
-    m_directedSetupButton.Visible(m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value());
+    const bool directed = m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value();
+    m_directedSetupButton.Visible(directed);
     row.Add(m_directedSetupButton, Centre());
+    m_directedExitsButton = ae::ToolButton("settings", "What each role does when the variant completes or is interrupted", "Directed Exits");
+    m_directedExitsButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.ShowDirectedExitsMenu(); }));
+    m_directedExitsButton.Visible(directed);
+    row.Add(m_directedExitsButton, Centre());
     return row;
 }
 
@@ -523,7 +528,9 @@ void InteractionEditor::Refresh() {
     }
     if (m_shownRevision != m_revision) {
         m_shownRevision = m_revision;
-        m_directedSetupButton.Visible(m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value());
+        const bool directed = m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value();
+        m_directedSetupButton.Visible(directed);
+        m_directedExitsButton.Visible(directed);
         std::string structure;
         for (const std::string& name : GraphNumbersRead()) {
             structure += name + ";";
@@ -1052,6 +1059,95 @@ void InteractionEditor::DirectedSetupDialog() {
                              roles[static_cast<std::size_t>(b)], static_cast<InteractionAnchor>(location), metres, radians));
                      })}},
                    520.0F);
+}
+
+void InteractionEditor::ShowDirectedExitsMenu() {
+    const auto& directed = m_document.Variants().variants[m_document.SelectedVariant()].directed;
+    if (!directed) {
+        return;
+    }
+    std::vector<ae::MenuItem> items;
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    for (const auto phase : {DirectedExitPhase::Completed, DirectedExitPhase::Interrupted}) {
+        for (const auto participant : {DirectedParticipant::Initiator, DirectedParticipant::Recipient}) {
+            const bool initiator = participant == DirectedParticipant::Initiator;
+            const std::string role = initiator ? directed->initiator : directed->recipient;
+            const std::string when = phase == DirectedExitPhase::Completed ? "On completion" : "On interruption";
+            items.push_back(ae::MenuItem::Item(when + ": " + role, Guard(weak, [phase, participant](InteractionEditor& self) {
+                self.DirectedExitDialog(phase, participant);
+            })));
+        }
+    }
+    ae::ShowSearchMenu(items, m_directedExitsButton, "Find a directed exit");
+}
+
+void InteractionEditor::DirectedExitDialog(const DirectedExitPhase phase, const DirectedParticipant participant) {
+    const std::size_t selected = m_document.SelectedVariant();
+    const auto& directed = m_document.Variants().variants[selected].directed;
+    if (!directed) {
+        return;
+    }
+    const bool completed = phase == DirectedExitPhase::Completed;
+    const bool initiator = participant == DirectedParticipant::Initiator;
+    const auto& exits = completed ? directed->completed : directed->interrupted;
+    const InteractionExit current = initiator ? exits.initiator : exits.recipient;
+    const auto role = initiator ? directed->initiator : directed->recipient;
+
+    const ae::Widget kind = ae::Combo({"Release to graph", "Ragdoll", "Follow-up clip"}, static_cast<int>(current.kind));
+    const ae::Widget clip = ae::TextInput(current.clip, "Clip name");
+    const ae::Widget blend = ae::TextInput(FormatNumber(current.blendSeconds), "seconds");
+    const ae::Widget right = ae::TextInput(FormatNumber(current.impulse.x), "m/s");
+    const ae::Widget up = ae::TextInput(FormatNumber(current.impulse.y), "m/s");
+    const ae::Widget forward = ae::TextInput(FormatNumber(current.impulse.z), "m/s");
+    ae::Widget form = ae::VBox(6.0);
+    form.Padding(8.0);
+    form.Add(Row("Action", kind));
+    form.Add(Row("Follow-up clip", clip, "Used only by Follow-up clip"));
+    form.Add(Row("Blend (seconds)", blend, "0 to 10 seconds"));
+    form.Add(Dim("Ragdoll only: initial velocity in the role's local frame."));
+    form.Add(Row("Right (m/s)", right));
+    form.Add(Row("Up (m/s)", up));
+    form.Add(Row("Forward (m/s)", forward));
+
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::ShowDialog((completed ? "On Completion: " : "On Interruption: ") + role, form,
+                   {{"Cancel", false, {}},
+                    {"Apply", true, Guard(weak, [selected, phase, participant, current, kind, clip, blend, right, up, forward](InteractionEditor& self) {
+                         if (self.m_document.SelectedVariant() != selected) {
+                             return;
+                         }
+                         const int action = kind.SelectedIndex();
+                         if (action < 0 || action > 2) {
+                             self.SetStatus("Choose an exit action.", true);
+                             return;
+                         }
+                         const auto read = [](const ae::Widget& input, const float original, float& result) {
+                             const std::string text = input.GetText();
+                             // Formatting the initial value is for display; an untouched field retains its full precision.
+                             if (text == FormatNumber(original)) {
+                                 result = original;
+                                 return true;
+                             }
+                             return ParseFloat(text, result);
+                         };
+                         InteractionExit value;
+                         value.kind = static_cast<InteractionExitKind>(action);
+                         if (!read(blend, current.blendSeconds, value.blendSeconds)) {
+                             self.SetStatus("Enter a numeric blend duration.", true);
+                             return;
+                         }
+                         if (value.kind == InteractionExitKind::Clip) {
+                             value.clip = Trim(clip.GetText());
+                         } else if (value.kind == InteractionExitKind::Ragdoll &&
+                                    (!read(right, current.impulse.x, value.impulse.x) ||
+                                     !read(up, current.impulse.y, value.impulse.y) ||
+                                     !read(forward, current.impulse.z, value.impulse.z))) {
+                             self.SetStatus("Enter three numeric velocity values.", true);
+                             return;
+                         }
+                         self.Report(self.m_document.SetDirectedExit(phase, participant, value));
+                     })}},
+                   500.0F);
 }
 
 // ------------------------------------------------------------------------------------------------ preview

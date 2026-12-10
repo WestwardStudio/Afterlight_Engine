@@ -287,6 +287,23 @@ std::string InteractionDocument::SetDirectedApproach(const std::string& initiato
     });
 }
 
+std::string InteractionDocument::SetDirectedExit(const DirectedExitPhase phase, const DirectedParticipant participant,
+                                                   const InteractionExit& value) {
+    return ApplyVariant([&](InteractionVariant& variant) -> std::string {
+        if (!variant.directed) {
+            return "The selected variant is not directed.";
+        }
+        if ((phase != DirectedExitPhase::Completed && phase != DirectedExitPhase::Interrupted) ||
+            (participant != DirectedParticipant::Initiator && participant != DirectedParticipant::Recipient)) {
+            return "Choose a directed exit slot.";
+        }
+        auto& exits = phase == DirectedExitPhase::Completed ? variant.directed->completed : variant.directed->interrupted;
+        auto& exit = participant == DirectedParticipant::Initiator ? exits.initiator : exits.recipient;
+        exit = value;
+        return {};
+    });
+}
+
 std::string InteractionDocument::SetLeader(const std::string& roleId) {
     return ApplyVariant([&](InteractionVariant& variant) -> std::string {
         if (variant.directed && variant.directed->initiator != roleId) {

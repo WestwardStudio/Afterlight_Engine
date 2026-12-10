@@ -59,6 +59,9 @@ struct InteractionTestResult final {
     std::vector<float> residuals;
 };
 
+enum class DirectedExitPhase : std::uint8_t { Completed, Interrupted };
+enum class DirectedParticipant : std::uint8_t { Initiator, Recipient };
+
 class InteractionDocument final {
 public:
     explicit InteractionDocument(DocumentIo io);
@@ -86,6 +89,10 @@ public:
     /// Changes the selected directed variant's roles and approach settings without changing either exit profile.
     [[nodiscard]] std::string SetDirectedApproach(const std::string& initiator, const std::string& recipient,
                                                    InteractionAnchor anchor, float distanceTolerance, float angleTolerance);
+
+    /// Changes one participant's exit in the selected directed variant.
+    [[nodiscard]] std::string SetDirectedExit(DirectedExitPhase phase, DirectedParticipant participant,
+                                               const InteractionExit& value);
 
     // Edits. Each is one undo step and returns the reason it was refused (the set is then unchanged), or empty.
     [[nodiscard]] std::string SetId(const std::string& id);

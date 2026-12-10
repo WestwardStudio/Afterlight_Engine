@@ -147,6 +147,54 @@ TEST(InteractionDocumentTest, DirectedSetupEditsOneVariantAndRenamesRoleReferenc
     EXPECT_FALSE(rig.document.IsDirty());
 }
 
+TEST(InteractionDocumentTest, DirectedExitEditsArePerRoleAndPhaseAndPersist) {
+    Rig rig;
+    InteractionSet pair = rig.document.Set();
+    pair.id = "directed";
+    InteractionSet regular = pair;
+    regular.id = "regular";
+    DirectedInteractionProfile profile;
+    profile.initiator = "leader";
+    profile.recipient = "partner";
+    const InteractionVariants initial{"test-exits", {}, {{pair, profile}, {regular, std::nullopt}}};
+    const std::string path = "exits.asset";
+    rig.files.files[path] = WriteInteractionVariantsJson(initial);
+    ASSERT_TRUE(rig.document.Open(path).IsOk());
+    using Phase = DirectedExitPhase;
+    using Role = DirectedParticipant;
+
+    const InteractionExit followUp{InteractionExitKind::Clip, "finish", 0.45F, {}};
+    const InteractionExit ragdoll{InteractionExitKind::Ragdoll, {}, 0.1F, {0.0F, 0.2F, -0.2F}};
+    const InteractionExit release{InteractionExitKind::Release, {}, 0.85F, {}};
+    const InteractionExit otherClip{InteractionExitKind::Clip, "recover", 0.0F, {}};
+    EXPECT_NE(rig.document.SetDirectedExit(Phase::Completed, Role::Initiator,
+                                          {InteractionExitKind::Clip, {}, 0.5F, {}}), "");
+    EXPECT_NE(rig.document.SetDirectedExit(Phase::Interrupted, Role::Recipient,
+                                          {InteractionExitKind::Release, {}, -1.0F, {}}), "");
+    EXPECT_NE(rig.document.SetDirectedExit(static_cast<Phase>(14), Role::Initiator, followUp), "");
+    EXPECT_FALSE(rig.document.CanUndo());
+
+    ASSERT_EQ(rig.document.SetDirectedExit(Phase::Completed, Role::Initiator, followUp), "");
+    ASSERT_EQ(rig.document.SetDirectedExit(Phase::Completed, Role::Recipient, ragdoll), "");
+    ASSERT_EQ(rig.document.SetDirectedExit(Phase::Interrupted, Role::Initiator, release), "");
+    ASSERT_EQ(rig.document.SetDirectedExit(Phase::Interrupted, Role::Recipient, otherClip), "");
+    EXPECT_EQ(rig.document.Variants().variants[1], initial.variants[1]);
+    EXPECT_EQ(rig.document.Set(), pair);
+    ASSERT_TRUE(rig.document.SelectVariant(1));
+    EXPECT_NE(rig.document.SetDirectedExit(Phase::Completed, Role::Initiator, release), "");
+    ASSERT_TRUE(rig.document.Undo());
+    EXPECT_EQ(rig.document.SelectedVariant(), 0U);
+    EXPECT_EQ(rig.document.Variants().variants[0].directed->interrupted.recipient, profile.interrupted.recipient);
+    ASSERT_TRUE(rig.document.Redo());
+    ASSERT_TRUE(rig.document.Save().IsOk());
+    ASSERT_TRUE(rig.document.Open(path).IsOk());
+    const auto& saved = *rig.document.Variants().variants[0].directed;
+    EXPECT_EQ(saved.completed, (InteractionExits{followUp, ragdoll}));
+    EXPECT_EQ(saved.interrupted, (InteractionExits{release, otherClip}));
+    EXPECT_EQ(saved.approachDistanceTolerance, profile.approachDistanceTolerance);
+    EXPECT_EQ(rig.document.Variants().variants[1], initial.variants[1]);
+}
+
 TEST(InteractionDocumentTest, OpeningRefusesWhatIsNotAnInteractionSet) {
     MemoryFiles files;
     InteractionDocument document(files.Io());
