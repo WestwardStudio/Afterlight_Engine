@@ -29,7 +29,7 @@ namespace AE::Asset {
 /// Resolves the concrete kind from the path; generic `.asset` and `.acast` read the envelope header.
 [[nodiscard]] std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path);
 
-/// True when `extension` (with or without leading '.', case-insensitive) names a native `.ae*`
+/// True when `extension` (with or without leading '.', case-insensitive) names a native
 /// envelope asset that ships in cooked project content (excludes internal save and bundle containers).
 [[nodiscard]] bool IsCookableNativeEnvelopeExtension(std::string_view extension);
 
