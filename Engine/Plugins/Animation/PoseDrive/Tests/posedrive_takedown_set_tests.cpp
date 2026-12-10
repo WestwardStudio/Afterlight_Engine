@@ -2,7 +2,13 @@
 
 #include "posedrive_takedown_set.h"
 #include "posedrive_interaction_variants.h"
+#include "posedrive_interaction_document.h"
+#include "posedrive_takedown_document.h"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -60,20 +66,88 @@ TEST(TakedownSetTest, AGoodSetIsValidAndRoundTripsThroughJson) {
 
 TEST(TakedownSetTest, TheLibraryIsSavedWithTheSetAndCheckedForASafePath) {
     TakedownSet set = MakeSet();
-    set.library = "Animations/moves.aeanimlib";
+    set.library = "Animations/moves.acast";
     ASSERT_EQ(ValidateTakedownSet(set), "");
     TakedownSet back;
     ASSERT_TRUE(ParseTakedownSet(WriteTakedownSetJson(set), back).IsValid());
     EXPECT_EQ(back.library, set.library);
     EXPECT_EQ(WriteTakedownSetJson(MakeSet()).find("library"), std::string::npos) << "none is not written";
     EXPECT_EQ(LibraryPathProblem(""), "");
-    EXPECT_NE(LibraryPathProblem("/abs/moves.aeanimlib"), "");
-    EXPECT_NE(LibraryPathProblem("a/../moves.aeanimlib"), "");
+    EXPECT_NE(LibraryPathProblem("/abs/moves.acast"), "");
+    EXPECT_NE(LibraryPathProblem("a/../moves.acast"), "");
     EXPECT_NE(LibraryPathProblem("Animations/moves.json"), "");
-    EXPECT_NE(LibraryPathProblem(std::string("a\n.aeanimlib")), "");
-    EXPECT_NE(LibraryPathProblem(std::string(300, 'a') + ".aeanimlib"), "");
-    set.library = "../x.aeanimlib";
+    EXPECT_NE(LibraryPathProblem(std::string("a\n.acast")), "");
+    EXPECT_NE(LibraryPathProblem(std::string(300, 'a') + ".acast"), "");
+    set.library = "../x.acast";
     EXPECT_NE(ValidateTakedownSet(set), "");
+}
+
+TEST(InteractionVariantsTest, ExplicitExportCopiesSavedRowsAndNeverReplacesAssets) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("posedrive-export-test-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(root));
+    struct Cleanup final {
+        const fs::path& path;
+        ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+    } cleanup{root};
+    const fs::path source = root / "Legacy.asset";
+    const fs::path dest = root / "Legacy.interaction.asset";
+    TakedownSet legacySet = MakeSet();
+    legacySet.library = "Animations/moves.acast";
+    const std::string legacy = WriteTakedownSetJson(legacySet);
+    { std::ofstream file(source, std::ios::binary); file << legacy; }
+    const auto read = [](const fs::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>{file}, {});
+    };
+    DocumentIo io;
+    io.read = [&](const std::string& path, const std::uint32_t kind) -> std::optional<std::string> {
+        if (kind == kPoseTakedownKind && PathFromUtf8(path) == source) return read(source);
+        if (kind == kPoseInteractionKind) return read(PathFromUtf8(path));
+        return std::nullopt;
+    };
+    io.write = [](const std::string& path, const std::uint32_t kind, const std::string& payload) {
+        if (kind != kPoseInteractionKind) return false;
+        std::ofstream file(PathFromUtf8(path), std::ios::binary);
+        return static_cast<bool>(file << payload);
+    };
+    // Reject an ID collision without even staging a destination.
+    EXPECT_FALSE(ExportLegacyInteractionCopy(io, source, [](const auto& id) { return id == "silent"; }).IsOk());
+    EXPECT_FALSE(fs::exists(dest));
+    const auto unused = [](const auto&) { return false; };
+    { std::ofstream file(dest, std::ios::binary); file << "another asset"; }
+    EXPECT_FALSE(ExportLegacyInteractionCopy(io, source, unused).IsOk());
+    EXPECT_EQ(read(dest), "another asset");
+    EXPECT_EQ(read(source), legacy);
+
+    ASSERT_TRUE(fs::remove(dest));
+    DocumentIo racing = io;
+    racing.write = [&](const std::string& path, const std::uint32_t kind, const std::string& payload) {
+        std::ofstream file(dest, std::ios::binary);
+        file << "concurrent asset";
+        file.close();
+        return io.write(path, kind, payload);
+    };
+    EXPECT_FALSE(ExportLegacyInteractionCopy(racing, source, unused).IsOk());
+    EXPECT_EQ(read(dest), "concurrent asset");
+    ASSERT_TRUE(fs::remove(dest));
+
+    DocumentIo corrupt = io;
+    corrupt.write = [&](const std::string& path, const std::uint32_t kind, const std::string&) {
+        return io.write(path, kind, "incomplete");
+    };
+    EXPECT_FALSE(ExportLegacyInteractionCopy(corrupt, source, unused).IsOk());
+    EXPECT_FALSE(fs::exists(dest));
+
+    const auto copied = ExportLegacyInteractionCopy(io, source, unused);
+    ASSERT_TRUE(copied.IsOk()) << copied.message;
+    InteractionVariants expected, actual;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(legacy, expected).IsValid());
+    ASSERT_TRUE(ParseInteractionVariants(read(dest), actual).IsValid());
+    EXPECT_EQ(actual, expected);
+    EXPECT_EQ(read(source), legacy);
+    EXPECT_EQ(std::distance(fs::directory_iterator(root), {}), 2);
 }
 
 TEST(InteractionVariantsTest, ImportsLegacyRowsWithTheirOriginalPairAndExitData) {

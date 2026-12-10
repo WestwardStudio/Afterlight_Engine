@@ -3,9 +3,13 @@
 #include "posedrive_takedown_editor.h"
 
 #include "posedrive_editor_io.h"
+#include "posedrive_graph_node.h"
 #include "posedrive_ae_clip.h"
 #include "posedrive_api.h"
 #include "posedrive_library_clips.h"
+#include "posedrive_interaction_document.h"
+#include "posedrive_interaction_library.h"
+#include "posedrive_runtime_databases.h"
 
 #include <algorithm>
 #include <cctype>
@@ -330,7 +334,20 @@ std::vector<ae::MenuItem> TakedownEditor::Menus() {
     const std::weak_ptr<TakedownEditor> weak = weak_from_this();
     std::vector<ae::MenuItem> menus;
     menus.push_back(ae::MenuItem::Submenu(
-        "File", {ae::MenuItem::Item("Save", Guard(weak, [](TakedownEditor& self) { self.Save(); }), "Ctrl+S", "save")}));
+        "File", {ae::MenuItem::Item("Save", Guard(weak, [](TakedownEditor& self) { self.Save(); }), "Ctrl+S", "save"),
+                 ae::MenuItem::Sep(),
+                 ae::MenuItem::Item("Create Interaction Copy", Guard(weak, [](TakedownEditor& self) {
+                     if (self.m_document.IsDirty()) {
+                         self.SetStatus("Save or undo your edits before creating an Interaction copy.", true);
+                         return;
+                     }
+                     static_cast<void>(LoadProjectDatabases());
+                     const auto result = ExportLegacyInteractionCopy(MakeEditorIo(), PathFromUtf8(self.m_path),
+                         [](const std::string& id) {
+                             return FindProjectInteractionVariants(id) != nullptr || LoadedInteractions()->Find(id) != nullptr;
+                         });
+                     self.SetStatus(result.message, !result.IsOk());
+                 }), "", "plus")}));
     menus.push_back(ae::MenuItem::Submenu(
         "Edit", {ae::MenuItem::Item("Undo", Guard(weak, [](TakedownEditor& self) {
                      if (self.m_document.Undo()) {

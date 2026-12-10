@@ -27,6 +27,12 @@ inline constexpr std::uint32_t kPoseInteractionKind = 24U;
 /// `interaction_leader` and `interaction_partner`, to be replaced by the author's own) and the partner within two metres.
 [[nodiscard]] bool CreateStarterInteractionSet(const DocumentIo& io, const std::filesystem::path& path);
 
+/// Explicitly export a saved legacy set as a sibling typed Interaction asset. Never writes the source or replaces a
+/// destination. The caller supplies the current project Interaction ID lookup to prevent hiding an existing asset.
+[[nodiscard]] DocumentResult ExportLegacyInteractionCopy(
+    const DocumentIo& io, const std::filesystem::path& source,
+    const std::function<bool(const std::string&)>& interactionIdInUse);
+
 /// One thing wrong or worth knowing about the set.
 struct InteractionProblem final {
     enum class Kind : std::uint8_t { Invalid, ClipMissing, Unlinked };

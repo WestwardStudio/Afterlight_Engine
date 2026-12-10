@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_interaction_document.h"
+#include "posedrive_takedown_document.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,76 @@ constexpr std::size_t kMaximumUndoSteps = 200U;
 bool CreateStarterInteractionSet(const DocumentIo& io, const std::filesystem::path& path) {
     const InteractionSet set = Starter(PathToUtf8(path.stem()));
     return io.write && ValidateInteractionSet(set).empty() && io.write(PathToUtf8(path), kPoseInteractionKind, WriteInteractionSetJson(set));
+}
+
+DocumentResult ExportLegacyInteractionCopy(const DocumentIo& io, const std::filesystem::path& source,
+                                           const std::function<bool(const std::string&)>& interactionIdInUse) {
+    namespace fs = std::filesystem;
+    if (!source.is_absolute() || source.extension() != ".asset" || !io.read) {
+        return Fail(DocumentCode::CannotRead, "Choose a saved legacy .asset to export.");
+    }
+    if (!interactionIdInUse || !io.write) {
+        return Fail(DocumentCode::CannotWrite, "Interaction asset services are unavailable.");
+    }
+    const auto legacy = io.read(PathToUtf8(source), kPoseTakedownKind);
+    if (!legacy) {
+        return Fail(DocumentCode::CannotRead, "Could not read the saved legacy asset.");
+    }
+    InteractionVariants asset;
+    if (const auto result = ImportLegacyDirectedInteraction(*legacy, asset); !result.IsValid()) {
+        return Fail(DocumentCode::InvalidSchema,
+                    result.field.empty() ? result.message : result.field + ": " + result.message);
+    }
+    if (interactionIdInUse(asset.id)) {
+        return Fail(DocumentCode::CannotWrite, "An Interaction already uses the ID \"" + asset.id + "\".");
+    }
+    const std::string payload = WriteInteractionVariantsJson(asset);
+    if (payload.empty()) {
+        return Fail(DocumentCode::InvalidSchema, "Could not encode the converted Interaction.");
+    }
+
+    const fs::path parent = source.parent_path();
+    const fs::path destination = parent / PathFromUtf8(PathToUtf8(source.stem()) + ".interaction.asset");
+    std::error_code ec;
+    fs::path staging;
+    for (int i = 0; i < 32; ++i) {
+        const fs::path candidate = parent / (".posedrive-export-" + std::to_string(i));
+        if (fs::create_directory(candidate, ec)) {
+            staging = candidate;
+            break;
+        }
+        if (ec && ec != std::errc::file_exists) {
+            break;
+        }
+    }
+    if (staging.empty()) {
+        return Fail(DocumentCode::CannotWrite, "Could not stage the Interaction beside the original.");
+    }
+    const fs::path staged = staging / "staged.asset";
+    struct Cleanup final {
+        const fs::path& path;
+        const fs::path& folder;
+        ~Cleanup() {
+            std::error_code ignored;
+            fs::remove(path, ignored);
+            fs::remove(folder, ignored);
+        }
+    } cleanup{staged, staging};
+
+    if (!io.write(PathToUtf8(staged), kPoseInteractionKind, payload) ||
+        io.read(PathToUtf8(staged), kPoseInteractionKind) != std::optional<std::string>{payload}) {
+        return Fail(DocumentCode::CannotWrite, "Could not write and verify the typed Interaction copy.");
+    }
+    // WriteAssetFile replaces files. Publish only the completed file, using a filesystem operation that never replaces
+    // the destination (including a link or a file created after validation).
+    fs::create_hard_link(staged, destination, ec);
+    if (ec == std::errc::file_exists) {
+        return Fail(DocumentCode::CannotWrite, "The Interaction copy already exists; it was not replaced.");
+    }
+    if (ec) {
+        return Fail(DocumentCode::CannotWrite, "This folder could not publish the Interaction without replacing files.");
+    }
+    return {DocumentCode::Ok, "Created " + PathToUtf8(destination.filename()) + ". The original was kept."};
 }
 
 InteractionDocument::InteractionDocument(DocumentIo io) : m_io(std::move(io)) {}
