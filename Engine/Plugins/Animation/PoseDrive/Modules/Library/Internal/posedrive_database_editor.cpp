@@ -212,10 +212,13 @@ constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, 
         bool matched = false;
 
         if (token.starts_with("tag:")) {
-            matched = hasTag(token.substr(4U));
-        } else if (token.starts_with("needs:")) {
-            matched = std::ranges::any_of(clip.requirements, [&](const std::string& value) {
-                return Lower(value).find(token.substr(6U)) != std::string::npos;
+            const std::string value = token.substr(4U);
+            matched = !value.empty() && hasTag(value);
+        } else if (token.starts_with("needs:") || token.starts_with("req:")) {
+            const std::size_t prefix = token.starts_with("needs:") ? 6U : 4U;
+            const std::string value = token.substr(prefix);
+            matched = !value.empty() && std::ranges::any_of(clip.requirements, [&](const std::string& requirement) {
+                return Lower(requirement).find(value) != std::string::npos;
             });
         } else if (token == "status:missing" || token == "missing:true") {
             matched = clip.missing;
