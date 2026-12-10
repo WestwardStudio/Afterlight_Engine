@@ -331,6 +331,12 @@ TEST(AnimationClipAssetTest, InspectSummaryMatchesFullLoadAcrossSchemasAndStates
     EXPECT_FALSE(objSummary.conformed);
     EXPECT_FALSE(objSummary.hasRest);
     EXPECT_FALSE(objSummary.hasBones);
+    EXPECT_EQ(objSummary.objectSampleCount, 2U);
+    EXPECT_EQ(objSummary.eventCount, 1U);
+    EXPECT_EQ(objSummary.boneTrackCount, 0U);
+    EXPECT_EQ(objSummary.objectTrackCount, 0U);
+    EXPECT_EQ(objSummary.restBoneCount, 0U);
+    EXPECT_EQ(objSummary.morphTrackCount, 0U);
 
     // 2. Skeletal v3 clip with rest skeleton, unconformed.
     AnimationClipAsset skel;
@@ -347,6 +353,8 @@ TEST(AnimationClipAssetTest, InspectSummaryMatchesFullLoadAcrossSchemasAndStates
     EXPECT_FALSE(readySummary.conformed);
     EXPECT_TRUE(readySummary.hasRest);
     EXPECT_TRUE(readySummary.hasBones);
+    EXPECT_EQ(readySummary.boneTrackCount, 1U);
+    EXPECT_EQ(readySummary.restBoneCount, 1U);
 
     // 3. Skeletal v3 clip already conformed.
     skel.conformed = true;
@@ -357,6 +365,8 @@ TEST(AnimationClipAssetTest, InspectSummaryMatchesFullLoadAcrossSchemasAndStates
     EXPECT_TRUE(doneSummary.conformed);
     EXPECT_TRUE(doneSummary.hasRest);
     EXPECT_TRUE(doneSummary.hasBones);
+    EXPECT_EQ(doneSummary.boneTrackCount, 1U);
+    EXPECT_EQ(doneSummary.restBoneCount, 1U);
 
     // 4. Corrupt payload reports invalid.
     const std::vector<std::byte> junk{std::byte{'{'}, std::byte{'!'}};
