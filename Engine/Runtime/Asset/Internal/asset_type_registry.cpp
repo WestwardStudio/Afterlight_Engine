@@ -118,16 +118,20 @@ std::optional<AssetKind> ExpectedAssetKindForExtension(const std::string_view ex
 
 std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path) {
     const std::string extension = NormalizeAssetPathExtension(path);
+    const auto expectedKind = ExpectedAssetKindForExtension(extension);
+    const auto header = ReadAeFileHeader(path);
+    if (!header.has_value()) return std::nullopt;
+
+    const AssetKind actualKind = header->assetType;
     if (extension == "asset" || extension == "acast") {
-        const auto header = ReadAeFileHeader(path);
-        if (!header.has_value()) return std::nullopt;
-        const AssetKind kind = header->assetType;
-        if (extension == "asset" && (kind == AssetKind::Bundle || kind == AssetKind::Save)) return std::nullopt;
-        if (extension == "acast" && kind != AssetKind::Animation && kind != AssetKind::AnimationLibrary &&
-            kind != AssetKind::MotionMontage && kind != AssetKind::MontageLibrary) return std::nullopt;
-        return kind;
+        const auto canonicalExtension = CanonicalAssetExtensionForKind(actualKind);
+        if (!canonicalExtension.has_value() || *canonicalExtension != extension) return std::nullopt;
+        return actualKind;
     }
-    return ExpectedAssetKindForExtension(extension);
+
+    // Specialized extensions (including legacy .aorm) must agree with the envelope header.
+    if (!expectedKind.has_value() || *expectedKind != actualKind) return std::nullopt;
+    return actualKind;
 }
 
 bool IsCookableNativeEnvelopeExtension(const std::string_view extension) {
