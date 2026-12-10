@@ -279,7 +279,7 @@ void EditorDetails::AddMaterialSection(const std::filesystem::path& absolutePath
                 actions.extras.emplace_back("Texture Settings...", [this, current] { ShowTextureSettings(PathOfGuid(current)); });
             }
             if (auto button = weak.lock()) {
-                ShowPicker(PickerSpecFor({".asset", ".png"}), std::move(actions), button->rect());
+                ShowPicker(PickerSpecFor({".texture", ".png"}), std::move(actions), button->rect());
             }
         };
         auto slot = prism::hbox(6.0F);
@@ -298,7 +298,7 @@ void EditorDetails::AddMaterialSection(const std::filesystem::path& absolutePath
         if (tip[0] != '\0') {
             b->setTooltip(tip);
         }
-        const PickerSpec pickerSpec = PickerSpecFor({".asset", ".png"});
+        const PickerSpec pickerSpec = PickerSpecFor({".texture", ".png"});
         const prism::Ref<prism::Widget> dropTarget =
             WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, slot,
                              pickerSpec.loadable, pickerSpec.assetKinds, useFile);
@@ -500,7 +500,7 @@ void EditorDetails::AddMaterialSection(const std::filesystem::path& absolutePath
             };
             actions.extras.emplace_back("New Graph", createBesideMaterial);
             if (auto button = weakPick.lock()) {
-                ShowPicker(PickerSpecFor({".ashd"}), std::move(actions), button->rect());
+                ShowPicker(PickerSpecFor({".shader"}), std::move(actions), button->rect());
             }
         };
         openBtn->onClick = [this, current = loaded.shaderGraph, createBesideMaterial] {
@@ -576,7 +576,7 @@ void EditorDetails::AddMaterialSection(const std::filesystem::path& absolutePath
                             m_rebuildRequested = true;
                         };
                         if (auto button = weak.lock()) {
-                            ShowPicker(PickerSpecFor({".asset", ".png"}), std::move(actions), button->rect());
+                            ShowPicker(PickerSpecFor({".texture", ".png"}), std::move(actions), button->rect());
                         }
                     };
                     const std::string tip = "The picture for the graph's \"" + slotName +
