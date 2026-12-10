@@ -248,5 +248,59 @@ TEST(AssetTypeRegistryTest, TextureAssetEnvelopeIsResolvedFromHeader) {
     std::filesystem::remove(path);
 }
 
+TEST(AssetTypeRegistryTest, EveryCanonicalAssetKindResolvesFromItsEnvelope) {
+    constexpr std::array<std::pair<AssetKind, std::string_view>, 24> kCases{{
+        {AssetKind::Scene, "asset"}, {AssetKind::Prefab, "asset"}, {AssetKind::Blob, "asset"},
+        {AssetKind::Mesh, "asset"}, {AssetKind::Texture, "asset"}, {AssetKind::Shader, "ashd"},
+        {AssetKind::Material, "astd"}, {AssetKind::DataTable, "asset"}, {AssetKind::Audio, "asset"},
+        {AssetKind::Animation, "acast"}, {AssetKind::Skeleton, "arig"},
+        {AssetKind::AnimationLibrary, "acast"}, {AssetKind::Font, "asset"},
+        {AssetKind::MotionMontage, "acast"}, {AssetKind::MontageLibrary, "acast"},
+        {AssetKind::Blueprint, "acpp"}, {AssetKind::ParticleSystem, "asset"},
+        {AssetKind::PoseDatabase, "asset"}, {AssetKind::PoseRouter, "asset"},
+        {AssetKind::PoseTraversal, "asset"}, {AssetKind::PoseEnvironment, "asset"},
+        {AssetKind::PoseInteraction, "asset"}, {AssetKind::PoseTakedown, "asset"},
+        {AssetKind::PoseSchema, "asset"},
+    }};
+
+    std::size_t index = 0U;
+    for (const auto& [kind, extension] : kCases) {
+        const std::filesystem::path path =
+            "ae_file_envelope_registry_" + std::to_string(index++) + "." + std::string{extension};
+        std::filesystem::remove(path);
+        ASSERT_TRUE(WriteAeFile(path, kind, MakePayload("registry payload"))) << path.string();
+        EXPECT_EQ(CanonicalAssetExtensionForKind(kind), extension) << path.string();
+        EXPECT_EQ(ExpectedAssetKindForPath(path), kind) << path.string();
+        std::filesystem::remove(path);
+    }
+
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Bundle), std::nullopt);
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Save), std::nullopt);
+}
+
+TEST(AssetTypeRegistryTest, RejectsEnvelopeKindThatDoesNotMatchItsExtension) {
+    const std::array<std::pair<std::filesystem::path, AssetKind>, 4> cases{{
+        {"ae_file_envelope_wrong_generic.asset", AssetKind::Animation},
+        {"ae_file_envelope_wrong_animation.acast", AssetKind::Mesh},
+        {"ae_file_envelope_wrong_rig.arig", AssetKind::Texture},
+        {"ae_file_envelope_wrong_legacy_texture.aorm", AssetKind::Mesh},
+    }};
+    for (const auto& [path, kind] : cases) {
+        std::filesystem::remove(path);
+        ASSERT_TRUE(WriteAeFile(path, kind, MakePayload("wrong kind")));
+        EXPECT_EQ(ExpectedAssetKindForPath(path), std::nullopt) << path.string();
+        std::filesystem::remove(path);
+    }
+}
+
+TEST(AssetTypeRegistryTest, LegacyAormTextureEnvelopeRemainsReadable) {
+    const std::filesystem::path path = "ae_file_envelope_legacy_texture.aorm";
+    std::filesystem::remove(path);
+    ASSERT_TRUE(WriteAeFile(path, AssetKind::Texture, MakePayload("legacy texture")));
+    EXPECT_EQ(ExpectedAssetKindForPath(path), AssetKind::Texture);
+    EXPECT_EQ(CanonicalAssetExtensionForExtension("aorm"), "asset");
+    std::filesystem::remove(path);
+}
+
 } // namespace
 } // namespace AE::Asset::Tests
