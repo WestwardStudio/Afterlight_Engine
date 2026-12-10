@@ -1067,7 +1067,7 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> CreateWidgetBlueprintAsset(const std::filesystem::path& directory,
                                                                                     std::string_view stem = "WBP_NewWidget");
 
-    /// Brings the entity asset (`.asset` or `.asset`) at `path` into the scene under
+    /// Brings the typed `.asset` Prefab at `path` into the scene under
     /// `parent` - or, when that is invalid, where a new object would go - selects it and records one
     /// undo step. Returns the new root, or kInvalidEntity.
     [[nodiscard]] Scene::Entity PlaceEntityAsset(const std::filesystem::path& path,
