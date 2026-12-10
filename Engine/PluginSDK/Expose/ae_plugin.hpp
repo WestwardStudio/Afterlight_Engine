@@ -1055,6 +1055,21 @@ struct ProjectFile final {
     return files;
 }
 
+[[nodiscard]] inline std::vector<ProjectFile> ListAssets(const std::uint32_t kind) {
+    std::vector<ProjectFile> files;
+    const AeProjectService* const project = Plugin::Project();
+    if (project != nullptr && project->header.version >= 2U &&
+        project->header.structSize >= sizeof(AeProjectService) && project->listAssets != nullptr) {
+        project->listAssets(
+            Plugin::Host(), kind,
+            [](void* user, const char* path, const std::uint64_t guid) {
+                static_cast<std::vector<ProjectFile>*>(user)->push_back(ProjectFile{path, guid});
+            },
+            &files);
+    }
+    return files;
+}
+
 [[nodiscard]] inline std::string ResolveGuid(const std::uint64_t guid) {
     if (Plugin::Project() == nullptr) {
         return {};
