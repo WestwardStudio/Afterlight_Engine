@@ -236,6 +236,14 @@ struct EditorAccess final {
         editor.m_assetTableTypeFocus = Editor::AssetTableTypeFocus::Registered;
     }
 
+    static void SelectAssetTableAnimationFocus(Editor& editor) {
+        editor.m_assetTableTypeFocus = Editor::AssetTableTypeFocus::Animation;
+    }
+
+    static void SelectAssetTableAnimationLibraryFocus(Editor& editor) {
+        editor.m_assetTableTypeFocus = Editor::AssetTableTypeFocus::AnimationLibrary;
+    }
+
     [[nodiscard]] static bool DoesAssetTableEntryMatchFocus(const Editor& editor,
                                                                      const Asset::ProjectFileEntry& entry) {
         return editor.DoesAssetTableEntryMatchFocus(entry);
@@ -765,6 +773,10 @@ TEST(EditorTest, AssetTableWorkflow_UsesPrimaryExtensionTagAndIndependentRegiste
         directory.relativePath = "Characters";
         directory.kind = Asset::ProjectFileEntryKind::Directory;
 
+        Asset::ProjectFileEntry animationClip;
+        animationClip.relativePath = "Animations/Walk.acast";
+        animationClip.kind = Asset::ProjectFileEntryKind::File;
+
         // A registered file keeps its semantic extension tag; registration remains an independent badge/focus.
         EXPECT_EQ(EditorAccess::GetAssetTableItemTypeLabel(registeredMesh), "Mesh");
         EXPECT_EQ(EditorAccess::GetAssetTableItemTypeLabel(ordinaryFile), "File");
@@ -778,6 +790,14 @@ TEST(EditorTest, AssetTableWorkflow_UsesPrimaryExtensionTagAndIndependentRegiste
         EXPECT_TRUE(EditorAccess::DoesAssetTableEntryMatchFocus(editor, registeredMesh));
         EXPECT_FALSE(EditorAccess::DoesAssetTableEntryMatchFocus(editor, ordinaryFile));
         EXPECT_FALSE(EditorAccess::DoesAssetTableEntryMatchFocus(editor, directory));
+
+        EditorAccess::SelectAssetTableAnimationFocus(editor);
+        EXPECT_TRUE(EditorAccess::DoesAssetTableEntryMatchFocus(editor, animationClip));
+        EXPECT_EQ(EditorAccess::GetAssetTableTypeFocusLabel(editor), "Animation");
+
+        EditorAccess::SelectAssetTableAnimationLibraryFocus(editor);
+        EXPECT_FALSE(EditorAccess::DoesAssetTableEntryMatchFocus(editor, animationClip));
+        EXPECT_EQ(EditorAccess::GetAssetTableTypeFocusLabel(editor), "Animation Library");
 
         editor.Shutdown();
     }
