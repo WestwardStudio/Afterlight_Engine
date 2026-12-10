@@ -645,7 +645,7 @@ struct EditorPluginsWindow::Impl {
             if (nothingInstalled) {
                 none = prism::make<prism::EmptyState>(
                     prism::Icon::Layers, "No plugins yet",
-                    "A plugin is a folder with a plugin.json and its library, in this project's Plugins folder or the engine's.",
+                    "A plugin is a folder with a <name>.plugin and its library, in this project's Plugins folder or the engine's.",
                     canCreate ? "New plugin" : "", [this] { NewPlugin(); });
             } else {
                 none = prism::make<prism::EmptyState>(prism::Icon::Search, "No plugin matches",

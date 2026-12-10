@@ -55,7 +55,7 @@ constexpr std::size_t kMaximumManifestBytes = 64U * 1024U;
     std::error_code error;
     std::vector<std::filesystem::path> descriptors;
     for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
-        if (it->is_regular_file(error) && !error && it->path().extension() == ".uplugin") {
+        if (it->is_regular_file(error) && !error && it->path().extension() == ".plugin") {
             descriptors.push_back(it->path());
         }
     }
@@ -63,8 +63,7 @@ constexpr std::size_t kMaximumManifestBytes = 64U * 1024U;
         std::sort(descriptors.begin(), descriptors.end());
         return descriptors.front();
     }
-    const std::filesystem::path legacy = folder / "plugin.json";
-    return std::filesystem::is_regular_file(legacy, error) && !error ? legacy : std::filesystem::path{};
+    return {};
 }
 
 void Failure(PluginInfo& info, std::string reason) {
@@ -467,11 +466,11 @@ PluginManager::CreateResult PluginManager::CreateSkeleton(const std::filesystem:
     json["category"] = category.empty() ? std::string("Other") : std::string(category).substr(0U, 40U);
     json["description"] = std::string(description).substr(0U, 400U);
     json["libraries"] = nlohmann::json::object();
-    std::ofstream stream(directory / (slug + ".uplugin"), std::ios::trunc);
+    std::ofstream stream(directory / (slug + ".plugin"), std::ios::trunc);
     stream << json.dump(2) << '\n';
     if (!stream) {
         std::filesystem::remove_all(directory, error);
-        result.message = "The .uplugin descriptor could not be written.";
+        result.message = "The .plugin descriptor could not be written.";
         return result;
     }
     result.created = true;

@@ -228,19 +228,15 @@ class Toolchain:
                 f"-DANDROID_ABI={self.abi}", f"-DANDROID_PLATFORM=android-{ANDROID_MIN_API_LEVEL}"]
 
 
-# Prefer an Afterlight .uplugin descriptor; keep plugin.json as a legacy fallback.
-PLUGIN_LEGACY_MANIFEST = "plugin.json"
+# Native and Blueprint extension descriptors share the .plugin suffix.
 PLUGIN_MODULE_TYPES = ("Plugin", "PluginCore")
 PLUGIN_SHIPPED_ENTRIES = ("Config",)
 
 
 def plugin_manifest(folder: Path) -> Path | None:
-    """Returns the preferred descriptor in a plugin folder (.uplugin first, plugin.json second)."""
-    descriptors = sorted(folder.glob("*.uplugin"))
-    if descriptors:
-        return descriptors[0]
-    legacy = folder / PLUGIN_LEGACY_MANIFEST
-    return legacy if legacy.is_file() else None
+    """Returns the single canonical descriptor in a plugin folder."""
+    descriptors = sorted(folder.glob("*.plugin"))
+    return descriptors[0] if descriptors else None
 
 
 def is_plugin_root(folder: Path) -> bool:
@@ -833,7 +829,7 @@ class EngineBuilder:
         for folder in [module.directory, *module.directory.parents]:
             if is_plugin_root(folder):
                 return folder
-        raise RuntimeError(f"[AEBT] Plugin module {module.name} is not inside a plugin folder (no .uplugin or plugin.json).")
+        raise RuntimeError(f"[AEBT] Plugin module {module.name} is not inside a plugin folder (no .plugin).")
 
     def build_plugin_rust(self, module, toolchain, configuration):
         """Builds the module's own Rust crate as a static library and returns its path (None without a crate).

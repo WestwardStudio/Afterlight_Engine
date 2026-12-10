@@ -19,7 +19,7 @@
 namespace AE::PoseDrive {
 namespace {
 
-// PoseDrive's identity: what plugin.json and the library's descriptor both say.
+// PoseDrive's identity: what PoseDrive.plugin and the library's descriptor both say.
 constexpr std::string_view kPluginId = "ae.posedrive";
 constexpr std::string_view kPluginDisplayName = "PoseDrive";
 constexpr Plugins::NativePluginVersion kPluginVersion{0U, 1U, 0U};

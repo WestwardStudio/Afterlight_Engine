@@ -82,7 +82,7 @@ struct BlueprintPluginValidationResult final {
     const BlueprintPluginManifest& manifest,
     BlueprintPluginApiVersion hostApiVersion = kCurrentBlueprintPluginApiVersion);
 
-/// Parses a `.aebpplugin` JSON manifest text.
+/// Parses a `.plugin` JSON manifest text.
 [[nodiscard]] std::optional<BlueprintPluginManifest> ParseBlueprintPluginManifestJson(std::string_view jsonText);
 
 /// Serializes a plugin manifest to JSON text.

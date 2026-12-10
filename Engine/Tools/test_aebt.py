@@ -46,7 +46,7 @@ class ShipPluginsTest(unittest.TestCase):
             plugin = root / "Engine" / "Plugins" / "Animation" / "Thing"
             (plugin / "Config").mkdir(parents=True)
             (plugin / "Source").mkdir()
-            (plugin / "plugin.json").write_text("{}")
+            (plugin / "plugin.plugin").write_text("{}")
             (plugin / "Config" / "thing.json").write_text("{}")
             (plugin / "Source" / "code.cpp").write_text("")
             fixture = root / "Engine" / "Plugins" / "Tests" / "Fixtures" / "Bad"
@@ -62,12 +62,12 @@ class ShipPluginsTest(unittest.TestCase):
             self.assertFalse((binary / "Plugins" / "Bad").exists(), "test fixtures are not shipped")
 
 
-    def test_uplugin_descriptor_is_shipped(self) -> None:
+    def test_plugin_descriptor_is_shipped(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             plugin = root / "Engine" / "Plugins" / "Animation" / "PoseDrive"
             plugin.mkdir(parents=True)
-            (plugin / "PoseDrive.uplugin").write_text('{"id":"ae.posedrive"}')
+            (plugin / "PoseDrive.plugin").write_text('{"id":"ae.posedrive"}')
             builder = aebt.EngineBuilder.__new__(aebt.EngineBuilder)
             builder.repo_root = root
             binary = root / "bin"
@@ -101,7 +101,7 @@ class AndroidPluginStagingTest(unittest.TestCase):
             assets = root / "assets"
             assets.mkdir()
             names = build_apk.stage_plugins(root, assets, "arm64-v8a")
-            self.assertEqual(names, ["PoseDrive/PoseDrive.uplugin", "PoseDrive/libPoseDriveLibrary.so"])
+            self.assertEqual(names, ["PoseDrive/PoseDrive.plugin", "PoseDrive/libPoseDriveLibrary.so"])
             self.assertTrue((assets / "Plugins" / names[0]).is_file())
             self.assertTrue((assets / "Plugins" / names[1]).is_file())
             self.assertEqual(
@@ -152,7 +152,7 @@ class PluginModuleTargetTest(unittest.TestCase):
 
 
 class NestedPluginModuleTest(unittest.TestCase):
-    """A folder with a plugin.json is a plugin root: the module that contains it must not swallow it."""
+    """A folder with a a .plugin descriptor is a plugin root: the module that contains it must not swallow it."""
 
     BUILD_CS = (
         "using AEBuildTool;\n"

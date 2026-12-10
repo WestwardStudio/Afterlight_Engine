@@ -29,7 +29,7 @@ protected:
                     const std::string& libraryName = "plugin.bin") {
         const std::filesystem::path dir = root / "engine" / folder;
         std::filesystem::create_directories(dir);
-        std::ofstream(dir / "plugin.json") << manifest;
+        std::ofstream(dir / "plugin.plugin") << manifest;
         if (!library.empty()) {
             std::filesystem::copy_file(library, dir / libraryName, std::filesystem::copy_options::overwrite_existing);
         }
@@ -176,10 +176,10 @@ TEST_F(PluginManagerTest, DiscoversPluginsNestedUnderCategoryFoldersIncludingAnd
     EXPECT_EQ(info->state, PluginState::Found);
 }
 
-TEST_F(PluginManagerTest, DiscoversUPluginDescriptorAndKeepsPoseDriveDisabledByDefault) {
+TEST_F(PluginManagerTest, DiscoversPluginDescriptorAndKeepsPoseDriveDisabledByDefault) {
     const std::filesystem::path folder = root / "engine" / "Animation" / "PoseDrive";
     std::filesystem::create_directories(folder);
-    std::ofstream(folder / "PoseDrive.uplugin")
+    std::ofstream(folder / "PoseDrive.plugin")
         << R"({"id":"ae.posedrive","displayName":"PoseDrive","version":"0.1.0","enabledByDefault":false,"libraries":{"android":"libPoseDriveLibrary.so"}})";
     PluginManager manager;
     manager.Discover(root / "engine", "engine", "android");
@@ -415,7 +415,7 @@ TEST_F(PluginManagerTest, ANewPluginStartsAsAFolderWithAManifestThatDiscoveryRea
     const PluginManager::CreateResult made = PluginManager::CreateSkeleton(root / "project", "My Tool", "Input", "Does a thing.");
     ASSERT_TRUE(made.created) << made.message;
     EXPECT_EQ(made.id, "local.my-tool");
-    EXPECT_TRUE(std::filesystem::is_regular_file(made.directory / "my-tool.uplugin"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(made.directory / "my-tool.plugin"));
     PluginManager manager;
     manager.Discover(root / "project", "project", PluginManager::CurrentPlatform());
     const PluginInfo* info = manager.Find("local.my-tool");

@@ -4,7 +4,7 @@ Animation search and movement intelligence for Afterlight Engine. Plan, audit an
 
 ```
 PoseDrive/
-  PoseDrive.uplugin   Afterlight plugin descriptor; its presence makes this folder a plugin root (AEBT never gives its
+  PoseDrive.plugin   Afterlight plugin descriptor; its presence makes this folder a plugin root (AEBT never gives its
                        files to the "Plugins" module that contains it)
   Config/              data files: posedrive.config.json (search cache, database limits, per-platform tiers)
   Rust/                the Rust search core (and StaticLib/, the plugin's own staticlib)
