@@ -28,6 +28,12 @@ template<class F> auto Guard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
         if(auto self=weak.lock()) fn(*self,std::forward<decltype(args)>(args)...);
     };
 }
+template<class F> auto CellTextGuard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
+    return [weak,fn=std::move(fn)](int row,int column)->std::string {
+        if(auto self=weak.lock()) return fn(*self,row,column);
+        return {};
+    };
+}
 struct OpenWindow { std::shared_ptr<PoseSearchEditor> editor; ae::Window window; };
 std::map<std::string,OpenWindow>& Windows(){static std::map<std::string,OpenWindow> value;return value;}
 std::vector<std::shared_ptr<PoseSearchEditor>>& Closed(){static std::vector<std::shared_ptr<PoseSearchEditor>> value;return value;}
@@ -87,7 +93,7 @@ ae::Widget PoseSearchEditor::BuildClipList() {
                      {"tags","Tags",160.0F,70.0F,AE_ALIGN_START},
                      {"state","Search",60.0F,45.0F,AE_ALIGN_START}});
     const auto weak=weak_from_this();
-    m_clips.Cells(Guard(weak,[](PoseSearchEditor& self,int row,int column)->std::string {
+    m_clips.Cells(CellTextGuard(weak,[](PoseSearchEditor& self,int row,int column)->std::string {
         const auto& clips=self.m_document.Clips();
         if(row<0||row>=static_cast<int>(clips.size()))return{};
         const auto& clip=clips[static_cast<std::size_t>(row)];
@@ -146,7 +152,7 @@ ae::Widget PoseSearchEditor::BuildTagInspector() {
     m_matchTable.Columns({{"rank","#",28.0F,24.0F,AE_ALIGN_START},{"clip","Animation",130.0F,70.0F,AE_ALIGN_START},
                           {"time","Time",62.0F,48.0F,AE_ALIGN_START},{"variant","Variant",76.0F,54.0F,AE_ALIGN_START},
                           {"cost","Cost",72.0F,48.0F,AE_ALIGN_START}});
-    m_matchTable.Cells(Guard(weak,[](PoseSearchEditor& self,int row,int col)->std::string{
+    m_matchTable.Cells(CellTextGuard(weak,[](PoseSearchEditor& self,int row,int col)->std::string{
         if(row<0||row>=static_cast<int>(self.m_matches.size()))return{};
         const auto& match=self.m_matches[static_cast<std::size_t>(row)];
         if(col==0)return std::to_string(row+1);if(col==1)return match.clipName;if(col==2)return TimeText(match.time);
