@@ -2,7 +2,7 @@
 
 // The Animation Sequencer's animation picker actions: an AnimationSequencer's own list of animations, which one it
 // plays, and the ways to grow the list - a new blank clip, any clip already in the project, or a
-// .aeanim dragged in from Content. Libraries move whole lists at once: any .aeanimlib in the
+// .acast dragged in from Content. Libraries move whole lists at once: any .acast in the
 // project imports in, and the player's list exports back out to one. Linking one instead keeps
 // the player following the file. Every change to the player
 // is one undo step; clip files are written only by New, Rename and Duplicate, which say so in the
@@ -40,7 +40,7 @@
 namespace AE::Editor {
 namespace {
 
-/// A name made safe for a `.aeanimlib` stem: letters, digits, spaces, `_` and `-` survive, the
+/// A name made safe for a `.acast` stem: letters, digits, spaces, `_` and `-` survive, the
 /// rest become spaces, and the ends are trimmed. Empty in, "New" out.
 [[nodiscard]] std::string SafeLibraryStem(std::string_view name) {
     std::string stem;
@@ -121,12 +121,12 @@ namespace {
     return guids;
 }
 
-/// `directory/stem.aeanim`, or `stem_2`, `stem_3`... when that file exists.
+/// `directory/stem.acast`, or `stem_2`, `stem_3`... when that file exists.
 [[nodiscard]] std::filesystem::path UniqueClipPath(const std::filesystem::path& directory, const std::string& stem) {
     std::error_code error;
-    std::filesystem::path candidate = directory / (stem + ".aeanim");
+    std::filesystem::path candidate = directory / (stem + ".acast");
     for (int suffix = 2; std::filesystem::exists(candidate, error) && suffix < 10000; ++suffix) {
-        candidate = directory / (stem + "_" + std::to_string(suffix) + ".aeanim");
+        candidate = directory / (stem + "_" + std::to_string(suffix) + ".acast");
     }
     return candidate;
 }
@@ -807,7 +807,7 @@ bool Editor::RenameAnimationTimelineClip(const std::string& name) {
     if (name.empty() || m_timeline.clip == nullptr) {
         return false;
     }
-    // The name is the file's: the .aeanim is renamed (keeping its GUID, so everything that uses it
+    // The name is the file's: the .acast is renamed (keeping its GUID, so everything that uses it
     // still does) and the clip inside is written with the same name and any unsaved key edits.
     const std::filesystem::path path = m_services->GetAssetDatabase().Resolve(m_timeline.clipGuid);
     const std::optional<std::filesystem::path> renamedPath =
@@ -843,21 +843,21 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
     switch (what) {
         case AnimationTimelineBrowse::AddClip:
             request.title = "Add Animation";
-            request.extensions = {".aeanim"};
+            request.extensions = {".acast"};
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestAddClipToAnimationSequencer(player, path);
             };
             break;
         case AnimationTimelineBrowse::ImportLibrary:
             request.title = "Import Library";
-            request.extensions = {".aeanimlib"};
+            request.extensions = {".acast"};
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestImportAnimationLibraryIntoSequencer(player, path);
             };
             break;
         case AnimationTimelineBrowse::LinkLibrary:
             request.title = "Link Library";
-            request.extensions = {".aeanimlib"};
+            request.extensions = {".acast"};
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestLinkAnimationLibraryToSequencer(player, path);
             };
@@ -868,7 +868,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
                                           : std::string{"Animation"};
             request.mode = FilePickerMode::Save;
             request.title = "Export Library";
-            request.extensions = {".aeanimlib"};
+            request.extensions = {".acast"};
             request.saveName = SafeLibraryStem(owner) + " Library";
             request.onPick = [this, player](const std::filesystem::path& path) {
                 static_cast<void>(ExportAnimationSequencerToLibrary(player, path));
