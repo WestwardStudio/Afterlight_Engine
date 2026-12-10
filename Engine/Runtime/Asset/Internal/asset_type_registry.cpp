@@ -119,9 +119,9 @@ std::optional<AssetKind> ExpectedAssetKindForExtension(const std::string_view ex
 std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path) {
     const std::string extension = NormalizeAssetPathExtension(path);
     if (extension == "asset" || extension == "acast") {
-        const auto envelope = ReadAeFile(path);
-        if (!envelope.has_value()) return std::nullopt;
-        const AssetKind kind = envelope->first.assetType;
+        const auto header = ReadAeFileHeader(path);
+        if (!header.has_value()) return std::nullopt;
+        const AssetKind kind = header->assetType;
         if (extension == "asset" && (kind == AssetKind::Bundle || kind == AssetKind::Save)) return std::nullopt;
         if (extension == "acast" && kind != AssetKind::Animation && kind != AssetKind::AnimationLibrary &&
             kind != AssetKind::MotionMontage && kind != AssetKind::MontageLibrary) return std::nullopt;
