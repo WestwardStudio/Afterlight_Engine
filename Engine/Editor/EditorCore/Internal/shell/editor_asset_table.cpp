@@ -246,13 +246,13 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::Entity: return prism::Icon::EntityAsset;
         case ItemType::Bundle: return prism::Icon::Bundle;
         case ItemType::Mesh: return prism::Icon::MeshAsset;
-        case ItemType::Model: return prism::Icon::Model;
+        case ItemType::Model: return prism::Icon::Model;\n        case ItemType::Rig: return prism::Icon::MeshAsset;
         case ItemType::Texture: return prism::Icon::NodeTexture;
         case ItemType::Shader: return prism::Icon::Shader;
         case ItemType::Material: return prism::Icon::Material;
         case ItemType::MaterialGraph: return prism::Icon::Material;
         case ItemType::Save: return prism::Icon::Save;
-        case ItemType::Animation: return prism::Icon::AnimClip;
+        case ItemType::Animation: return prism::Icon::AnimClip;\n        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;
         case ItemType::AnimationLibrary: return prism::Icon::AnimLibrary;
         case ItemType::MotionMontage: return prism::Icon::AnimMontage;
         case ItemType::ParticleSystem: return prism::Icon::Light;
@@ -280,13 +280,13 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::Entity: return {"Entity", "ENT"};
         case ItemType::Bundle: return {"Bundle", "BND"};
         case ItemType::Mesh: return {"Static Mesh", "SM"};
-        case ItemType::Model: return {"Skeletal Mesh", "SK"};
+        case ItemType::Model: return {"Skeletal Mesh", "SK"};\n        case ItemType::Rig: return {"Rig", "RIG"};
         case ItemType::Texture: return {"Texture 2D", "T2D"};
         case ItemType::Shader: return {"Shader", "SH"};
         case ItemType::Material: return {"Material", "MAT"};
         case ItemType::MaterialGraph: return {"Material Graph", "MG"};
         case ItemType::Save: return {"Save", "SAV"};
-        case ItemType::Animation: return {"Animation", "ANM"};
+        case ItemType::Animation: return {"Animation", "ANM"};\n        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};
         case ItemType::AnimationLibrary: return {"Animation Library", "LIB"};
         case ItemType::MotionMontage: return {"Motion Montage", "MM"};
         case ItemType::ParticleSystem: return {"Particle System", "VFX"};
@@ -1846,10 +1846,10 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
         if (extension.extension == ".aeenvironment" || extension.extension == ".aenv") {
             return prism::Icon::PoseEnvironment;
         }
-        if (extension.extension == ".aetakedown" || extension.extension == ".atkd" || extension.extension == ".aeinteraction" || extension.extension == ".aint") {
+        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseTakedown) || extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseInteraction)) {
             return prism::Icon::PoseRouter;
         }
-        return (extension.extension == ".aeposerouter" || extension.extension == ".aprtr") ? prism::Icon::PoseRouter : prism::Icon::PoseDatabase;
+        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseRouter)) return prism::Icon::PoseRouter;\n        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseTraversal)) return prism::Icon::PoseTraversal;\n        if (extension.assetKind == static_cast<std::uint32_t>(Asset::AssetKind::PoseEnvironment)) return prism::Icon::PoseEnvironment;\n        return prism::Icon::PoseDatabase;
     };
     for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
         prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension, kind = extension.assetKind] { CreateExtensionAsset(ext, kind); },
