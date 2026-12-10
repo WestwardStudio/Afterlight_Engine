@@ -256,7 +256,7 @@ public:
         if (!ProfileProblem(node).empty()) {
             return nullptr;
         }
-        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node, m_traversalOnly), LoadedDatabases(), SearchSettings{}, LoadedRouters(), LoadedTraversals());
+        std::unique_ptr<PoseSearchNode> made = CreatePoseSearchNode(ReadSettings(node), LoadedDatabases(), SearchSettings{}, LoadedRouters(), LoadedTraversals());
         if (!made) {
             return nullptr;
         }
