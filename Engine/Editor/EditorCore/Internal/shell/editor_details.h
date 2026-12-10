@@ -84,7 +84,7 @@ private:
     };
     [[nodiscard]] static PickerSpec PickerSpecFor(const std::vector<std::string>& extensions);
     void ShowPicker(const PickerSpec& spec, PickerActions actions, prism::Rect anchor);
-    /// The asset a picked file becomes for a slot: a model source its .aemodel, an image its .aetex.
+    /// The asset a picked file becomes for a slot: a model source its typed .asset Mesh, an image its typed .asset Texture.
     [[nodiscard]] Asset::AssetGuid PublishPicked(const std::filesystem::path& absolute);
     /// The material that shows a shader graph (a .aematgraph picked into a Material slot): the one beside it that
     /// already uses it, or a new one made there.
