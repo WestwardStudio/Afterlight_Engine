@@ -26,6 +26,18 @@ PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
   kernels; linear scan, KD-tree and VP-tree, chosen by measurement). The Pose Search graph node, the Pose Router and the
   traversal node use it. Numbers: `Documentation/Benchmarks.md`.
 
+## Inspect a live Pose Search decision
+
+1. Start **Play** on a scene with an active Animation Graph whose output is driven by a Pose Search node.
+2. Release the game mouse with **Esc** if needed. Open the Pose Search workspace from a Pose Database, choose **Live Trace**, select the graph entity and node, and
+   press **Start capture**. The stream ID distinguishes separate evaluator instances, even if an entity/node pair is reused.
+3. Compare the requested and active Router rule/database, then inspect the playing, continuing, candidate and selected poses.
+   Channel costs are the squared contributions from that decision's actual search; an em dash means unavailable, not zero.
+4. Turn off **Follow latest** by stepping back with **Previous**, or use **Stop capture** to freeze the history. Only the
+   newest 256 decisions are retained and the panel reports how many aged out. Leaving the panel stops recording, and
+   stopping or pausing Play disconnects the source without discarding the inspectable history. Preview-only graphs cannot
+   become live sources.
+
 ## Canonical asset formats
 
 - `.asset`: general engine assets; the envelope AssetKind distinguishes scenes, prefabs, meshes, textures, audio, VFX, data tables and PoseDrive data.

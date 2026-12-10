@@ -65,7 +65,11 @@ ae::Widget PoseSearchEditor::Body() {
     m_movement=std::make_shared<MovementPane>(m_document,Guard(weak_from_this(),[](PoseSearchEditor& self){self.Changed();}));
     right.Add(ae::Panel().Add(m_movement->Build()),ae::Slot::Pane(300.0F,200.0F));
     main.Add(right,ae::Slot::Pane(0.0F,620.0F).Stretch(1.0F));
-    root.Add(main,ae::Slot::Fill());
+    m_authoring = main;
+    root.Add(m_authoring,ae::Slot::Fill());
+    m_livePane = BuildLiveTrace();
+    m_livePane.Visible(false);
+    root.Add(m_livePane,ae::Slot::Fill());
     m_status=Dim("");
     root.Add(m_status);
     Refresh();
@@ -81,6 +85,9 @@ ae::Widget PoseSearchEditor::BuildToolbar() {
     m_redo=ae::ToolButton("redo","Redo");m_redo.OnClick(Guard(weak,[](PoseSearchEditor& self){if(self.m_document.Redo())self.Changed();}));row.Add(m_redo,Center());
     row.Add(ae::Separator(),ae::Slot::Pad(4.0F));
     row.Add(Heading("Pose Search · "+PathToUtf8(PathFromUtf8(m_path).stem())),Center());
+    m_liveToggle = ae::ToolButton("search","Inspect decisions from a running Animation Graph","Live Trace");
+    m_liveToggle.OnClick(Guard(weak,[](PoseSearchEditor& self){ self.ShowLiveTrace(!self.m_showLiveTrace); }));
+    row.Add(m_liveToggle,Center());
     return row;
 }
 
@@ -163,6 +170,214 @@ ae::Widget PoseSearchEditor::BuildTagInspector() {
     search.Add(m_matchTable,ae::Slot::Fill());
     root.Add(search,ae::Slot::Pane(230.0F,180.0F));
     return root;
+}
+
+namespace {
+std::string LiveSourceName(const LivePoseTraceSource& source) {
+    const auto owner = source.owner;
+    return "Entity " + std::to_string(owner.index) + ":" + std::to_string(owner.generation) +
+           " · Node " + std::to_string(owner.nodeId) + " · Stream " + std::to_string(source.token);
+}
+
+std::string TraceCost(float value) {
+    if (value < 0.0F || !std::isfinite(value)) return "—";
+    char cost[32];
+    std::snprintf(cost, sizeof(cost), "%.5g", static_cast<double>(value));
+    return cost;
+}
+
+std::string TraceName(const std::string& name) {
+    return name.empty() ? "—" : name;
+}
+} // namespace
+
+ae::Widget PoseSearchEditor::BuildLiveTrace() {
+    const auto weak = weak_from_this();
+    auto panel = ae::VBox(7.0);
+    panel.Padding(12.0);
+    panel.Add(Heading("Live Pose Search Trace"));
+    panel.Add(Dim("Records decisions from one running graph node. Database preview is not a live source."));
+
+    auto controls = ae::HBox(8.0);
+    m_traceSelector = ae::Combo({"Choose a live source"},0);
+    m_traceSelector.OnChanged(Guard(weak,[](PoseSearchEditor& self,const ae::Event& event){
+        const auto index = static_cast<std::size_t>(std::max(event.row,0));
+        const auto token = index > 0 && index <= self.m_traceSources.size()
+                               ? self.m_traceSources[index - 1U].token : 0U;
+        if (token != self.m_traceSource) {
+            self.StopLiveTrace();
+            self.m_traceSource = token;
+            self.m_traceStartRejected = false;
+            self.RefreshLiveTrace();
+        }
+    }));
+    controls.Add(m_traceSelector,ae::Slot::Fill().Stretch(1.0F));
+    m_traceToggle = ae::Button("Start capture","play");
+    m_traceToggle.OnClick(Guard(weak,[](PoseSearchEditor& self){
+        if (self.m_traceCapture && self.m_traceCapture->Recording()) {
+            self.StopLiveTrace();
+        } else {
+            const auto source = std::ranges::find(self.m_traceSources,self.m_traceSource,&LivePoseTraceSource::token);
+            if (source != self.m_traceSources.end()) {
+                auto capture = LivePoseTraces()->Start(source->token);
+                self.m_traceStartRejected = !capture;
+                if (capture) {
+                    self.m_traceCapture = std::move(capture);
+                    self.m_recordedSource = *source;
+                    self.m_traceOrdinal = 0U;
+                }
+            }
+        }
+        self.RefreshLiveTrace();
+    }));
+    controls.Add(m_traceToggle,Center());
+    panel.Add(controls);
+
+    m_traceStatus = Dim("");
+    m_traceSourceLabel = Dim("");
+    panel.Add(m_traceStatus);
+    panel.Add(m_traceSourceLabel);
+    auto timeline = ae::HBox(6.0);
+    m_traceBack = ae::Button("Previous");
+    m_traceForward = ae::Button("Next");
+    m_traceLatest = ae::Button("Follow latest");
+    m_traceBack.OnClick(Guard(weak,[](PoseSearchEditor& self){
+        if (self.m_traceView.displayed > self.m_traceView.oldest) {
+            self.m_traceOrdinal = self.m_traceView.displayed - 1U;
+            self.RefreshLiveTrace();
+        }
+    }));
+    m_traceForward.OnClick(Guard(weak,[](PoseSearchEditor& self){
+        if (self.m_traceView.displayed < self.m_traceView.newest) {
+            self.m_traceOrdinal = self.m_traceView.displayed + 1U;
+            self.RefreshLiveTrace();
+        }
+    }));
+    m_traceLatest.OnClick(Guard(weak,[](PoseSearchEditor& self){
+        self.m_traceOrdinal = 0U;
+        self.RefreshLiveTrace();
+    }));
+    timeline.Add(m_traceBack,Center());
+    timeline.Add(m_traceForward,Center());
+    timeline.Add(m_traceLatest,Center());
+    m_traceSequence = Dim("");
+    timeline.Add(m_traceSequence,Center());
+    panel.Add(timeline);
+
+    m_traceDecision = Heading("");
+    m_traceRoute = Dim("");
+    m_traceDatabase = Dim("");
+    m_tracePlaying = Dim("");
+    panel.Add(m_traceDecision);
+    panel.Add(m_traceRoute);
+    panel.Add(m_traceDatabase);
+    panel.Add(m_tracePlaying);
+    m_traceRows.Columns({{"kind","Decision row",145.0F,100.0F,AE_ALIGN_START},
+                         {"name","Animation",195.0F,110.0F,AE_ALIGN_START},
+                         {"row","Row",66.0F,52.0F,AE_ALIGN_START},
+                         {"time","Time",84.0F,65.0F,AE_ALIGN_START},
+                         {"cost","Total cost",100.0F,75.0F,AE_ALIGN_START}});
+    m_traceRows.Cells(CellTextGuard(weak,[](PoseSearchEditor& self,int row,int col)->std::string{
+        if (!self.m_traceView.frame || row < 0 || row > 2) return {};
+        const auto& frame = *self.m_traceView.frame;
+        const auto& pose = row == 0 ? frame.continuing : row == 1 ? frame.candidate : frame.selected;
+        if (col == 0) return row == 0 ? "Continuing" : row == 1 ? "Candidate" : "Selected";
+        if (pose.row < 0) return "—";
+        if (col == 1) {
+            if (pose.clipId.empty()) return std::to_string(pose.clip);
+            return ParseBuiltClipId(pose.clipId) ? pose.clipId.substr(0U,pose.clipId.rfind('@')) : pose.clipId;
+        }
+        if (col == 2) return std::to_string(pose.row);
+        if (col == 3) return TimeText(pose.timeSeconds);
+        return row == 2 ? "—" : TraceCost(row == 0 ? frame.continuingCost : frame.candidateCost);
+    }));
+    panel.Add(m_traceRows,ae::Slot::Fill().Stretch(1.0F));
+    panel.Add(Heading("Squared cost by schema channel"));
+    m_traceChannels.Columns({{"channel","Channel",230.0F,125.0F,AE_ALIGN_START},
+                             {"continuing","Continuing",110.0F,80.0F,AE_ALIGN_START},
+                             {"candidate","Candidate",110.0F,80.0F,AE_ALIGN_START}});
+    m_traceChannels.Cells(CellTextGuard(weak,[](PoseSearchEditor& self,int row,int col)->std::string{
+        if (!self.m_traceView.frame || row < 0 || static_cast<std::size_t>(row) >= self.m_traceView.frame->channelCosts.size()) return {};
+        const auto& cost = self.m_traceView.frame->channelCosts[static_cast<std::size_t>(row)];
+        if (col == 0) return cost.channelId;
+        return TraceCost(col == 1 ? cost.continuing : cost.candidate);
+    }));
+    panel.Add(m_traceChannels,ae::Slot::Fill().Stretch(2.0F));
+    return panel;
+}
+
+void PoseSearchEditor::StopLiveTrace() {
+    if (m_traceCapture) m_traceCapture->Stop();
+}
+
+void PoseSearchEditor::ShowLiveTrace(bool show) {
+    m_showLiveTrace = show;
+    m_livePane.Visible(show);
+    m_authoring.Visible(!show);
+    m_liveToggle.Text(show ? "Database Preview" : "Live Trace");
+    if (show) {
+        RefreshLiveTrace();
+    } else {
+        StopLiveTrace();
+        m_ticked = false;
+    }
+}
+
+void PoseSearchEditor::RefreshLiveTrace() {
+    if (!m_showLiveTrace) return;
+    m_nextTraceRefresh = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    auto sources = LivePoseTraces()->Sources();
+    if (sources != m_traceSources) {
+        m_traceSources = std::move(sources);
+        std::vector<std::string> choices{"Choose a live source"};
+        int index = 0;
+        for (const auto& source : m_traceSources) {
+            choices.push_back(LiveSourceName(source));
+            if (source.token == m_traceSource) index = static_cast<int>(choices.size() - 1U);
+        }
+        if (index == 0) m_traceSource = 0U;
+        m_traceSelector.Items(choices).Selected(index);
+    }
+    auto nextView = m_traceCapture ? m_traceCapture->Read(m_traceOrdinal) : LivePoseTraceCapture::View{};
+    const bool frameChanged = nextView.frame != m_traceView.frame;
+    m_traceView = std::move(nextView);
+    if (m_traceOrdinal != 0U && m_traceView.displayed != 0U) m_traceOrdinal = m_traceView.displayed;
+    m_traceSelector.Enabled(!m_traceSources.empty() && !m_traceView.recording);
+    m_traceToggle.Enabled(m_traceSource != 0U || m_traceView.recording)
+                 .Text(m_traceView.recording ? "Stop capture" : "Start capture")
+                 .Icon(m_traceView.recording ? "pause" : "play");
+    m_traceStatus.Text(m_traceView.recording
+        ? (m_traceView.frame ? "Recording a running graph." : "Armed. Waiting for the next graph decision.")
+        : m_traceStartRejected ? "Source is no longer available or another window is capturing it."
+        : m_traceCapture ? (m_traceView.connected ? "Capture stopped. History is frozen."
+                                                 : "Source disconnected. History is frozen; resume Play and select a live source to record again.")
+        : m_traceSources.empty() ? "No live Pose Search node. Start Play on a scene with an active Pose Search graph."
+                                 : "Choose a running graph node and start capture.");
+    m_traceSourceLabel.Text(m_recordedSource ? LiveSourceName(*m_recordedSource) : "No capture");
+    m_traceBack.Enabled(m_traceView.displayed > m_traceView.oldest);
+    m_traceForward.Enabled(m_traceView.displayed < m_traceView.newest);
+    m_traceLatest.Enabled(m_traceOrdinal != 0U && m_traceView.frame.has_value());
+    m_traceSequence.Text(m_traceView.frame
+        ? "Decision " + std::to_string(m_traceView.displayed) + " of " + std::to_string(m_traceView.newest) +
+              " · Input frame " + std::to_string(m_traceView.frame->inputFrame) +
+              " · Dropped " + std::to_string(m_traceView.oldest - 1U)
+        : "No decisions recorded");
+    if (!frameChanged) return;
+    const auto& frame = m_traceView.frame;
+    m_traceDecision.Text(frame ? std::string(PoseSearchReasonName(frame->reason)) +
+                  (frame->switched ? " · Switched" : " · No switch") +
+                  (frame->searched ? (frame->fromCache ? " · Cached search" : " · Searched") : " · No search") +
+                  (frame->message.empty() ? "" : "  |  " + frame->message) : "");
+    m_traceRoute.Text(frame ? "Router rule  " + TraceName(frame->matchedRoute) + " → " + TraceName(frame->activeRoute) +
+                             "  (requested → active)" : "");
+    m_traceDatabase.Text(frame ? "Database  " + TraceName(frame->requestedDatabase) + " → " +
+                                 TraceName(frame->activeDatabase) + "  (requested → active)" : "");
+    m_tracePlaying.Text(frame ? "Playing  " + (frame->playingClip == 0U ? "—" : std::to_string(frame->playingClip) +
+                                              " @ " + TimeText(frame->playingTimeSeconds)) +
+                                " · Candidates " + std::to_string(frame->candidatesConsidered) +
+                                " · Evaluated " + std::to_string(frame->rowsEvaluated) : "");
+    m_traceRows.Rows(frame ? 3 : 0).Refresh();
+    m_traceChannels.Rows(frame ? static_cast<int>(frame->channelCosts.size()) : 0).Refresh();
 }
 
 void PoseSearchEditor::SelectClip(const int row) {
@@ -372,7 +587,12 @@ void PoseSearchEditor::Refresh() {
 
 void PoseSearchEditor::Frame() {
     if(m_movement)m_movement->Refresh();
-    TickPreview();Refresh();
+    if (m_showLiveTrace) {
+        if (std::chrono::steady_clock::now() >= m_nextTraceRefresh) RefreshLiveTrace();
+    } else {
+        TickPreview();
+    }
+    Refresh();
     if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}
 }
 void PoseSearchEditor::Changed(){++m_revision;Refresh();if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
@@ -383,11 +603,11 @@ std::vector<ae::MenuItem> PoseSearchEditor::Menus(){auto w=weak_from_this();retu
     ae::MenuItem::Submenu("Edit",{ae::MenuItem::Item("Undo",Guard(w,[](PoseSearchEditor& s){if(s.m_document.Undo())s.Changed();}),"Ctrl+Z","undo"),
                                   ae::MenuItem::Item("Redo",Guard(w,[](PoseSearchEditor& s){if(s.m_document.Redo())s.Changed();}),"Ctrl+Y","redo")})};}
 void PoseSearchEditor::RequestClose(std::function<void()> closed){
-    if(!Dirty()){if(closed)closed();return;}if(m_closeAsked)return;m_closeAsked=true;auto w=weak_from_this();
+    if(!Dirty()){StopLiveTrace();if(closed)closed();return;}if(m_closeAsked)return;m_closeAsked=true;auto w=weak_from_this();
     ae::ShowDialog("Unsaved Pose Search Changes",Dim("Save database and movement changes before closing?"),{
         {"Cancel",false,Guard(w,[](PoseSearchEditor& s){s.m_closeAsked=false;})},
-        {"Discard",true,Guard(w,[closed](PoseSearchEditor& s){s.m_closeAsked=false;if(closed)closed();})},
-        {"Save",true,Guard(w,[closed](PoseSearchEditor& s){s.m_closeAsked=false;s.Save();if(!s.Dirty()&&closed)closed();})}});
+        {"Discard",true,Guard(w,[closed](PoseSearchEditor& s){s.m_closeAsked=false;s.StopLiveTrace();if(closed)closed();})},
+        {"Save",true,Guard(w,[closed](PoseSearchEditor& s){s.m_closeAsked=false;s.Save();if(!s.Dirty()){s.StopLiveTrace();if(closed)closed();}})}});
 }
 bool OpenPoseSearchInWindow(const std::string& path){
     if(auto i=Windows().find(path);i!=Windows().end()){i->second.window.Focus();return true;}

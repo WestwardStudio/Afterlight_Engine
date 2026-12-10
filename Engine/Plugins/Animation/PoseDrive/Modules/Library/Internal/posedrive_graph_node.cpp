@@ -2,6 +2,7 @@
 
 #include "posedrive_graph_node.h"
 #include "posedrive_library_clips.h"
+#include "posedrive_live_trace.h"
 
 #include "ae_plugin.hpp"
 #include "posedrive_clip_names.h"
@@ -11,6 +12,7 @@
 #include "posedrive_runtime_databases.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <iterator>
 #include <set>
@@ -101,7 +103,20 @@ public:
                 return true;
             };
         }
+        const auto owner = ae::GraphLiveOwner(step);
+        const PoseSearchReason reason = m_node->LastDecision().reason;
+        // The editor first populates the SDK project index after plugins load. Recover on entering Play
+        // or on a missing runtime database/router, without touching the steady-state search path.
+        if (owner && (reason == PoseSearchReason::None || reason == PoseSearchReason::NoDatabase)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= m_nextProjectLookup) {
+                m_nextProjectLookup = now + std::chrono::seconds(1);
+                RefreshProjectDatabasesIfStale();
+            }
+        }
+        m_liveTrace.BeforeStep(owner, *m_node);
         const std::optional<Playback> change = m_node->Step(input);
+        m_liveTrace.AfterStep(*m_node);
         if (!change) {
             return false;
         }
@@ -118,6 +133,8 @@ public:
 
 private:
     std::unique_ptr<PoseSearchNode> m_node;
+    LivePoseTraceBinding m_liveTrace;
+    std::chrono::steady_clock::time_point m_nextProjectLookup{};
 };
 
 /// A node names its database by id; the project's built databases are loaded on the first node that asks.

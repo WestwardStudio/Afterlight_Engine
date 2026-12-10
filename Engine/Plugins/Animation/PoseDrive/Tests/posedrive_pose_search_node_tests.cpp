@@ -7,6 +7,7 @@
 #include "posedrive_mirror_table.h"
 #include "posedrive_pose_search_fields.h"
 #include "posedrive_test_clip.h"
+#include "../Modules/Library/Internal/posedrive_live_trace.h"
 
 #include <algorithm>
 #include <map>
@@ -1441,6 +1442,105 @@ TEST_F(RouterNodeTest, DecisionCaptureIsOptInBoundedAndNotCopiedToClones) {
     EXPECT_EQ(node->TraceSnapshot(), capture);
     node->SetTraceCapture(false);
     EXPECT_TRUE(node->TraceSnapshot().frames.empty());
+}
+
+TEST_F(RouterNodeTest, LiveCaptureRecordsOnlyTheSelectedRunningNodeAndFreezesWhenDetached) {
+    LoadBoth();
+    MakeRouted();
+    numbers["gait"] = 0.0;
+    SetMove(0.5F);
+    auto registry = std::make_shared<LivePoseTraceRegistry>();
+    auto sibling = node->Clone();
+    LivePoseTraceBinding binding(registry), other(registry);
+    const ae::LiveGraphOwner owner{13U, 2U, 5U};
+    const auto tick = [&](std::optional<ae::LiveGraphOwner> source) {
+        binding.BeforeStep(source, *node);
+        const auto changed = Step();
+        binding.AfterStep(*node);
+        return changed;
+    };
+    EXPECT_TRUE(tick(std::nullopt));
+    EXPECT_TRUE(registry->Sources().empty());
+    tick(owner);
+    other.BeforeStep(owner, *sibling); // Even an identical entity/node identity is a separate evaluator.
+    const auto sources = registry->Sources();
+    ASSERT_EQ(sources.size(), 2U);
+    EXPECT_EQ(sources[0].owner, owner);
+    EXPECT_EQ(sources[1].owner, owner);
+    EXPECT_NE(sources[0].token, sources[1].token);
+    EXPECT_TRUE(node->TraceSnapshot().frames.empty());
+
+    auto capture = registry->Start(sources[0].token);
+    ASSERT_NE(capture, nullptr);
+    EXPECT_EQ(registry->Start(sources[0].token), nullptr);
+    EXPECT_TRUE(capture->Read(0U).recording);
+    EXPECT_FALSE(capture->Read(0U).frame);
+    numbers["gait"] = 1.0;
+    SetMove(4.0F);
+    ASSERT_EQ(node->LastDecision().route, "gait/walk");
+    for (int i = 0; i < 8; ++i) tick(owner);
+    other.BeforeStep(owner, *sibling);
+    static_cast<void>(sibling->Step(StepInput{}));
+    other.AfterStep(*sibling);
+    EXPECT_EQ(sibling->LastTraceFrame(), nullptr);
+    const auto live = capture->Read(0U);
+    ASSERT_TRUE(live.frame);
+    EXPECT_EQ(live.newest, 8U);
+    EXPECT_EQ(live.frame->activeDatabase, "run_set");
+    const auto first = capture->Read(1U);
+    ASSERT_TRUE(first.frame);
+    EXPECT_EQ(first.frame->requestedDatabase, "run_set");
+    EXPECT_EQ(first.frame->activeDatabase, "walk_set");
+    EXPECT_LT(first.frame->inputFrame, live.frame->inputFrame);
+
+    tick(std::nullopt); // No live context: frozen history stays readable, authoring cannot add decisions.
+    const auto ended = capture->Read(0U);
+    EXPECT_FALSE(ended.connected);
+    EXPECT_FALSE(ended.recording);
+    EXPECT_EQ(ended.frame, live.frame);
+    EXPECT_EQ(node->LastTraceFrame(), nullptr);
+    EXPECT_EQ(registry->Start(sources[0].token), nullptr);
+    tick(ae::LiveGraphOwner{13U, 3U, 5U});
+    const auto next = registry->Sources();
+    ASSERT_EQ(next.size(), 2U);
+    EXPECT_GT(next.back().token, sources[1].token);
+    EXPECT_EQ(next.back().owner.generation, 3U);
+}
+
+TEST_F(RouterNodeTest, LiveCaptureRearmAndRingNavigationDoNotReuseAStoppedCapture) {
+    LoadBoth();
+    MakeRouted();
+    auto registry = std::make_shared<LivePoseTraceRegistry>();
+    LivePoseTraceBinding binding(registry);
+    const ae::LiveGraphOwner owner{2U, 6U, 7U};
+    const auto tick = [&] {
+        binding.BeforeStep(owner, *node);
+        static_cast<void>(Step());
+        binding.AfterStep(*node);
+    };
+    tick();
+    const auto token = registry->Sources().front().token;
+    auto stopped = registry->Start(token);
+    ASSERT_NE(stopped, nullptr);
+    tick();
+    stopped->Stop();
+    auto rearmed = registry->Start(token);
+    ASSERT_NE(rearmed, nullptr);
+    for (std::size_t i = 0; i < kPoseSearchTraceCapacity + 11U; ++i) tick();
+    binding.AfterStep(*node); // An unchanged decision is not appended twice.
+    const auto clipped = rearmed->Read(1U);
+    ASSERT_TRUE(clipped.frame);
+    EXPECT_EQ(clipped.oldest, 12U);
+    EXPECT_EQ(clipped.newest, kPoseSearchTraceCapacity + 11U);
+    EXPECT_EQ(clipped.displayed, clipped.oldest);
+    EXPECT_EQ(rearmed->Read(0U).displayed, clipped.newest);
+    const auto frozen = stopped->Read(0U);
+    ASSERT_TRUE(frozen.frame);
+    EXPECT_EQ(frozen.newest, 1U);
+    EXPECT_EQ(frozen.frame->inputFrame, 2U);
+    rearmed.reset(); // Closing the only observing workspace disarms the graph at its next step.
+    tick();
+    EXPECT_EQ(node->LastTraceFrame(), nullptr);
 }
 
 TEST_F(RouterNodeTest, WhenNoRowHoldsTheNodeSaysWhyAndKeepsPlaying) {

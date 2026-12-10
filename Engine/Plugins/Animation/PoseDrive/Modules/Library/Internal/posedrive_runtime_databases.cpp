@@ -448,6 +448,14 @@ std::size_t LoadProjectDatabases() {
     return Scan(state);
 }
 
+void RefreshProjectDatabasesIfStale() {
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    if (!state.scanned || std::chrono::steady_clock::now() - state.lastScan >= std::chrono::seconds(1)) {
+        static_cast<void>(Scan(state));
+    }
+}
+
 bool LoadProjectDatabaseIfMissing(const std::string& databaseId) {
     if (LoadedDatabases()->Find(databaseId) != nullptr) {
         return true;

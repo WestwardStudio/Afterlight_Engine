@@ -524,6 +524,10 @@ public:
             m_trace.reset();
         }
     }
+    [[nodiscard]] const PoseSearchTraceFrame* LastTraceFrame() const noexcept override {
+        return m_trace && !m_trace->frames.empty() ? &m_trace->frames.back() : nullptr;
+    }
+
     [[nodiscard]] PoseSearchTraceSnapshot TraceSnapshot() const override {
         if (!m_trace) {
             return {};
@@ -987,6 +991,7 @@ private:
         PoseSearchTraceFrame frame;
         frame.inputFrame = m_frame;
         frame.reason = m_decision.reason;
+        frame.message = m_decision.message;
         frame.matchedRoute = m_route;
         frame.requestedDatabase = m_trace->requestedDatabase;
         frame.activeRoute = m_activeRoute;

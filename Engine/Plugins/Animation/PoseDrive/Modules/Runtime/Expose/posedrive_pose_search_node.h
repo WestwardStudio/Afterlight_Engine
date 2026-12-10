@@ -172,6 +172,7 @@ struct PoseSearchTraceChannelCost final {
 struct PoseSearchTraceFrame final {
     std::uint64_t inputFrame = 0U;
     PoseSearchReason reason = PoseSearchReason::None;
+    std::string message;
     std::string matchedRoute;
     std::string requestedDatabase;
     std::string activeRoute;
@@ -250,6 +251,8 @@ public:
     /// Clones start unarmed and the snapshot is an independent copy.
     virtual void SetTraceCapture(bool enabled) = 0;
     [[nodiscard]] virtual PoseSearchTraceSnapshot TraceSnapshot() const = 0;
+    /// Borrowed on the Step thread only; invalidated by the next Step or capture change.
+    [[nodiscard]] virtual const PoseSearchTraceFrame* LastTraceFrame() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t Searches() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t CacheHits() const noexcept = 0;
     /// The movement category the last search used (empty when the node has none or none fit).

@@ -5,6 +5,7 @@
 #include "ae_plugin.hpp"
 #include "posedrive_api.h"
 #include "posedrive_document.h"
+#include "posedrive_live_trace.h"
 #include "posedrive_movement_pane.h"
 
 #include <chrono>
@@ -47,6 +48,10 @@ private:
     [[nodiscard]] ae::Widget BuildClipList();
     [[nodiscard]] ae::Widget BuildPreview();
     [[nodiscard]] ae::Widget BuildTagInspector();
+    [[nodiscard]] ae::Widget BuildLiveTrace();
+    void ShowLiveTrace(bool show);
+    void RefreshLiveTrace();
+    void StopLiveTrace();
     void SelectClip(int row);
     void PreviewSelection();
     void PreviewMatch(int row);
@@ -83,6 +88,20 @@ private:
     ae::Widget m_tags, m_play, m_scrubber, m_clock, m_save, m_undo, m_redo, m_status, m_clipSummary;
     ae::Widget m_tagFilter, m_searchSummary;
     ae::Table m_matchTable;
+
+    bool m_showLiveTrace = false;
+    std::chrono::steady_clock::time_point m_nextTraceRefresh{};
+    std::vector<LivePoseTraceSource> m_traceSources;
+    std::uint64_t m_traceSource = 0U;
+    std::uint64_t m_traceOrdinal = 0U;
+    bool m_traceStartRejected = false;
+    std::optional<LivePoseTraceSource> m_recordedSource;
+    std::shared_ptr<LivePoseTraceCapture> m_traceCapture;
+    LivePoseTraceCapture::View m_traceView;
+    ae::Widget m_authoring, m_livePane, m_liveToggle, m_traceSelector, m_traceToggle;
+    ae::Widget m_traceStatus, m_traceSourceLabel, m_traceSequence, m_traceBack, m_traceForward, m_traceLatest;
+    ae::Widget m_traceDecision, m_traceRoute, m_traceDatabase, m_tracePlaying;
+    ae::Table m_traceRows, m_traceChannels;
 };
 
 [[nodiscard]] bool OpenPoseSearchInWindow(const std::string& databasePath);
