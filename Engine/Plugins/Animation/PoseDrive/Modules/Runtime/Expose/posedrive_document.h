@@ -164,6 +164,18 @@ struct DocumentClip final {
     std::vector<std::string> requirements;
     bool mirrored = false;
     std::vector<float> timeWarps;
+    /// Lightweight metadata from the clip envelope; no keyframe curves are retained.
+    bool metadataValid = false;
+    bool conformed = false;
+    bool hasRest = false;
+    bool hasBones = false;
+    double durationSeconds = 0.0;
+    std::size_t objectSampleCount = 0U;
+    std::size_t eventCount = 0U;
+    std::size_t boneTrackCount = 0U;
+    std::size_t objectTrackCount = 0U;
+    std::size_t restBoneCount = 0U;
+    std::size_t morphTrackCount = 0U;
     /// The clip's file could not be found.
     bool missing = false;
 };
