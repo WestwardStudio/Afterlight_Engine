@@ -934,7 +934,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
 
     if (item->action == ContentCatalogueAction::MontageLibraryAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".acastlib");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".acast);
         Asset::MontageLibraryAsset library;
         library.libraryId = path.stem().generic_string().empty() ? std::string{"montages"} : path.stem().generic_string();
         if (!Asset::SaveMontageLibraryAsset(library, path)) {
