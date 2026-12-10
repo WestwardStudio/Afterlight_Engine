@@ -1023,7 +1023,7 @@ std::optional<std::filesystem::path> Editor::CreateWidgetBlueprintAsset(const st
     }
     std::error_code error;
     std::filesystem::create_directories(directory, error);
-    const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".asset");
+    const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".acpp");
     // The script slot names the file as the engine reads it: relative to the project root.
     std::string projectPath;
     if (const std::filesystem::path probe = m_services->GetFileSystem().ResolveRealPath("ae_root_probe"); !probe.empty()) {
