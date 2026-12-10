@@ -3057,13 +3057,15 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
 }
 
 void EditorAssetTable::ShowFilterMenu() {
-    static constexpr std::array<std::pair<Focus, const char*>, 12> kFocuses{{
+    static constexpr std::array<std::pair<Focus, const char*>, 14> kFocuses{{
         {Focus::All, "All"},
         {Focus::Folders, "Folders"},
         {Focus::Scene, "Scenes"},
         {Focus::Prefab, "Prefabs"},
         {Focus::Bundle, "Bundles"},
         {Focus::Mesh, "Meshes"},
+        {Focus::Animation, "Animations"},
+        {Focus::AnimationLibrary, "Animation Libraries"},
         {Focus::Texture, "Textures"},
         {Focus::Shader, "Shaders"},
         {Focus::Material, "Materials"},
