@@ -113,6 +113,7 @@ std::uint32_t ListAssets(const AeHost*, const std::uint32_t kind, AeProjectFileF
 }
 
 std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::uint32_t kind, std::uint8_t* data,
+                            const std::uint32_t capacity) {
     if (absolutePath == nullptr) {
         return 0U;
     }
