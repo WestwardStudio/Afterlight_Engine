@@ -21,7 +21,7 @@ namespace AE::PoseDrive {
 // Forward declaration: schema document APIs return this before its full definition below.
 struct DocumentResult;
 
-// The Pose Database as the editor edits it, with no user interface in it: the open `.aeposedb`, its schema, the clips of
+// The Pose Database as the editor edits it, with no user interface in it: the open `.asset`, its schema, the clips of
 // its animation library with the rule each has, an undo history, and building the search database from them. The editor
 // window shows and drives this; tests drive it directly.
 
@@ -54,7 +54,7 @@ struct DocumentIo final {
     std::function<std::shared_ptr<const PoseClip>(const std::string& path)> loadClip;
 };
 
-/// A new, valid `.aeposedb` at `path`: the id taken from the file name, the starter schema, no library yet.
+/// A new, valid `.asset` at `path`: the id taken from the file name, the starter schema, no library yet.
 [[nodiscard]] bool CreateStarterPoseDatabase(const DocumentIo& io, const std::filesystem::path& path);
 
 /// The reusable schema asset kind. Asset kind numbers are global and never reused.
@@ -97,7 +97,7 @@ private:
     static constexpr std::size_t kMaximumUndo = 200U;
 };
 
-/// What a Pose Database stores (the engine's `.aeposedb` payload, "ae-pose-database-v1").
+/// What a Pose Database stores (the engine's `.asset` payload, "ae-pose-database-v1").
 inline constexpr std::size_t kMaximumRuleRequirements = 16U;
 
 struct ClipRule final {
