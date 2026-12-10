@@ -31,19 +31,19 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
     const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
 
-    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".aeposedb");
+    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".asset", kPoseDatabaseKind);
     EXPECT_EQ(type.label, "Pose Database");
     EXPECT_EQ(type.addGroup, "Animation");
-    const Editor::EditorAssetTypeExtension schemaType = Editor::EditorAssetTypes().Find(".aesc");
+    const Editor::EditorAssetTypeExtension schemaType = Editor::EditorAssetTypes().Find(".asset", kPoseSchemaKind);
     EXPECT_EQ(schemaType.label, "Pose Schema");
     EXPECT_EQ(schemaType.addGroup, "Animation");
 
     const std::filesystem::path directory = ::AE::Tests::ScratchRoot() / "posedrive_editor_plugin";
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
-    const std::filesystem::path file = directory / "Locomotion.aeposedb";
+    const std::filesystem::path file = directory / "Locomotion.asset";
     ASSERT_TRUE(type.create(file.generic_string()));
-    const std::filesystem::path schemaFile = directory / "Humanoid.aesc";
+    const std::filesystem::path schemaFile = directory / "Humanoid.asset";
     ASSERT_TRUE(schemaType.create(schemaFile.generic_string()));
     const auto schemaEnvelope = Asset::ReadAeFile(schemaFile);
     ASSERT_TRUE(schemaEnvelope.has_value());
@@ -81,14 +81,14 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsTheTakedownTypeAndCreatesAFileTheEngin
     const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
 
-    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".aetakedown");
+    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".asset", kPoseTakedownKind);
     EXPECT_EQ(type.label, "Takedown");
     EXPECT_EQ(type.addGroup, "Animation");
 
     const std::filesystem::path directory = ::AE::Tests::ScratchRoot() / "posedrive_editor_takedown";
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
-    const std::filesystem::path file = directory / "Silent.aetakedown";
+    const std::filesystem::path file = directory / "Silent.asset";
     ASSERT_TRUE(type.create(file.generic_string()));
 
     const auto envelope = Asset::ReadAeFile(file);
@@ -115,14 +115,14 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsTheInteractionTypeAndCreatesAFileTheEn
     const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
 
-    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".aeinteraction");
+    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".asset", kPoseInteractionKind);
     EXPECT_EQ(type.label, "Interaction");
     EXPECT_EQ(type.addGroup, "Animation");
 
     const std::filesystem::path directory = ::AE::Tests::ScratchRoot() / "posedrive_editor_interaction";
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
-    const std::filesystem::path file = directory / "Hug.aeinteraction";
+    const std::filesystem::path file = directory / "Hug.asset";
     ASSERT_TRUE(type.create(file.generic_string()));
 
     const auto envelope = Asset::ReadAeFile(file);
