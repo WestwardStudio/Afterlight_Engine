@@ -175,13 +175,13 @@ private:
     const auto has = [&](const char* kind) {
         return std::find(extensions.begin(), extensions.end(), std::string(kind)) != extensions.end();
     };
-    if (has(".aemat") || has(".aematerial") || has(".amat")) {
+    if (has(".material")) {
         return AssetThumbnail::Kind::Material;
     }
-    if (has(".aemodel") || has(".amdl")) {
+    if (has(".mesh")) {
         return AssetThumbnail::Kind::Mesh;
     }
-    if (has(".aetex") || has(".atex") || has(".png")) {
+    if (has(".texture") || has(".aorm") || has(".png")) {
         return AssetThumbnail::Kind::Texture;
     }
     return std::nullopt;
@@ -1087,8 +1087,8 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         const bool scriptSlot = property.customDrawerId == "script-slot";
         if (skySlot || scriptSlot || property.customDrawerId.rfind(kFilePrefix, 0U) == 0U) {
             std::vector<std::string> extensions;
-            std::string list = skySlot      ? std::string{"aetex,png,jpg,jpeg,bmp,tga"}
-                               : scriptSlot ? std::string{"aebp"}
+            std::string list = skySlot      ? std::string{"texture,png,jpg,jpeg,bmp,tga"}
+                               : scriptSlot ? std::string{"blueprint"}
                                             : property.customDrawerId.substr(kFilePrefix.size());
             for (std::size_t start = 0U; start <= list.size();) {
                 const std::size_t comma = list.find(',', start);
@@ -1295,13 +1295,12 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         // Picking, never typing (as the Inspector): the registered assets of the kind the property
         // declares - a material slot takes materials, "asset:<ext>" that extension.
         const auto lower = [](std::string v) { return Lower(std::move(v)); };
-        const bool material = property.customDrawerId == "file:aemat" || property.customDrawerId == "file:aematerial" ||
-                              property.customDrawerId == "asset:aemat" || property.customDrawerId == "asset:aematerial" ||
+        const bool material = property.customDrawerId == "file:material" || property.customDrawerId == "asset:material" ||
                               lower(property.name).find("material") != std::string::npos ||
                               lower(property.displayName).find("material") != std::string::npos;
         std::vector<std::string> extensions;
         if (material) {
-            extensions = {".aemat", ".aematerial"};
+            extensions = {".material"};
         } else if (property.customDrawerId.rfind("asset:", 0U) == 0U) {
             extensions = {"." + property.customDrawerId.substr(6U)};
         }
