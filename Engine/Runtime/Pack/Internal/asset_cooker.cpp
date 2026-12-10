@@ -125,7 +125,7 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
     }
     auto envelope = Asset::ReadAeFile(path);
     if (!envelope) return false;
-    const auto expectedKind = Asset::ExpectedAssetKindForExtension(extension);
+    const auto expectedKind = Asset::ExpectedAssetKindForPath(path);
     if (!expectedKind.has_value() || !Asset::IsCookableNativeEnvelopeExtension(extension) ||
         *expectedKind != envelope->first.assetType) {
         return false;
