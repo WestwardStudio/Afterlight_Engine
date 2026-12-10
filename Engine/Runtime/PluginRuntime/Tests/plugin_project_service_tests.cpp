@@ -136,6 +136,37 @@ TEST(PluginProjectService, TypedFirstEnumerationPrimesOnlyOnceAndKeepsExplicitRe
     std::filesystem::remove_all(root);
 }
 
+TEST(PluginProjectService, TypedReadSkipsUnrelatedLooseAssetsAndKeepsBoundedCopy) {
+    const auto root = std::filesystem::temp_directory_path() / "ae_plugin_project_typed_payload";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    const auto mesh = root / "mesh.asset";
+    const auto router = root / "router.asset";
+    const auto bad = root / "broken.asset";
+    const std::vector<std::byte> payload(8U, std::byte{42});
+    ASSERT_TRUE(Asset::WriteAeFile(mesh, Asset::AssetKind::Mesh, payload));
+    ASSERT_TRUE(Asset::WriteAeFile(router, Asset::AssetKind::PoseRouter, payload));
+    ASSERT_TRUE(WriteText(bad, "not an asset header"));
+
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(RegisterRuntimePluginServices(services));
+    const auto* table = static_cast<const AeProjectService*>(services.Find(AE_SERVICE_PROJECT).table);
+    ASSERT_NE(table, nullptr);
+
+    // Loose files need not be indexed or registered for the runtime's direct typed read.
+    std::uint8_t buffer[] = {0x65U, 0x66U};
+    EXPECT_EQ(table->readAssetFile(nullptr, mesh.generic_string().c_str(), AE_ASSET_KIND_POSE_ROUTER, buffer, 1U), 0U);
+    EXPECT_EQ(table->readAssetFile(nullptr, bad.generic_string().c_str(), AE_ASSET_KIND_POSE_ROUTER, buffer, 1U), 0U);
+    EXPECT_EQ(buffer[0], 0x65U);
+    EXPECT_EQ(table->readAssetFile(nullptr, router.generic_string().c_str(), AE_ASSET_KIND_POSE_ROUTER, nullptr, 0U), 8U);
+    EXPECT_EQ(table->readAssetFile(nullptr, router.generic_string().c_str(), AE_ASSET_KIND_POSE_ROUTER, buffer, 1U), 8U);
+    EXPECT_EQ(buffer[0], 42U);
+    EXPECT_EQ(buffer[1], 0x66U);
+
+    UnregisterRuntimePluginServices(services);
+    std::filesystem::remove_all(root);
+}
+
 TEST(PluginProjectService, WithoutAProjectTheQueriesAnswerNothing) {
     BindProject(nullptr, nullptr);
     Plugins::PluginServiceRegistry services;

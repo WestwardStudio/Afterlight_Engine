@@ -140,7 +140,14 @@ std::uint32_t ReadAssetFile(const AeHost*, const char* absolutePath, const std::
     if (absolutePath == nullptr) {
         return 0U;
     }
-    const auto file = Asset::ReadAeFile(FromUtf8(absolutePath));
+    const auto path = FromUtf8(absolutePath);
+    // A typed lookup on the generic .asset extension is often a deliberate negative.
+    // Reject by header before allocating or reading a potentially large unrelated asset.
+    const auto header = Asset::ReadAeFileHeader(path);
+    if (!header.has_value() || static_cast<std::uint32_t>(header->assetType) != kind) {
+        return 0U;
+    }
+    const auto file = Asset::ReadAeFile(path);
     if (!file.has_value() || static_cast<std::uint32_t>(file->first.assetType) != kind || file->second.empty() ||
         file->second.size() > 0xFFFFFFFFU) {
         return 0U;
