@@ -65,37 +65,45 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         // Content holds the model sources (.fbx, ...); their .amdl is in DerivedData, so list both.
         spec.listed = {".asset", ".glb", ".gltf", ".fbx", ".obj"};
         spec.loadable = {".asset", ".glb", ".gltf", ".fbx", ".obj"};
+        spec.assetKinds = {Asset::AssetKind::Mesh};
     } else if (has(".aemat") || has(".aematerial") || has(".amat")) {
         spec.title = "Material";
         // A shader graph is a surface too: picking one gives the slot the material made for it (PublishPicked).
         spec.listed = {".astd", ".ashd"};
         spec.loadable = {".astd", ".ashd"};
+        spec.assetKinds = {Asset::AssetKind::Material, Asset::AssetKind::Shader};
         spec.newMaterial = true;
     } else if (has(".aetex") || has(".atex") || has(".png")) {
         spec.title = "Texture";
         // The project's images whether published or not: a source image is published when picked.
         spec.listed = {".asset", ".aorm", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
         spec.loadable = {".asset", ".aorm", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
+        spec.assetKinds = {Asset::AssetKind::Texture};
     } else if (has(".aeanim") || has(".aanm")) {
         spec.title = "Animation";
         spec.listed = {".acast"};
         spec.loadable = {".acast"};
+        spec.assetKinds = {Asset::AssetKind::Animation};
     } else if (has(".aeanimlib") || has(".aanl")) {
         spec.title = "Animation Library";
         spec.listed = {".acast"};
         spec.loadable = {".acast"};
+        spec.assetKinds = {Asset::AssetKind::AnimationLibrary};
     } else if (has(".aemontagelib")) {
         spec.title = "Motion Montage Library";
         spec.listed = {".acast"};
         spec.loadable = {".acast"};
+        spec.assetKinds = {Asset::AssetKind::MontageLibrary};
     } else if (has(".aemontage") || has(".amnt")) {
         spec.title = "Motion Montage";
         spec.listed = {".acast"};
         spec.loadable = {".acast"};
+        spec.assetKinds = {Asset::AssetKind::MotionMontage};
     } else if (has(".aeaudio") || has(".aaud") || has(".wav")) {
         spec.title = "Sound";
         spec.listed = {".asset", ".wav", ".ogg", ".mp3", ".flac"};
         spec.loadable = {".asset", ".wav", ".ogg", ".mp3", ".flac"};
+        spec.assetKinds = {Asset::AssetKind::Audio};
     } else {
         spec.title = extensions.empty() ? std::string("File") : extensions.front().substr(1);
         spec.listed = extensions;
@@ -107,14 +115,13 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
 Asset::AssetGuid EditorDetails::PublishPicked(const std::filesystem::path& absolute) {
     // What a slot holds is always the asset the runtime reads: a model source becomes a typed .asset,
     // an image an .atex, anything else is registered as it is.
-    if (HasExtension(kModelSources, absolute) || Lower(absolute.extension().string()) == ".aemodel" ||
-        Lower(absolute.extension().string()) == ".amdl") {
+    if (HasExtension(kModelSources, absolute) || Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Mesh) {
         return m_editor.PublishModelSource(absolute);
     }
     if (HasExtension(kImageSources, absolute)) {
         return m_editor.PublishTextureSource(absolute);
     }
-    if (Lower(absolute.extension().string()) == ".aematgraph") {
+    if (Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Shader) {
         return MaterialForGraph(absolute);
     }
     const Asset::AssetGuid guid = m_editor.m_services->GetAssetDatabase().Register(absolute);
@@ -132,7 +139,7 @@ Asset::AssetGuid EditorDetails::MaterialForGraph(const std::filesystem::path& gr
     // shares one material (and its settings) instead of littering the folder.
     const std::filesystem::path folder = graphPath.parent_path();
     std::error_code error;
-    for (const char* const extension : {".amat", ".aemat"}) {
+    for (const char* const extension : {".astd"}) {
         const std::filesystem::path sameName = folder / (graphPath.stem().string() + extension);
         Asset::MaterialAsset existing{};
         error.clear();
@@ -143,7 +150,7 @@ Asset::AssetGuid EditorDetails::MaterialForGraph(const std::filesystem::path& gr
             return reused;
         }
     }
-    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, graphPath.stem().string(), ".amat");
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, graphPath.stem().string(), ".astd");
     Asset::MaterialAsset material{};
     material.shaderGraph = graphGuid;
     if (!Asset::SaveMaterialAsset(material, path)) {
