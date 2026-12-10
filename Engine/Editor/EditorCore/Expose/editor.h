@@ -2339,6 +2339,8 @@ private:
         Save,
         Registered,
         OtherFiles,
+        Animation,
+        AnimationLibrary,
     };
 
     /// A file's primary presentation type. Registry correlation is deliberately a separate badge:
