@@ -955,7 +955,7 @@ std::vector<std::string> RouterEditor::ProjectRouters() const {
 void RouterEditor::LoadProjectRouters() {
     m_projectRouters.clear();
     const DocumentIo io = MakeEditorIo();
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeposerouter")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::optional<std::string> payload = io.read(ContentPath(file.path), kPoseRouterKind);
         Router router;
         if (payload.has_value() && ParseRouter(*payload, router).IsValid()) {
