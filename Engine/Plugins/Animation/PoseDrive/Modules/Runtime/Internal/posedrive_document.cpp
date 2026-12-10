@@ -821,7 +821,7 @@ bool ParsePoseSchemaAsset(const std::string& payload, PoseSchema& out) {
 }
 
 bool CreateStarterPoseSchema(const DocumentIo& io, const std::filesystem::path& path) {
-    if (!io.write || path.extension() != ".aesc") {
+    if (!io.write || path.extension() != kPoseSchemaExtension) {
         return false;
     }
     const std::string payload = SerializePoseSchemaAsset(Api::MakeStarterSchema());

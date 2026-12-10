@@ -144,6 +144,8 @@ void SchemaEditor::EditChannel(int row){
                              return;
                          }
                          c.alignTo = alignments[static_cast<std::size_t>(alignment)];
+                         // The field replaces the authored list; a fresh channel starts with one zero offset.
+                         c.offsetsSeconds.clear();
                          for (const auto& item : Split(offsets.GetText())) {
                              float value = 0.0F;
                              if (!Number(item, value)) {

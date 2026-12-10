@@ -498,7 +498,9 @@ TEST(PoseSchemaDocument, StandaloneAssetPersistsValidEditsAndUndo) {
         assets[path] = payload;
         return true;
     };
-    const std::filesystem::path path = "Humanoid_Locomotion.aesc";
+    const std::filesystem::path path = "Humanoid_Locomotion.asset";
+    EXPECT_FALSE(CreateStarterPoseSchema(io, "Humanoid_Locomotion.aesc"));
+    EXPECT_TRUE(assets.empty());
     ASSERT_TRUE(CreateStarterPoseSchema(io, path));
     PoseSchemaDocument document(io);
     ASSERT_TRUE(document.Open(path).IsOk());
@@ -529,7 +531,7 @@ TEST(PoseSchemaDocument, InvalidSchemaCannotBeSavedAndCanBeUndone) {
         assets[path] = payload;
         return true;
     };
-    const std::filesystem::path path = "InvalidTest.aesc";
+    const std::filesystem::path path = "InvalidTest.asset";
     ASSERT_TRUE(CreateStarterPoseSchema(io, path));
     PoseSchemaDocument document(io);
     ASSERT_TRUE(document.Open(path).IsOk());
@@ -543,7 +545,7 @@ TEST(PoseSchemaDocument, InvalidSchemaCannotBeSavedAndCanBeUndone) {
 
 
 TEST_F(PoseDatabaseDocumentTest, ADatabaseCanReferenceAReusableSchemaAndLegacyEditingForksIt) {
-    const std::filesystem::path schemaPath = root / "Humanoid.aesc";
+    const std::filesystem::path schemaPath = root / "Humanoid.asset";
     ASSERT_TRUE(CreateStarterPoseSchema(Resolver(), schemaPath));
     constexpr AssetId schemaGuid = 700U;
     files[schemaGuid] = schemaPath;
