@@ -252,7 +252,8 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::Material: return prism::Icon::Material;
         case ItemType::MaterialGraph: return prism::Icon::Material;
         case ItemType::Save: return prism::Icon::Save;
-        case ItemType::Animation: return prism::Icon::AnimClip;\n        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;
+        case ItemType::Animation: return prism::Icon::AnimClip;
+        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;\n        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;
         case ItemType::AnimationLibrary: return prism::Icon::AnimLibrary;
         case ItemType::MotionMontage: return prism::Icon::AnimMontage;
         case ItemType::ParticleSystem: return prism::Icon::Light;
@@ -280,13 +281,15 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::Entity: return {"Entity", "ENT"};
         case ItemType::Bundle: return {"Bundle", "BND"};
         case ItemType::Mesh: return {"Static Mesh", "SM"};
-        case ItemType::Model: return {"Skeletal Mesh", "SK"};\n        case ItemType::Rig: return {"Rig", "RIG"};
+        case ItemType::Model: return {"Skeletal Mesh", "SK"};
+        case ItemType::Rig: return {"Rig", "RIG"};\n        case ItemType::Rig: return {"Rig", "RIG"};
         case ItemType::Texture: return {"Texture 2D", "T2D"};
         case ItemType::Shader: return {"Shader", "SH"};
         case ItemType::Material: return {"Material", "MAT"};
         case ItemType::MaterialGraph: return {"Material Graph", "MG"};
         case ItemType::Save: return {"Save", "SAV"};
-        case ItemType::Animation: return {"Animation", "ANM"};\n        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};
+        case ItemType::Animation: return {"Animation", "ANM"};
+        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};\n        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};
         case ItemType::AnimationLibrary: return {"Animation Library", "LIB"};
         case ItemType::MotionMontage: return {"Motion Montage", "MM"};
         case ItemType::ParticleSystem: return {"Particle System", "VFX"};
@@ -325,6 +328,7 @@ prism::Color EditorAssetTable::TintFor(const ItemType type) {
         case ItemType::PoseEnvironment:
         case ItemType::PoseTakedown:
         case ItemType::PoseInteraction:
+        case ItemType::PoseSchema:
         case ItemType::MotionMontage:
         case ItemType::MontageLibrary: return prism::Color(90, 200, 200);
         case ItemType::ParticleSystem: return prism::Color(240, 130, 70);
