@@ -720,7 +720,8 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
                 continue;
             }
             const std::string ext = LowerExtension(entry.relativePath);
-            if (ext == ".aeanim" || ext == ".aanm" || ext == ".aemodel" || ext == ".amdl") {
+            const auto assetKind = Asset::ExpectedAssetKindForPath(snapshot.contentRoot / entry.relativePath);
+            if (assetKind == Asset::AssetKind::Animation || assetKind == Asset::AssetKind::Mesh) {
                 ++animCount;
             } else if (Editor::IsModelSourcePath(entry.relativePath)) {
                 const EditorModelSourceInfo* const src = m_editor.FindModelSourceInfo(entry.relativePath);
@@ -1103,20 +1104,21 @@ void EditorAssetTable::RebuildItems() {
         shelf != nullptr ? ListContentShelf(snapshot.entries, *shelf, m_editor.m_assetFilter)
         : wholeTree      ? ListContentTree(snapshot.entries, directory, m_editor.m_assetFilter)
                          : ListContentFolder(snapshot.entries, directory, m_editor.m_assetFilter);
-    // "<folder>/<stem>" of every .aeanim, sorted; read only when an animation-only source is listed.
+    // "<folder>/<stem>" of every .acast animation clip, sorted; read only when an animation-only source is listed.
     std::vector<std::string> clipStems;
     bool clipStemsRead = false;
     const auto hasImportedClips = [&snapshot, &clipStems, &clipStemsRead](const std::filesystem::path& source) {
         if (!clipStemsRead) {
             clipStemsRead = true;
             for (const Asset::ProjectFileEntry& other : snapshot.entries) {
-                if (other.kind == Asset::ProjectFileEntryKind::File && (other.relativePath.extension() == ".aeanim" || other.relativePath.extension() == ".aanm")) {
+                if (other.kind == Asset::ProjectFileEntryKind::File &&
+                    Asset::ExpectedAssetKindForPath(snapshot.contentRoot / other.relativePath) == Asset::AssetKind::Animation) {
                     clipStems.push_back((other.relativePath.parent_path() / other.relativePath.stem()).generic_string());
                 }
             }
             std::ranges::sort(clipStems);
         }
-        // "<source>.aeanim" or "<source>_<take>.aeanim", as ImportModelAnimations names them.
+        // "<source>.acast" or "<source>_<take>.acast", as ImportModelAnimations names them.
         const std::string stem = (source.parent_path() / source.stem()).generic_string();
         const auto take = std::ranges::lower_bound(clipStems, stem + "_");
         return std::ranges::binary_search(clipStems, stem) || (take != clipStems.end() && take->starts_with(stem + "_"));
@@ -1956,7 +1958,7 @@ void EditorAssetTable::CreateGeneratedTexture(const std::string& stem, const std
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
-    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".atex");
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".asset");
     Asset::TextureAsset texture;
     if (!make(texture) || !Asset::SaveTextureAsset(texture, path)) {
         m_editor.m_contentStatusMessage = "Could not make the texture here.";
@@ -1974,7 +1976,7 @@ void EditorAssetTable::CreateMaterial(const std::string& stem, const Asset::Mate
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
-    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".amat");
+    const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, stem, ".astd");
     Asset::MaterialAsset material{};
     material.kind = kind;
     if (kind == Asset::MaterialKind::Orm) {
@@ -2443,7 +2445,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
                 m_editor.m_contentStatusMessage = "Could not place " + name + ".";
             }
         }, "", prism::Icon::Plus), allowed);
-        if (extension == ".aentity" || extension == ".aent") {
+        if (type == ItemType::Prefab) {
             const bool isDefault = m_editor.GetDefaultPlayerEntity() == entry.relativePath.generic_string();
             add(prism::MenuItem::Check("Default Player", isDefault, [this, isDefault, rel = entry.relativePath] {
                 if (!m_editor.SetDefaultPlayerEntity(isDefault ? std::filesystem::path{} : rel)) {
@@ -2455,7 +2457,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::Scene) {
         add(prism::MenuItem::Item("Open Scene", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::Globe));
     }
-    if (extension == ".aeshader" || extension == ".ashd") {
+    if (extension == ".ashd") {
         add(prism::MenuItem::Item("Edit Shader", [this, entry] {
             m_editor.m_selectedProjectFile = entry;
             m_editor.m_selectedAsset.reset();
@@ -2486,8 +2488,9 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
         add(prism::MenuItem::Item("Open in Particle System Editor", [this, entryIndex] { OpenEntry(entryIndex); }, "",
                                   prism::Icon::Light));
     }
-    // A clip becomes a montage: a .aemontage beside it with the clip on its slot track, opened.
-    if (extension == ".aeanim" || extension == ".aanm") {
+    // A clip becomes a montage beside it; both use .acast and are distinguished by envelope kind.
+    const bool animationClip = Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Animation;
+    if (animationClip) {
         add(prism::MenuItem::Item("Create Motion Montage", [this, absolute] { CreateMontageFromClip(absolute); }, "", prism::Icon::AnimMontage),
             allowed);
     }
@@ -2495,7 +2498,8 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (type == ItemType::MotionMontage) {
         std::vector<prism::MenuItem> libraries;
         for (const Asset::ProjectFileEntry& other : snapshot.entries) {
-            if (other.kind != Asset::ProjectFileEntryKind::File || LowerExtension(other.relativePath) != ".aemontagelib") {
+            if (other.kind != Asset::ProjectFileEntryKind::File ||
+                m_editor.GetAssetTableEntryType(other) != ItemType::MontageLibrary) {
                 continue;
             }
             const std::filesystem::path library = snapshot.contentRoot / other.relativePath;
@@ -2506,7 +2510,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
             libraries.push_back(prism::MenuItem::Sep());
         }
         libraries.push_back(prism::MenuItem::Item("New Motion Montage Library", [this, absolute] {
-            const std::filesystem::path library = absolute.parent_path() / "Motion Montage Library.aemontagelib";
+            const std::filesystem::path library = absolute.parent_path() / "Motion Montage Library.acast";
             AddMontageToLibrary(absolute, library);
         }, "", prism::Icon::MontageLibrary));
         add(prism::MenuItem::Sub("Add to Motion Montage Library", std::move(libraries), prism::Icon::MontageLibrary), allowed);
@@ -2520,11 +2524,11 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
         modelSource ? m_editor.GetImportedModelPath(entry.relativePath) : std::filesystem::path{};
     std::error_code ec;
     const bool modelReady = !importedModel.empty() && std::filesystem::is_regular_file(importedModel, ec);
-    const bool aemodel = entry.registeredAssetGuid.has_value() && (extension == ".aemodel" || extension == ".amdl");
+    const bool aemodel = entry.registeredAssetGuid.has_value() && type == ItemType::Mesh;
     const EditorModelSourceInfo* const info = modelSource ? m_editor.FindModelSourceInfo(entry.relativePath) : nullptr;
     // A clip of an animation-only file places that file, playing this clip.
     const std::filesystem::path clipSource =
-        (extension == ".aeanim" || extension == ".aanm") ? m_editor.FindAnimationClipSource(entry.relativePath) : std::filesystem::path{};
+        animationClip ? m_editor.FindAnimationClipSource(entry.relativePath) : std::filesystem::path{};
     if (modelReady || aemodel || (info != nullptr && info->hasSkeleton) || !clipSource.empty()) {
         add(prism::MenuItem::Item("Place in Scene", [this, rel = entry.relativePath, clipSource, name] {
             const Scene::Entity placed = clipSource.empty()
@@ -2554,9 +2558,8 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
             return false;
         }
         const std::string ext = LowerExtension(item.relativePath);
-        if (ext == ".aeanim" || ext == ".aanm" || ext == ".aemodel" || ext == ".amdl") {
-            return true;
-        }
+        const auto kind = Asset::ExpectedAssetKindForPath(snapshot.contentRoot / item.relativePath);
+        if (kind == Asset::AssetKind::Animation || kind == Asset::AssetKind::Mesh) return true;
         if (Editor::IsModelSourcePath(item.relativePath)) {
             const EditorModelSourceInfo* const src = m_editor.FindModelSourceInfo(item.relativePath);
             return src == nullptr || src->rigged || src->hasSkeleton || src->animationCount > 0U || src->animationOnly;
@@ -2636,10 +2639,10 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
                 allowed);
         }
     } else {
-        const bool canRetarget = extension == ".aeanim" || extension == ".aanm" || aemodel || (info != nullptr && (info->rigged || info->hasSkeleton));
+        const bool canRetarget = animationClip || aemodel || (info != nullptr && (info->rigged || info->hasSkeleton));
         if (canRetarget) {
             add(prism::MenuItem::Item("Retarget...", [this, extension, absolute, rel = entry.relativePath] {
-                if (extension == ".aeanim" || extension == ".aanm") {
+                if (animationClip) {
                     m_editor.OpenRetargetWindow({absolute}, {});
                 } else {
                     m_editor.OpenRetargetWindow({}, rel);
@@ -3076,10 +3079,10 @@ void EditorAssetTable::CreateMontageFromClip(const std::filesystem::path& clipPa
     Asset::MotionMontageAsset montage;
     static_cast<void>(Asset::AddMontageSegment(montage, guid, clip.durationSeconds));
     // AM_<clip>, or AM_<clip>_2 ... beside the clip.
-    std::filesystem::path path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + ".amnt");
+    std::filesystem::path path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + ".acast");
     std::error_code error;
     for (int n = 2; std::filesystem::exists(path, error) && n < 1000; ++n) {
-        path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + "_" + std::to_string(n) + ".amnt");
+        path = clipPath.parent_path() / ("MM_" + clipPath.stem().string() + "_" + std::to_string(n) + ".acast");
     }
     if (!Asset::SaveMotionMontageAsset(montage, path)) {
         m_editor.m_contentStatusMessage = "Could not write " + path.filename().string();
