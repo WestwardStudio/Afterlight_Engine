@@ -2442,7 +2442,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     if (directory) {
         add(prism::MenuItem::Item("Open", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::FolderOpen));
     }
-    if (!directory && IsEntityAsset(entry.relativePath)) {
+    if (!directory && IsEntityAsset(absolute)) {
         // Opens the entity in the Entity Editor's own window; the level stays open beside it.
         add(prism::MenuItem::Item("Open Entity", [this, absolute, name] {
             if (!m_editor.OpenEntityEditor(absolute)) {
