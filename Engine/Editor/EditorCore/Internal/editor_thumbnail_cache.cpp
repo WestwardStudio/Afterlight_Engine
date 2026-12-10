@@ -120,7 +120,8 @@ Editor::AssetTableItemType Editor::ClassifyAssetTableEntry(
     });
     if (extension == ".aebundle") return AssetTableItemType::Bundle;
     if (extension == ".aesave") return AssetTableItemType::Save;
-    if (extension == ".arig" || extension == ".acast") return AssetTableItemType::Animation;
+    if (extension == ".arig") return AssetTableItemType::Rig;
+    if (extension == ".acast") return AssetTableItemType::Animation;
     if (extension == ".astd") return AssetTableItemType::Material;
     if (extension == ".aorm" || extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
         extension == ".bmp" || extension == ".tga") return AssetTableItemType::Texture;
