@@ -5,6 +5,7 @@
 #include "posedrive_interaction_set.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -72,6 +73,10 @@ struct InteractionVariants final {
 
 struct TakedownSet;
 /// Adapt directed variants to the compatibility session implementation. There is one session owner.
+/// A same-ID canonical asset owns the binding, even if it has no directed variants. Fall back only without it.
+[[nodiscard]] std::shared_ptr<const TakedownSet> ResolveDirectedInteractionAsset(
+    const InteractionVariants* canonical, std::shared_ptr<const TakedownSet> legacy);
+
 [[nodiscard]] bool ProjectDirectedInteractions(const InteractionVariants& asset, TakedownSet& playback);
 
 /// Read the old single-interaction file into one variant. Does not write or modify the source.

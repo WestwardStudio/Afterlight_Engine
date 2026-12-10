@@ -24,6 +24,8 @@ bool LoadProjectDatabaseIfMissing(const std::string& databaseId);
 
 [[nodiscard]] std::shared_ptr<const InteractionVariants> FindProjectInteractionVariants(const std::string& id);
 [[nodiscard]] std::vector<std::string> ProjectInteractionVariantAssetIds();
+[[nodiscard]] std::shared_ptr<const TakedownSet> FindProjectDirectedSet(const std::string& id);
+[[nodiscard]] std::vector<std::string> ProjectDirectedSetIds();
 
 /// Drops everything this loader put into `LoadedDatabases()` (the plugin is unloading).
 void UnloadProjectDatabases();

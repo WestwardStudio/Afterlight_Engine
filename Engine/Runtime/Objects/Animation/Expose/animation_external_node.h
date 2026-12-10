@@ -103,6 +103,7 @@ public:
         static_cast<void>(node);
         return {};
     }
+    [[nodiscard]] virtual bool OfferedInPalette() const noexcept { return true; }
 };
 
 /// The types plugins have registered. Thread-safe.

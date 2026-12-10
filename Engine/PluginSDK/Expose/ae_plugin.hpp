@@ -1612,6 +1612,7 @@ class GraphNodeType {
 public:
     virtual ~GraphNodeType() = default;
     [[nodiscard]] virtual std::string Name() const = 0;
+    [[nodiscard]] virtual bool OfferedInPalette() const noexcept { return true; }
     /// The settings an author can set on `node`, for the editor; they may depend on the node's own settings. Empty
     /// when the type does not describe them.
     [[nodiscard]] virtual std::vector<GraphField> Fields(const GraphNode& node) const {
@@ -1649,6 +1650,7 @@ inline bool RegisterGraphNodeType(std::shared_ptr<GraphNodeType> type) {
     desc.structSize = sizeof(desc);
     desc.typeName = held->name.c_str();
     desc.user = held;
+    desc.flags = held->type->OfferedInPalette() ? 0U : AE_GRAPH_NODE_HIDE_FROM_PALETTE;
     desc.validate = [](void* user, const AeGraphNodeView* node, char* buffer, const std::uint32_t capacity) -> std::uint32_t {
         return copyOut(static_cast<Held*>(user)->type->Validate(GraphNode(node)), buffer, capacity);
     };

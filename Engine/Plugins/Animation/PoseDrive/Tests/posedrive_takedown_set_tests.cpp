@@ -258,6 +258,22 @@ TEST(InteractionVariantsTest, GraphSelectionSupportsBothKindsAndPreservesOrdinar
     EXPECT_EQ(FindInteractionGraphVariant(asset, ""), &asset.variants.front());
 }
 
+TEST(InteractionVariantsTest, DirectedResolverPrefersCanonicalAndNeverFallsThroughSameId) {
+    const auto old = std::make_shared<const TakedownSet>(MakeSet());
+    EXPECT_EQ(ResolveDirectedInteractionAsset(nullptr, old), old);
+    InteractionVariants canonical;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(*old), canonical).IsValid());
+    canonical.variants[0].pair.roles[0].clip = "canonical-clip";
+    const auto projected = ResolveDirectedInteractionAsset(&canonical, old);
+    ASSERT_NE(projected, nullptr);
+    EXPECT_NE(projected, old);
+    EXPECT_EQ(projected->id, old->id);
+    EXPECT_EQ(projected->rows[0].id, old->rows[0].id);
+    EXPECT_EQ(projected->rows[0].pair.roles[0].clip, "canonical-clip");
+    for (auto& variant : canonical.variants) variant.directed.reset();
+    EXPECT_EQ(ResolveDirectedInteractionAsset(&canonical, old), nullptr);
+}
+
 TEST(InteractionVariantsTest, ProjectsSelectedOrdinaryVariantUsingSharedAssetIdentity) {
     InteractionVariants asset;
     ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(MakeSet()), asset).IsValid());

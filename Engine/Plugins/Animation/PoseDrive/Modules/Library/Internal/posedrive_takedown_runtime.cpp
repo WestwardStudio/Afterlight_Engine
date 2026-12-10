@@ -59,24 +59,11 @@ bool ClipLength(Runtime& runtime, const std::string& clipId, double& seconds) {
     return true;
 }
 
-// Prefer the canonical Interaction asset. Do not silently fall back to a legacy asset with the
-// same id if the current asset has only regular variants.
-std::shared_ptr<const TakedownSet> FindDirectedSet(const std::string& id) {
-    if (const auto asset = FindProjectInteractionVariants(id)) {
-        TakedownSet view;
-        if (ProjectDirectedInteractions(*asset, view)) {
-            return std::make_shared<const TakedownSet>(std::move(view));
-        }
-        return nullptr;
-    }
-    return LoadedTakedowns()->Find(id);
-}
-
 std::string Prepare(Runtime& runtime, const std::string& set, const std::string& given, const std::string& attacker, const std::string& victim) {
     std::string library = given;
     if (library.empty()) {
         // The shared animation library named by the Interaction asset.
-        const std::shared_ptr<const TakedownSet> found = FindDirectedSet(set);
+        const std::shared_ptr<const TakedownSet> found = FindProjectDirectedSet(set);
         if (found == nullptr) {
             return "the interaction \"" + set + "\" is not in the project";
         }
@@ -110,7 +97,7 @@ bool RegisterTakedownRuntime() {
     auto runtime = std::make_unique<Runtime>();
     Runtime* raw = runtime.get();
     SessionDependencies deps;
-    deps.findSet = FindDirectedSet;
+    deps.findSet = FindProjectDirectedSet;
     deps.clipDuration = [raw](const std::string& clipId, double& seconds) { return ClipLength(*raw, clipId, seconds); };
     deps.world = runtime->world;
     runtime->sessions = std::make_shared<TakedownSessions>(deps);

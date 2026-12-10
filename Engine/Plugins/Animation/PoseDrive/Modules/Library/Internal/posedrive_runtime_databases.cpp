@@ -479,6 +479,29 @@ std::vector<std::string> ProjectInteractionVariantAssetIds() {
     return ids;
 }
 
+std::shared_ptr<const TakedownSet> FindProjectDirectedSet(const std::string& id) {
+    const auto canonical = FindProjectInteractionVariants(id);
+    return ResolveDirectedInteractionAsset(canonical.get(), canonical ? nullptr : LoadedTakedowns()->Find(id));
+}
+
+std::vector<std::string> ProjectDirectedSetIds() {
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    std::vector<std::string> ids;
+    for (const auto& [id, asset] : state.versionedInteractions) {
+        if (std::ranges::any_of(asset->variants, [](const auto& variant) { return variant.directed.has_value(); })) {
+            ids.push_back(id);
+        }
+    }
+    for (const auto& legacy : LoadedTakedowns()->All()) {
+        if (!state.versionedInteractions.contains(legacy->id)) {
+            ids.push_back(legacy->id);
+        }
+    }
+    std::ranges::sort(ids);
+    return ids;
+}
+
 void UnloadProjectDatabases() {
     State& state = Shared();
     std::scoped_lock lock(state.mutex);

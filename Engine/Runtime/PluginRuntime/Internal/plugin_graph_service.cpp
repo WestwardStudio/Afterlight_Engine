@@ -171,6 +171,9 @@ public:
     [[nodiscard]] std::string_view TypeName() const noexcept override {
         return m_binding->name;
     }
+    [[nodiscard]] bool OfferedInPalette() const noexcept override {
+        return (m_binding->type.flags & AE_GRAPH_NODE_HIDE_FROM_PALETTE) == 0U;
+    }
     [[nodiscard]] std::string Validate(const Scene::AnimationGraphNode& node) const override {
         if (!m_binding->alive.load()) {
             return {};
@@ -229,7 +232,15 @@ AeResult RegisterNodeType(const AeHost* host, const AeGraphNodeType* type) {
         return AE_ERR_INVALID_ARGUMENT;
     }
     auto binding = std::make_shared<Binding>();
-    binding->type = *type;
+    // Older plugins may only provide the original prefix. Read only complete advertised fields.
+    std::memcpy(&binding->type, type, kRequiredTypeSize);
+    if (type->structSize >= DescribeEnd()) {
+        binding->type.describe = type->describe;
+    }
+    constexpr auto flagsEnd = offsetof(AeGraphNodeType, flags) + sizeof(AeGraphNodeType::flags);
+    if (type->structSize >= flagsEnd) {
+        binding->type.flags = type->flags;
+    }
     binding->name = type->typeName;
     // Whatever the plugin passed by pointer stays its own; the name is ours.
     binding->type.typeName = binding->name.c_str();

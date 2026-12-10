@@ -68,6 +68,15 @@ TEST(PluginGraphService, APluginSuppliesAGraphNodeTypeTheEngineStepsAndRemovesOn
 
     const auto type = Scene::AnimationExternalNodes().Find("test.fixture_graph");
     ASSERT_NE(type, nullptr);
+    EXPECT_TRUE(type->OfferedInPalette()) << "older prefix had no flags";
+    const auto legacy = Scene::AnimationExternalNodes().Find("test.legacy_graph");
+    ASSERT_NE(legacy, nullptr);
+    EXPECT_FALSE(legacy->OfferedInPalette());
+    auto saved = FixtureNode();
+    saved.externalType = "test.legacy_graph";
+    EXPECT_EQ(legacy->Validate(saved), "");
+    EXPECT_EQ(Scene::DescribeAnimationExternalNode(saved).size(), 2U);
+    { const auto oldInstance = legacy->Create(saved); EXPECT_NE(oldInstance, nullptr); }
     EXPECT_EQ(Scene::AnimationExternalNodes().Find("test.incomplete"), nullptr);
 
     Scene::AnimationGraphNode node = FixtureNode();
@@ -140,6 +149,7 @@ TEST(PluginGraphService, APluginSuppliesAGraphNodeTypeTheEngineStepsAndRemovesOn
     EXPECT_TRUE(host.Unload("ae.test-graph"));
     EXPECT_EQ(std::ranges::count(Notes(), "destroy"), 2) << "both live instances, destroyed by the plugin";
     EXPECT_EQ(Scene::AnimationExternalNodes().Find("test.fixture_graph"), nullptr);
+    EXPECT_EQ(Scene::AnimationExternalNodes().Find("test.legacy_graph"), nullptr);
     EXPECT_TRUE(type->Fields(node).empty()) << "a type whose plugin is gone describes nothing";
     EXPECT_FALSE(instance->Step(context).has_value());
     EXPECT_EQ(instance->Explain(), "");

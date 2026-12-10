@@ -54,6 +54,9 @@ typedef struct AeGraphPlayback {
     float fadeSeconds; /* from what was playing (0 cuts) */
 } AeGraphPlayback;
 
+/* A saved node of this type still loads, edits and steps, but cannot be added from the new-node palette. */
+#define AE_GRAPH_NODE_HIDE_FROM_PALETTE 1u
+
 typedef struct AeGraphNodeType {
     uint32_t structSize;
     /* What nodes call it ("vendor.name"). */
@@ -78,6 +81,8 @@ typedef struct AeGraphNodeType {
      * kind is "number", "bool", "text" or "choice". The numbers are plain decimals (empty: the default). A text holds
      * no tab and no line break. May be NULL; read only when `structSize` covers it. */
     uint32_t (*describe)(void* user, const AeGraphNodeView* node, char* buffer, uint32_t capacity);
+    /* Optional: flags are read only when covered by structSize. */
+    uint64_t flags;
 } AeGraphNodeType;
 
 typedef struct AeGraphService {

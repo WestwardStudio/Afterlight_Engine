@@ -20,7 +20,10 @@ namespace {
 
 TEST(EditorTest, AnimationAddNodePaletteRefreshesWhenPluginTypesChange) {
     struct TestNode final : Scene::IAnimationExternalNodeType {
-        std::string_view TypeName() const noexcept override { return "palette_test.dynamic_node"; }
+        explicit TestNode(bool visible = true) : offered(visible) {}
+        std::string_view TypeName() const noexcept override { return offered ? "palette_test.dynamic_node" : "palette_test.saved_node"; }
+        bool OfferedInPalette() const noexcept override { return offered; }
+        bool offered;
         std::string Validate(const Scene::AnimationGraphNode&) const override { return {}; }
         std::unique_ptr<Scene::IAnimationExternalNodeInstance> Create(const Scene::AnimationGraphNode&) const override {
             return {};
@@ -73,6 +76,15 @@ TEST(EditorTest, AnimationAddNodePaletteRefreshesWhenPluginTypesChange) {
         EXPECT_EQ(pluginNodeCount(), 1);
         panel.Refresh(0.0, true);
         EXPECT_EQ(pluginNodeCount(), 1) << "refresh must not duplicate the entry";
+        ASSERT_TRUE(registry.Register(std::make_shared<TestNode>(false)));
+        panel.Refresh(0.0, true);
+        EXPECT_TRUE(std::ranges::none_of(graph->nodeLibrary(), [](const auto& spec) {
+            return spec.keywords.find("palette_test.saved_node") != std::string::npos;
+        }));
+        Scene::AnimationGraphNode existing;
+        ASSERT_TRUE(Scene::InitializeAnimationExternalNode(existing, "palette_test.saved_node"));
+        EXPECT_EQ(Scene::DescribeAnimationExternalNode(existing).size(), 1U);
+        EXPECT_TRUE(registry.Unregister("palette_test.saved_node"));
         EXPECT_TRUE(registry.Unregister("palette_test.dynamic_node"));
         panel.Refresh(0.0, true);
         EXPECT_EQ(pluginNodeCount(), 0);

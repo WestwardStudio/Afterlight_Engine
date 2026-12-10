@@ -168,6 +168,16 @@ bool ProjectDirectedInteractions(const InteractionVariants& asset, TakedownSet& 
     return true;
 }
 
+std::shared_ptr<const TakedownSet> ResolveDirectedInteractionAsset(
+    const InteractionVariants* const canonical, std::shared_ptr<const TakedownSet> legacy) {
+    if (canonical == nullptr) {
+        return legacy;
+    }
+    TakedownSet projected;
+    return ProjectDirectedInteractions(*canonical, projected)
+        ? std::make_shared<const TakedownSet>(std::move(projected)) : nullptr;
+}
+
 InteractionResult ParseInteractionVariants(const std::string_view source, InteractionVariants& out) {
     if (source.size() > kMaximumInteractionFileBytes) return Fail(InteractionCode::FileTooLarge, {}, "interaction exceeds size limit");
     const Value root = Value::parse(source.begin(), source.end(), nullptr, false);

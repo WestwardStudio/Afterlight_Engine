@@ -449,17 +449,16 @@ public:
     [[nodiscard]] std::string Name() const override {
         return std::string(kTakedownRoleNodeType);
     }
+    [[nodiscard]] bool OfferedInPalette() const noexcept override { return false; }
     /// The only thing an author chooses is the takedown: its rows, its sides and its animation library are in it, and the
     /// row and the side a character plays come from the game at run time (graph numbers).
     [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode&) const override {
-        if (LoadedTakedowns()->Count() == 0U) {
+        auto sets = ProjectDirectedSetIds();
+        if (sets.empty()) {
             static_cast<void>(LoadProjectDatabases());
+            sets = ProjectDirectedSetIds();
         }
-        std::vector<std::string> sets;
-        for (const auto& set : LoadedTakedowns()->All()) {
-            sets.push_back(set->id);
-        }
-        return {ChoiceField("takedown.set", "Takedown", "The takedown (an .asset asset) this character plays a side of", std::move(sets))};
+        return {ChoiceField("takedown.set", "Interaction", "The directed Interaction bound to this saved node", std::move(sets))};
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         const Resolved resolved = Resolve(node);
@@ -495,15 +494,22 @@ private:
     static Resolved Resolve(const ae::GraphNode& node) {
         Resolved resolved;
         resolved.settings = ReadTakedownRoleSettings(node);
-        if (!resolved.settings.set.empty() && LoadedTakedowns()->Find(resolved.settings.set) == nullptr) {
+        resolved.set = FindProjectDirectedSet(resolved.settings.set);
+        if (!resolved.settings.set.empty() && !resolved.set) {
             static_cast<void>(LoadProjectDatabases());
+            resolved.set = FindProjectDirectedSet(resolved.settings.set);
         }
-        resolved.set = LoadedTakedowns()->Find(resolved.settings.set);
         if (resolved.set != nullptr && !resolved.set->library.empty()) {
             resolved.names = ReadLibraryClipNames(resolved.set->library);
         }
         const std::vector<ClipName>& names = resolved.names;
-        resolved.problem = ValidateTakedownNode(resolved.settings, *LoadedTakedowns(), [&names](const std::string& id) { return ClipOfName(names, id); });
+        TakedownLibrary selected;
+        if (resolved.set) {
+            resolved.problem = selected.Set(*resolved.set);
+        }
+        if (resolved.problem.empty()) {
+            resolved.problem = ValidateTakedownNode(resolved.settings, selected, [&names](const std::string& id) { return ClipOfName(names, id); });
+        }
         return resolved;
     }
 };

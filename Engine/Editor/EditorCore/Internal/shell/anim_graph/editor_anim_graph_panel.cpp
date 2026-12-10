@@ -51,6 +51,10 @@ constexpr std::array<Kind, 18> kAddableKinds{Kind::Clip,       Kind::Blend2,    
 [[nodiscard]] std::vector<std::string> ExternalNodeTypesWithFields() {
     std::vector<std::string> types;
     for (const std::string& name : Scene::AnimationExternalNodes().Names()) {
+        const auto type = Scene::AnimationExternalNodes().Find(name);
+        if (!type || !type->OfferedInPalette()) {
+            continue;
+        }
         Scene::AnimationGraphNode probe;
         probe.kind = Kind::External;
         probe.externalType = name;
