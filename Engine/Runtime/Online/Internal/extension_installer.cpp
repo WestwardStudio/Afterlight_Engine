@@ -79,7 +79,7 @@ constexpr std::uint64_t kMaximumExtensionManifestBytes = 64U * 1024U;
         }
         if (it->is_regular_file(error)) {
             const std::string extension = it->path().extension().string();
-            const bool descriptor = extension == ".uplugin" || it->path().filename() == "plugin.json";
+            const bool descriptor = extension == ".plugin";
             if (!descriptor) continue;
             if (it->path().parent_path() != root || !manifestPath.empty()) {
                 errorMessage = "The package must contain exactly one root-level plugin descriptor.";
@@ -93,7 +93,7 @@ constexpr std::uint64_t kMaximumExtensionManifestBytes = 64U * 1024U;
         return false;
     }
     if (manifestPath.empty()) {
-        errorMessage = "The package has no root-level .uplugin or plugin.json descriptor.";
+        errorMessage = "The package has no root-level .plugin descriptor.";
         return false;
     }
     return true;
