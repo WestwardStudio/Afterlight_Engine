@@ -33,16 +33,16 @@ enum class ContentCatalogueAction : std::uint8_t {
     EntityAsset,
     /// A `.asset` asset with a complete scene root and nodes beneath its Viewport.
     SceneAsset,
-    /// A `.acastlib` asset: an empty animation library. Like Folder, it makes a file and no
+    /// A `.acast` asset: an empty animation library. Like Folder, it makes a file and no
     /// entities, so its item carries no objects.
     LibraryAsset,
     /// A `.acast` Motion Montage, empty until clips are put on its slot track.
     MontageAsset,
-    /// A `.astd` (`.astderial` is still read) material file.
+    /// A `.astd` (`.astd` is still read) material file.
     MaterialAsset,
-    /// A `.aeshader` custom shader file.
+    /// A `.ashd` custom shader file.
     ShaderAsset,
-    /// A `.acastlib` motion montage library: an empty list of montages MontageSequencers link to.
+    /// A `.acast` motion montage library: an empty list of montages MontageSequencers link to.
     MontageLibraryAsset,
 };
 
