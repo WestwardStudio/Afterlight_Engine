@@ -119,7 +119,7 @@ const InteractionRole& LeaderOf(const InteractionSet& set) noexcept {
 }
 
 std::string LibraryPathProblem(const std::string& path) {
-    constexpr std::string_view kExtension = ".aeanimlib";
+    constexpr std::string_view kExtension = ".acast";
     if (path.empty()) {
         return {};
     }
@@ -142,7 +142,7 @@ std::string LibraryPathProblem(const std::string& path) {
         start = end + 1U;
     }
     if (path.size() <= kExtension.size() || path.compare(path.size() - kExtension.size(), kExtension.size(), kExtension) != 0) {
-        return "the library must be an animation library (.aeanimlib)";
+        return "the library must be an animation library (.acast)";
     }
     return {};
 }
