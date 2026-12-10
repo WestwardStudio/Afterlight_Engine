@@ -49,7 +49,7 @@ std::string Extension(const std::filesystem::path& path) {
     std::transform(value.begin(),value.end(),value.begin(),[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return value;
 }
-/// A take kept inside a model ("Hero.aemodel#Walk") is runtime content of its model.
+/// A take kept inside a model ("Hero.asset#Walk") is runtime content of its model.
 bool EmbeddedClip(const std::filesystem::path& path, std::filesystem::path& model) {
     std::string take;
     return Asset::SplitEmbeddedClipPath(path, model, take);
