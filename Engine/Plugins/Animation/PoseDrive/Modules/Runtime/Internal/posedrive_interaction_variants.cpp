@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Westward Studio. All Rights Reserved.
+
+#include "posedrive_interaction_variants.h"
+
+#include "posedrive_takedown_set.h"
+
+#include <utility>
+
+namespace AE::PoseDrive {
+namespace {
+
+InteractionAnchor ConvertAnchor(const AnchorSide anchor) noexcept {
+    switch (anchor) {
+        case AnchorSide::Between: return InteractionAnchor::Between;
+        case AnchorSide::Attacker: return InteractionAnchor::Initiator;
+        case AnchorSide::Victim: return InteractionAnchor::Recipient;
+    }
+    return InteractionAnchor::Between;
+}
+
+InteractionExit ConvertExit(Handoff exit) {
+    InteractionExitKind kind = InteractionExitKind::Release;
+    switch (exit.kind) {
+        case HandoffKind::Release: break;
+        case HandoffKind::Ragdoll: kind = InteractionExitKind::Ragdoll; break;
+        case HandoffKind::Clip: kind = InteractionExitKind::Clip; break;
+    }
+    return {kind, std::move(exit.clip), exit.blend, exit.impulse};
+}
+
+InteractionExits ConvertExits(HandoffPair exits) {
+    return {ConvertExit(std::move(exits.attacker)), ConvertExit(std::move(exits.victim))};
+}
+
+} // namespace
+
+InteractionResult ImportSingleInteraction(const std::string_view source, InteractionVariants& out) {
+    InteractionSet pair;
+    const InteractionResult result = ParseInteractionSet(source, pair);
+    if (!result.IsValid()) {
+        return result;
+    }
+    InteractionVariants converted{pair.id, std::move(pair.library), {}};
+    pair.library.clear();
+    converted.variants.push_back({std::move(pair), std::nullopt});
+    out = std::move(converted);
+    return result;
+}
+
+InteractionResult ImportLegacyDirectedInteraction(const std::string_view source, InteractionVariants& out) {
+    TakedownSet legacy;
+    const InteractionResult result = ParseTakedownSet(source, legacy);
+    if (!result.IsValid()) {
+        return result;
+    }
+    InteractionVariants converted{std::move(legacy.id), std::move(legacy.library), {}};
+    converted.variants.reserve(legacy.rows.size());
+    for (TakedownRow& row : legacy.rows) {
+        DirectedInteractionProfile directed{std::move(row.attacker), std::move(row.victim), ConvertAnchor(row.anchor),
+                                             row.toleranceGround, row.toleranceTurn, ConvertExits(std::move(row.exit)),
+                                             ConvertExits(std::move(row.interrupted))};
+        converted.variants.push_back({std::move(row.pair), std::move(directed)});
+    }
+    out = std::move(converted);
+    return result;
+}
+
+} // namespace AE::PoseDrive

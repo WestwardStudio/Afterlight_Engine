@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_takedown_set.h"
+#include "posedrive_interaction_variants.h"
 
 #include <string>
 
@@ -73,6 +74,89 @@ TEST(TakedownSetTest, TheLibraryIsSavedWithTheSetAndCheckedForASafePath) {
     EXPECT_NE(LibraryPathProblem(std::string(300, 'a') + ".aeanimlib"), "");
     set.library = "../x.aeanimlib";
     EXPECT_NE(ValidateTakedownSet(set), "");
+}
+
+TEST(InteractionVariantsTest, ImportsLegacyRowsWithTheirOriginalPairAndExitData) {
+    TakedownSet legacy = MakeSet();
+    legacy.library = "Animations/moves.acast";
+    legacy.rows[1].anchor = AnchorSide::Attacker;
+    legacy.rows[1].exit.attacker = Handoff{HandoffKind::Clip, "follow-up", 0.35F, {}};
+    InteractionVariants converted;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(legacy), converted).IsValid());
+    EXPECT_EQ(converted.id, legacy.id);
+    EXPECT_EQ(converted.library, legacy.library);
+    ASSERT_EQ(converted.variants.size(), legacy.rows.size());
+    for (std::size_t i = 0; i < legacy.rows.size(); ++i) {
+        const auto& original = legacy.rows[i];
+        const auto& variant = converted.variants[i];
+        EXPECT_EQ(variant.pair, original.pair);
+        ASSERT_TRUE(variant.directed.has_value());
+        const auto& directed = *variant.directed;
+        EXPECT_EQ(directed.initiator, original.attacker);
+        EXPECT_EQ(directed.recipient, original.victim);
+        EXPECT_FLOAT_EQ(directed.approachDistanceTolerance, original.toleranceGround);
+        EXPECT_FLOAT_EQ(directed.approachAngleTolerance, original.toleranceTurn);
+        EXPECT_EQ(directed.completed.recipient.kind, InteractionExitKind::Clip);
+        EXPECT_EQ(directed.completed.recipient.clip, original.exit.victim.clip);
+        EXPECT_FLOAT_EQ(directed.completed.recipient.blendSeconds, original.exit.victim.blend);
+        EXPECT_EQ(directed.interrupted.recipient.kind, InteractionExitKind::Ragdoll);
+        EXPECT_EQ(directed.interrupted.recipient.impulse, original.interrupted.victim.impulse);
+    }
+    EXPECT_EQ(converted.variants[0].directed->anchor, InteractionAnchor::Recipient);
+    EXPECT_EQ(converted.variants[1].directed->anchor, InteractionAnchor::Initiator);
+    EXPECT_EQ(converted.variants[1].directed->completed.initiator.clip, "follow-up");
+    const InteractionVariants before = converted;
+    EXPECT_FALSE(ImportLegacyDirectedInteraction(R"({"schemaVersion":9})", converted).IsValid());
+    EXPECT_EQ(converted, before);
+}
+
+TEST(InteractionVariantsTest, ImportsSingleInteractionAsOneUndirectedVariant) {
+    InteractionSet pair = MakeSet().rows.front().pair;
+    pair.library = "Animations/moves.acast";
+    const std::string serialized = WriteInteractionSetJson(pair);
+    InteractionVariants converted;
+    ASSERT_TRUE(ImportSingleInteraction(serialized, converted).IsValid());
+    EXPECT_EQ(converted.id, pair.id);
+    EXPECT_EQ(converted.library, pair.library);
+    ASSERT_EQ(converted.variants.size(), 1U);
+    EXPECT_FALSE(converted.variants.front().directed.has_value());
+    pair.library.clear();
+    EXPECT_EQ(converted.variants.front().pair, pair);
+    const InteractionVariants before = converted;
+    EXPECT_FALSE(ImportSingleInteraction("not JSON", converted).IsValid());
+    EXPECT_EQ(converted, before);
+}
+
+TEST(InteractionVariantsTest, VersionTwoRoundTripsMixedVariantsWithoutLegacyPublicNames) {
+    InteractionVariants original;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(MakeSet()), original).IsValid());
+    InteractionSet regular = original.variants.front().pair;
+    regular.id = "regular";
+    original.variants.push_back({regular, std::nullopt});
+    const std::string json = WriteInteractionVariantsJson(original);
+    ASSERT_FALSE(json.empty());
+    EXPECT_EQ(json.find("\"attacker\""), std::string::npos);
+    EXPECT_EQ(json.find("\"victim\""), std::string::npos);
+    InteractionVariants loaded;
+    ASSERT_TRUE(ParseInteractionVariants(json, loaded).IsValid());
+    EXPECT_EQ(loaded, original);
+    ASSERT_TRUE(ParseInteractionVariants(WriteInteractionSetJson(regular), loaded).IsValid());
+    EXPECT_EQ(loaded.variants, (std::vector<InteractionVariant>{{regular, std::nullopt}}));
+}
+
+TEST(InteractionVariantsTest, RejectsDuplicateIdsInvalidDirectedInputsAndUnknownVersions) {
+    InteractionVariants asset;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(MakeSet()), asset).IsValid());
+    asset.variants.push_back(asset.variants.front());
+    EXPECT_NE(ValidateInteractionVariants(asset).find("duplicate"), std::string::npos);
+    EXPECT_TRUE(WriteInteractionVariantsJson(asset).empty());
+    asset.variants.pop_back();
+    asset.variants[0].directed->recipient = asset.variants[0].directed->initiator;
+    EXPECT_FALSE(ValidateInteractionVariants(asset).empty());
+    InteractionVariants loaded = asset;
+    EXPECT_FALSE(ParseInteractionVariants(R"({"schemaVersion":3})", loaded).IsValid());
+    EXPECT_FALSE(ParseInteractionVariants(R"({"schemaVersion":2,"id":"test","library":"","variants":[null]})", loaded).IsValid());
+    EXPECT_EQ(loaded, asset);
 }
 
 TEST(TakedownSetTest, OptionalPartsHaveDefaults) {
