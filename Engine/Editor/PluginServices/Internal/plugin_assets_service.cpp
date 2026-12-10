@@ -43,6 +43,7 @@ AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
     }
     Editor::EditorAssetTypeExtension entry;
     entry.extension = type->extension;
+    entry.assetKind = type->assetKind;
     entry.label = type->label;
     entry.addGroup = type->addGroup != nullptr ? type->addGroup : "";
     const auto create = type->create;
@@ -51,18 +52,20 @@ AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
     entry.create = [create, user](const std::filesystem::path& path) { return create(user, Utf8(path).c_str()) == AE_OK; };
     entry.open = [open, user](const std::filesystem::path& path) { return open(user, Utf8(path).c_str()) == AE_OK; };
     const std::string extension = entry.extension;
+    const std::uint32_t assetKind = entry.assetKind;
+    const std::string ownedKey = extension + "#" + std::to_string(assetKind);
     if (!Editor::EditorAssetTypes().Register(std::move(entry))) {
-        return Editor::EditorAssetTypes().Find(extension).extension.empty() ? AE_ERR_INVALID_ARGUMENT : AE_ERR_BUSY;
+        return Editor::EditorAssetTypes().Find(extension, assetKind).extension.empty() ? AE_ERR_INVALID_ARGUMENT : AE_ERR_BUSY;
     }
     // The type belongs to the plugin: it goes with it, before the library (and the callbacks in it) is unmapped.
     {
         std::lock_guard lock(g_ownedMutex);
-        Owned()[context].insert(extension);
+        Owned()[context].insert(ownedKey);
     }
     context->OnUnload([context, extension] {
         Editor::EditorAssetTypes().Unregister(extension);
         std::lock_guard lock(g_ownedMutex);
-        Owned().erase(context);
+        if (auto owned = Owned().find(context); owned != Owned().end()) { owned->second.erase(ownedKey); if (owned->second.empty()) Owned().erase(owned); }
     });
     return AE_OK;
 }
@@ -77,7 +80,7 @@ AeResult WriteAssetFile(const AeHost* host, const char* absolutePath, const std:
     {
         std::lock_guard lock(g_ownedMutex);
         const auto owned = Owned().find(context);
-        if (owned == Owned().end() || !owned->second.contains(path.extension().string())) {
+        if (owned == Owned().end() || !owned->second.contains(path.extension().string() + "#" + std::to_string(kind))) {
             return AE_ERR_DENIED;
         }
     }
