@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
+#include "asset_type_registry.h"
 
 #include "montage_sequencer_component.h"
 #include "glfw_window_handle.h"
