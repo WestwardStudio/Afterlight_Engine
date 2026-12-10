@@ -76,9 +76,10 @@ struct Fixture final {
     std::vector<LibraryClip> bindings{{"slow", kSlowGuid}, {"fast", kFastGuid}};
     PoseSchema schema = MoveSchema();
 
-    bool Build() {
+    bool Build(const Native::Quantization quantization = Native::Quantization::Float32) {
         const std::vector<BuildClip> clips{BuildClip{slow.get(), true, 1U, {}}, BuildClip{fast.get(), true, 2U, {}}};
         BuildOptions options;
+        options.quantization = quantization;
         options.index = IndexChoice::VpTree;
         database = std::make_shared<PoseDatabase>();
         return BuildPoseDatabase(schema, clips, options, *database).IsOk();
@@ -1374,6 +1375,50 @@ TEST_F(PoseSearchNodeTest, CaptureDistinguishesACandidateFromThePoseThatContinue
     EXPECT_EQ(keep.selected, keep.continuing);
     EXPECT_LT(keep.candidateCost, keep.continuingCost);
     EXPECT_FALSE(keep.switched);
+}
+
+TEST_F(PoseSearchNodeTest, PerChannelTraceTotalsMatchRealSearchForPaddedAndQuantizedRows) {
+    for (const auto quantization : {Native::Quantization::Float32, Native::Quantization::UInt8}) {
+        SCOPED_TRACE(static_cast<unsigned>(quantization));
+        fixture.schema = TrajectorySchema();
+        auto& path = fixture.schema.channels.front();
+        path.offsetsSeconds = {0.4F, 0.8F};
+        path.weight = 1.8F;
+        auto velocity = MoveSchema().channels.front();
+        velocity.alignTo = 8U;
+        velocity.weight = 0.6F;
+        fixture.schema.channels.push_back(std::move(velocity));
+        ASSERT_TRUE(fixture.Build(quantization));
+        ASSERT_GT(fixture.database->Dimensions(), 7U) << "requires alignment padding";
+        library = std::make_shared<PoseDatabaseLibrary>();
+        Load();
+        auto settings = Standard();
+        settings.push_back(Text("predict.velocity", "move"));
+        const auto minimum = std::ranges::find(settings, "minimumSwitch", &NodeSetting::name);
+        ASSERT_NE(minimum, settings.end());
+        minimum->value = 1.0F;
+        MakeNode(settings);
+        node->SetTraceCapture(true);
+        SetMove(0.82F);
+        ASSERT_TRUE(Step());
+        SetMove(1.55F);
+        ASSERT_TRUE(Step());
+
+        const auto trace = node->TraceSnapshot();
+        ASSERT_EQ(trace.frames.size(), 2U);
+        ASSERT_EQ(trace.frames.front().channelCosts.size(), 2U);
+        EXPECT_EQ(trace.frames.front().channelCosts[0].continuing, -1.0F);
+        const auto& frame = trace.frames.back();
+        ASSERT_EQ(frame.channelCosts.size(), 2U);
+        ASSERT_GE(frame.candidate.row, 0);
+        ASSERT_GE(frame.continuing.row, 0);
+        EXPECT_EQ(frame.channelCosts[0].channelId, "path");
+        EXPECT_EQ(frame.channelCosts[1].channelId, "velocity");
+        EXPECT_GT(frame.channelCosts[0].candidate, 0.0F);
+        EXPECT_GT(frame.channelCosts[1].candidate, 0.0F);
+        EXPECT_NEAR(frame.channelCosts[0].candidate + frame.channelCosts[1].candidate, frame.candidateCost, 1.0e-4F);
+        EXPECT_NEAR(frame.channelCosts[0].continuing + frame.channelCosts[1].continuing, frame.continuingCost, 1.0e-4F);
+    }
 }
 
 TEST_F(RouterNodeTest, DecisionCaptureIsOptInBoundedAndNotCopiedToClones) {

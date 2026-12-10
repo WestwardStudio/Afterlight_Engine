@@ -42,6 +42,12 @@ typedef struct AeGraphStep {
     uint64_t playingClip;
     double playingTimeSeconds;
     int32_t playing;
+    /* Optional suffix, covered by structSize. A node ID is local to its actual owner, not a display name.
+     * Edit/preview evaluation has isLive=0 and no owner, even when it uses a copy of the same graph. */
+    uint32_t graphNodeId;
+    uint32_t ownerIndex;
+    uint32_t ownerGeneration;
+    int32_t isLive;
 } AeGraphStep;
 
 /* What a type asks the node to play. */

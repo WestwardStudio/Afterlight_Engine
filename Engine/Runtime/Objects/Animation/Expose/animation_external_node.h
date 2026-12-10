@@ -14,6 +14,7 @@
 
 #include "animation_graph_component.h"
 #include "asset_guid.h"
+#include "entity.h"
 
 namespace AE::Scene {
 
@@ -33,6 +34,8 @@ struct AnimationExternalContext final {
     Asset::AssetGuid playingClip{};
     double playingTimeSeconds = 0.0;
     bool playing = false;
+    /// The actual AnimationGraph component's entity while the game runs; never supplied by preview playback.
+    Entity liveOwner = kInvalidEntity;
 };
 
 /// What a type asks the node to play. Returned only when it wants a change; no answer means "keep going".

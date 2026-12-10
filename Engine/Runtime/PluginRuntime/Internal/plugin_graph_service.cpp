@@ -123,6 +123,12 @@ public:
         step.playingClip = context.playingClip.value;
         step.playingTimeSeconds = context.playingTimeSeconds;
         step.playing = context.playing ? 1 : 0;
+        step.graphNodeId = context.node.id;
+        if (context.liveOwner != Scene::kInvalidEntity) {
+            step.ownerIndex = context.liveOwner.index;
+            step.ownerGeneration = context.liveOwner.generation;
+            step.isLive = 1;
+        }
         AeGraphPlayback out{};
         out.structSize = sizeof(out);
         if (m_binding->type.step(m_binding->type.user, m_handle, &view, &step, &out) == 0) {

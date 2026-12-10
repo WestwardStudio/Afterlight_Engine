@@ -160,6 +160,14 @@ struct PoseSearchTraceRow final {
     bool operator==(const PoseSearchTraceRow&) const = default;
 };
 
+/// Squared normalized/weighted contributions, in schema order. Missing rows use -1, not zero.
+struct PoseSearchTraceChannelCost final {
+    std::string channelId;
+    float continuing = -1.0F;
+    float candidate = -1.0F;
+    bool operator==(const PoseSearchTraceChannelCost&) const = default;
+};
+
 /// One actual runtime decision. A router's pending match need not be the database that was searched.
 struct PoseSearchTraceFrame final {
     std::uint64_t inputFrame = 0U;
@@ -180,6 +188,7 @@ struct PoseSearchTraceFrame final {
     bool searched = false;
     bool fromCache = false;
     bool switched = false;
+    std::vector<PoseSearchTraceChannelCost> channelCosts;
     bool operator==(const PoseSearchTraceFrame&) const = default;
 };
 

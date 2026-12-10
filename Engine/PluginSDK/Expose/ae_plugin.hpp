@@ -1580,6 +1580,20 @@ inline AeResult ReleaseCharacterClip(const std::uint64_t entity, const float fad
     return CharacterClipState{state.active != 0, state.atEnd != 0, state.clip, state.timeSeconds, state.weight};
 }
 
+struct LiveGraphOwner final {
+    std::uint32_t index = 0U;
+    std::uint32_t generation = 0U;
+    std::uint32_t nodeId = 0U;
+    bool operator==(const LiveGraphOwner&) const = default;
+};
+
+[[nodiscard]] inline std::optional<LiveGraphOwner> GraphLiveOwner(const AeGraphStep& step) noexcept {
+    if (step.structSize < offsetof(AeGraphStep, isLive) + sizeof(step.isLive) || step.isLive == 0) {
+        return std::nullopt;
+    }
+    return LiveGraphOwner{step.ownerIndex, step.ownerGeneration, step.graphNodeId};
+}
+
 class GraphContext final {
 public:
     explicit GraphContext(const AeGraphStepContext* context) : m_context(context) {}

@@ -850,13 +850,13 @@ public:
         decision.route = m_route;
         if (outcome.found == 0U) {
             decision.reason = PoseSearchReason::NoCandidate;
-            PublishDecision(std::move(decision), playingRow, -1, true);
+            PublishDecision(std::move(decision), playingRow, -1, true, query);
             return std::nullopt;
         }
         if (best == nullptr) {
             decision.reason = skippedNeighbor ? PoseSearchReason::AlreadyBest : PoseSearchReason::NoCandidate;
             decision.row = playingRow;
-            PublishDecision(std::move(decision), playingRow, -1, true);
+            PublishDecision(std::move(decision), playingRow, -1, true, query);
             return std::nullopt;
         }
         decision.candidateCost = best->distance;
@@ -883,7 +883,7 @@ public:
             decision.row = playingRow;
         }
         if (!take) {
-            PublishDecision(std::move(decision), playingRow, best->row, true);
+            PublishDecision(std::move(decision), playingRow, best->row, true, query);
             return std::nullopt;
         }
 
@@ -892,7 +892,7 @@ public:
         decision.clipId = database.Clips()[sample.clip].id;
         decision.timeSeconds = sample.time;
         decision.switched = true;
-        PublishDecision(std::move(decision), playingRow, best->row, true);
+        PublishDecision(std::move(decision), playingRow, best->row, true, query);
         m_sinceSwitch = 0.0F;
         m_routeChanged = false;
 
@@ -914,6 +914,7 @@ private:
         std::string requestedDatabase;
         ClipGuid playingClip = 0U;
         double playingTimeSeconds = 0.0;
+        std::vector<float> rowScratch;
     };
 
     [[nodiscard]] static SearchSettings MakeCacheSettings(const Settings& settings, const SearchSettings& defaults) {
@@ -931,8 +932,54 @@ private:
         return {row, m_entry->clipGuids[sample.clip], m_entry->database->Clips()[sample.clip].id, sample.time};
     }
 
+    void TraceChannelCosts(PoseSearchTraceFrame& frame, const std::span<const float> query) {
+        if (query.empty() || !m_entry) {
+            return;
+        }
+        const PoseDatabase& database = *m_entry->database;
+        if (query.size() != database.Dimensions()) {
+            return;
+        }
+        auto& row = m_trace->rowScratch;
+        const auto contribute = [&](const PoseSearchTraceRow& ref, const bool playing) {
+            if (ref.row < 0) {
+                return;
+            }
+            row.resize(query.size());
+            if (!database.ReadRow(static_cast<std::uint32_t>(ref.row), row)) {
+                return;
+            }
+            if (frame.channelCosts.empty()) {
+                const auto& channels = database.Schema().channels;
+                frame.channelCosts.reserve(channels.size());
+                for (const FeatureChannel& channel : channels) {
+                    frame.channelCosts.push_back({channel.id});
+                }
+            }
+            for (auto& cost : frame.channelCosts) {
+                (playing ? cost.continuing : cost.candidate) = 0.0F;
+            }
+            std::size_t first = 0U;
+            for (const FeatureBlock& block : database.Compiled().blocks) {
+                const std::uint32_t width = ChannelKindDimensions(block.kind);
+                if (block.channelIndex >= 0) {
+                    auto& channel = frame.channelCosts[static_cast<std::size_t>(block.channelIndex)];
+                    float& cost = playing ? channel.continuing : channel.candidate;
+                    for (std::size_t i = first; i < first + width; ++i) {
+                        const float delta = query[i] - row[i];
+                        cost += delta * delta;
+                    }
+                }
+                first += width;  // alignment padding belongs to no channel and contributes no distance
+            }
+        };
+        // Use the actual normalized query and its exact rows, not another search or a re-normalized input.
+        contribute(frame.continuing, true);
+        contribute(frame.candidate, false);
+    }
+
     void PublishDecision(PoseSearchDecision decision, const std::int64_t continuing, const std::int64_t candidate,
-                         const bool searched) {
+                         const bool searched, const std::span<const float> query = {}) {
         m_decision = std::move(decision);
         if (!m_trace) {
             return;
@@ -956,6 +1003,7 @@ private:
         frame.searched = searched;
         frame.fromCache = m_decision.fromCache;
         frame.switched = m_decision.switched;
+        TraceChannelCosts(frame, query);
         if (m_trace->frames.size() == kPoseSearchTraceCapacity) {
             m_trace->frames.pop_front();
             ++m_trace->dropped;
