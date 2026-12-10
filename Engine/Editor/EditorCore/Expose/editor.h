@@ -2841,7 +2841,7 @@ private:
     /// the project can ship the same thing.
     [[nodiscard]] Asset::AssetGuid PublishTextureSource(const std::filesystem::path& absolutePath);
     /// The source image a texture is made from: itself when it is one, else the image of the same name
-    /// beside a `.aetex` (where publishing puts it). Empty when there is none.
+    /// beside a `.asset` (where publishing puts it). Empty when there is none.
     [[nodiscard]] static std::filesystem::path FindTextureSource(const std::filesystem::path& texturePath);
     /// How the source image `source` is imported: its `.aeimport` sidecar when it has one, else the defaults.
     [[nodiscard]] static Asset::TextureImportSettings LoadTextureImportSettings(const std::filesystem::path& source);
