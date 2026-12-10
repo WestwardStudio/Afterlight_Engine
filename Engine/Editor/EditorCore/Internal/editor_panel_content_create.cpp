@@ -38,6 +38,7 @@
 
 #include <nlohmann/json.hpp>
 #include "ae_file_envelope.h"
+#include "asset_type_registry.h"
 #include "shader_asset.h"
 
 #include "name_component.h"
