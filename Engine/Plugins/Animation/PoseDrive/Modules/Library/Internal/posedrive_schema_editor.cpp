@@ -36,17 +36,12 @@ std::string Offsets(const std::vector<float>& v){std::string s;for(float x:v)s+=
 ae::Widget Label(const std::string& s){auto w=ae::Label(s);w.Font("small").Color("dim");return w;}
 ae::Slot Center(){return ae::Slot::Aligned(AE_ALIGN_START,AE_ALIGN_CENTER);}
 ae::Widget Row(const std::string& name,const ae::Widget& field){auto r=ae::HBox(8);auto l=ae::Label(name);l.FixedWidth(110).Color("dim");r.Add(l,Center());r.Add(field,ae::Slot::Fill().Stretch(1));return r;}
-template<class Fn> auto Guard(std::weak_ptr<SchemaEditor> weak, Fn fn) {
-    return [weak, fn = std::move(fn)](auto&&... args)
-        -> decltype(fn(std::declval<SchemaEditor&>(), std::forward<decltype(args)>(args)...)) {
-        using Result = decltype(fn(std::declval<SchemaEditor&>(), std::forward<decltype(args)>(args)...));
-        if (auto editor = weak.lock()) {
-            if constexpr (std::is_void_v<Result>) {
-                fn(*editor, std::forward<decltype(args)>(args)...);
-                return;
-            } else {
-                return fn(*editor, std::forward<decltype(args)>(args)...);
-            }
+template<class Fn>
+[[nodiscard]] auto Guard(const std::weak_ptr<SchemaEditor>& weak, Fn fn) {
+    return [weak, fn = std::move(fn)](auto&&... args) {
+        using Result = std::invoke_result_t<const Fn&, SchemaEditor&, decltype(args)&...>;
+        if (const std::shared_ptr<SchemaEditor> editor = weak.lock()) {
+            return fn(*editor, args...);
         }
         if constexpr (!std::is_void_v<Result>) return Result{};
     };
