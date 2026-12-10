@@ -149,7 +149,8 @@ constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, 
 }
 
 [[nodiscard]] bool MatchesClipFilter(const DocumentClip& clip, const std::string& query) {
-    if (query.empty()) return true;
+    if (Trim(query).empty()) return true;
+
     std::string searchable = Lower(clip.name);
     const auto append = [&searchable](const std::vector<std::string>& values) {
         for (const std::string& value : values) searchable += " " + Lower(value);
@@ -168,16 +169,81 @@ constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, 
         searchable += " " + std::to_string(clip.boneTrackCount) + " bones";
         searchable += " " + std::to_string(clip.restBoneCount) + " restbones";
     }
-    // Every word must match. This lets a user combine e.g. "walk skeletal conformed" without
-    // requiring the words to be adjacent in the clip name.
+
+    const auto hasTag = [&clip](const std::string& value) {
+        return std::ranges::any_of(clip.tags, [&](const std::string& tag) {
+            return Lower(tag).find(value) != std::string::npos;
+        });
+    };
+    const auto numericMatch = [](const std::string& token, const std::string& key, const double actual) {
+        if (!token.starts_with(key)) return std::optional<bool>{};
+        const std::string expression = token.substr(key.size());
+        std::size_t opSize = 0U;
+        enum class Op { Equal, Greater, GreaterEqual, Less, LessEqual } op = Op::Equal;
+        if (expression.starts_with(">=")) { op = Op::GreaterEqual; opSize = 2U; }
+        else if (expression.starts_with("<=")) { op = Op::LessEqual; opSize = 2U; }
+        else if (expression.starts_with(">")) { op = Op::Greater; opSize = 1U; }
+        else if (expression.starts_with("<")) { op = Op::Less; opSize = 1U; }
+        else if (expression.starts_with("=")) { op = Op::Equal; opSize = 1U; }
+        else return std::optional<bool>{};
+        float expected = 0.0F;
+        if (!ParseFloat(std::string_view(expression).substr(opSize), expected)) return std::optional<bool>{false};
+        switch (op) {
+        case Op::Equal: return std::optional<bool>{std::abs(actual - expected) <= 0.0001};
+        case Op::Greater: return std::optional<bool>{actual > expected};
+        case Op::GreaterEqual: return std::optional<bool>{actual >= expected};
+        case Op::Less: return std::optional<bool>{actual < expected};
+        case Op::LessEqual: return std::optional<bool>{actual <= expected};
+        }
+        return std::optional<bool>{false};
+    };
+
+    // All terms are ANDed. Field terms provide precise filters; plain terms search names,
+    // tags, requirements and the metadata that is actually available from the host.
+    const std::string normalized = Lower(query);
     std::size_t start = 0U;
-    while (start < query.size()) {
-        while (start < query.size() && std::isspace(static_cast<unsigned char>(query[start])) != 0) ++start;
-        if (start == query.size()) break;
-        std::size_t end = start;
-        while (end < query.size() && std::isspace(static_cast<unsigned char>(query[end])) == 0) ++end;
-        if (searchable.find(query.substr(start, end - start)) == std::string::npos) return false;
-        start = end;
+    while (start < normalized.size()) {
+        while (start < normalized.size() && std::isspace(static_cast<unsigned char>(normalized[start])) != 0) ++start;
+        if (start == normalized.size()) break;
+        std::size_t finish = start;
+        while (finish < normalized.size() && std::isspace(static_cast<unsigned char>(normalized[finish])) == 0) ++finish;
+        const std::string token = normalized.substr(start, finish - start);
+        bool matched = false;
+
+        if (token.starts_with("tag:")) {
+            matched = hasTag(token.substr(4U));
+        } else if (token.starts_with("needs:")) {
+            matched = std::ranges::any_of(clip.requirements, [&](const std::string& value) {
+                return Lower(value).find(token.substr(6U)) != std::string::npos;
+            });
+        } else if (token == "status:missing" || token == "missing:true") {
+            matched = clip.missing;
+        } else if (token == "status:ready" || token == "missing:false") {
+            matched = !clip.missing && clip.metadataValid;
+        } else if (token == "status:unknown") {
+            matched = !clip.missing && !clip.metadataValid;
+        } else if (token == "type:skeletal" || token == "type:bone") {
+            matched = clip.metadataValid && clip.hasBones;
+        } else if (token == "type:object") {
+            matched = clip.metadataValid && (clip.objectSampleCount > 0U || clip.objectTrackCount > 0U);
+        } else if (token == "type:facial" || token == "type:morph") {
+            matched = clip.metadataValid && clip.morphTrackCount > 0U;
+        } else if (token == "conformed:true") {
+            matched = clip.metadataValid && clip.conformed;
+        } else if (token == "conformed:false") {
+            matched = clip.metadataValid && !clip.conformed;
+        } else if (const auto value = numericMatch(token, "duration", clip.durationSeconds); value.has_value()) {
+            matched = clip.metadataValid && *value;
+        } else if (const auto value = numericMatch(token, "events", static_cast<double>(clip.eventCount)); value.has_value()) {
+            matched = clip.metadataValid && *value;
+        } else if (const auto value = numericMatch(token, "bones", static_cast<double>(clip.restBoneCount)); value.has_value()) {
+            matched = clip.metadataValid && *value;
+        } else {
+            matched = searchable.find(token) != std::string::npos;
+        }
+
+        if (!matched) return false;
+        start = finish;
     }
     return true;
 }
