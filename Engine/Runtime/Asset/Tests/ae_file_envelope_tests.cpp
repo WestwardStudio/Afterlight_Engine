@@ -48,6 +48,27 @@ TEST(AeFileEnvelopeTest, WriteThenRead_RoundTripsPayloadAndAssetKind) {
     std::filesystem::remove(path);
 }
 
+TEST(AeFileEnvelopeTest, ReadHeader_ReportsKindWithoutLoadingPayload) {
+    const std::filesystem::path path = "ae_file_envelope_tests_header.asset";
+    std::filesystem::remove(path);
+    ASSERT_TRUE(WriteAeFile(path, AssetKind::Mesh, MakePayload("large payload placeholder")));
+    const auto header = ReadAeFileHeader(path);
+    ASSERT_TRUE(header.has_value());
+    EXPECT_EQ(header->assetType, AssetKind::Mesh);
+    EXPECT_EQ(header->version, 1U);
+    EXPECT_EQ(header->compressionMethod, 0U);
+    std::filesystem::remove(path);
+}
+
+TEST(AeFileEnvelopeTest, ReadHeader_RejectsTruncatedDeclaredPayload) {
+    const std::filesystem::path path = "ae_file_envelope_tests_header_truncated.asset";
+    std::filesystem::remove(path);
+    ASSERT_TRUE(WriteAeFile(path, AssetKind::Mesh, MakePayload("payload")));
+    std::filesystem::resize_file(path, kAeFileEnvelopeHeaderBytes);
+    EXPECT_FALSE(ReadAeFileHeader(path).has_value());
+    std::filesystem::remove(path);
+}
+
 TEST(AeFileEnvelopeTest, WriteThenRead_EmptyPayload_RoundTrips) {
     const std::filesystem::path path = "ae_file_envelope_tests_empty.aeblob";
     std::filesystem::remove(path);
