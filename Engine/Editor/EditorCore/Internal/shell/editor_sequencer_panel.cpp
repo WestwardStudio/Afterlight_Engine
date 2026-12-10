@@ -661,7 +661,7 @@ void EditorSequencerPanel::ShowClipMenu() {
         bool anyClip = false;
         for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
             if (entry.kind != Asset::ProjectFileEntryKind::File ||
-                Asset::ExpectedAssetKindForPath(snapshot.contentRoot / entry.relativePath) != Asset::AssetKind::Animation {
+                Asset::ExpectedAssetKindForPath(snapshot.contentRoot / entry.relativePath) != Asset::AssetKind::Animation) {
                 continue;
             }
             if (entry.registeredAssetGuid.has_value() &&
