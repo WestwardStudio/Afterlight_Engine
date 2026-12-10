@@ -1973,6 +1973,54 @@ static void testBlueprintInteraction(Application& app) {
 
 // A touch host cancels a press by lifting the button far off-screen (Android: -100000) when a second
 // finger or a long press takes over: a node drag in progress goes back, a marquee keeps the selection.
+static void testClippedBlueprintNodeSettings(Application& app) {
+  SECTION("clipped_blueprint_node_settings");
+  app.closeAllPopups();
+  app.hostResize(600, 320);
+  auto graph = make<BlueprintGraph>();
+  app.setRoot(graph);
+  graph->clear();
+  BlueprintGraph::Features features;
+  features.toolbar = true;
+  features.crumbs = false;
+  features.minimap = true;
+  graph->setFeatures(features);
+  graph->setView({0, 0}, 1.0f);
+
+  // Like Pose Search, the settings are taller than the graph pane. The
+  // first visible row must still edit, and hidden rows must not steal clicks.
+  BlueprintNode node;
+  node.id = 1;
+  node.title = "Search settings";
+  node.pos = {40, 16};
+  node.bodyW = 500;
+  node.bodyH = 580;
+  graph->addNode(node);
+  auto body = vbox(0.f);
+  auto interval = make<NumberField>(0.1f, 0.01f, 2);
+  body->add(interval);
+  graph->setNodeBody(node.id, body);
+  app.tick(); app.render();
+
+  const Vec2 field = interval->rect().center();
+  CHECK(body->visible() && body->rect().bottom() > 320.f && field.y < 320.f);
+  CHECK(graph->hitTest(field) == interval.get());
+  app.hostMouseMove(field);
+  app.hostMouseButton(field, MouseButton::Left, true);
+  app.hostMouseButton(field, MouseButton::Left, false);
+  app.hostText("0.25");
+  app.hostKey(Key::Enter, 0, true);
+  CHECK(std::abs(interval->value() - 0.25f) < 0.001f);
+  const Vec2 minimap{520, 250};
+  CHECK(body->rect().contains(minimap) && graph->hitTest(minimap) == graph.get());
+
+  graph->setView({0, -100}, 1.0f);
+  app.tick(); app.render();
+  const Vec2 toolbar{80, 28};
+  CHECK(body->rect().contains(toolbar) && graph->hitTest(toolbar) == graph.get());
+  CHECK(graph->hitTest({80, 325}) == nullptr);
+}
+
 static void testBlueprintGestureCancel(Application& app) {
   SECTION("blueprint_gesture_cancel");
   app.closeAllPopups();
@@ -4502,6 +4550,7 @@ int main(int argc, char** argv) {
   testBlueprintEditing();
   testBlueprintPinValues(app);
   testBlueprintInteraction(app);
+  testClippedBlueprintNodeSettings(app);
   testBlueprintGestureCancel(app);
   testColorPickerWindow(app);
   testBlueprintGraphTypes(app);
