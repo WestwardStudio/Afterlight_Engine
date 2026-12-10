@@ -19,6 +19,7 @@
 
 #include "animation_clip_asset.h"
 #include "animation_library_asset.h"
+#include "asset_type_registry.h"
 
 namespace AE::Editor {
 namespace {
@@ -46,7 +47,12 @@ struct AnimationLibraryLoadPayload final {
 
 [[nodiscard]] bool IsAnimClipPath(const std::filesystem::path& path) {
     const std::string extension = LowerAscii(Utf8GenericString(path.extension()));
-    return extension == ".acast" || extension == ".acast";
+    if (extension != ".acast") {
+        return false;
+    }
+    // Animation clips and animation libraries share the .acast container extension. The
+    // envelope kind, not the filename alone, decides which one may be added as a clip.
+    return Asset::ExpectedAssetKindForPath(path) == Asset::AssetKind::Animation;
 }
 
 [[nodiscard]] std::string NormalizeRelativeFolderKey(const std::filesystem::path& folder) {
