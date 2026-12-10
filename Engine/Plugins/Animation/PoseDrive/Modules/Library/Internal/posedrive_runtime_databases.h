@@ -2,7 +2,11 @@
 
 #pragma once
 
+#include "posedrive_interaction_variants.h"
+
 #include <cstddef>
+#include <memory>
+#include <vector>
 #include <string>
 
 namespace AE::PoseDrive {
@@ -17,6 +21,9 @@ std::size_t LoadProjectDatabases();
 /// existed when the plugin loaded), but not more than once a second, so a node naming a database that does not exist
 /// costs nothing. True when `databaseId` is loaded afterwards.
 bool LoadProjectDatabaseIfMissing(const std::string& databaseId);
+
+[[nodiscard]] std::shared_ptr<const InteractionVariants> FindProjectInteractionVariants(const std::string& id);
+[[nodiscard]] std::vector<std::string> ProjectInteractionVariantAssetIds();
 
 /// Drops everything this loader put into `LoadedDatabases()` (the plugin is unloading).
 void UnloadProjectDatabases();

@@ -60,6 +60,11 @@ struct InteractionVariants final {
 /// Write a validated v2 asset. Returns an empty string if it is invalid or too large.
 [[nodiscard]] std::string WriteInteractionVariantsJson(const InteractionVariants& asset);
 
+/// Resolve an ordinary role-play variant and project the asset id and library into it.
+/// An empty selection is only unambiguous when there is exactly one ordinary variant.
+[[nodiscard]] std::string SelectRegularInteraction(const InteractionVariants& asset, std::string_view selection,
+                                                   InteractionSet& out);
+
 /// Read the old single-interaction file into one variant. Does not write or modify the source.
 [[nodiscard]] InteractionResult ImportSingleInteraction(std::string_view source, InteractionVariants& out);
 /// Read the old directed-interaction file into variants. Does not write or modify the source.

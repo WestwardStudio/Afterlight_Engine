@@ -315,15 +315,34 @@ public:
     }
     /// The only thing an author chooses is the interaction: its roles and its animation library are in it, and the role
     /// a character plays comes from the game at run time (the graph number `interaction.role`).
-    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode&) const override {
-        if (LoadedInteractions()->Count() == 0U) {
+    [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode& node) const override {
+        auto ids = ProjectInteractionVariantAssetIds();
+        if (LoadedInteractions()->Count() == 0U && ids.empty()) {
             static_cast<void>(LoadProjectDatabases());
+            ids = ProjectInteractionVariantAssetIds();
         }
-        std::vector<std::string> sets;
         for (const auto& set : LoadedInteractions()->All()) {
-            sets.push_back(set->id);
+            if (std::ranges::find(ids, set->id) == ids.end()) {
+                ids.push_back(set->id);
+            }
         }
-        return {ChoiceField("interaction.set", "Interaction", "The interaction (an .asset asset) this character plays a role of", std::move(sets))};
+        std::ranges::sort(ids);
+        std::vector<ae::GraphField> fields{ChoiceField("interaction.set", "Interaction",
+            "The Interaction asset this character plays a role of", std::move(ids))};
+        std::string id;
+        if (node.Text("interaction.set", id)) {
+            if (const auto asset = FindProjectInteractionVariants(id)) {
+                std::vector<std::string> variants;
+                for (const auto& variant : asset->variants) {
+                    if (!variant.directed) variants.push_back(variant.pair.id);
+                }
+                if (variants.size() > 1U) {
+                    fields.push_back(ChoiceField("interaction.variant", "Variant",
+                                                 "Which ordinary role-play variant this node uses", std::move(variants)));
+                }
+            }
+        }
+        return fields;
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
         return Resolve(node).problem;
@@ -354,15 +373,32 @@ private:
     static Resolved Resolve(const ae::GraphNode& node) {
         Resolved resolved;
         resolved.settings = ReadRoleSettings(node);
-        if (!resolved.settings.set.empty() && LoadedInteractions()->Find(resolved.settings.set) == nullptr) {
+        auto asset = FindProjectInteractionVariants(resolved.settings.set);
+        if (!resolved.settings.set.empty() && !asset && LoadedInteractions()->Find(resolved.settings.set) == nullptr) {
             static_cast<void>(LoadProjectDatabases());
+            asset = FindProjectInteractionVariants(resolved.settings.set);
         }
-        resolved.set = LoadedInteractions()->Find(resolved.settings.set);
+        if (asset) {
+            std::string selection;
+            static_cast<void>(node.Text("interaction.variant", selection));
+            InteractionSet selected;
+            resolved.problem = SelectRegularInteraction(*asset, selection, selected);
+            if (!resolved.problem.empty()) return resolved;
+            resolved.set = std::make_shared<const InteractionSet>(std::move(selected));
+        } else {
+            resolved.set = LoadedInteractions()->Find(resolved.settings.set);
+        }
         if (resolved.set != nullptr && !resolved.set->library.empty()) {
             resolved.names = ReadLibraryClipNames(resolved.set->library);
         }
-        const std::vector<ClipName>& names = resolved.names;
-        resolved.problem = ValidateInteractionNode(resolved.settings, *LoadedInteractions(), [&names](const std::string& id) { return ClipOfName(names, id); });
+        const auto clipOf = [&names = resolved.names](const std::string& id) { return ClipOfName(names, id); };
+        if (asset) {
+            InteractionLibrary single;
+            resolved.problem = single.Set(*resolved.set);
+            if (resolved.problem.empty()) resolved.problem = ValidateInteractionNode(resolved.settings, single, clipOf);
+        } else {
+            resolved.problem = ValidateInteractionNode(resolved.settings, *LoadedInteractions(), clipOf);
+        }
         return resolved;
     }
 };

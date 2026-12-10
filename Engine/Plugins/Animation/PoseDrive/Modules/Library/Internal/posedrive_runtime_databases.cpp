@@ -47,6 +47,7 @@ struct State final {
     /// The same for the interaction sets (typed `.asset` Interaction Set), by set id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> interactionsLoaded;
     std::map<std::filesystem::path, Stamp> interactionsRefused;
+    std::map<std::string, std::shared_ptr<const InteractionVariants>> versionedInteractions;
     /// The same for the takedown sets (typed `.asset` legacy Interaction/Takedown data), by set id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> takedownsLoaded;
     std::map<std::filesystem::path, Stamp> takedownsRefused;
@@ -276,7 +277,10 @@ void ScanEnvironments(State& state, const std::string& root) {
 /// Loads the project's interaction sets the same way.
 void ScanInteractions(State& state, const std::string& root) {
     std::set<std::string> present;
-    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
+    std::map<std::string, std::shared_ptr<const InteractionVariants>> versioned;
+    auto files = ae::ListFiles(".asset");
+    std::ranges::sort(files, {}, &ae::ProjectFile::path);
+    for (const ae::ProjectFile& file : files) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         Stamp stamp;
         if (!StampOf(absolute, stamp)) {
@@ -292,12 +296,25 @@ void ScanInteractions(State& state, const std::string& root) {
         };
         const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), AE_ASSET_KIND_POSE_INTERACTION);
         if (!payload) {
-            warn("it is not an interaction set file.");
+            // .asset is shared by unrelated types; a refused typed read is expected for those files.
             continue;
         }
         InteractionSet set;
-        if (const InteractionResult parsed = ParseInteractionSet(*payload, set); !parsed.IsValid()) {
-            warn(parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message);
+        if (!ParseInteractionSet(*payload, set).IsValid()) {
+            InteractionVariants asset;
+            const auto parsed = ParseInteractionVariants(*payload, asset);
+            if (!parsed.IsValid()) {
+                warn(parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message);
+                continue;
+            }
+            const std::string id = asset.id;
+            if (!versioned.contains(id)) {
+                versioned.emplace(id, std::make_shared<const InteractionVariants>(std::move(asset)));
+            } else {
+                // Select the first path on every scan, even after a file is removed.
+                ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", "Duplicate Interaction asset id: " + id);
+            }
+            state.interactionsRefused.erase(absolute);
             continue;
         }
         present.insert(set.id);
@@ -312,6 +329,7 @@ void ScanInteractions(State& state, const std::string& root) {
         state.interactionsRefused.erase(absolute);
         state.interactionsLoaded[set.id] = {absolute, stamp};
     }
+    state.versionedInteractions = std::move(versioned);
     for (auto it = state.interactionsLoaded.begin(); it != state.interactionsLoaded.end();) {
         if (present.contains(it->first)) {
             ++it;
@@ -443,6 +461,25 @@ bool LoadProjectDatabaseIfMissing(const std::string& databaseId) {
     return LoadedDatabases()->Find(databaseId) != nullptr;
 }
 
+std::shared_ptr<const InteractionVariants> FindProjectInteractionVariants(const std::string& id) {
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    const auto it = state.versionedInteractions.find(id);
+    return it == state.versionedInteractions.end() ? nullptr : it->second;
+}
+
+std::vector<std::string> ProjectInteractionVariantAssetIds() {
+    State& state = Shared();
+    std::scoped_lock lock(state.mutex);
+    std::vector<std::string> ids;
+    for (const auto& [id, asset] : state.versionedInteractions) {
+        if (std::ranges::any_of(asset->variants, [](const auto& variant) { return !variant.directed; })) {
+            ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
 void UnloadProjectDatabases() {
     State& state = Shared();
     std::scoped_lock lock(state.mutex);
@@ -470,6 +507,7 @@ void UnloadProjectDatabases() {
         LoadedInteractions()->Remove(entry.first);
     }
     state.interactionsLoaded.clear();
+    state.versionedInteractions.clear();
     state.interactionsRefused.clear();
     for (const auto& entry : state.takedownsLoaded) {
         LoadedTakedowns()->Remove(entry.first);

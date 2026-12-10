@@ -65,4 +65,27 @@ InteractionResult ImportLegacyDirectedInteraction(const std::string_view source,
     return result;
 }
 
+std::string SelectRegularInteraction(const InteractionVariants& asset, const std::string_view selection,
+                                     InteractionSet& out) {
+    const InteractionVariant* selected = nullptr;
+    for (const auto& variant : asset.variants) {
+        if (variant.directed || (!selection.empty() && variant.pair.id != selection)) {
+            continue;
+        }
+        if (selected != nullptr) {
+            return "choose an Interaction variant";
+        }
+        selected = &variant;
+    }
+    if (selected == nullptr) {
+        return selection.empty() ? "this asset has no ordinary role-play variants"
+                                 : "the selected ordinary Interaction variant could not be found";
+    }
+    InteractionSet view = selected->pair;
+    view.id = asset.id;
+    view.library = asset.library;
+    out = std::move(view);
+    return {};
+}
+
 } // namespace AE::PoseDrive

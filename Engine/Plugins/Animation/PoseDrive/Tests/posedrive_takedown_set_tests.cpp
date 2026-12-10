@@ -159,6 +159,29 @@ TEST(InteractionVariantsTest, RejectsDuplicateIdsInvalidDirectedInputsAndUnknown
     EXPECT_EQ(loaded, asset);
 }
 
+TEST(InteractionVariantsTest, ProjectsSelectedOrdinaryVariantUsingSharedAssetIdentity) {
+    InteractionVariants asset;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(MakeSet()), asset).IsValid());
+    asset.library = "Animations/moves.acast";
+    InteractionSet regular = asset.variants.front().pair;
+    regular.id = "greet";
+    asset.variants.push_back({regular, std::nullopt});
+    InteractionSet view;
+    EXPECT_EQ(SelectRegularInteraction(asset, "", view), "");
+    EXPECT_EQ(view.id, asset.id);
+    EXPECT_EQ(view.library, asset.library);
+    EXPECT_EQ(view.roles, regular.roles);
+    const InteractionSet previous = view;
+    EXPECT_FALSE(SelectRegularInteraction(asset, "rear", view).empty()) << "directed variants use their own session path";
+    EXPECT_EQ(view, previous);
+    regular.id = "return";
+    regular.roles[0].clip = "return-clip";
+    asset.variants.push_back({regular, std::nullopt});
+    EXPECT_FALSE(SelectRegularInteraction(asset, "", view).empty()) << "an ambiguous default must not pick silently";
+    EXPECT_EQ(SelectRegularInteraction(asset, "return", view), "");
+    EXPECT_EQ(view.roles[0].clip, "return-clip");
+}
+
 TEST(TakedownSetTest, OptionalPartsHaveDefaults) {
     const std::string json = R"({"schemaVersion":1,"id":"x","rows":[{"id":"r","attacker":"a","victim":"v","pair":{"roles":[
         {"id":"a","clip":"ca"},{"id":"v","clip":"cv"}]}}]})";
