@@ -6,6 +6,7 @@
 #include "prism/Icons.h"
 #include "prism/Widget.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -24,6 +25,8 @@ class EditorHost;
 struct EditorAssetTypeExtension final {
     /// The file extension with its dot, lower case (".aeposedb").
     std::string extension;
+    /// Envelope AssetKind; zero denotes a non-envelope extension-only type.
+    std::uint32_t assetKind = 0U;
     /// The name the Add menu and the type column show ("Pose Database").
     std::string label;
     /// The Add menu submenu the entry goes under ("Animation").
@@ -87,9 +90,9 @@ public:
     /// False when the extension is empty, not dotted lower case, or already registered.
     [[nodiscard]] bool Register(EditorAssetTypeExtension extension);
     /// Removes the extension's entry; false when there is none.
-    bool Unregister(const std::string& extension);
+    bool Unregister(const std::string& extension, std::uint32_t assetKind = 0U);
     /// A copy of the entry, or an entry with an empty extension when none is registered.
-    [[nodiscard]] EditorAssetTypeExtension Find(const std::string& extension) const;
+    [[nodiscard]] EditorAssetTypeExtension Find(const std::string& extension, std::uint32_t assetKind = 0U) const;
     /// All entries, in registration order.
     [[nodiscard]] std::vector<EditorAssetTypeExtension> List() const;
     [[nodiscard]] std::size_t Count() const;
