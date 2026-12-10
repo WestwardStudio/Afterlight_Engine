@@ -7,6 +7,7 @@
 // is pointed at a rigged model, and pointing it again (Reload) picks up an edited rig.
 
 #include "editor.h"
+#include "asset_type_registry.h"
 #include "model_animations.h"
 #include "skeleton_asset.h"
 #include "mesh_asset.h"
@@ -88,10 +89,10 @@ namespace {
     Asset::MeshAsset mesh;
     const bool hasMesh = Asset::LoadMeshAsset(importedPath, mesh);
     std::filesystem::path skeletonPath = importedPath;
-    skeletonPath.replace_extension(".askl");
+    skeletonPath.replace_extension(".arig");
         std::error_code skeletonError;
         if (!std::filesystem::is_regular_file(skeletonPath, skeletonError)) {
-            skeletonPath.replace_extension(".aeskel");
+            skeletonPath.replace_extension(".arig");
             skeletonError.clear();
         }
     Asset::SkeletonAsset skeletonAsset;
@@ -197,7 +198,7 @@ std::optional<Asset::GltfSkeleton> Editor::ReadSkeletonForModelFile(
     // First, prefer the sibling .aeskel rig authored directly for this model (including Retarget's
     // A-pose humanoid skeleton), with matching joint hierarchy, binds, and scale.
     std::filesystem::path skelPath = importedPath;
-    skelPath.replace_extension(".aeskel");
+    skelPath.replace_extension(".arig");
     Asset::SkeletonAsset skelAsset;
     const auto sameJoints = [&] {
         if (meshPtr == nullptr || meshPtr->joints.size() != skelAsset.joints.size()) {
@@ -255,7 +256,7 @@ std::optional<Asset::GltfSkeleton> Editor::ReadSkeletonForSource(const std::file
     // their humanoid A-pose rig whether referenced by source (.fbx/.glb) or directly by .aemodel.
     std::string ext = relativeSource.extension().string();
     std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext == ".aemodel") {
+    if (ext == ".asset" && Asset::ExpectedAssetKindForPath(relativeSource.is_absolute() ? relativeSource : (m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource)) == Asset::AssetKind::Mesh) {
         const std::filesystem::path modelPath =
             relativeSource.is_absolute()
                 ? relativeSource
@@ -278,7 +279,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
                                                 const std::filesystem::path& relativeClip) {
     std::string sourceExt = relativeSource.extension().string();
     std::ranges::transform(sourceExt, sourceExt.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const bool isDirectUvModel = sourceExt == ".aemodel" || sourceExt == ".amdl";
+    const bool isDirectUvModel = sourceExt == ".asset" || sourceExt == ".asset";
     if (!IsAuthoringCommandAllowed() || (!IsModelSourcePath(relativeSource) && !isDirectUvModel)) {
         return Scene::kInvalidEntity;
     }
@@ -344,7 +345,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
             if (!clips.empty() && Asset::SplitEmbeddedClipPath(clips.front(), fragmentModel, fragmentTake)) {
                 break;   // the takes are in the model: no loose files to gather
             }
-            if ((entry.path().extension() == ".aeanim" || entry.path().extension() == ".aanm") &&
+            if (Asset::ExpectedAssetKindForPath(entry.path()) == Asset::AssetKind::Animation &&
                 (name.starts_with(prefix) || entry.path().stem() == source.stem())) {
                 clips.push_back(entry.path());
             }
@@ -444,7 +445,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
                     obj.mesh = entry.value("mesh", false);
                     const std::string part = entry.value("part", std::string{});
                     if (!part.empty()) {
-                        obj.partPath = importedModel.parent_path() / (importedModel.stem().string() + ".part-" + part + ".aemodel");
+                        obj.partPath = importedModel.parent_path() / (importedModel.stem().string() + ".part-" + part + ".asset");
                         usable = usable && std::filesystem::is_regular_file(obj.partPath, error);
                     }
                     usable = usable && !obj.name.empty() && obj.parent < static_cast<std::int32_t>(modelObjects.size());
@@ -462,7 +463,7 @@ Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSour
             for (const std::filesystem::directory_entry& entry :
                  std::filesystem::directory_iterator(importedModel.parent_path(), listError)) {
                 const std::string name = entry.path().filename().string();
-                if (entry.is_regular_file(listError) && entry.path().extension() == ".aemodel" &&
+                if (entry.is_regular_file(listError) && entry.path().extension() == ".asset" &&
                     name.rfind(partPrefix, 0U) == 0U) {
                     const std::string partName = entry.path().stem().string().substr(partPrefix.size());
                     if (!partName.empty()) {
@@ -584,7 +585,7 @@ bool Editor::RequestBindSelectedSkeletonSource(const std::filesystem::path& rela
     std::string extension = relativeSource.extension().string();
     std::ranges::transform(extension, extension.begin(),
                            [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const bool directImportedModel = extension == ".aemodel";
+    const bool directImportedModel = Asset::ExpectedAssetKindForPath(sourcePath) == Asset::AssetKind::Mesh;
     const std::filesystem::path importedPath = directImportedModel
         ? sourcePath
         : (IsModelSourcePath(relativeSource) ? GetImportedModelPath(relativeSource) : std::filesystem::path{});
