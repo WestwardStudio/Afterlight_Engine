@@ -41,6 +41,21 @@ inline constexpr std::uint32_t kPoseDatabaseKind = 20U;
 /// An asset's id: the 64-bit guid the engine's asset registry knows it by (0 is none).
 using AssetId = std::uint64_t;
 
+/// Lightweight clip metadata supplied by the host asset system.
+struct ClipFileSummary final {
+    bool valid = false;
+    bool conformed = false;
+    bool hasRest = false;
+    bool hasBones = false;
+    double durationSeconds = 0.0;
+    std::size_t objectSampleCount = 0U;
+    std::size_t eventCount = 0U;
+    std::size_t boneTrackCount = 0U;
+    std::size_t objectTrackCount = 0U;
+    std::size_t restBoneCount = 0U;
+    std::size_t morphTrackCount = 0U;
+};
+
 /// Where the document finds and keeps things. The editor plugin fills it from the engine's services; a test fills it
 /// with files of its own. Every member is needed except `resolve` and `loadClip` for a document that is never built.
 struct DocumentIo final {
@@ -52,6 +67,8 @@ struct DocumentIo final {
     std::function<std::string(AssetId)> resolve;
     /// A clip file as PoseDrive's runtime sees a clip (null when it cannot be read).
     std::function<std::shared_ptr<const PoseClip>(const std::string& path)> loadClip;
+    /// Host-side metadata inspection; Runtime does not depend on engine asset internals.
+    std::function<bool(const std::string& path, ClipFileSummary& out)> inspectClip;
 };
 
 /// A new, valid `.asset` at `path`: the id taken from the file name, the starter schema, no library yet.
