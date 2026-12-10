@@ -241,20 +241,26 @@ ae::Widget InteractionEditor::BuildToolbar() {
         }
     }));
     row.Add(m_redoButton, Centre());
-    if (m_document.Variants().variants.size() > 1U) {
-        std::vector<std::string> labels;
-        for (const auto& variant : m_document.Variants().variants) {
-            labels.push_back(variant.pair.id);
-        }
-        m_variantCombo = ae::Combo(labels, static_cast<int>(m_document.SelectedVariant()));
-        m_variantCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
-            if (event.row >= 0 && self.m_document.SelectVariant(static_cast<std::size_t>(event.row))) {
-                self.Changed();
-            }
-        }));
-        row.Add(ae::Label("Variant"), Centre());
-        row.Add(m_variantCombo, Centre());
+    m_variantNames.clear();
+    for (const auto& variant : m_document.Variants().variants) {
+        m_variantNames.push_back(variant.pair.id);
     }
+    m_variantCombo = ae::Combo(m_variantNames, static_cast<int>(m_document.SelectedVariant()));
+    m_variantCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+        if (!self.m_syncingVariants && event.row >= 0 && self.m_document.SelectVariant(static_cast<std::size_t>(event.row))) {
+            self.Changed();
+        }
+    }));
+    m_variantLabel = ae::Label("Variant");
+    m_variantLabel.Visible(m_variantNames.size() > 1U);
+    m_variantCombo.Visible(m_variantNames.size() > 1U);
+    row.Add(m_variantLabel, Centre());
+    row.Add(m_variantCombo, Centre());
+
+    m_addDirectedVariantButton = ae::ToolButton("plus", "Copy the current two-role variant as a new directed variant", "Directed Variant");
+    m_addDirectedVariantButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.AddDirectedVariantDialog(); }));
+    m_addDirectedVariantButton.Enabled(m_document.Set().roles.size() == 2U);
+    row.Add(m_addDirectedVariantButton, Centre());
     m_directedSetupButton = ae::ToolButton("settings", "Roles, placement anchor and approach tolerances", "Directed Setup");
     m_directedSetupButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.DirectedSetupDialog(); }));
     const bool directed = m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value();
@@ -514,12 +520,6 @@ std::vector<std::string> InteractionEditor::GraphNumbersRead() const {
 }
 
 void InteractionEditor::Refresh() {
-    if (m_variantCombo) {
-        const auto selected = static_cast<int>(m_document.SelectedVariant());
-        if (m_variantCombo.SelectedIndex() != selected) {
-            m_variantCombo.Selected(selected);
-        }
-    }
     m_saveButton.Enabled(m_document.IsDirty());
     m_undoButton.Enabled(m_document.CanUndo());
     m_redoButton.Enabled(m_document.CanRedo());
@@ -528,6 +528,23 @@ void InteractionEditor::Refresh() {
     }
     if (m_shownRevision != m_revision) {
         m_shownRevision = m_revision;
+        std::vector<std::string> names;
+        for (const auto& variant : m_document.Variants().variants) {
+            names.push_back(variant.pair.id);
+        }
+        m_syncingVariants = true;
+        if (names != m_variantNames) {
+            m_variantNames = std::move(names);
+            m_variantCombo.Items(m_variantNames);
+        }
+        const auto selected = static_cast<int>(m_document.SelectedVariant());
+        if (m_variantCombo.SelectedIndex() != selected) {
+            m_variantCombo.Selected(selected);
+        }
+        m_syncingVariants = false;
+        m_variantLabel.Visible(m_variantNames.size() > 1U);
+        m_variantCombo.Visible(m_variantNames.size() > 1U);
+        m_addDirectedVariantButton.Enabled(m_document.Set().roles.size() == 2U);
         const bool directed = m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value();
         m_directedSetupButton.Visible(directed);
         m_directedExitsButton.Visible(directed);
@@ -1004,6 +1021,17 @@ void InteractionEditor::CorrectionDialog() {
                    420.0F);
 }
 
+void InteractionEditor::AddDirectedVariantDialog() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    const auto selected = m_document.SelectedVariant();
+    AskText("Add Directed Variant", "Variant name", m_document.Set().id + "-directed", "Add Copy",
+            [weak, selected](const std::string& id) {
+                if (const auto self = weak.lock(); self && self->m_document.SelectedVariant() == selected) {
+                    self->Report(self->m_document.AddDirectedVariant(id));
+                }
+            });
+}
+
 void InteractionEditor::DirectedSetupDialog() {
     const std::size_t selected = m_document.SelectedVariant();
     const auto& directed = m_document.Variants().variants[selected].directed;
@@ -1031,8 +1059,8 @@ void InteractionEditor::DirectedSetupDialog() {
     form.Add(Row("Initiator", initiator));
     form.Add(Row("Recipient", recipient));
     form.Add(Row("Placement anchor", anchor));
-    form.Add(Row("Distance tolerance (m)", distance));
-    form.Add(Row("Angle tolerance (rad)", angle));
+    form.Add(Row("Distance (m)", distance, "Approach distance tolerance"));
+    form.Add(Row("Angle (rad)", angle, "Approach angle tolerance"));
     const std::weak_ptr<InteractionEditor> weak = weak_from_this();
     ae::ShowDialog("Directed Setup", form,
                    {{"Cancel", false, {}},

@@ -98,6 +98,48 @@ TEST(InteractionDocumentTest, EditingOneVariantRetainsOtherPairsAndDirectedSetti
     EXPECT_EQ(saved.variants[1].pair.roles[0].clip, "new-clip");
 }
 
+TEST(InteractionDocumentTest, AddingDirectedVariantExplicitlyUpgradesAndPreservesTheOriginal) {
+    Rig rig;
+    const std::string path = "handshake.aeinteraction";
+    const auto originalFile = rig.files.files[path];
+    const auto original = rig.document.Variants();
+    InteractionSet v1;
+    ASSERT_TRUE(ParseInteractionSet(originalFile, v1).IsValid());
+    EXPECT_NE(rig.document.AddDirectedVariant(v1.id), "");
+    EXPECT_FALSE(rig.document.IsDirty());
+    ASSERT_EQ(rig.document.AddDirectedVariant("paired"), "");
+    ASSERT_EQ(rig.document.Variants().variants.size(), 2U);
+    EXPECT_EQ(rig.document.SelectedVariant(), 1U);
+    EXPECT_EQ(rig.document.Variants().variants[0], original.variants.front());
+    EXPECT_EQ(rig.document.Set().id, "paired");
+    const auto& added = rig.document.Variants().variants[1];
+    ASSERT_TRUE(added.directed.has_value());
+    EXPECT_EQ(added.directed->initiator, "leader");
+    EXPECT_EQ(added.directed->recipient, "partner");
+    EXPECT_EQ(added.pair.roles, v1.roles);
+    EXPECT_EQ(rig.files.files[path], originalFile);
+
+    ASSERT_TRUE(rig.document.Undo());
+    EXPECT_EQ(rig.document.SelectedVariant(), 0U);
+    EXPECT_EQ(rig.document.Variants(), original);
+    EXPECT_FALSE(rig.document.IsDirty());
+    ASSERT_TRUE(rig.document.Save().IsOk());
+    EXPECT_TRUE(ParseInteractionSet(rig.files.files[path], v1).IsValid());
+    ASSERT_TRUE(rig.document.Redo());
+    EXPECT_EQ(rig.document.SelectedVariant(), 1U);
+    ASSERT_TRUE(rig.document.Save().IsOk());
+    EXPECT_FALSE(ParseInteractionSet(rig.files.files[path], v1).IsValid());
+    ASSERT_TRUE(rig.document.Open(path).IsOk());
+    EXPECT_EQ(rig.document.Variants().variants[0], original.variants.front());
+    EXPECT_EQ(rig.document.Variants().variants.size(), 2U);
+
+    EXPECT_EQ(rig.document.AddRole("third"), "");
+    EXPECT_NE(rig.document.AddDirectedVariant("too-many"), "");
+    ASSERT_TRUE(rig.document.SelectVariant(1U));
+    ASSERT_EQ(rig.document.AddDirectedVariant("paired-copy"), "");
+    EXPECT_EQ(rig.document.Variants().variants[2].directed, rig.document.Variants().variants[1].directed);
+}
+
 TEST(InteractionDocumentTest, DirectedSetupEditsOneVariantAndRenamesRoleReferences) {
     Rig rig;
     InteractionSet pair = rig.document.Set();

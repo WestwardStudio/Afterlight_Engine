@@ -100,6 +100,7 @@ private:
     void LinkDialog(int link);
     void ConditionDialog(int condition);
     void CorrectionDialog();
+    void AddDirectedVariantDialog();
     void DirectedSetupDialog();
     void ShowDirectedExitsMenu();
     void DirectedExitDialog(DirectedExitPhase phase, DirectedParticipant participant);
@@ -161,6 +162,10 @@ private:
     ae::Widget m_clipRows;
     std::vector<ae::Widget> m_clipCombos;
     ae::Widget m_variantCombo;
+    ae::Widget m_variantLabel;
+    ae::Widget m_addDirectedVariantButton;
+    std::vector<std::string> m_variantNames;
+    bool m_syncingVariants = false;
     ae::Widget m_libraryCombo;
     ae::Widget m_testResult;
     ae::Table m_problems;

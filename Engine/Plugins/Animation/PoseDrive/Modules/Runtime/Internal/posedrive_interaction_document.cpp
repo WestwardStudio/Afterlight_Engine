@@ -150,7 +150,7 @@ DocumentResult InteractionDocument::Open(const std::filesystem::path& path) {
         }
     }
     m_open = true;
-    m_versionTwo = !isV1;
+    m_versionTwo = m_savedVersionTwo = !isV1;
     m_path = path;
     m_asset = std::move(asset);
     m_saved = m_asset;
@@ -187,6 +187,7 @@ DocumentResult InteractionDocument::Save() {
         return Fail(DocumentCode::CannotWrite, "Could not write " + PathToUtf8(m_path.filename()) + ".");
     }
     m_saved = m_asset;
+    m_savedVersionTwo = m_versionTwo;
     return {};
 }
 
@@ -209,17 +210,23 @@ std::string InteractionDocument::ApplyVariant(const std::function<std::string(In
     }
     copy.library = std::move(variant.pair.library);
     variant.pair.library.clear();
-    if (copy == m_asset) {
+    return CommitVariantEdit(std::move(copy), m_selected, m_versionTwo);
+}
+
+std::string InteractionDocument::CommitVariantEdit(InteractionVariants copy, const std::size_t selected, const bool versionTwo) {
+    if (copy == m_asset && versionTwo == m_versionTwo) {
         return {};
     }
     if (std::string problem = ValidateInteractionVariants(copy); !problem.empty()) {
         return problem;
     }
-    m_undo.push_back({std::move(m_asset), m_selected});
+    m_undo.push_back({std::move(m_asset), m_selected, m_versionTwo});
     if (m_undo.size() > kMaximumUndoSteps) {
         m_undo.erase(m_undo.begin());
     }
     m_asset = std::move(copy);
+    m_selected = selected;
+    m_versionTwo = versionTwo;
     RefreshSelected();
     m_redo.clear();
     return {};
@@ -229,9 +236,10 @@ bool InteractionDocument::Undo() {
     if (m_undo.empty()) {
         return false;
     }
-    m_redo.push_back({std::move(m_asset), m_selected});
+    m_redo.push_back({std::move(m_asset), m_selected, m_versionTwo});
     m_asset = std::move(m_undo.back().asset);
     m_selected = m_undo.back().selected;
+    m_versionTwo = m_undo.back().versionTwo;
     m_undo.pop_back();
     RefreshSelected();
     return true;
@@ -241,9 +249,10 @@ bool InteractionDocument::Redo() {
     if (m_redo.empty()) {
         return false;
     }
-    m_undo.push_back({std::move(m_asset), m_selected});
+    m_undo.push_back({std::move(m_asset), m_selected, m_versionTwo});
     m_asset = std::move(m_redo.back().asset);
     m_selected = m_redo.back().selected;
+    m_versionTwo = m_redo.back().versionTwo;
     m_redo.pop_back();
     RefreshSelected();
     return true;
@@ -264,6 +273,28 @@ std::string InteractionDocument::SetLibrary(const std::string& path) {
         set.library = path;
         return {};
     });
+}
+
+std::string InteractionDocument::AddDirectedVariant(const std::string& id) {
+    if (!m_open) {
+        return "There is no interaction set open.";
+    }
+    if (m_set.roles.size() != 2U) {
+        return "A directed variant needs exactly two roles.";
+    }
+    InteractionVariants copy = m_asset;
+    InteractionVariant added = copy.variants[m_selected];
+    added.pair.id = id;
+    if (!added.directed) {
+        DirectedInteractionProfile profile;
+        profile.initiator = LeaderOf(added.pair).id;
+        profile.recipient = added.pair.roles[0].id == profile.initiator ? added.pair.roles[1].id : added.pair.roles[0].id;
+        added.pair.leader = profile.initiator;
+        added.directed = std::move(profile);
+    }
+    const std::size_t selected = copy.variants.size();
+    copy.variants.push_back(std::move(added));
+    return CommitVariantEdit(std::move(copy), selected, true);
 }
 
 std::string InteractionDocument::SetDirectedApproach(const std::string& initiator, const std::string& recipient,
