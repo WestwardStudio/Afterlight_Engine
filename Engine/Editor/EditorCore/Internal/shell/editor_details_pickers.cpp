@@ -82,17 +82,17 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Animation};
-    } else if (has(".animationlibrary")) {
+    } else if (has(".animation-library")) {
         spec.title = "Animation Library";
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::AnimationLibrary};
-    } else if (has(".montagelibrary")) {
+    } else if (has(".montage-library")) {
         spec.title = "Motion Montage Library";
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::MontageLibrary};
-    } else if (has(".motionmontage")) {
+    } else if (has(".motion-montage")) {
         spec.title = "Motion Montage";
         spec.listed = {".acast"};
         spec.loadable = spec.listed;
@@ -102,6 +102,11 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.listed = {".asset", ".wav", ".ogg", ".mp3", ".flac"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Audio};
+    } else if (has(".entity")) {
+        spec.title = "Entity / Prefab";
+        spec.listed = {".asset"};
+        spec.loadable = spec.listed;
+        spec.assetKinds = {Asset::AssetKind::Prefab};
     } else if (has(".blueprint")) {
         spec.title = "Blueprint";
         spec.listed = {".acpp"};
