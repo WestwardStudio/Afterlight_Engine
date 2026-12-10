@@ -1081,9 +1081,9 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         // the project's files of those kinds, Load... and Import....
         constexpr std::string_view kFilePrefix = "file:";
         // The environment's sky is a slot too: Empty keeps the procedural sky, a panorama (a published
-        // .aetex or the source image) is sampled instead of it.
+        // typed .asset Texture or the source image) is sampled instead of it.
         const bool skySlot = property.customDrawerId == "sky:asset";
-        // The object's Blueprint, a slot too: a .aebp of the project, or Empty.
+        // The object's Blueprint, a slot too: a .acpp of the project, or Empty.
         const bool scriptSlot = property.customDrawerId == "script-slot";
         if (skySlot || scriptSlot || property.customDrawerId.rfind(kFilePrefix, 0U) == 0U) {
             std::vector<std::string> extensions;
