@@ -449,7 +449,6 @@ ae::Widget DatabaseEditor::BuildLeft() {
     ae::Widget filter = ae::TextInput("", "Search: name, tag:walk, type:skeletal, duration>=1");
     filter.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
         self.m_filter = event.text;
-        self.m_shownRevision = 0U;
     }));
     tools.Add(filter, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
     ae::Widget all = ae::Button("All");
@@ -806,7 +805,11 @@ void DatabaseEditor::Refresh() {
     m_undoButton.Enabled(m_document.CanUndo() && !building);
     m_redoButton.Enabled(m_document.CanRedo() && !building);
     m_buildButton.Text(building ? "Cancel Build" : "Build Database").Icon(building ? "stop" : "play");
-    if (m_shownRevision == m_revision && m_filter == m_shownFilter) {
+    if (m_shownRevision == m_revision) {
+        if (m_filter != m_shownFilter) {
+            m_shownFilter = m_filter;
+            RefreshClips();
+        }
         return;
     }
     m_shownRevision = m_revision;
