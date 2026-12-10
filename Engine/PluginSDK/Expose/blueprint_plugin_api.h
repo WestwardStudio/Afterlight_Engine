@@ -104,7 +104,7 @@ public:
     explicit BlueprintPluginManager(
         BlueprintPluginApiVersion hostApiVersion = kCurrentBlueprintPluginApiVersion) noexcept;
 
-    /// Discovers `.aebpplugin` manifest files in `directory` (non-recursive).
+    /// Discovers `.plugin` manifest files in `directory` (non-recursive).
     [[nodiscard]] std::vector<BlueprintPluginManifest> DiscoverManifests(
         const std::filesystem::path& directory) const;
 
