@@ -159,7 +159,7 @@ AssetImportSourceKind ClassifyImportSourceKindForExtension(const std::string_vie
     if (normalized == "txt") {
         return AssetImportSourceKind::PlainText;
     }
-    if (normalized == "asset") return AssetImportSourceKind::Unknown;
+    if (normalized == "asset") return AssetImportSourceKind::GenericAssetEnvelope;
     if (normalized == "acast") return AssetImportSourceKind::AnimationEnvelope;
     if (const EnvelopeExtensionEntry* const entry = FindEnvelopeExtensionEntry(normalized);
         entry != nullptr && entry->importSourceKind != AssetImportSourceKind::Unknown) {
@@ -191,6 +191,8 @@ AssetImportSourceKind ClassifyImportSourceKindForExtension(const std::string_vie
 
 std::string_view AssetImportSourceKindLabel(const AssetImportSourceKind kind) noexcept {
     switch (kind) {
+        case AssetImportSourceKind::GenericAssetEnvelope:
+            return "assetEnvelope";
         case AssetImportSourceKind::PlainText:
             return "plainText";
         case AssetImportSourceKind::SceneEnvelope:
