@@ -284,13 +284,13 @@ TEST(ContentCatalogueEditorTest, LibraryAssetCreatesAnEmptyAnimationLibrary) {
         editor.Init();
         const auto created = editor.CreateContentCatalogueItem("animation-library", content);
         ASSERT_TRUE(created.has_value());
-        EXPECT_EQ(*created, content / "Animation Library.aeanimlib");
+        EXPECT_EQ(*created, content / "Animation Library.asset");
         Asset::AnimationLibraryAsset library;
         EXPECT_TRUE(Asset::LoadAnimationLibraryAsset(*created, library));
         EXPECT_TRUE(library.entries.empty());
         const auto second = editor.CreateContentCatalogueItem("animation-library", content);
         ASSERT_TRUE(second.has_value());
-        EXPECT_EQ(*second, content / "Animation Library 2.aeanimlib");
+        EXPECT_EQ(*second, content / "Animation Library 2.asset");
         editor.Shutdown();
     }
     engine.Shutdown();
@@ -993,7 +993,7 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
 
         const auto created = editor.CreateAnimationLibraryFromFolder("Locomotion");
         ASSERT_TRUE(created.has_value());
-        EXPECT_EQ(created->filename().string(), "Locomotion.acast");
+        EXPECT_EQ(created->filename().string(), "Locomotion.asset");
         EXPECT_TRUE(editor.IsAnimationLibraryWindowOpen());
         EXPECT_TRUE(editor.IsAnimationLibraryAddQueueActive());
 
@@ -1011,10 +1011,10 @@ TEST(ContentCatalogueEditorTest, FolderAutoDetectAnimationLibraryIncludesOnlyDir
         EXPECT_EQ(loaded.entries[1].name, "Run");
         EXPECT_EQ(loaded.entries[2].name, "Walk");
 
-        // Creating another library on the same folder picks a collision-free name ("Locomotion 2.acast").
+        // Creating another library on the same folder picks a collision-free name ("Locomotion 2.asset").
         const auto second = editor.CreateAnimationLibraryFromFolder("Locomotion");
         ASSERT_TRUE(second.has_value());
-        EXPECT_EQ(second->filename().string(), "Locomotion 2.acast");
+        EXPECT_EQ(second->filename().string(), "Locomotion 2.asset");
         while (editor.PollAnimationLibraryAddQueue(1U, 1.0)) {
         }
 

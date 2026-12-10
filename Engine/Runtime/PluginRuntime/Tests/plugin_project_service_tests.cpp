@@ -55,8 +55,9 @@ TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAsse
     std::filesystem::remove_all(root);
     ASSERT_TRUE(WriteText(root / "Things" / "one.aetest", "one"));
     ASSERT_TRUE(WriteText(root / "other.txt", "other"));
-    const std::filesystem::path library = root / "Animations" / "walk.acast";
+    const std::filesystem::path library = root / "Animations" / "walk.asset";
     const std::filesystem::path clip = root / "Animations" / "walk_clip.acast";
+    const std::filesystem::path unrelated = root / "Animations" / "character.asset";
     std::filesystem::create_directories(library.parent_path());
     const std::string payload = "hello";
     const std::vector<std::byte> payloadBytes(
@@ -64,11 +65,13 @@ TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAsse
         reinterpret_cast<const std::byte*>(payload.data()) + payload.size());
     ASSERT_TRUE(Asset::WriteAeFile(library, Asset::AssetKind::AnimationLibrary, payloadBytes));
     ASSERT_TRUE(Asset::WriteAeFile(clip, Asset::AssetKind::Animation, payloadBytes));
+    ASSERT_TRUE(Asset::WriteAeFile(unrelated, Asset::AssetKind::Prefab, payloadBytes));
 
     Asset::AssetDatabase database;
     const Asset::AssetGuid guid = database.Register(root / "Things" / "one.aetest");
     const Asset::AssetGuid libraryGuid = database.Register(library);
     const Asset::AssetGuid clipGuid = database.Register(clip);
+    ASSERT_NE(database.Register(unrelated).value, 0U);
     ASSERT_NE(guid.value, 0U);
     ASSERT_NE(libraryGuid.value, 0U);
     ASSERT_NE(clipGuid.value, 0U);
@@ -90,7 +93,7 @@ TEST(PluginProjectService, APluginListsTheProjectsFilesResolvesGuidsAndReadsAsse
     const auto noted = [](const std::string& line) { return std::ranges::find(Notes(), line) != Notes().end(); };
     EXPECT_TRUE(noted("root " + index.GetSnapshot().contentRoot.generic_string()));
     EXPECT_TRUE(noted("listed 1 Things/one.aetest guid=" + std::to_string(guid.value)));
-    EXPECT_TRUE(noted("typed libraries 1 Animations/walk.acast guid=" + std::to_string(libraryGuid.value)));
+    EXPECT_TRUE(noted("typed libraries 1 Animations/walk.asset guid=" + std::to_string(libraryGuid.value)));
     EXPECT_TRUE(noted("typed clips 1 Animations/walk_clip.acast guid=" + std::to_string(clipGuid.value)));
     EXPECT_TRUE(noted("resolved " + database.Resolve(guid).generic_string()));
     EXPECT_TRUE(noted("guid 0: unknown"));

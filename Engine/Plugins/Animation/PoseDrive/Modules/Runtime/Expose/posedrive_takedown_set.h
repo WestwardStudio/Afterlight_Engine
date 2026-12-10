@@ -87,7 +87,7 @@ struct TakedownRow final {
 
 struct TakedownSet final {
     std::string id;
-    /// The animation library (a project path such as "Animations/moves.acast") whose clips the roles name; empty
+    /// The animation library (a project path such as "Animations/moves.asset") whose clips the roles name; empty
     /// when none is chosen yet. Everything that plays the set finds its clips there, so a node or a command needs
     /// only the set.
     std::string library;

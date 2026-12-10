@@ -51,7 +51,6 @@ std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind k
     switch (kind) {
         case AssetKind::Skeleton: return "arig";
         case AssetKind::Animation:
-        case AssetKind::AnimationLibrary:
         case AssetKind::MotionMontage:
         case AssetKind::MontageLibrary: return "acast";
         case AssetKind::Material: return "astd";
@@ -66,6 +65,7 @@ std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind k
         case AssetKind::Mesh:
         case AssetKind::DataTable:
         case AssetKind::Audio:
+        case AssetKind::AnimationLibrary:
         case AssetKind::Font:
         case AssetKind::ParticleSystem:
         case AssetKind::PoseDatabase:
@@ -124,6 +124,9 @@ std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& p
 
     const AssetKind actualKind = header->assetType;
     if (extension == "asset" || extension == "acast") {
+        // Keep existing project library paths usable without renaming them or changing their GUIDs.
+        // Only the AnimationLibrary kind has this read compatibility; new libraries use .asset.
+        if (extension == "acast" && actualKind == AssetKind::AnimationLibrary) return actualKind;
         const auto canonicalExtension = CanonicalAssetExtensionForKind(actualKind);
         if (!canonicalExtension.has_value() || *canonicalExtension != extension) return std::nullopt;
         return actualKind;

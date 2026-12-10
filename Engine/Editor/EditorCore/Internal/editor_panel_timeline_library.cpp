@@ -2,8 +2,8 @@
 
 // The Animation Sequencer's animation picker actions: an AnimationSequencer's own list of animations, which one it
 // plays, and the ways to grow the list - a new blank clip, any clip already in the project, or a
-// .acast dragged in from Content. Libraries move whole lists at once: any .acast in the
-// project imports in, and the player's list exports back out to one. Linking one instead keeps
+// .acast clip dragged in from Content. Animation Library assets move whole lists at once: the
+// player imports their entries or exports a typed .asset library. Linking one instead keeps
 // the player following the file. Every change to the player
 // is one undo step; clip files are written only by New, Rename and Duplicate, which say so in the
 // status line.
@@ -40,7 +40,7 @@
 namespace AE::Editor {
 namespace {
 
-/// A name made safe for a `.acast` stem: letters, digits, spaces, `_` and `-` survive, the
+/// A name made safe for an asset stem: letters, digits, spaces, `_` and `-` survive, the
 /// rest become spaces, and the ends are trimmed. Empty in, "New" out.
 [[nodiscard]] std::string SafeLibraryStem(std::string_view name) {
     std::string stem;
@@ -429,6 +429,16 @@ bool Editor::ExportAnimationSequencerToLibrary(const Scene::Entity player,
     if (!Asset::SaveAnimationLibraryAsset(library, absoluteLibrary)) {
         m_timeline.status = "Could not write " + absoluteLibrary.filename().string();
         return false;
+    }
+    const std::filesystem::path content = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    if (!content.empty()) {
+        std::error_code relativeError;
+        const std::filesystem::path relative = std::filesystem::relative(absoluteLibrary, content, relativeError);
+        if (!relativeError && !relative.empty() && *relative.begin() != "..") {
+            static_cast<void>(assetDatabase.Register(absoluteLibrary));
+            static_cast<void>(assetDatabase.Save());
+            RefreshProjectFileIndex();
+        }
     }
     m_timeline.status = "Exported " + std::to_string(library.entries.size()) + " to " + absoluteLibrary.filename().string() +
                         (skipped == 0U ? std::string{} : " (" + std::to_string(skipped) + " skipped)");
@@ -851,7 +861,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
             break;
         case AnimationTimelineBrowse::ImportLibrary:
             request.title = "Import Library";
-            request.extensions = {".acast"};
+            request.extensions = {".asset", ".acast"};
             request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestImportAnimationLibraryIntoSequencer(player, path);
@@ -859,7 +869,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
             break;
         case AnimationTimelineBrowse::LinkLibrary:
             request.title = "Link Library";
-            request.extensions = {".acast"};
+            request.extensions = {".asset", ".acast"};
             request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
             request.onPick = [this, player](const std::filesystem::path& path) {
                 RequestLinkAnimationLibraryToSequencer(player, path);
@@ -871,7 +881,7 @@ void Editor::BrowseAnimationTimeline(const Scene::Entity player, const Animation
                                           : std::string{"Animation"};
             request.mode = FilePickerMode::Save;
             request.title = "Export Library";
-            request.extensions = {".acast"};
+            request.extensions = {".asset"};
             request.saveName = SafeLibraryStem(owner) + " Library";
             request.onPick = [this, player](const std::filesystem::path& path) {
                 static_cast<void>(ExportAnimationSequencerToLibrary(player, path));

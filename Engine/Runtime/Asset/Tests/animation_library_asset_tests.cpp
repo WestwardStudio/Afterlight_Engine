@@ -43,7 +43,7 @@ TEST(AnimationLibraryAssetTest, ValidationAcceptsEmptyAndPopulated) {
 }
 
 TEST(AnimationLibraryAssetTest, SaveThenLoad_RoundTripsEntriesVerbatim) {
-    const std::filesystem::path path = TestPath("ae_animation_library_round_trip.acast");
+    const std::filesystem::path path = TestPath("ae_animation_library_round_trip.asset");
     std::filesystem::remove(path);
     const AnimationLibraryAsset original = MakeValidLibrary();
     ASSERT_TRUE(SaveAnimationLibraryAsset(original, path));

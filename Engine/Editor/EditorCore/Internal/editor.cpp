@@ -946,7 +946,7 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
 
     if (item->action == ContentCatalogueAction::LibraryAsset) {
         const std::string_view stem = item->fileStem.empty() ? item->label : item->fileStem;
-        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".acast");
+        const std::filesystem::path path = MakeUniqueContentPath(directory, stem, ".asset");
         Asset::AnimationLibraryAsset library;
         library.libraryId = path.stem().generic_string();
         if (library.libraryId.empty()) {
@@ -955,6 +955,9 @@ std::optional<std::filesystem::path> Editor::CreateContentCatalogueItem(
         if (!Asset::SaveAnimationLibraryAsset(library, path)) {
             return std::nullopt;
         }
+        Asset::IAssetDatabase& database = m_services->GetAssetDatabase();
+        static_cast<void>(database.Register(path));
+        static_cast<void>(database.Save());
         return path;
     }
 

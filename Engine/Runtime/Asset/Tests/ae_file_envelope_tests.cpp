@@ -257,7 +257,7 @@ TEST(AssetTypeRegistryTest, EveryCanonicalAssetKindResolvesFromItsEnvelope) {
         {AssetKind::Mesh, "asset"}, {AssetKind::Texture, "asset"}, {AssetKind::Shader, "ashd"},
         {AssetKind::Material, "astd"}, {AssetKind::DataTable, "asset"}, {AssetKind::Audio, "asset"},
         {AssetKind::Animation, "acast"}, {AssetKind::Skeleton, "arig"},
-        {AssetKind::AnimationLibrary, "acast"}, {AssetKind::Font, "asset"},
+        {AssetKind::AnimationLibrary, "asset"}, {AssetKind::Font, "asset"},
         {AssetKind::MotionMontage, "acast"}, {AssetKind::MontageLibrary, "acast"},
         {AssetKind::Blueprint, "acpp"}, {AssetKind::ParticleSystem, "asset"},
         {AssetKind::PoseDatabase, "asset"}, {AssetKind::PoseRouter, "asset"},
@@ -279,6 +279,14 @@ TEST(AssetTypeRegistryTest, EveryCanonicalAssetKindResolvesFromItsEnvelope) {
 
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Bundle), std::nullopt);
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Save), std::nullopt);
+}
+
+TEST(AssetTypeRegistryTest, ExistingAnimationLibraryAcastRemainsReadableByKind) {
+    const std::filesystem::path oldPath = "ae_file_envelope_older_library.acast";
+    ASSERT_TRUE(WriteAeFile(oldPath, AssetKind::AnimationLibrary, MakePayload("library")));
+    EXPECT_EQ(ExpectedAssetKindForPath(oldPath), AssetKind::AnimationLibrary);
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::AnimationLibrary), "asset");
+    std::filesystem::remove(oldPath);
 }
 
 TEST(AssetTypeRegistryTest, RejectsEnvelopeKindThatDoesNotMatchItsExtension) {

@@ -796,9 +796,9 @@ void EditorSequencerPanel::ExportLibrary() {
             folder = clip.parent_path();
         }
         std::error_code ec;
-        std::filesystem::path target = folder / (name + ".acast");
+        std::filesystem::path target = folder / (name + ".asset");
         for (int n = 2; std::filesystem::exists(target, ec) && !ec && n < 10000; ++n) {
-            target = folder / (name + " " + std::to_string(n) + ".acast");
+            target = folder / (name + " " + std::to_string(n) + ".asset");
         }
         static_cast<void>(m_editor.ExportAnimationSequencerToLibrary(player, target));
     });

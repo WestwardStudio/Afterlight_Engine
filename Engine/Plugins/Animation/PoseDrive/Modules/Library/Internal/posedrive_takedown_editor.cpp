@@ -1172,7 +1172,7 @@ void TakedownEditor::TickPreview() {
 
 std::vector<std::string> TakedownEditor::ProjectLibraries() const {
     std::vector<std::string> paths;
-    for (const ae::ProjectFile& file : ae::ListFiles(".acast")) {
+    for (const ae::ProjectFile& file : ae::ListAssets(AE_ASSET_KIND_ANIMATION_LIBRARY)) {
         paths.push_back(file.path);
     }
     std::ranges::sort(paths);

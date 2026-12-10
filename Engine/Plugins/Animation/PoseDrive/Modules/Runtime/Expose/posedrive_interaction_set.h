@@ -69,7 +69,7 @@ struct CorrectionWindow final {
 
 struct InteractionSet final {
     std::string id;
-    /// The animation library (a project path such as "Animations/moves.acast") whose clips the roles name; empty
+    /// The animation library (a project path such as "Animations/moves.asset") whose clips the roles name; empty
     /// when none is chosen yet. A node that plays the set needs only the set. (A takedown's row pair leaves it empty:
     /// the takedown holds the library.)
     std::string library;

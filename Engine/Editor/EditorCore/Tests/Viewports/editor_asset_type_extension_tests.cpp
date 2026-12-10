@@ -66,13 +66,15 @@ TEST(EditorAssetTypeRegistryTest, ListsInRegistrationOrder) {
 TEST(EditorFilePickerNativeKindTest, SeparatesClipLibraryAndMontageWithSameExtension) {
     const auto scratch = ::AE::Tests::MakeTestCaseDirectory("file_picker_native_kind");
     const auto clip = scratch / "walk.acast";
-    const auto library = scratch / "locomotion.acast";
+    const auto library = scratch / "locomotion.asset";
+    const auto olderLibrary = scratch / "older_locomotion.acast";
     const auto montage = scratch / "sequence.acast";
     const auto prefab = scratch / "character.asset";
     const auto wrongSuffix = scratch / "misnamed_clip.asset";
     const std::vector payload{std::byte{1}};
     ASSERT_TRUE(Asset::WriteAeFile(clip, Asset::AssetKind::Animation, payload));
     ASSERT_TRUE(Asset::WriteAeFile(library, Asset::AssetKind::AnimationLibrary, payload));
+    ASSERT_TRUE(Asset::WriteAeFile(olderLibrary, Asset::AssetKind::AnimationLibrary, payload));
     ASSERT_TRUE(Asset::WriteAeFile(montage, Asset::AssetKind::MotionMontage, payload));
     ASSERT_TRUE(Asset::WriteAeFile(prefab, Asset::AssetKind::Prefab, payload));
     ASSERT_TRUE(Asset::WriteAeFile(wrongSuffix, Asset::AssetKind::Animation, payload));
@@ -82,10 +84,12 @@ TEST(EditorFilePickerNativeKindTest, SeparatesClipLibraryAndMontageWithSameExten
     request.requiredAssetKind = Asset::AssetKind::Animation;
     EXPECT_TRUE(request.MatchesRequiredAssetKind(clip));
     EXPECT_FALSE(request.MatchesRequiredAssetKind(library));
+    EXPECT_FALSE(request.MatchesRequiredAssetKind(olderLibrary));
     EXPECT_FALSE(request.MatchesRequiredAssetKind(montage));
     EXPECT_FALSE(request.MatchesRequiredAssetKind(wrongSuffix));
     request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
     EXPECT_TRUE(request.MatchesRequiredAssetKind(library));
+    EXPECT_TRUE(request.MatchesRequiredAssetKind(olderLibrary));
     EXPECT_FALSE(request.MatchesRequiredAssetKind(clip));
     EXPECT_FALSE(request.MatchesRequiredAssetKind(montage));
     EXPECT_FALSE(request.MatchesRequiredAssetKind(prefab));

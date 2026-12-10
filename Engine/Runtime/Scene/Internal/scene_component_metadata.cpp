@@ -2271,7 +2271,7 @@ void DeclareAnimation(std::vector<TypeMetadataEntry>& entries) {
                                "The .acast clip to play."),
                 WithTooltip(WithCustomDrawer(Declare<&P::libraryRef>("libraryRef", "Library", kPropertyTypeAssetGuid),
                                                    "asset:animation-library"),
-                               "A .acast whose clips this player also offers, live: editing the file changes what the Timeline offers."),
+                               "An Animation Library (.asset) whose clips this player offers in the Timeline; edits update the list."),
                 WithTooltip(Declare<&P::autoplay>("autoplay", "Autoplay", kPropertyTypeBool),
                                "Starts playing as soon as the scene runs."),
                 InGroup(WithTooltip(WithRange(Declare<&P::speed>("speed", "Speed", kPropertyTypeFloat),

@@ -86,7 +86,7 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.assetKinds = {Asset::AssetKind::Animation};
     } else if (has(".animation-library")) {
         spec.title = "Animation Library";
-        spec.listed = {".acast"};
+        spec.listed = {".asset", ".acast"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::AnimationLibrary};
     } else if (has(".montage-library")) {
@@ -333,6 +333,9 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         request.mode = FilePickerMode::Open;
         request.title = "Load " + spec.title;
         request.extensions = spec.loadable;
+        if (spec.assetKinds.size() == 1U && spec.assetKinds.front() == Asset::AssetKind::AnimationLibrary) {
+            request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
+        }
         request.startDirectory = start;
         request.onPick = [this, spec, shared, onTarget](const std::filesystem::path& picked) {
             const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(picked);
@@ -354,6 +357,9 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         request.mode = FilePickerMode::Open;
         request.title = "Import " + spec.title;
         request.extensions = spec.loadable;
+        if (spec.assetKinds.size() == 1U && spec.assetKinds.front() == Asset::AssetKind::AnimationLibrary) {
+            request.requiredAssetKind = Asset::AssetKind::AnimationLibrary;
+        }
         request.quickImport = true;
         // Importing usually starts from outside the project: the person's own folders.
 #if defined(_WIN32)

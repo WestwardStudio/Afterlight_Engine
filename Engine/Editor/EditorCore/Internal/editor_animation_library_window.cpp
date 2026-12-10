@@ -1,4 +1,4 @@
-// The Animation Library window's state: a `.acast` opened from Content. The window itself is
+// The Animation Library window's state: a typed `.asset` opened from Content. The window itself is
 // PRISM's (shell/anim_library/editor_animation_library_editor). Direct edits (remove, reorder,
 // rename) write the file at once; bulk clip additions run one-by-one through the paced queue so
 // adding dozens or hundreds of animations never stalls the UI or spikes RAM.
@@ -50,8 +50,7 @@ struct AnimationLibraryLoadPayload final {
     if (extension != ".acast") {
         return false;
     }
-    // Animation clips and animation libraries share the .acast container extension. The
-    // envelope kind, not the filename alone, decides which one may be added as a clip.
+    // Montages and older libraries can share the .acast suffix. Only true clips can be added.
     return Asset::ExpectedAssetKindForPath(path) == Asset::AssetKind::Animation;
 }
 
@@ -253,7 +252,7 @@ std::size_t Editor::AppendClipsToAnimationLibrary(
         m_animationLibraryWindow->assetPath.lexically_normal() == libraryAbsolute.lexically_normal()) {
         return 0U;
     }
-    // Direct synchronous funnel (e.g. single-file drop onto a closed `.acast` in Content):
+    // Direct synchronous funnel (e.g. single-file drop onto a closed library in Content):
     // validates via streaming SAX summary so keyframe curves are never allocated in RAM.
     Asset::AnimationLibraryAsset library;
     if (!Asset::LoadAnimationLibraryAsset(libraryAbsolute, library)) {
@@ -501,7 +500,7 @@ std::optional<std::filesystem::path> Editor::CreateAnimationLibraryFromFolder(
     const std::string rawFolderName =
         normalizedFolder.empty() ? std::string{"Animations"} : Utf8String(relativeFolder.lexically_normal().filename());
     const std::string baseStem = SafeLibraryId(rawFolderName.empty() || rawFolderName == "." ? "Animations" : rawFolderName);
-    const std::filesystem::path libraryPath = MakeUniqueContentPath(folderAbs, baseStem, ".acast");
+    const std::filesystem::path libraryPath = MakeUniqueContentPath(folderAbs, baseStem, ".asset");
 
     Asset::AnimationLibraryAsset library;
     library.libraryId = SafeLibraryId(Utf8String(libraryPath.stem()));

@@ -27,7 +27,7 @@ namespace AE::Asset {
 /// envelope-backed typed data-table asset format. `Audio` is the bounded
 /// interleaved PCM16-derived normalized sample envelope used by typed `.asset` audio output. `Animation`
 /// is the bounded JSON transform-sample/event envelope used by `.acast` importer output.
-/// `AnimationLibrary` is the bounded JSON clip-reference envelope stored in `.acast` output.
+/// `AnimationLibrary` is the bounded JSON clip-reference envelope stored as a typed `.asset`.
 /// `Font` is the bounded raw-sfnt-bytes envelope used by typed `.asset` font output. The
 /// `assetType` value is never reused.
 inline constexpr std::size_t kMaximumAeFilePayloadBytes = 512U * 1024U * 1024U;
