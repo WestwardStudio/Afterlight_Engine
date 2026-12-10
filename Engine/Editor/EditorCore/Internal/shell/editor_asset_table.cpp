@@ -247,14 +247,15 @@ prism::Icon EditorAssetTable::IconFor(const ItemType type) {
         case ItemType::Entity: return prism::Icon::EntityAsset;
         case ItemType::Bundle: return prism::Icon::Bundle;
         case ItemType::Mesh: return prism::Icon::MeshAsset;
-        case ItemType::Model: return prism::Icon::Model;\n        case ItemType::Rig: return prism::Icon::MeshAsset;
+        case ItemType::Model: return prism::Icon::Model;
+        case ItemType::Rig: return prism::Icon::MeshAsset;
         case ItemType::Texture: return prism::Icon::NodeTexture;
         case ItemType::Shader: return prism::Icon::Shader;
         case ItemType::Material: return prism::Icon::Material;
         case ItemType::MaterialGraph: return prism::Icon::Material;
         case ItemType::Save: return prism::Icon::Save;
         case ItemType::Animation: return prism::Icon::AnimClip;
-        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;\n        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;
+        case ItemType::PoseSchema: return prism::Icon::PoseDatabase;
         case ItemType::AnimationLibrary: return prism::Icon::AnimLibrary;
         case ItemType::MotionMontage: return prism::Icon::AnimMontage;
         case ItemType::ParticleSystem: return prism::Icon::Light;
@@ -283,14 +284,14 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::Bundle: return {"Bundle", "BND"};
         case ItemType::Mesh: return {"Static Mesh", "SM"};
         case ItemType::Model: return {"Skeletal Mesh", "SK"};
-        case ItemType::Rig: return {"Rig", "RIG"};\n        case ItemType::Rig: return {"Rig", "RIG"};
+        case ItemType::Rig: return {"Rig", "RIG"};
         case ItemType::Texture: return {"Texture 2D", "T2D"};
         case ItemType::Shader: return {"Shader", "SH"};
         case ItemType::Material: return {"Material", "MAT"};
         case ItemType::MaterialGraph: return {"Material Graph", "MG"};
         case ItemType::Save: return {"Save", "SAV"};
         case ItemType::Animation: return {"Animation", "ANM"};
-        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};\n        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};
+        case ItemType::PoseSchema: return {"Pose Schema", "PSC"};
         case ItemType::AnimationLibrary: return {"Animation Library", "LIB"};
         case ItemType::MotionMontage: return {"Motion Montage", "MM"};
         case ItemType::ParticleSystem: return {"Particle System", "VFX"};
@@ -480,6 +481,7 @@ private:
             case FolderKind::Shaders: return prism::Icon::Shader;
             case FolderKind::Fonts: return prism::Icon::NodeText;
             case FolderKind::Plugins: return prism::Icon::Components;
+            case FolderKind::Assets: return prism::Icon::Folder;
         }
         return prism::Icon::None;
     }
@@ -1932,8 +1934,8 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     return items;
 }
 
-void EditorAssetTable::CreateExtensionAsset(const std::string& extension) {
-    const EditorAssetTypeExtension handler = EditorAssetTypes().Find(extension);
+void EditorAssetTable::CreateExtensionAsset(const std::string& extension, const std::uint32_t assetKind) {
+    const EditorAssetTypeExtension handler = EditorAssetTypes().Find(extension, assetKind);
     if (!handler.create) {
         m_editor.m_contentStatusMessage = "That asset type is not available.";
         return;
@@ -2649,7 +2651,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
     } else {
         const bool canRetarget = animationClip || aemodel || (info != nullptr && (info->rigged || info->hasSkeleton));
         if (canRetarget) {
-            add(prism::MenuItem::Item("Retarget...", [this, extension, absolute, rel = entry.relativePath] {
+            add(prism::MenuItem::Item("Retarget...", [this, extension, absolute, rel = entry.relativePath, animationClip] {
                 if (animationClip) {
                     m_editor.OpenRetargetWindow({absolute}, {});
                 } else {
