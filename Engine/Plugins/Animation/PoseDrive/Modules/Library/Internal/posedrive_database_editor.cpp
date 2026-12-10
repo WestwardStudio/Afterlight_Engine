@@ -38,6 +38,10 @@ constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, 
                                                    ChannelKind::GaitPhase, ChannelKind::TimeToMarker,
                                                    ChannelKind::CurveValue};
 
+[[nodiscard]] std::string JoinStrings(const std::vector<std::string>& values);
+[[nodiscard]] std::string Lower(std::string text);
+
+
 [[nodiscard]] std::string Trim(std::string_view text) {
     std::size_t begin = 0U;
     std::size_t end = text.size();
