@@ -1340,7 +1340,6 @@ void EngineCore::Update() {
             }
         }
     }
-    SyncAdaptiveRenderResolution();
     m_gamepadInputSystem->Update();
     m_mobileInputSystem->Update();
     m_mobileGestureSystem->Update(static_cast<float>(m_timer->GetDeltaTime()));

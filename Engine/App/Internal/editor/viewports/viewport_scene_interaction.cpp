@@ -527,7 +527,7 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
     const Editor::Editor::ViewportOverlayState& overlayState,
     const int width,
     const int height) {
-    overlayState.sceneDepth.clear();
+    overlayState.sceneDepth.reset();
     overlayState.sceneDepthWidth = overlayState.sceneDepthHeight = 0;
 
     if (surface.IsCompatibilityProfile()) {
@@ -558,7 +558,7 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
     mixDepthKey(depthDims, sizeof(depthDims));
     const std::size_t entityCount = m_entityManager.GetEntityCount();
     mixDepthKey(&entityCount, sizeof(entityCount));
-    const bool hasCachedDepth = !m_cachedHostDepth.empty() && m_cachedHostDepthWidth == m_hostDepthWidth &&
+    const bool hasCachedDepth = m_cachedHostDepth && m_cachedHostDepthWidth == m_hostDepthWidth &&
                                 m_cachedHostDepthHeight == m_hostDepthHeight;
     const bool touchDriving = std::fabs(overlayState.touchMoveX) > 1e-3F ||
                               std::fabs(overlayState.touchMoveY) > 1e-3F ||
@@ -570,7 +570,7 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
                                overlayState.input.IsDown(VpBtn::Middle) ||
                                overlayState.input.IsDown(VpBtn::Right);
     ++m_hostDepthFrameCounter;
-    if (hasCachedDepth && ((depthKey == m_cachedHostDepthKey && !pointerActive) ||
+    if (hasCachedDepth && ((depthKey == m_cachedHostDepthKey && !pointerActive && m_hostDepthFrameCounter % 32U != 0U) ||
                            ((depthKey != m_cachedHostDepthKey || touchDriving) && (m_hostDepthFrameCounter % 8U) != 0U))) {
         overlayState.sceneDepth = m_cachedHostDepth;
         overlayState.sceneDepthWidth = m_cachedHostDepthWidth;
@@ -647,6 +647,7 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
     glReadPixels(0, 0, m_hostDepthWidth, m_hostDepthHeight, GL_RED, GL_FLOAT, nullptr);
 #endif
     m_hostDepthPboFilled[write] = true;
+    m_hostDepthPboKey[write] = depthKey;
     if (m_hostDepthFence[write] != nullptr) {
         glDeleteSync(m_hostDepthFence[write]);
     }
@@ -660,8 +661,7 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
         const GLenum wait = glClientWaitSync(m_hostDepthFence[read], 0, 0);
         readReady = wait == GL_ALREADY_SIGNALED || wait == GL_CONDITION_SATISFIED;
     }
-    if (!readReady && m_hostDepthPboFilled[read] && !m_cachedHostDepth.empty() &&
-        m_cachedHostDepthWidth == m_hostDepthWidth && m_cachedHostDepthHeight == m_hostDepthHeight) {
+    if (hasCachedDepth) {
         overlayState.sceneDepth = m_cachedHostDepth;
         overlayState.sceneDepthWidth = m_cachedHostDepthWidth;
         overlayState.sceneDepthHeight = m_cachedHostDepthHeight;
@@ -671,7 +671,7 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
 #if defined(AE_GL_ES)
         if (const auto* const rows =
                 static_cast<const std::uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT))) {
-            overlayState.sceneDepth.resize(count);
+            auto pixels = std::make_shared<std::vector<float>>(count);
             const std::size_t stride = static_cast<std::size_t>(m_hostDepthWidth);
             for (int y = 0; y < m_hostDepthHeight; ++y) {
                 const std::size_t srcRow = static_cast<std::size_t>(m_hostDepthHeight - 1 - y) * stride;
@@ -679,12 +679,12 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
                 for (std::size_t x = 0; x < stride; ++x) {
                     const std::uint8_t* const px = rows + (srcRow + x) * 4U;
                     if (px[3] == 0U) {
-                        overlayState.sceneDepth[dstRow + x] = 1.0e30F;
+                        (*pixels)[dstRow + x] = 1.0e30F;
                     } else {
                         const std::uint32_t packed = (static_cast<std::uint32_t>(px[0]) << 16U) |
                                                      (static_cast<std::uint32_t>(px[1]) << 8U) |
                                                      static_cast<std::uint32_t>(px[2]);
-                        overlayState.sceneDepth[dstRow + x] =
+                        (*pixels)[dstRow + x] =
                             (static_cast<float>(packed) / 16777215.0F) * kHostDepthMaxRangeMeters;
                     }
                 }
@@ -692,27 +692,29 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
             overlayState.sceneDepthWidth = m_hostDepthWidth;
             overlayState.sceneDepthHeight = m_hostDepthHeight;
-            m_cachedHostDepth = overlayState.sceneDepth;
+            m_cachedHostDepth = std::move(pixels);
+            overlayState.sceneDepth = m_cachedHostDepth;
             m_cachedHostDepthWidth = m_hostDepthWidth;
             m_cachedHostDepthHeight = m_hostDepthHeight;
-            m_cachedHostDepthKey = depthKey;
+            m_cachedHostDepthKey = m_hostDepthPboKey[read];
         }
 #else
         if (const auto* const rows =
                 static_cast<const float*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT))) {
-            overlayState.sceneDepth.resize(count);
+            auto pixels = std::make_shared<std::vector<float>>(count);
             const std::size_t stride = static_cast<std::size_t>(m_hostDepthWidth);
             for (int y = 0; y < m_hostDepthHeight; ++y) {
                 std::copy_n(rows + static_cast<std::size_t>(m_hostDepthHeight - 1 - y) * stride, stride,
-                            overlayState.sceneDepth.data() + static_cast<std::size_t>(y) * stride);
+                            pixels->data() + static_cast<std::size_t>(y) * stride);
             }
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
             overlayState.sceneDepthWidth = m_hostDepthWidth;
             overlayState.sceneDepthHeight = m_hostDepthHeight;
-            m_cachedHostDepth = overlayState.sceneDepth;
+            m_cachedHostDepth = std::move(pixels);
+            overlayState.sceneDepth = m_cachedHostDepth;
             m_cachedHostDepthWidth = m_hostDepthWidth;
             m_cachedHostDepthHeight = m_hostDepthHeight;
-            m_cachedHostDepthKey = depthKey;
+            m_cachedHostDepthKey = m_hostDepthPboKey[read];
         }
 #endif
     }

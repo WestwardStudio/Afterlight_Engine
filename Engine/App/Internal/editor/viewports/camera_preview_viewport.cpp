@@ -45,7 +45,7 @@ std::uint64_t CameraPreviewViewport::Render(const Math::Vector2& availableSize,
     overlayState.selectionMaskWidth = overlayState.selectionMaskHeight = 0;
     overlayState.hoverMask.clear();
     overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
-    overlayState.sceneDepth.clear();
+    overlayState.sceneDepth.reset();
     overlayState.sceneDepthWidth = overlayState.sceneDepthHeight = 0;
     overlayState.hostGrid.visible = false;
 

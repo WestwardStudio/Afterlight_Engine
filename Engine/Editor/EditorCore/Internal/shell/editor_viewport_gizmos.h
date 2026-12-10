@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #pragma once
 
+#include <memory>
+
 #include "editor.h"
 #include "editor_icons.h"
 #include "editor_tooling_services.h"
@@ -126,7 +128,7 @@ private:
     std::optional<std::array<float, 3>> m_dropPreview;
     bool m_terrainBrushPreviewActive = false;
     EditorTerrainBrushSettings m_terrainBrushSettings{};
-    std::vector<float> m_depthCopy;
+    std::shared_ptr<const std::vector<float>> m_depthSnapshot;
     std::vector<Editor::ViewportOverlayState::GizmoLine> m_lines;
     std::vector<Editor::ViewportOverlayState::GizmoTriangle> m_triangles;
     float m_aspect = 1.6F;
