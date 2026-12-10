@@ -2,6 +2,7 @@
 
 
 #include "ae_file_envelope.h"
+#include "asset_type_registry.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -227,6 +228,14 @@ TEST(AeFileEnvelopeTest, ReadAeFile_OversizedDeclaredPayload_ReturnsNulloptWitho
 
     EXPECT_FALSE(ReadAeFile(path).has_value());
     std::filesystem::remove(path);
+}
+
+
+TEST(AssetTypeRegistryTest, CanonicalTextureExtensionMatchesTypedEnvelopeRegistry) {
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Texture), "aorm");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Mesh), "asset");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Skeleton), "arig");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Animation), "acast");
 }
 
 } // namespace
