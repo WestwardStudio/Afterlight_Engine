@@ -473,11 +473,36 @@ void EditorAnimationLibraryWindow::Refresh() {
         m_clipInfoCache.clear();
     }
 
-    const std::string filter = m_filter ? Lower(m_filter->text()) : std::string{};
+    const std::string filter = Lower(m_filter ? m_filter->text() : std::string{});
     std::vector<std::size_t> matchedIndices;
     matchedIndices.reserve(state.library.entries.size());
     for (std::size_t i = 0U; i < state.library.entries.size(); ++i) {
-        if (filter.empty() || Lower(state.library.entries[i].name).find(filter) != std::string::npos) {
+        const Asset::AnimationLibraryEntry& entry = state.library.entries[i];
+        auto cachedIt = m_clipInfoCache.find(entry.clip.value);
+        if (cachedIt == m_clipInfoCache.end()) {
+            CachedClipInfo info;
+            info.path = ClipPath(i);
+            std::error_code error;
+            info.missing = info.path.empty() || !std::filesystem::is_regular_file(info.path, error);
+            cachedIt = m_clipInfoCache.emplace(entry.clip.value, std::move(info)).first;
+        }
+
+        if (filter.empty()) {
+            matchedIndices.push_back(i);
+            continue;
+        }
+
+        // Search the library label and the source asset path, not just the editable display name.
+        // This lets users find clips by their original filename or folder without renaming entries.
+        const std::filesystem::path& path = cachedIt->second.path;
+        const std::u8string filenameU8 = path.filename().u8string();
+        const std::u8string parentU8 = path.parent_path().generic_u8string();
+        std::string searchable = Lower(entry.name);
+        searchable.push_back(' ');
+        searchable.append(Lower(std::string(reinterpret_cast<const char*>(filenameU8.data()), filenameU8.size())));
+        searchable.push_back(' ');
+        searchable.append(Lower(std::string(reinterpret_cast<const char*>(parentU8.data()), parentU8.size())));
+        if (searchable.find(filter) != std::string::npos) {
             matchedIndices.push_back(i);
         }
     }
@@ -552,7 +577,8 @@ void EditorAnimationLibraryWindow::Refresh() {
     }
     if (m_count) {
         const std::size_t count = state.library.entries.size();
-        m_count->setText(std::to_string(count) + (count == 1U ? " clip" : " clips"));
+        const std::string shown = std::to_string(matchedIndices.size()) + " of " + std::to_string(count);
+        m_count->setText(shown + (count == 1U ? " clip" : " clips"));
     }
     if (m_status) {
         m_status->setText(state.status);
