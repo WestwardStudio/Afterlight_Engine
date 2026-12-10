@@ -16,10 +16,33 @@ DocumentIo MakeEditorIo() {
     io.resolve = [](const AssetId guid) { return ae::ResolveGuid(guid); };
     io.loadClip = [](const std::string& path) { return LoadPoseClip(path); };
     io.inspectClip = [](const std::string& path, ClipFileSummary& out) {
+        AeClipFileSummary summary{};
+        summary.structSize = sizeof(summary);
+        const AeResult result = ae::InspectClipFile(path, summary);
+        if (result == AE_OK) {
+            out = {};
+            out.valid = true;
+            out.conformed = summary.conformed != 0;
+            out.hasRest = summary.hasRest != 0;
+            out.hasBones = summary.hasBoneTracks != 0;
+            out.durationSeconds = summary.durationSeconds;
+            out.objectSampleCount = summary.objectSampleCount;
+            out.eventCount = summary.eventCount;
+            out.boneTrackCount = summary.boneTrackCount;
+            out.objectTrackCount = summary.objectTrackCount;
+            out.restBoneCount = summary.restBoneCount;
+            out.morphTrackCount = summary.morphTrackCount;
+            return true;
+        }
+        if (result != AE_ERR_UNSUPPORTED) {
+            return false;
+        }
+        // Compatibility with hosts that do not yet expose the inspector.
         const std::shared_ptr<const PoseClip> clip = LoadPoseClip(path);
         if (!clip) {
             return false;
         }
+        out = {};
         out.valid = true;
         out.conformed = clip->Conformed();
         out.hasRest = !clip->Bones().empty();

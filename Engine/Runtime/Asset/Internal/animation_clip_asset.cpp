@@ -364,8 +364,6 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
     int depth = 0;
     bool rootIsObject = false;
     std::string topKey;
-    bool inRestArray = false;
-    bool inBonesArray = false;
     bool hasSchema = false;
     bool validSchema = false;
     bool v3OrHigher = false;
@@ -374,8 +372,6 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
     bool hasSamples = false;
     bool hasEvents = false;
     bool conformed = false;
-    bool hasRest = false;
-    bool hasBones = false;
     double durationSeconds = 0.0;
     std::string clipId;
     std::size_t objectSampleCount = 0U;
@@ -384,12 +380,18 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
     std::size_t objectTrackCount = 0U;
     std::size_t restBoneCount = 0U;
     std::size_t morphTrackCount = 0U;
+    std::size_t* topArrayCount = nullptr;
+    std::size_t topArrayLimit = 0U;
+
+    [[nodiscard]] bool AtCountedArrayEntry() const noexcept {
+        return depth == 2 && topArrayCount != nullptr;
+    }
 
     bool null() override {
         if (depth == 1) {
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool boolean(const bool val) override {
         if (depth == 1 && topKey == "conformed") {
@@ -398,7 +400,7 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
         if (depth == 1) {
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool number_integer(const number_integer_t val) override {
         if (depth == 1 && topKey == "durationSeconds") {
@@ -410,7 +412,7 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
         if (depth == 1) {
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool number_unsigned(const number_unsigned_t val) override {
         if (depth == 1 && topKey == "durationSeconds") {
@@ -422,7 +424,7 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
         if (depth == 1) {
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool number_float(const number_float_t val, const string_t&) override {
         if (depth == 1 && topKey == "durationSeconds") {
@@ -434,7 +436,7 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
         if (depth == 1) {
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool string(string_t& val) override {
         if (depth == 1) {
@@ -451,24 +453,22 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
             }
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool binary(binary_t&) override {
         if (depth == 1) {
             topKey.clear();
         }
-        return true;
+        return !AtCountedArrayEntry();
     }
     bool start_object(std::size_t) override {
         if (depth == 0) {
             rootIsObject = true;
-        } else if (depth == 2) {
-            if (inRestArray) {
-                hasRest = true;
+        } else if (AtCountedArrayEntry()) {
+            if (*topArrayCount >= topArrayLimit) {
+                return false;
             }
-            if (inBonesArray) {
-                hasBones = true;
-            }
+            ++*topArrayCount;
         }
         ++depth;
         return true;
@@ -480,24 +480,36 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
         }
         return true;
     }
-    bool start_array(const std::size_t elements) override {
+    bool start_array(std::size_t) override {
+        if (AtCountedArrayEntry()) {
+            return false;
+        }
         if (depth == 1) {
+            // Text JSON streams arrays without announcing their size. Count only each
+            // direct entry, not its nested transforms, bone keys, or weight samples.
             if (topKey == "samples") {
                 hasSamples = true;
-                objectSampleCount = elements;
+                topArrayCount = &objectSampleCount;
+                topArrayLimit = kMaximumAnimationAssetSamples;
             } else if (topKey == "events") {
                 hasEvents = true;
-                eventCount = elements;
+                topArrayCount = &eventCount;
+                topArrayLimit = kMaximumAnimationAssetEvents;
             } else if (topKey == "rest") {
-                inRestArray = true;
-                restBoneCount = elements;
+                topArrayCount = &restBoneCount;
+                topArrayLimit = kMaximumAnimationAssetBones;
             } else if (topKey == "bones") {
-                inBonesArray = true;
-                boneTrackCount = elements;
+                topArrayCount = &boneTrackCount;
+                topArrayLimit = kMaximumAnimationAssetBones;
             } else if (topKey == "objects") {
-                objectTrackCount = elements;
+                topArrayCount = &objectTrackCount;
+                topArrayLimit = kMaximumAnimationAssetBones;
             } else if (topKey == "morphWeights") {
-                morphTrackCount = elements;
+                topArrayCount = &morphTrackCount;
+                topArrayLimit = kMaximumAnimationAssetMorphTracks;
+            }
+            if (topArrayCount != nullptr) {
+                *topArrayCount = 0U;
             }
         }
         ++depth;
@@ -506,8 +518,7 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
     bool end_array() override {
         --depth;
         if (depth == 1) {
-            inRestArray = false;
-            inBonesArray = false;
+            topArrayCount = nullptr;
             topKey.clear();
         }
         return true;
@@ -540,8 +551,8 @@ AnimationClipSummary InspectAnimationClipSummary(const std::span<const std::byte
     }
     summary.valid = true;
     summary.conformed = sax.v3OrHigher && sax.conformed;
-    summary.hasRest = sax.v3OrHigher && sax.hasRest;
-    summary.hasBones = sax.hasBones;
+    summary.hasRest = sax.v3OrHigher && sax.restBoneCount > 0U;
+    summary.hasBones = sax.boneTrackCount > 0U;
     summary.durationSeconds = sax.durationSeconds;
     summary.clipId = std::move(sax.clipId);
     summary.objectSampleCount = sax.objectSampleCount;

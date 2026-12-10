@@ -391,11 +391,16 @@ namespace {
         }
         std::error_code error;
         const std::string file = io.resolve ? io.resolve(entry.clip) : std::string{};
-        clip.missing = file.empty() || !std::filesystem::is_regular_file(PathFromUtf8(file), error);
-        if (!clip.missing) {
+        const auto status = file.empty() ? std::filesystem::file_status{} : std::filesystem::status(PathFromUtf8(file), error);
+        const bool regularFile = std::filesystem::is_regular_file(status);
+        // A resolved model take is a virtual path; the host validates its model and take.
+        const bool possiblyEmbedded = status.type() == std::filesystem::file_type::not_found && file.find('#') != std::string::npos;
+        clip.missing = !regularFile;
+        if (regularFile || possiblyEmbedded) {
             ClipFileSummary summary;
             if (io.inspectClip && io.inspectClip(file, summary)) {
                 clip.metadataValid = summary.valid;
+                clip.missing = !regularFile && !summary.valid;
                 clip.conformed = summary.conformed;
                 clip.hasRest = summary.hasRest;
                 clip.hasBones = summary.hasBones;

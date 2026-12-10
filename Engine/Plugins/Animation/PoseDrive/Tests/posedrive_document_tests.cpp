@@ -5,12 +5,14 @@
 #include "ae_file_envelope.h"
 #include "animation_clip_asset.h"
 #include "animation_library_asset.h"
+#include "model_animations.h"
 #include "posedrive_asset_clip_support.h"
 #include "posedrive_document_io_support.h"
 
 #include "posedrive_database_builder.h"
 
 #include <filesystem>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -111,6 +113,27 @@ TEST_F(PoseDatabaseDocumentTest, AStarterDatabaseIsValidAndOpens) {
     EXPECT_TRUE(document.Clips().empty());
     EXPECT_FALSE(document.IsDirty());
     EXPECT_EQ(document.OutputPath().extension(), ".pddb");
+}
+
+TEST_F(PoseDatabaseDocumentTest, EmbeddedTakeIsPresentOnlyWhenTheHostFindsIt) {
+    const auto model = root / "Hero.asset";
+    const std::vector meshPayload{std::byte{0}};
+    ASSERT_TRUE(Asset::WriteAeFile(model, Asset::AssetKind::Mesh, meshPayload));
+    ASSERT_TRUE(Asset::SaveModelAnimations(model, {MakeClip("Walk", 1.0F)}));
+    files[100U] = Asset::MakeEmbeddedClipPath(model, "Walk");
+    files[101U] = Asset::MakeEmbeddedClipPath(model, "Unknown");
+
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_EQ(document.Clips().size(), 3U);
+    EXPECT_FALSE(document.Clips()[0].missing);
+    EXPECT_TRUE(document.Clips()[0].metadataValid);
+    EXPECT_EQ(document.Clips()[0].boneTrackCount, 1U);
+    EXPECT_TRUE(document.Clips()[1].missing);
+    EXPECT_FALSE(document.Clips()[1].metadataValid);
+    EXPECT_FALSE(document.Clips()[2].missing);
+    EXPECT_TRUE(document.Clips()[2].metadataValid);
 }
 
 TEST_F(PoseDatabaseDocumentTest, OpeningANonDatabaseFails) {

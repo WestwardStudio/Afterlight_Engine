@@ -8,6 +8,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 
 namespace AE::Asset {
@@ -258,7 +259,8 @@ bool SplitEmbeddedClipPath(const std::filesystem::path& path, std::filesystem::p
         return false;
     }
     const std::string file = text.substr(0U, hash);
-    if (file.size() < 8U || file.compare(file.size() - 8U, 8U, ".asset") != 0) {
+    constexpr std::string_view kModelExtension = ".asset";
+    if (file.size() <= kModelExtension.size() || !file.ends_with(kModelExtension)) {
         return false;
     }
     outModel = std::filesystem::path{std::u8string_view{reinterpret_cast<const char8_t*>(file.data()), file.size()}};

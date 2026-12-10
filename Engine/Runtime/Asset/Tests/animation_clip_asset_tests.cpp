@@ -374,4 +374,19 @@ TEST(AnimationClipAssetTest, InspectSummaryMatchesFullLoadAcrossSchemasAndStates
     EXPECT_FALSE(InspectAnimationClipFileSummary(dir / "missing.acast").valid);
 }
 
+TEST(AnimationClipAssetTest, InspectSummaryBoundsOnlyTheTopLevelTrackEntries) {
+    const auto inspect = [](const std::string& json) {
+        return InspectAnimationClipSummary(std::as_bytes(std::span{json.data(), json.size()}));
+    };
+    const std::string prefix = R"({"schema":"ae-animation-v3","clipId":"x","durationSeconds":1,"samples":[],"events":[],"bones":[)";
+    const auto one = inspect(prefix + R"({"samples":[{}, {}, {}]}]})");
+    ASSERT_TRUE(one.valid);
+    EXPECT_EQ(one.boneTrackCount, 1U);
+    EXPECT_EQ(one.objectSampleCount, 0U);
+    EXPECT_FALSE(inspect(prefix + "[[0]]}").valid);
+    std::string tooMany = prefix + "{}";
+    for (std::size_t i = 0U; i < kMaximumAnimationAssetBones; ++i) tooMany += ",{}";
+    EXPECT_FALSE(inspect(tooMany + "]}").valid);
+}
+
 } // namespace AE::Asset::Tests

@@ -65,6 +65,11 @@ TEST(ModelAnimationsTest, TakesLiveInTheModelAndReadByTheirPath) {
     EXPECT_EQ(run.clipId, "Run");
     ASSERT_EQ(run.bones.size(), 1U);
     EXPECT_EQ(run.bones[0].samples.size(), 5U);
+    const AnimationClipSummary summary = InspectAnimationClipFileSummary(MakeEmbeddedClipPath(model, "Run"));
+    ASSERT_TRUE(summary.valid);
+    EXPECT_DOUBLE_EQ(summary.durationSeconds, 0.5);
+    EXPECT_EQ(summary.boneTrackCount, 1U);
+    EXPECT_FALSE(InspectAnimationClipFileSummary(MakeEmbeddedClipPath(model, "Jump")).valid);
     AnimationClipAsset missing;
     EXPECT_FALSE(LoadAnimationClipAsset(MakeEmbeddedClipPath(model, "Jump"), missing));
 

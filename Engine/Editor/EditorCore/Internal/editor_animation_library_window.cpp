@@ -514,8 +514,10 @@ std::optional<std::filesystem::path> Editor::CreateAnimationLibraryFromFolder(
     static_cast<void>(assetDatabase.Save());
     RefreshProjectFileIndex();
 
-    static_cast<void>(OpenAnimationLibrary(libraryPath));
     QueueClipsForAnimationLibrary(libraryPath, clips);
+    // Open the already-queued library. Starting the async load first would make the
+    // queue reject the initial batch while this newly written library is still loading.
+    static_cast<void>(OpenAnimationLibrary(libraryPath));
     m_contentStatusMessage = "Created " + Utf8String(libraryPath.filename()) + " (" +
                              std::to_string(clips.size()) +
                              (clips.size() == 1U ? " animation)." : " animations).");

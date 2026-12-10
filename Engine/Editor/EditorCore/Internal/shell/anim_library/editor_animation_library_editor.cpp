@@ -9,6 +9,7 @@
 
 #include "animation_clip_asset.h"
 #include "animation_library_asset.h"
+#include "asset_type_registry.h"
 #include "i_asset_database.h"
 #include "i_project_file_index.h"
 
@@ -652,14 +653,16 @@ void EditorAnimationLibraryWindow::ShowAddMenu(const prism::Rect anchor) {
         if (entry.kind == Asset::ProjectFileEntryKind::Directory) {
             continue;
         }
-        const std::u8string extU8 = entry.relativePath.extension().generic_u8string();
-        if (Lower(std::string(reinterpret_cast<const char*>(extU8.data()), extU8.size())) != ".acast") {
+        if (Asset::NormalizeAssetPathExtension(entry.relativePath) != "acast") {
             continue;
         }
         if (entry.registeredAssetGuid.has_value() && existingGuids.contains(entry.registeredAssetGuid->value)) {
             continue;
         }
         const std::filesystem::path absolute = (snapshot.contentRoot / entry.relativePath).lexically_normal();
+        if (Asset::ExpectedAssetKindForPath(absolute) != Asset::AssetKind::Animation) {
+            continue;
+        }
         const std::u8string absU8 = absolute.generic_u8string();
         if (existingPaths.contains(std::string(reinterpret_cast<const char*>(absU8.data()), absU8.size()))) {
             continue;

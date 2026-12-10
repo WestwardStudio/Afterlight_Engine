@@ -25,6 +25,7 @@
 #include "ae_windows.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1157,6 +1158,24 @@ private:
 
 // ------------------------------------------------------------------------------------------------ animation clips
 
+[[nodiscard]] inline bool AnimationServiceHasEvents(const AeAnimationService* service) noexcept {
+    return service != nullptr && service->header.version >= 2U &&
+           service->header.structSize >= offsetof(AeAnimationService, inspectClipFile) &&
+           service->eventCount != nullptr && service->clipEvent != nullptr;
+}
+
+[[nodiscard]] inline bool AnimationServiceHasClipInspector(const AeAnimationService* service) noexcept {
+    return service != nullptr && service->header.version >= 3U &&
+           service->header.structSize >= sizeof(AeAnimationService) && service->inspectClipFile != nullptr;
+}
+
+[[nodiscard]] inline AeResult InspectClipFile(const std::string& path, AeClipFileSummary& summary) {
+    const AeAnimationService* service = Plugin::Animation();
+    return AnimationServiceHasClipInspector(service)
+               ? service->inspectClipFile(Plugin::Host(), path.c_str(), &summary)
+               : AE_ERR_UNSUPPORTED;
+}
+
 /// A clip file, read only. Released with the last copy.
 class Clip final {
 public:
@@ -1208,8 +1227,7 @@ public:
         }
         // Events came with version 2 of the service; an older host has none to give.
         const AeAnimationService* service = Plugin::Animation();
-        if (service->header.version >= 2U && service->header.structSize >= sizeof(AeAnimationService) &&
-            service->eventCount != nullptr && service->clipEvent != nullptr) {
+        if (AnimationServiceHasEvents(service)) {
             const std::uint32_t count = service->eventCount(Plugin::Host(), handle);
             for (std::uint32_t i = 0U; i < count; ++i) {
                 AeClipEvent raw{};
