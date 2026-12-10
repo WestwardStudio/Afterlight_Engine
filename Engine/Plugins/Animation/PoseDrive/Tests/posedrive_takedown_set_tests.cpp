@@ -235,6 +235,29 @@ TEST(InteractionVariantsTest, RejectsDuplicateIdsInvalidDirectedInputsAndUnknown
     EXPECT_EQ(loaded, asset);
 }
 
+TEST(InteractionVariantsTest, GraphSelectionSupportsBothKindsAndPreservesOrdinaryDefaults) {
+    InteractionVariants asset;
+    ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(MakeSet()), asset).IsValid());
+    ASSERT_EQ(asset.variants.size(), 2U);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, ""), nullptr);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, "front"), &asset.variants[1]);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, "missing"), nullptr);
+    auto ordinary = asset.variants.front();
+    ordinary.pair.id = "regular";
+    ordinary.directed.reset();
+    asset.variants.push_back(ordinary);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, ""), &asset.variants[2]);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, "rear"), &asset.variants[0]);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, "regular"), &asset.variants[2]);
+
+    auto second = ordinary;
+    second.pair.id = "other-regular";
+    asset.variants.push_back(second);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, ""), nullptr);
+    asset.variants.resize(1U);
+    EXPECT_EQ(FindInteractionGraphVariant(asset, ""), &asset.variants.front());
+}
+
 TEST(InteractionVariantsTest, ProjectsSelectedOrdinaryVariantUsingSharedAssetIdentity) {
     InteractionVariants asset;
     ASSERT_TRUE(ImportLegacyDirectedInteraction(WriteTakedownSetJson(MakeSet()), asset).IsValid());

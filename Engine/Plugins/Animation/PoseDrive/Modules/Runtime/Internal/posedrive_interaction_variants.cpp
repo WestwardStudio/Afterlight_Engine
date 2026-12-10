@@ -65,6 +65,29 @@ InteractionResult ImportLegacyDirectedInteraction(const std::string_view source,
     return result;
 }
 
+const InteractionVariant* FindInteractionGraphVariant(const InteractionVariants& asset,
+                                                       const std::string_view selection) noexcept {
+    const InteractionVariant* ordinary = nullptr;
+    std::size_t ordinaryCount = 0U;
+    for (const auto& variant : asset.variants) {
+        if (!selection.empty()) {
+            if (variant.pair.id == selection) {
+                return &variant;
+            }
+        } else if (!variant.directed) {
+            ordinary = &variant;
+            ++ordinaryCount;
+        }
+    }
+    if (!selection.empty()) {
+        return nullptr;
+    }
+    if (ordinaryCount == 1U) {
+        return ordinary;
+    }
+    return asset.variants.size() == 1U ? &asset.variants.front() : nullptr;
+}
+
 std::string SelectRegularInteraction(const InteractionVariants& asset, const std::string_view selection,
                                      InteractionSet& out) {
     const InteractionVariant* selected = nullptr;

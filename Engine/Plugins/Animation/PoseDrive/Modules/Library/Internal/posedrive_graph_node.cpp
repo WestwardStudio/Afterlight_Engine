@@ -334,11 +334,11 @@ public:
             if (const auto asset = FindProjectInteractionVariants(id)) {
                 std::vector<std::string> variants;
                 for (const auto& variant : asset->variants) {
-                    if (!variant.directed) variants.push_back(variant.pair.id);
+                    variants.push_back(variant.pair.id);
                 }
                 if (variants.size() > 1U) {
                     fields.push_back(ChoiceField("interaction.variant", "Variant",
-                                                 "Which ordinary role-play variant this node uses", std::move(variants)));
+                                                 "Which ordinary or directed variant this node uses", std::move(variants)));
                 }
             }
         }
@@ -354,6 +354,14 @@ public:
         }
         RoleSettings settings = resolved.settings;
         settings.role = "interaction";
+        if (resolved.directed) {
+            ClipPicker pick = [set = resolved.directed, names = resolved.names, parameters = settings.parameters,
+                               variant = resolved.directedVariant](const NumberByName& number, std::string& note) {
+                return PickTakedownClip(*set, parameters, [&names](const std::string& id) { return ClipOfName(names, id); },
+                                        number, note, variant);
+            };
+            return std::make_unique<RoleInstance>(RolePlayer(std::move(settings), std::move(pick)));
+        }
         const std::shared_ptr<const InteractionSet> set = resolved.set;
         const std::vector<ClipName> names = resolved.names;
         const std::string parameters = settings.parameters;
@@ -368,6 +376,8 @@ private:
         std::string problem;
         RoleSettings settings;
         std::shared_ptr<const InteractionSet> set;
+        std::shared_ptr<const TakedownSet> directed;
+        std::string directedVariant;
         std::vector<ClipName> names;
     };
     static Resolved Resolve(const ae::GraphNode& node) {
@@ -381,9 +391,28 @@ private:
         if (asset) {
             std::string selection;
             static_cast<void>(node.Text("interaction.variant", selection));
-            InteractionSet selected;
-            resolved.problem = SelectRegularInteraction(*asset, selection, selected);
-            if (!resolved.problem.empty()) return resolved;
+            const auto* variant = FindInteractionGraphVariant(*asset, selection);
+            if (variant == nullptr) {
+                resolved.problem = selection.empty() ? "choose an Interaction variant" : "the selected Interaction variant could not be found";
+                return resolved;
+            }
+            InteractionSet selected = variant->pair;
+            selected.id = asset->id;
+            selected.library = asset->library;
+            if (variant->directed) {
+                TakedownSet projection;
+                if (!ProjectDirectedInteractions(*asset, projection)) {
+                    resolved.problem = "the directed Interaction has no valid playback rows";
+                    return resolved;
+                }
+                resolved.directed = std::make_shared<const TakedownSet>(std::move(projection));
+                resolved.directedVariant = variant->pair.id;
+                std::string custom;
+                if (!node.Text("interaction.parameters", custom) || custom.empty()) {
+                    // Keep the established session-number prefix unless the graph supplies a custom one.
+                    resolved.settings.parameters = TakedownRoleSettings{}.parameters;
+                }
+            }
             resolved.set = std::make_shared<const InteractionSet>(std::move(selected));
         } else {
             resolved.set = LoadedInteractions()->Find(resolved.settings.set);

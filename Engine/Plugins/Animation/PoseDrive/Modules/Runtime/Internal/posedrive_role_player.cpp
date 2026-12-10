@@ -153,7 +153,8 @@ namespace {
 
 } // namespace
 
-ClipGuid PickTakedownClip(const TakedownSet& set, const std::string& parameters, const ClipByName& clipOf, const NumberByName& number, std::string& note) {
+ClipGuid PickTakedownClip(const TakedownSet& set, const std::string& parameters, const ClipByName& clipOf, const NumberByName& number,
+                         std::string& note, const std::string_view requiredVariant) {
     double side = 0.0;
     if (!number || !number(parameters + ".side", side) || !std::isfinite(side)) {
         note = "the graph has no number " + parameters + ".side (0 the attacker, 1 the victim)";
@@ -178,6 +179,10 @@ ClipGuid PickTakedownClip(const TakedownSet& set, const std::string& parameters,
         return 0U;
     }
     const TakedownRow& chosen = set.rows[static_cast<std::size_t>(roundedRow)];
+    if (!requiredVariant.empty() && chosen.id != requiredVariant) {
+        note = "the running session uses another Interaction variant";
+        return 0U;
+    }
     const std::string& roleId = roundedSide == 0.0 ? chosen.attacker : chosen.victim;
     const InteractionRole* role = FindRole(chosen.pair, roleId);
     const ClipGuid clip = role != nullptr && clipOf ? clipOf(role->clip) : 0U;

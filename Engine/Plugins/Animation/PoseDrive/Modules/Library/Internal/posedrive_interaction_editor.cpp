@@ -6,6 +6,7 @@
 #include "posedrive_api.h"
 #include "posedrive_editor_io.h"
 #include "posedrive_library_clips.h"
+#include "posedrive_runtime_databases.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1399,6 +1400,10 @@ std::vector<std::string> InteractionEditor::LibraryClips() const {
 
 void InteractionEditor::Save() {
     const DocumentResult result = m_document.Save();
+    if (result.IsOk()) {
+        // The graph palette and bindings may already have the v1 or earlier v2 version cached.
+        static_cast<void>(LoadProjectDatabases());
+    }
     Changed();
     SetStatus(result.IsOk() ? "Saved." : result.message, !result.IsOk());
 }

@@ -472,10 +472,9 @@ std::vector<std::string> ProjectInteractionVariantAssetIds() {
     State& state = Shared();
     std::scoped_lock lock(state.mutex);
     std::vector<std::string> ids;
-    for (const auto& [id, asset] : state.versionedInteractions) {
-        if (std::ranges::any_of(asset->variants, [](const auto& variant) { return !variant.directed; })) {
-            ids.push_back(id);
-        }
+    ids.reserve(state.versionedInteractions.size());
+    for (const auto& entry : state.versionedInteractions) {
+        ids.push_back(entry.first);
     }
     return ids;
 }

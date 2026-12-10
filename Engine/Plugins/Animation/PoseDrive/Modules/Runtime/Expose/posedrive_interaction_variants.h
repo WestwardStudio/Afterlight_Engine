@@ -62,6 +62,11 @@ struct InteractionVariants final {
 
 /// Resolve an ordinary role-play variant and project the asset id and library into it.
 /// An empty selection is only unambiguous when there is exactly one ordinary variant.
+/// Graph selection preserves the old implicit ordinary variant when one exists. With no ordinary variant, a single
+/// directed variant can be implicit. Explicit IDs can address either kind. The returned pointer belongs to the asset.
+[[nodiscard]] const InteractionVariant* FindInteractionGraphVariant(const InteractionVariants& asset,
+                                                                      std::string_view selection) noexcept;
+
 [[nodiscard]] std::string SelectRegularInteraction(const InteractionVariants& asset, std::string_view selection,
                                                    InteractionSet& out);
 
