@@ -2359,7 +2359,7 @@ void EditorAssetTable::OpenBlueprint(const std::filesystem::path& full) {
     const std::string name = full.filename().string();
     for (const Asset::ProjectFileEntry& other : snapshot.entries) {
         if (other.kind != Asset::ProjectFileEntryKind::File ||
-            (LowerExtension(other.relativePath) != ".aentity" && LowerExtension(other.relativePath) != ".aent")) {
+            Asset::ExpectedAssetKindForPath(snapshot.contentRoot / other.relativePath) != Asset::AssetKind::Prefab) {
             continue;
         }
         const std::filesystem::path entityPath = snapshot.contentRoot / other.relativePath;
@@ -2553,11 +2553,10 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
             static_cast<void>(m_editor.SetSelectedMeshSource(meshGuid, std::nullopt));
         }), canAssign);
     }
-    const auto isRetargetableFile = [this](const Asset::ProjectFileEntry& item) -> bool {
+    const auto isRetargetableFile = [this, &snapshot](const Asset::ProjectFileEntry& item) -> bool {
         if (item.kind == Asset::ProjectFileEntryKind::Directory) {
             return false;
         }
-        const std::string ext = LowerExtension(item.relativePath);
         const auto kind = Asset::ExpectedAssetKindForPath(snapshot.contentRoot / item.relativePath);
         if (kind == Asset::AssetKind::Animation || kind == Asset::AssetKind::Mesh) return true;
         if (Editor::IsModelSourcePath(item.relativePath)) {
