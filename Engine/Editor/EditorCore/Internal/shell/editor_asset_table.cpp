@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
+#include "asset_type_registry.h"
 #include "editor_asset_table.h"
 #include "editor_asset_type_extension.h"
 #include "editor_folder_kind.h"
