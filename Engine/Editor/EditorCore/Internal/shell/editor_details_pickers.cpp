@@ -61,50 +61,60 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
     const auto has = [&](const char* kind) {
         return std::find(extensions.begin(), extensions.end(), std::string(kind)) != extensions.end();
     };
-    if (has(".aemodel") || has(".amdl")) {
+    if (has(".mesh")) {
         spec.title = "Mesh";
-        // Content holds the model sources (.fbx, ...); their .amdl is in DerivedData, so list both.
+        // A model source is published as a typed .asset Mesh; raw sources remain importable.
         spec.listed = {".asset", ".glb", ".gltf", ".fbx", ".obj"};
-        spec.loadable = {".asset", ".glb", ".gltf", ".fbx", ".obj"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Mesh};
-    } else if (has(".aemat") || has(".aematerial") || has(".amat")) {
+    } else if (has(".material") || has(".astd") || has(".ashd")) {
         spec.title = "Material";
-        // A shader graph is a surface too: picking one gives the slot the material made for it (PublishPicked).
+        // Standard materials and shader graphs are separate typed formats.
         spec.listed = {".astd", ".ashd"};
-        spec.loadable = {".astd", ".ashd"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Material, Asset::AssetKind::Shader};
         spec.newMaterial = true;
-    } else if (has(".aetex") || has(".atex") || has(".png")) {
+    } else if (has(".texture") || has(".aorm") || has(".png")) {
         spec.title = "Texture";
-        // The project's images whether published or not: a source image is published when picked.
+        // Images publish as typed .asset Texture files; packed ORM maps use .aorm.
         spec.listed = {".asset", ".aorm", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
-        spec.loadable = {".asset", ".aorm", ".png", ".jpg", ".jpeg", ".bmp", ".tga"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Texture};
-    } else if (has(".aeanim") || has(".aanm")) {
+    } else if (has(".animation")) {
         spec.title = "Animation";
         spec.listed = {".acast"};
-        spec.loadable = {".acast"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Animation};
-    } else if (has(".aeanimlib") || has(".aanl")) {
+    } else if (has(".animation-library")) {
         spec.title = "Animation Library";
         spec.listed = {".acast"};
-        spec.loadable = {".acast"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::AnimationLibrary};
-    } else if (has(".aemontagelib")) {
+    } else if (has(".montage-library")) {
         spec.title = "Motion Montage Library";
         spec.listed = {".acast"};
-        spec.loadable = {".acast"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::MontageLibrary};
-    } else if (has(".aemontage") || has(".amnt")) {
+    } else if (has(".motion-montage")) {
         spec.title = "Motion Montage";
         spec.listed = {".acast"};
-        spec.loadable = {".acast"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::MotionMontage};
-    } else if (has(".aeaudio") || has(".aaud") || has(".wav")) {
+    } else if (has(".audio")) {
         spec.title = "Sound";
         spec.listed = {".asset", ".wav", ".ogg", ".mp3", ".flac"};
-        spec.loadable = {".asset", ".wav", ".ogg", ".mp3", ".flac"};
+        spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Audio};
+    } else if (has(".entity")) {
+        spec.title = "Entity";
+        spec.listed = {".asset"};
+        spec.loadable = spec.listed;
+        spec.assetKinds = {Asset::AssetKind::Prefab};
+    } else if (has(".blueprint")) {
+        spec.title = "Blueprint";
+        spec.listed = {".acpp"};
+        spec.loadable = spec.listed;
+        spec.assetKinds = {Asset::AssetKind::Blueprint};
     } else {
         spec.title = extensions.empty() ? std::string("File") : extensions.front().substr(1);
         spec.listed = extensions;
@@ -115,7 +125,7 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
 
 Asset::AssetGuid EditorDetails::PublishPicked(const std::filesystem::path& absolute) {
     // What a slot holds is always the asset the runtime reads: a model source becomes a typed .asset,
-    // an image an .atex, anything else is registered as it is.
+    // an image a typed .asset Texture, anything else is registered as it is.
     if (HasExtension(kModelSources, absolute) || Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::Mesh) {
         return m_editor.PublishModelSource(absolute);
     }
@@ -209,7 +219,7 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
                 const std::filesystem::path folder = now.contentRoot / m_editor.m_assetTableDirectory;
                 std::error_code error;
                 std::filesystem::create_directories(folder, error);
-                const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, kind.stem, ".amat");
+                const std::filesystem::path path = Editor::MakeUniqueContentPath(folder, kind.stem, ".astd");
                 Asset::MaterialAsset material{};
                 material.kind = kind.kind;
                 if (kind.kind == Asset::MaterialKind::Orm) {
@@ -231,10 +241,10 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
     }
 
     // The project's files of this kind. A source image already published beside itself is listed once,
-    // as its .aetex.
+    // as its typed .asset Texture.
     std::set<std::string> published;
     for (const Asset::ProjectFileEntry& file : snapshot.entries) {
-        if (HasExtension({".aetex"}, file.relativePath)) {
+        if (Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath) == Asset::AssetKind::Texture) {
             published.insert((file.relativePath.parent_path() / file.relativePath.stem()).generic_string());
         }
     }
@@ -243,7 +253,7 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         if (file.kind == Asset::ProjectFileEntryKind::Directory || !HasExtension(spec.listed, file.relativePath)) {
             continue;
         }
-        if (!HasExtension({".aetex"}, file.relativePath) && HasExtension({".png", ".jpg", ".jpeg", ".bmp", ".tga"}, file.relativePath) &&
+        if (Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath) != Asset::AssetKind::Texture && HasExtension({".png", ".jpg", ".jpeg", ".bmp", ".tga"}, file.relativePath) &&
             published.contains(Utf8Generic(file.relativePath.parent_path() / file.relativePath.stem()))) {
             continue;
         }
