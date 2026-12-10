@@ -10,7 +10,9 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace AE::PoseDrive {
@@ -58,6 +60,10 @@ struct InteractionTestResult final {
     std::vector<PlanarPose> places;
     std::vector<float> residuals;
 };
+
+/// The two test pins are independent of the authored match anchors and contact correction.
+[[nodiscard]] std::optional<PlanarPose> InteractionTestPreviewPose(const InteractionSet& set, std::string_view role,
+                                                                  const PlanarPose& leader, const PlanarPose& partner);
 
 enum class DirectedExitPhase : std::uint8_t { Completed, Interrupted };
 enum class DirectedParticipant : std::uint8_t { Initiator, Recipient };

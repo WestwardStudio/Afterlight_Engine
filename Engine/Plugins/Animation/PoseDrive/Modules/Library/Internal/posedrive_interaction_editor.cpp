@@ -202,11 +202,11 @@ ae::Widget InteractionEditor::Body(const bool toolbar) {
         window.Add(bar);
     }
     ae::Widget top = ae::SplitH();
-    top.Add(ae::Panel().Add(BuildRolesPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(3.0F));
+    top.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 640.0F).Stretch(3.0F));
     top.Add(ae::Panel().Add(BuildRulesPane()), ae::Slot::Pane(0.0F, 340.0F).Stretch(2.0F));
     ae::Widget bottom = ae::SplitH();
     bottom.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(2.0F));
-    bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 380.0F).Stretch(1.0F));
+    bottom.Add(ae::Panel().Add(BuildRolesPane()), ae::Slot::Pane(0.0F, 440.0F).Stretch(1.0F));
     bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 260.0F).Stretch(1.0F));
     ae::Widget body = ae::SplitV();
     body.Add(top, ae::Slot::Pane(0.0F, 170.0F).Stretch(1.0F));
@@ -291,12 +291,12 @@ ae::Widget InteractionEditor::BuildRolesPane() {
     }));
     header.Add(add, Centre());
     column.Add(header);
-    column.Add(Dim("Each role plays one clip. The anchor is where the clip is built around; contacts are the points that touch the other role. Click a cell to edit it."));
-    m_roles.Columns({{"role", "Role", 110.0F, 60.0F, AE_ALIGN_START},
-                     {"clip", "Clip", 150.0F, 70.0F, AE_ALIGN_START},
-                     {"anchor", "Anchor (x, y, z, yaw)", 170.0F, 90.0F, AE_ALIGN_START},
-                     {"contacts", "Contacts", 150.0F, 70.0F, AE_ALIGN_START},
-                     {"test", "Test", 170.0F, 70.0F, AE_ALIGN_START}});
+    column.Add(Dim("Click a role cell to edit its clip, anchor or contacts."));
+    m_roles.Columns({{"role", "Role", 97.0F, 60.0F, AE_ALIGN_START},
+                     {"clip", "Clip", 81.0F, 55.0F, AE_ALIGN_START},
+                     {"anchor", "Anchor", 100.0F, 70.0F, AE_ALIGN_START},
+                     {"contacts", "Contacts", 66.0F, 50.0F, AE_ALIGN_START},
+                     {"test", "Match", 80.0F, 65.0F, AE_ALIGN_START}});
     m_roles.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int col) { return self.RoleCell(row, col); }));
     m_roles.Sortable(false);
     m_roles.OnCellClick(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.RoleClicked(event.row, event.column, event.x, event.y); }));
@@ -340,6 +340,11 @@ ae::Widget InteractionEditor::BuildPreviewPane() {
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
     column.Add(Heading("Preview"));
+    ae::Widget placement = ae::Combo({"Test positions", "Matched placement"}, 0);
+    placement.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+        self.m_previewMatched = event.row == 1;
+    }));
+    column.Add(Row("Placement", placement, "Test positions move the two roles independently. Matched placement shows the authored anchors and contact correction."));
     std::vector<std::string> items{"(none)"};
     for (const std::string& library : m_libraries) {
         items.push_back(library);
@@ -366,6 +371,9 @@ ae::Widget InteractionEditor::BuildPreviewPane() {
     m_playButton = ae::ToolButton("pause", "Play or pause the clips");
     m_playButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.m_playing = !self.m_playing; }));
     transport.Add(m_playButton, Centre());
+    ae::Widget frame = ae::ToolButton("focus", "Frame both test positions", "Frame");
+    frame.OnClick(Guard(weak, [](InteractionEditor& self) { self.FramePreview(); }));
+    transport.Add(frame, Centre());
     m_scrubber = ae::Slider(0.0, 1.0, 0.0);
     m_scrubber.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
         self.m_seeking = true;
@@ -388,10 +396,16 @@ ae::Widget InteractionEditor::BuildTestPane() {
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
     column.Add(Heading("Test"));
-    column.Add(Dim("Where the two characters stand: the leader by numbers (x right, z ahead, yaw in radians), the partner by distance, bearing and facing from the leader."));
+    column.Add(Dim("Set the leader's position, then test the partner's distance and direction. Angles are in radians."));
+    ae::Widget controls = ae::HBox(18.0);
+    ae::Widget leaderControls = ae::VBox(4.0);
+    leaderControls.Add(Heading("Leader"));
+    ae::Widget partnerControls = ae::VBox(4.0);
+    partnerControls.Add(Heading("Partner"));
     const auto field = [&](const std::string& label, const int part) {
         const float value = part == 0 ? m_leader.position.x : part == 1 ? m_leader.position.z : m_leader.yaw;
         ae::Widget input = ae::TextInput(FormatNumber(value), "0");
+        input.FixedWidth(148.0);
         input.OnChanged(Guard(weak, [part](InteractionEditor& self, const ae::Event& event) {
             float parsed = 0.0F;
             if (!ParseFloat(event.text, parsed)) {
@@ -401,7 +415,7 @@ ae::Widget InteractionEditor::BuildTestPane() {
             self.PlacePartner();
             self.m_testStale = true;
         }));
-        column.Add(Row(label, input));
+        leaderControls.Add(Row(label, input));
     };
     field("Leader x", 0);
     field("Leader z", 1);
@@ -416,13 +430,19 @@ ae::Widget InteractionEditor::BuildTestPane() {
         }));
         this->*readout = Dim("");
         ae::Widget line = ae::HBox(6.0);
-        line.Add(input, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
-        line.Add(this->*readout, ae::Slot::Aligned(AE_ALIGN_END, AE_ALIGN_CENTER));
-        column.Add(Row(label, line));
+        // This pane scrolls. Keep the complete slider and numeric readout visible in its default width.
+        input.FixedWidth(156.0);
+        (this->*readout).FixedWidth(54.0);
+        line.Add(input, Centre());
+        line.Add(this->*readout, Centre());
+        partnerControls.Add(Row(label, line));
     };
     slider("Partner distance", 0.0, 6.0, m_distance, &InteractionEditor::m_distanceLabel, [](InteractionEditor& self, const float v) { self.m_distance = v; });
     slider("Partner bearing", -std::numbers::pi, std::numbers::pi, m_bearing, &InteractionEditor::m_bearingLabel, [](InteractionEditor& self, const float v) { self.m_bearing = v; });
     slider("Partner facing", -std::numbers::pi, std::numbers::pi, m_facing, &InteractionEditor::m_facingLabel, [](InteractionEditor& self, const float v) { self.m_facing = v; });
+    controls.Add(leaderControls, ae::Slot::Fill().Stretch(1.0F));
+    controls.Add(partnerControls, ae::Slot::Fill().Stretch(1.0F));
+    column.Add(controls);
     PlacePartner();
     m_numberRows = ae::VBox(4.0);
     column.Add(m_numberRows);
@@ -648,7 +668,7 @@ std::string InteractionEditor::RoleCell(const int row, const int column) const {
         return m_test.fits ? std::string{} : m_test.reason;
     }
     const PlanarPose& place = m_test.places[static_cast<std::size_t>(row)];
-    return "stands at " + FormatNumber(place.position.x) + ", " + FormatNumber(place.position.z) + " (off by " + FormatNumber(m_test.residuals[static_cast<std::size_t>(row)]) + " m)";
+    return "match at " + FormatNumber(place.position.x) + ", " + FormatNumber(place.position.z) + " (off by " + FormatNumber(m_test.residuals[static_cast<std::size_t>(row)]) + " m)";
 }
 
 std::string InteractionEditor::ConditionCell(const int row, const int column) const {
@@ -1254,29 +1274,32 @@ std::vector<AeViewBone> InteractionEditor::PreviewBones() {
     AddFacing(bones, m_leader, 0.55F, 0.28F, 0.20F);
     AddCross(bones, m_partner.position, 0.12F, 0.20F, 0.35F, 0.55F);
     AddFacing(bones, m_partner, 0.20F, 0.35F, 0.55F);
-    const auto set = std::make_shared<const InteractionSet>(m_document.Set());
-    std::vector<GroupMember> members;
-    for (std::size_t r = 0U; r < set->roles.size(); ++r) {
-        const double duration = r < kMaximumPreviewRoles && m_previewClips[r] ? m_previewClips[r]->Duration() : 1.0;
-        members.push_back(GroupMember{set->roles[r].id, "c" + std::to_string(r), duration > 0.0 ? duration : 1.0});
+    const InteractionSet& set = m_document.Set();
+    std::shared_ptr<const PairGroup> matched;
+    if (m_previewMatched || set.roles.size() != 2U) {
+        std::vector<GroupMember> members;
+        for (std::size_t r = 0U; r < set.roles.size(); ++r) {
+            const double duration = r < kMaximumPreviewRoles && m_previewClips[r] ? m_previewClips[r]->Duration() : 1.0;
+            members.push_back(GroupMember{set.roles[r].id, "c" + std::to_string(r), duration > 0.0 ? duration : 1.0});
+        }
+        matched = PairGroup::Start(std::make_shared<const InteractionSet>(set), std::move(members),
+                                   AnchorBetween(m_leader, m_partner), 0.0).group;
+        if (!matched) {
+            return bones;
+        }
+        AddCross(bones, matched->WorldAnchor().position, 0.2F, 0.9F, 0.9F, 0.9F);
     }
-    const InteractionRole& leading = LeaderOf(*set);
-    const bool leaderFirst = leading.id == set->roles.front().id;
-    const PairGroup::Started started = PairGroup::Start(set, members, AnchorBetween(m_leader, m_partner), 0.0);
-    if (!started.group) {
-        return bones;
-    }
-    AddCross(bones, started.group->WorldAnchor().position, 0.2F, 0.9F, 0.9F, 0.9F);
-    static_cast<void>(leaderFirst);
-    for (std::size_t r = 0U; r < set->roles.size() && r < kMaximumPreviewRoles; ++r) {
+    for (std::size_t r = 0U; r < set.roles.size() && r < kMaximumPreviewRoles; ++r) {
         const float* colour = kRoleColours[r];
-        const PlanarPose base = started.group->BasePlacement(set->roles[r].id);
+        const std::string& role = set.roles[r].id;
+        const PlanarPose base = matched ? matched->BasePlacement(role)
+                                       : InteractionTestPreviewPose(set, role, m_leader, m_partner).value_or(PlanarPose{});
         AddCross(bones, base.position, 0.1F, colour[0], colour[1], colour[2]);
         AddFacing(bones, base, colour[0], colour[1], colour[2]);
         if (!m_previewClips[r]) {
             continue;
         }
-        const PlanarPose place = started.group->Placement(set->roles[r].id, m_time);
+        const PlanarPose place = matched ? matched->Placement(role, m_time) : base;
         const std::vector<Api::PosedJoint> pose = Api::SamplePose(*m_previewClips[r], m_time, false);
         if (pose.empty()) {
             continue;
@@ -1337,7 +1360,7 @@ void InteractionEditor::TickPreview() {
         } else if (clips.empty()) {
             note = m_checkAgainst + " has no clips yet. Put the roles' clips in it, then pick them above.";
         } else {
-            note = "One colour per role. Crosses are where each role's clip starts, the pale cross is the anchor between the two.";
+            note = "One colour per role. Crosses mark where each role starts.";
         }
         m_previewNote.Text(note);
     }
@@ -1364,14 +1387,21 @@ void InteractionEditor::TickPreview() {
     std::snprintf(buffer, sizeof(buffer), "%.2f / %.2f s", m_time, duration);
     m_clock.Text(buffer);
     m_playButton.Icon(m_playing ? "pause" : "play");
-    if (m_previewTicks == 3 || m_previewTicks == 30) {
-        const float cx = (m_leader.position.x + m_partner.position.x) * 0.5F;
-        const float cz = (m_leader.position.z + m_partner.position.z) * 0.5F;
-        const float span = std::max(2.0F, std::hypot(m_leader.position.x - m_partner.position.x, m_leader.position.z - m_partner.position.z));
-        m_view.Frame(cx, 0.5F, cz, std::max(1.2F, span * 0.75F));
+    if (m_previewTicks == 3) {
+        FramePreview();
     }
     ++m_previewTicks;
     m_view.SetBones(PreviewBones());
+}
+
+void InteractionEditor::FramePreview() {
+    if (m_view) {
+        const float cx = (m_leader.position.x + m_partner.position.x) * 0.5F;
+        const float cz = (m_leader.position.z + m_partner.position.z) * 0.5F;
+        const float span = std::max(2.0F, std::hypot(m_leader.position.x - m_partner.position.x,
+                                                    m_leader.position.z - m_partner.position.z));
+        m_view.Frame(cx, 0.5F, cz, std::max(1.2F, span * 0.75F));
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ the project

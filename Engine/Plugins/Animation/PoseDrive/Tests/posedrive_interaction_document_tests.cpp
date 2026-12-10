@@ -384,6 +384,21 @@ TEST(InteractionDocumentTest, TheTestSaysWhetherTheSetFitsWhyNotAndWhereTheClips
     EXPECT_FALSE(result.fits);
 }
 
+TEST(InteractionDocumentTest, MovingThePreviewPartnerKeepsTheLeaderAtTheSameTestPose) {
+    Rig rig;
+    ASSERT_EQ(rig.document.SetLeader("partner"), ""); // The leader need not be first in the role list.
+    PlanarPose leader{Math::Vector3{2.0F, 0.0F, -1.0F}, 0.8F};
+    const PlanarPose near{Math::Vector3{2.0F, 0.0F, 0.0F}, 1.0F};
+    const PlanarPose far{Math::Vector3{4.0F, 0.0F, 4.0F}, -0.8F};
+    const InteractionSet& set = rig.document.Set();
+    EXPECT_EQ(InteractionTestPreviewPose(set, "partner", leader, near), leader);
+    EXPECT_EQ(InteractionTestPreviewPose(set, "partner", leader, far), leader);
+    EXPECT_EQ(InteractionTestPreviewPose(set, "leader", leader, near), near);
+    EXPECT_EQ(InteractionTestPreviewPose(set, "leader", leader, far), far);
+    EXPECT_FALSE(InteractionTestPreviewPose(set, "missing", leader, far).has_value());
+    EXPECT_FALSE(rig.document.Test(leader, far, kNoNumbers).fits) << "Preview remains placeable outside the match range";
+}
+
 TEST(InteractionDocumentTest, ANumberOfTheGraphCanBeAConditionAndIsReportedMissingWhenNotGiven) {
     Rig rig;
     ASSERT_EQ(rig.document.AddStartCondition(Range("env.wallDistance", 0.0, 0.3)), "");

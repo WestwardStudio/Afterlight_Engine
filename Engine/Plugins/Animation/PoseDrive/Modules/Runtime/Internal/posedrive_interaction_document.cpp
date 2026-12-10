@@ -576,6 +576,14 @@ std::vector<InteractionProblem> InteractionDocument::Problems(const std::functio
     return problems;
 }
 
+std::optional<PlanarPose> InteractionTestPreviewPose(const InteractionSet& set, const std::string_view role,
+                                                    const PlanarPose& leader, const PlanarPose& partner) {
+    if (set.roles.size() != 2U || FindRole(set, role) == nullptr) {
+        return std::nullopt;
+    }
+    return role == LeaderOf(set).id ? leader : partner;
+}
+
 InteractionTestResult InteractionDocument::Test(const PlanarPose& leader, const PlanarPose& partner, const TraversalNumberFn& graphNumbers) const {
     InteractionTestResult result;
     if (!m_open) {

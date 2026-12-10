@@ -80,6 +80,7 @@ private:
     /// The partner's pose from the three numbers the sliders hold, relative to the leader.
     void PlacePartner();
     void TickPreview();
+    void FramePreview();
     void LoadPreviewClips();
     [[nodiscard]] std::vector<AeViewBone> PreviewBones();
 
@@ -143,6 +144,7 @@ private:
     std::shared_ptr<const PoseClip> m_previewClips[kMaximumPreviewRoles];
     std::string m_previewKey;
     int m_previewTicks = 0;
+    bool m_previewMatched = false;
     bool m_playing = true;
     bool m_seeking = false;
     double m_time = 0.0;
