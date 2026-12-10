@@ -651,6 +651,7 @@ jobs:
           sparse-checkout: |
             Engine/Tools
             Engine/Runtime/RHI/Shader/built_in
+            Engine/Runtime/Engine/Internal/engine_core.cpp
           sparse-checkout-cone-mode: false
       - name: Collect verified Linux and Windows packages
         uses: actions/download-artifact@v4
