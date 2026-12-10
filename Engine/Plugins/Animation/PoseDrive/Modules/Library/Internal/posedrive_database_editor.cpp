@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string_view>
 #include <type_traits>
 #include <system_error>
@@ -442,7 +443,7 @@ ae::Widget DatabaseEditor::BuildLeft() {
 
     column.Add(Heading("Clips"));
     ae::Widget tools = ae::HBox(4.0);
-    ae::Widget filter = ae::TextInput("", "Filter clips");
+    ae::Widget filter = ae::TextInput("", "Search: name, tag:walk, type:skeletal, duration>=1");
     filter.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
         self.m_filter = event.text;
         self.m_shownRevision = 0U;
