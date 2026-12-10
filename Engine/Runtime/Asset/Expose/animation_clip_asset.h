@@ -136,6 +136,13 @@ struct AnimationClipSummary final {
     bool hasBones = false;
     double durationSeconds = 0.0;
     std::string clipId;
+    /// Counts read from top-level JSON arrays by the SAX scanner; no keyframe objects are allocated.
+    std::size_t objectSampleCount = 0U;
+    std::size_t eventCount = 0U;
+    std::size_t boneTrackCount = 0U;
+    std::size_t objectTrackCount = 0U;
+    std::size_t restBoneCount = 0U;
+    std::size_t morphTrackCount = 0U;
 };
 
 /// Inspects a serialized clip payload via streaming SAX without allocating DOM nodes or keyframe arrays.
