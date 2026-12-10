@@ -128,6 +128,36 @@ bool WriteAeFile(const std::filesystem::path& path, const AssetKind assetType,
     return true;
 }
 
+std::optional<AeFileHeader> ReadAeFileHeader(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return std::nullopt;
+    const std::streamoff fileSize = file.tellg();
+    if (fileSize < static_cast<std::streamoff>(kEnvelopeHeaderBytes) ||
+        static_cast<std::uint64_t>(fileSize) > kEnvelopeHeaderBytes + kMaximumPayloadBytes) return std::nullopt;
+
+    std::vector<std::byte> bytes(kEnvelopeHeaderBytes);
+    file.seekg(0, std::ios::beg);
+    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file || std::memcmp(bytes.data(), kAeMagic.data(), kAeMagic.size()) != 0) return std::nullopt;
+
+    std::size_t offset = kAeMagic.size();
+    AeFileHeader header;
+    std::uint32_t assetType = 0U;
+    std::uint64_t payloadLength = 0U;
+    if (!Utilities::ReadUint32LeFromBuffer(bytes, offset, header.version) ||
+        !Utilities::ReadUint32LeFromBuffer(bytes, offset, assetType) ||
+        !Utilities::ReadUint32LeFromBuffer(bytes, offset, header.compressionMethod) ||
+        !Utilities::ReadUint64LeFromBuffer(bytes, offset, payloadLength)) return std::nullopt;
+    if (header.version != kEnvelopeVersion || !IsAssetKindValid(assetType) ||
+        header.compressionMethod != kCompressionMethodNone ||
+        payloadLength > kMaximumPayloadBytes ||
+        payloadLength > static_cast<std::uint64_t>(fileSize - static_cast<std::streamoff>(kEnvelopeHeaderBytes))) {
+        return std::nullopt;
+    }
+    header.assetType = static_cast<AssetKind>(assetType);
+    return header;
+}
+
 std::optional<std::pair<AeFileHeader, std::vector<std::byte>>>
 ReadAeFile(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
