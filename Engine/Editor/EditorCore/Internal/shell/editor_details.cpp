@@ -347,7 +347,7 @@ std::uint64_t EditorDetails::StructureSignature(const Scene::Entity entity) cons
                 property.getValue(instance, &value);
                 Hash(h, value.value);
             } else if (property.typeId == Scene::kPropertyTypeString && instance != nullptr &&
-                       (property.customDrawerId == "file:aemat" || property.customDrawerId == "file:aematerial")) {
+                       (property.customDrawerId == "file:material")) {
                 std::string value;
                 property.getValue(instance, &value);
                 Hash(h, value);
@@ -1293,7 +1293,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         editor = button;
     } else if (property.typeId == Scene::kPropertyTypeAssetGuid) {
         // Picking, never typing (as the Inspector): the registered assets of the kind the property
-        // declares - a material slot takes materials, "asset:<ext>" that extension.
+        // declares - a material slot takes materials, "asset:<kind>" selects a typed asset kind.
         const auto lower = [](std::string v) { return Lower(std::move(v)); };
         const bool material = property.customDrawerId == "file:material" || property.customDrawerId == "asset:material" ||
                               lower(property.name).find("material") != std::string::npos ||
