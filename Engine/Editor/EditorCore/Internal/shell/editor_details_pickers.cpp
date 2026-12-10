@@ -107,11 +107,6 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.listed = {".asset"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Prefab};
-    } else if (has(".entity")) {
-        spec.title = "Entity";
-        spec.listed = {".asset"};
-        spec.loadable = spec.listed;
-        spec.assetKinds = {Asset::AssetKind::Prefab};
     } else if (has(".blueprint")) {
         spec.title = "Blueprint";
         spec.listed = {".acpp"};
