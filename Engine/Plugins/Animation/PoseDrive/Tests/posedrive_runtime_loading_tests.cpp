@@ -94,7 +94,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     library.libraryId = "moves";
     std::vector<std::uint64_t> clipGuids;
     for (int i = 0; i < 2; ++i) {
-        const std::filesystem::path file = root / "Animations" / ("walk" + std::to_string(i) + ".aeanim");
+        const std::filesystem::path file = root / "Animations" / ("walk" + std::to_string(i) + ".acast");
         ASSERT_TRUE(Asset::SaveAnimationClipAsset(MakeWalk("walk" + std::to_string(i), 0.5F + static_cast<float>(i)), file));
         const Asset::AssetGuid guid = database.Register(file);
         ASSERT_NE(guid.value, 0U);
@@ -102,13 +102,13 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
         clipGuids.push_back(guid.value);
         library.entries.push_back(Asset::AnimationLibraryEntry{guid, "Walk" + std::to_string(i)});
     }
-    const std::filesystem::path libraryPath = root / "Animations" / "moves.aeanimlib";
+    const std::filesystem::path libraryPath = root / "Animations" / "moves.acast";
     ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(library, libraryPath));
     const Asset::AssetGuid libraryGuid = database.Register(libraryPath);
     files[libraryGuid.value] = libraryPath;
 
     // The editor's work: a Pose Database over that library, built beside its file.
-    const std::filesystem::path assetPath = root / "Moves.aeposedb";
+    const std::filesystem::path assetPath = root / "Moves.asset";
     const DocumentIo io = MakeIo(files);
     ASSERT_TRUE(CreateStarterPoseDatabase(io, assetPath));
     PoseDatabaseDocument document(io);
@@ -132,7 +132,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     router.routes = {RouterRoute{"walk", {RouterCell{RouterCellOp::Is, {"Walk"}, 0.0, 0.0}}, "Moves", {}},
                      RouterRoute{"run", {RouterCell{RouterCellOp::Is, {"Run"}, 0.0, 0.0}}, "NoSuchDatabase", {}}};
     ASSERT_EQ(ValidateRouter(router), "");
-    ASSERT_TRUE(Asset::SavePoseRouterAsset(Asset::PoseRouterAsset{router.id, WriteRouterJson(router)}, root / "Gait.aeposerouter"));
+    ASSERT_TRUE(Asset::SavePoseRouterAsset(Asset::PoseRouterAsset{router.id, WriteRouterJson(router)}, root / "Gait.asset"));
 
     // A traversal rule set in the project: a 0.5 to 1.4 m obstacle is a hurdle, served by the poses tagged "walk".
     TraversalCondition height;
@@ -144,7 +144,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     course.id = "course";
     course.rules = {TraversalRule{"hurdle", {height}, {"walk"}}};
     ASSERT_EQ(ValidateTraversalRules(course), "");
-    ASSERT_TRUE(Asset::SavePoseTraversalAsset(Asset::PoseTraversalAsset{course.id, WriteTraversalRulesJson(course)}, root / "Course.aetraversal"));
+    ASSERT_TRUE(Asset::SavePoseTraversalAsset(Asset::PoseTraversalAsset{course.id, WriteTraversalRulesJson(course)}, root / "Course.asset"));
 
     // An environment profile in the project: the rays look farther than the defaults.
     EnvironmentProfile yard;
@@ -152,23 +152,23 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     yard.probe.wallRange = 6.0F;
     yard.shape.faceRange = 5.0F;
     ASSERT_EQ(ValidateEnvironmentProfile(yard), "");
-    ASSERT_TRUE(Asset::SavePoseEnvironmentAsset(Asset::PoseEnvironmentAsset{yard.id, WriteEnvironmentProfileJson(yard)}, root / "Yard.aeenvironment"));
+    ASSERT_TRUE(Asset::SavePoseEnvironmentAsset(Asset::PoseEnvironmentAsset{yard.id, WriteEnvironmentProfileJson(yard)}, root / "Yard.asset"));
 
     // An interaction set in the project, and a file that is an interaction set only by its envelope: the scan reads the
     // first and refuses the second without touching the rest (the role node below plays a role of the first).
     InteractionSet greeting;
     greeting.id = "greeting";
-    greeting.library = "Animations/moves.aeanimlib";
+    greeting.library = "Animations/moves.acast";
     greeting.roles = {InteractionRole{"giver", "Walk0", PlanarPose{}, {}}, InteractionRole{"taker", "Walk1", PlanarPose{}, {}}};
     ASSERT_EQ(ValidateInteractionSet(greeting), "");
-    ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{greeting.id, WriteInteractionSetJson(greeting)}, root / "Greeting.aeinteraction"));
-    ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{"lonely", R"({"schemaVersion":1,"id":"lonely","roles":[]})"}, root / "Lonely.aeinteraction"));
+    ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{greeting.id, WriteInteractionSetJson(greeting)}, root / "Greeting.asset"));
+    ASSERT_TRUE(Asset::SavePoseInteractionAsset(Asset::PoseInteractionAsset{"lonely", R"({"schemaVersion":1,"id":"lonely","roles":[]})"}, root / "Lonely.asset"));
 
     // A takedown set in the project, and one that is a takedown set only by its envelope: the scan reads the first and
     // refuses the second without touching the rest.
     TakedownSet silent;
     silent.id = "silent";
-    silent.library = "Animations/moves.aeanimlib";
+    silent.library = "Animations/moves.acast";
     TakedownRow row;
     row.id = "front";
     row.attacker = "actor";
@@ -183,8 +183,8 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     fall.exit.victim.impulse = Math::Vector3{0.0F, 0.0F, 2.0F};
     silent.rows = {row, fall};
     ASSERT_EQ(ValidateTakedownSet(silent), "");
-    ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{silent.id, WriteTakedownSetJson(silent)}, root / "Silent.aetakedown"));
-    ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{"empty", R"({"schemaVersion":1,"id":"empty","rows":[]})"}, root / "Empty.aetakedown"));
+    ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{silent.id, WriteTakedownSetJson(silent)}, root / "Silent.asset"));
+    ASSERT_TRUE(Asset::SavePoseTakedownAsset(Asset::PoseTakedownAsset{"empty", R"({"schemaVersion":1,"id":"empty","rows":[]})"}, root / "Empty.asset"));
 
     Asset::ProjectFileIndex index(root);
     ASSERT_TRUE(index.Refresh(database));
@@ -469,10 +469,10 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
         };
         const std::string start = "ae.posedrive.takedown.start";
         EXPECT_FALSE(call(start, "{\"set\":\"silent\",\"attacker\":" + std::to_string(pack(attacker)) + ",\"victim\":" + std::to_string(pack(target)) +
-                                     ",\"library\":\"../outside.aeanimlib\"}")["ok"].get<bool>())
+                                     ",\"library\":\"../outside.acast\"}")["ok"].get<bool>())
             << "a library outside the project is refused";
         const auto begun = call(start, "{\"set\":\"silent\",\"row\":\"front\",\"attacker\":" + std::to_string(pack(attacker)) +
-                                           ",\"victim\":" + std::to_string(pack(target)) + ",\"library\":\"Animations/moves.aeanimlib\"}");
+                                           ",\"victim\":" + std::to_string(pack(target)) + ",\"library\":\"Animations/moves.acast\"}");
         ASSERT_TRUE(begun["ok"].get<bool>()) << begun.dump();
         const std::uint64_t takedownId = begun["id"].get<std::uint64_t>();
         bool targetPlayed = false;
@@ -517,7 +517,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
             under.parent = fallVictim;
             entities.AddComponent<Scene::HierarchyComponent>(ragdollEntity, under);
             const auto fell = call(start, "{\"set\":\"silent\",\"row\":\"fall\",\"attacker\":" + std::to_string(pack(fallAttacker)) +
-                                              ",\"victim\":" + std::to_string(pack(fallVictim)) + ",\"library\":\"Animations/moves.aeanimlib\"}");
+                                              ",\"victim\":" + std::to_string(pack(fallVictim)) + ",\"library\":\"Animations/moves.acast\"}");
             ASSERT_TRUE(fell["ok"].get<bool>()) << fell.dump();
             for (int frame = 0; frame < 200; ++frame) {
                 PluginRuntime::RunPluginUpdates(0.05F);
