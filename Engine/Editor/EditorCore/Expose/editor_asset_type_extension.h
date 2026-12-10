@@ -23,7 +23,7 @@ class EditorHost;
 /// how to open one in the plugin's editor. The Asset Table's "Add" menu, its "Open" actions and a double click go
 /// through these, so EditorCore never links the plugin.
 struct EditorAssetTypeExtension final {
-    /// The file extension with its dot, lower case (".aeposedb").
+    /// The file extension with its dot, lower case (".asset" + AssetKind).
     std::string extension;
     /// Envelope AssetKind; zero denotes a non-envelope extension-only type.
     std::uint32_t assetKind = 0U;
