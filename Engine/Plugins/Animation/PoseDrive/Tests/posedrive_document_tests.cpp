@@ -127,6 +127,13 @@ TEST_F(PoseDatabaseDocumentTest, ALibraryGivesItsClipsAndEditsAreRemembered) {
     EXPECT_EQ(document.Clips()[1].name, "Clip1");
     EXPECT_TRUE(document.Clips()[0].enabled);
     EXPECT_FALSE(document.Clips()[0].missing);
+    EXPECT_TRUE(document.Clips()[0].metadataValid);
+    EXPECT_TRUE(document.Clips()[0].conformed);
+    EXPECT_TRUE(document.Clips()[0].hasBones);
+    EXPECT_TRUE(document.Clips()[0].hasRest);
+    EXPECT_DOUBLE_EQ(document.Clips()[0].durationSeconds, 2.0);
+    EXPECT_EQ(document.Clips()[0].boneTrackCount, 1U);
+    EXPECT_EQ(document.Clips()[0].restBoneCount, 3U);
     EXPECT_TRUE(document.IsDirty());
 
     ASSERT_TRUE(document.SetClipEnabled(101U, false));
