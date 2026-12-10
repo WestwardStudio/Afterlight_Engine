@@ -329,7 +329,13 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         request.title = "Load " + spec.title;
         request.extensions = spec.loadable;
         request.startDirectory = start;
-        request.onPick = [shared, onTarget](const std::filesystem::path& picked) {
+        request.onPick = [this, spec, shared, onTarget](const std::filesystem::path& picked) {
+            const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(picked);
+            if (kind.has_value() && !spec.assetKinds.empty() &&
+                std::find(spec.assetKinds.begin(), spec.assetKinds.end(), *kind) == spec.assetKinds.end()) {
+                m_editor.m_contentStatusMessage = "That file is not a " + spec.title + " asset.";
+                return;
+            }
             onTarget([shared, picked] {
                 if (shared->file) {
                     shared->file(picked);
@@ -351,7 +357,13 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         const char* home = std::getenv("HOME");
 #endif
         request.startDirectory = home != nullptr ? std::filesystem::path{home} : std::filesystem::path{};
-        request.onPick = [shared, onTarget](const std::filesystem::path& picked) {
+        request.onPick = [this, spec, shared, onTarget](const std::filesystem::path& picked) {
+            const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(picked);
+            if (kind.has_value() && !spec.assetKinds.empty() &&
+                std::find(spec.assetKinds.begin(), spec.assetKinds.end(), *kind) == spec.assetKinds.end()) {
+                m_editor.m_contentStatusMessage = "That file is not a " + spec.title + " asset.";
+                return;
+            }
             onTarget([shared, picked] {
                 if (shared->file) {
                     shared->file(picked);
