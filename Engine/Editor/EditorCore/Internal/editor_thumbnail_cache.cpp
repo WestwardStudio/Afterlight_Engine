@@ -221,7 +221,7 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
         case AssetTableItemType::PoseEnvironment:
             return "Environment Profile";
         case AssetTableItemType::PoseTakedown:
-            return "Takedown";
+            return "Legacy Interaction";
         case AssetTableItemType::PoseInteraction:
             return "Interaction";
         case AssetTableItemType::ParticleSystem:

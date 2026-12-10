@@ -25,6 +25,8 @@ extern "C" {
 #define AE_SERVICE_ASSETS "ae.assets.v1"
 #define AE_CAPABILITY_EDITOR_ASSETS "ae.editor.assets"
 
+#define AE_ASSET_TYPE_HIDE_FROM_ADD 1u
+
 typedef struct AeAssetTypeDesc {
     uint32_t structSize;
     /* With the dot, lower case: ".asset" for typed engine assets. */
@@ -40,6 +42,8 @@ typedef struct AeAssetTypeDesc {
     void* user;
     /* AE_ASSET_KIND_* this editor entry creates/opens; 0 is reserved for extension-only external types. */
     uint32_t assetKind;
+    /* Optional, size-checked: AE_ASSET_TYPE_HIDE_FROM_ADD keeps saved assets openable, but omits their creation menu. */
+    uint64_t flags;
 } AeAssetTypeDesc;
 
 typedef struct AeAssetsService {

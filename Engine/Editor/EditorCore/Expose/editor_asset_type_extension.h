@@ -35,6 +35,8 @@ struct EditorAssetTypeExtension final {
     std::function<bool(const std::filesystem::path& absolutePath)> create;
     /// Opens `absolutePath` in the plugin's editor; false when it could not.
     std::function<bool(const std::filesystem::path& absolutePath)> open;
+    /// Still readable and openable for compatibility; never offered for creation in the Asset Table.
+    bool hideFromAdd = false;
 };
 
 /// A plugin's editor windows. The editor shell calls it once a frame: `Sync` before the frame begins (open, close and
@@ -95,6 +97,7 @@ public:
     [[nodiscard]] EditorAssetTypeExtension Find(const std::string& extension, std::uint32_t assetKind = 0U) const;
     /// All entries, in registration order.
     [[nodiscard]] std::vector<EditorAssetTypeExtension> List() const;
+    [[nodiscard]] std::vector<EditorAssetTypeExtension> ListCreatable() const;
     [[nodiscard]] std::size_t Count() const;
 
     /// Adds a window host; false for a null one or one that is already added.

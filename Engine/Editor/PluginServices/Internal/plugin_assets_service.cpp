@@ -8,6 +8,7 @@
 #include "plugin_host_context.h"
 #include "plugin_services_editor.h"
 
+#include <cstddef>
 #include <map>
 #include <mutex>
 #include <set>
@@ -35,7 +36,8 @@ std::map<const Plugins::PluginHostContext*, std::set<std::string>>& Owned() {
 
 AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
     Plugins::PluginHostContext* const context = Plugins::PluginHostContext::From(host);
-    if (context == nullptr || type == nullptr || type->structSize < sizeof(AeAssetTypeDesc) || type->extension == nullptr ||
+    constexpr auto required = offsetof(AeAssetTypeDesc, assetKind) + sizeof(AeAssetTypeDesc::assetKind);
+    if (context == nullptr || type == nullptr || type->structSize < required || type->extension == nullptr ||
         type->label == nullptr || type->create == nullptr || type->open == nullptr) {
         return AE_ERR_INVALID_ARGUMENT;
     }
@@ -47,6 +49,8 @@ AeResult RegisterAssetType(const AeHost* host, const AeAssetTypeDesc* type) {
     entry.assetKind = type->assetKind;
     entry.label = type->label;
     entry.addGroup = type->addGroup != nullptr ? type->addGroup : "";
+    constexpr auto flagsEnd = offsetof(AeAssetTypeDesc, flags) + sizeof(AeAssetTypeDesc::flags);
+    entry.hideFromAdd = type->structSize >= flagsEnd && (type->flags & AE_ASSET_TYPE_HIDE_FROM_ADD) != 0U;
     const auto create = type->create;
     const auto open = type->open;
     void* const user = type->user;

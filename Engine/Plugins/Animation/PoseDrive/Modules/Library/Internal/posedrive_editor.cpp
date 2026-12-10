@@ -292,7 +292,7 @@ bool OpenTakedownInWindow(const std::string& path) {
         return false;
     }
     ae::WindowSpec spec;
-    spec.title = "Takedowns - " + PathToUtf8(PathFromUtf8(path).filename());
+    spec.title = "Legacy Interaction - " + PathToUtf8(PathFromUtf8(path).filename());
     spec.tabName = PathToUtf8(PathFromUtf8(path).stem());
     spec.icon = "pose_router";
     spec.width = 1360;
@@ -313,7 +313,7 @@ bool OpenTakedownInWindow(const std::string& path) {
     };
     ae::Window window = ae::Window::Open(std::move(spec));
     if (!window) {
-        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Takedowns window could not be opened.");
+        ae::Plugin::Log(AE_LOG_ERROR, "PoseDrive", "The Legacy Interaction window could not be opened.");
         return false;
     }
     editor->OnDirtyChanged([weak, path](const bool dirty) {
@@ -932,8 +932,9 @@ bool RegisterEditor() {
     ae::AssetType takedown;
     takedown.extension = std::string(kPoseTakedownExtension);
     takedown.assetKind = kPoseTakedownKind;
-    takedown.label = "Takedown";
+    takedown.label = "Legacy Interaction";
     takedown.group = "Animation";
+    takedown.hideFromAdd = true;
     takedown.create = [](const std::string& path) { return CreateStarterTakedownSet(MakeEditorIo(), PathFromUtf8(path)); };
     takedown.open = [](const std::string& path) { return OpenTakedownInWindow(path); };
     if (!ae::RegisterAssetType(std::move(takedown))) {

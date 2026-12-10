@@ -236,7 +236,7 @@ ae::Widget TakedownEditor::BuildRowsPane() {
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
     ae::Widget header = ae::HBox(4.0);
-    header.Add(Heading("Takedowns"), ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    header.Add(Heading("Legacy Interaction Variants"), ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
     ae::Widget add = ae::ToolButton("plus", "Add a row at the end", "Row");
     add.OnClick(Guard(weak, [](TakedownEditor& self) { self.AddRowDialog(static_cast<int>(self.m_document.Set().rows.size()) - 1); }));
     header.Add(add, Centre());

@@ -300,7 +300,7 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
         case ItemType::PoseRouter: return {"Pose Router", "PRT"};
         case ItemType::PoseTraversal: return {"Traversal Rules", "TRV"};
         case ItemType::PoseEnvironment: return {"Environment Profile", "ENV"};
-        case ItemType::PoseTakedown: return {"Takedown", "TKD"};
+        case ItemType::PoseTakedown: return {"Legacy Interaction", "LINT"};
         case ItemType::PoseInteraction: return {"Interaction", "INT"};
         case ItemType::Blueprint: return {"Blueprint Class", "BP"};
         case ItemType::WidgetBlueprint: return {"Widget Blueprint", "WBP"};
@@ -1860,7 +1860,7 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
         }
         return prism::Icon::PoseDatabase;
     };
-    for (const EditorAssetTypeExtension& extension : EditorAssetTypes().List()) {
+    for (const EditorAssetTypeExtension& extension : EditorAssetTypes().ListCreatable()) {
         prism::MenuItem entry = prism::MenuItem::Item(extension.label, [this, ext = extension.extension, kind = extension.assetKind] { CreateExtensionAsset(ext, kind); },
                                                       "", extensionIcon(extension));
         if (const EditorIcons::Image image = m_icons.ContentType(extension.label, 16, extensionIcon(extension)); image) {
@@ -1936,8 +1936,8 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
 
 void EditorAssetTable::CreateExtensionAsset(const std::string& extension, const std::uint32_t assetKind) {
     const EditorAssetTypeExtension handler = EditorAssetTypes().Find(extension, assetKind);
-    if (!handler.create) {
-        m_editor.m_contentStatusMessage = "That asset type is not available.";
+    if (!handler.create || handler.hideFromAdd) {
+        m_editor.m_contentStatusMessage = "That asset type is not available for new assets.";
         return;
     }
     const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
@@ -2490,7 +2490,7 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
         add(prism::MenuItem::Item("Open Environment Profile", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseEnvironment));
     }
     if (type == ItemType::PoseTakedown) {
-        add(prism::MenuItem::Item("Open Takedown", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseRouter));
+        add(prism::MenuItem::Item("Open Legacy Interaction", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseRouter));
     }
     if (type == ItemType::PoseInteraction) {
         add(prism::MenuItem::Item("Open Interaction", [this, entryIndex] { OpenEntry(entryIndex); }, "", prism::Icon::PoseRouter));
@@ -3030,7 +3030,7 @@ void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
             break;
         case ItemType::PoseTakedown:
             if (const EditorAssetTypeExtension handler = EditorAssetTypes().Find(".asset", static_cast<std::uint32_t>(Asset::AssetKind::PoseTakedown)); !handler.open || !handler.open(full)) {
-                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Takedown Editor.";
+                m_editor.m_contentStatusMessage = "Could not open " + name + " in the Legacy Interaction Editor.";
             }
             break;
         case ItemType::PoseInteraction:

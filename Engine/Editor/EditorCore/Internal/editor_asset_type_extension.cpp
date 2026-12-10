@@ -42,6 +42,12 @@ std::vector<EditorAssetTypeExtension> EditorAssetTypeRegistry::List() const {
     return m_entries;
 }
 
+std::vector<EditorAssetTypeExtension> EditorAssetTypeRegistry::ListCreatable() const {
+    auto entries = List();
+    std::erase_if(entries, [](const auto& entry) { return entry.hideFromAdd; });
+    return entries;
+}
+
 bool EditorAssetTypeRegistry::RegisterWindowHost(std::shared_ptr<IEditorAssetWindowHost> host) {
     if (host == nullptr) {
         return false;

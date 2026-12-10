@@ -994,6 +994,7 @@ struct AssetType final {
     std::uint32_t assetKind = 0U;
     std::function<bool(const std::string& path)> create;
     std::function<bool(const std::string& path)> open;
+    bool hideFromAdd = false;
 };
 
 inline bool RegisterAssetType(AssetType type) {
@@ -1010,6 +1011,7 @@ inline bool RegisterAssetType(AssetType type) {
     desc.label = hooks->type.label.c_str();
     desc.addGroup = hooks->type.group.c_str();
     desc.assetKind = hooks->type.assetKind;
+    desc.flags = hooks->type.hideFromAdd ? AE_ASSET_TYPE_HIDE_FROM_ADD : 0U;
     desc.create = [](void* user, const char* path) -> AeResult {
         return static_cast<Hooks*>(user)->type.create(path) ? AE_OK : AE_ERR_FAILED;
     };
