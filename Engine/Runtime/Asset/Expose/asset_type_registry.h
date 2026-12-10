@@ -16,6 +16,9 @@ namespace AE::Asset {
 /// Returns the canonical extension for a recognized native asset format; unknown or retired extensions return nullopt.
 [[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForExtension(std::string_view extension);
 
+/// Returns the canonical extension for an asset kind; container-only kinds return nullopt.
+[[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForKind(AssetKind kind) noexcept;
+
 /// Strips an optional leading '.' and lowercases ASCII characters ("ASTD" / ".ASTD" -> "astd").
 [[nodiscard]] std::string NormalizeAssetExtension(std::string_view extension);
 
