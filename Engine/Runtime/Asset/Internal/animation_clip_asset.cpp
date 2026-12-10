@@ -378,6 +378,12 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
     bool hasBones = false;
     double durationSeconds = 0.0;
     std::string clipId;
+    std::size_t objectSampleCount = 0U;
+    std::size_t eventCount = 0U;
+    std::size_t boneTrackCount = 0U;
+    std::size_t objectTrackCount = 0U;
+    std::size_t restBoneCount = 0U;
+    std::size_t morphTrackCount = 0U;
 
     bool null() override {
         if (depth == 1) {
@@ -474,16 +480,24 @@ struct AnimationClipSummarySax final : nlohmann::json_sax<Json> {
         }
         return true;
     }
-    bool start_array(std::size_t) override {
+    bool start_array(const std::size_t elements) override {
         if (depth == 1) {
             if (topKey == "samples") {
                 hasSamples = true;
+                objectSampleCount = elements;
             } else if (topKey == "events") {
                 hasEvents = true;
+                eventCount = elements;
             } else if (topKey == "rest") {
                 inRestArray = true;
+                restBoneCount = elements;
             } else if (topKey == "bones") {
                 inBonesArray = true;
+                boneTrackCount = elements;
+            } else if (topKey == "objects") {
+                objectTrackCount = elements;
+            } else if (topKey == "morphWeights") {
+                morphTrackCount = elements;
             }
         }
         ++depth;
@@ -530,6 +544,12 @@ AnimationClipSummary InspectAnimationClipSummary(const std::span<const std::byte
     summary.hasBones = sax.hasBones;
     summary.durationSeconds = sax.durationSeconds;
     summary.clipId = std::move(sax.clipId);
+    summary.objectSampleCount = sax.objectSampleCount;
+    summary.eventCount = sax.eventCount;
+    summary.boneTrackCount = sax.boneTrackCount;
+    summary.objectTrackCount = sax.objectTrackCount;
+    summary.restBoneCount = sax.restBoneCount;
+    summary.morphTrackCount = sax.morphTrackCount;
     return summary;
 }
 
