@@ -357,7 +357,7 @@ enum class ModelSourcePlacement : std::uint8_t {
 struct RetargetWindowState final {
     /// The animations to conform, absolute paths.
     std::vector<std::filesystem::path> animations;
-    /// The character: a content-relative model source (its imported model is conformed) or a `.aemodel`.
+    /// The character: a content-relative model source (its imported model is conformed) or a `.asset`.
     std::filesystem::path target;
     RetargetPlan plan;
     bool planStale = true;
@@ -441,7 +441,7 @@ enum class FilePickerMode {
 };
 
 /// One floating file pick: what it picks and where the choice goes. `extensions` holds the
-/// dotted kinds to offer (".aeanimlib"); empty offers every file. `startDirectory` is
+/// dotted kinds to offer (".acast"); empty offers every file. `startDirectory` is
 /// content-relative (empty is Content itself); `onPick` fires once with the absolute choice, or
 /// never when the pick is cancelled.
 /// The system's own file picker for Import (Android's file manager), set by the platform host; when
@@ -1041,7 +1041,7 @@ public:
         bool m_entered = false;
     };
 
-    /// Saves every document root except the editor camera to the active .aescene path. Dirty state
+    /// Saves every document root except the editor camera to the active .asset path. Dirty state
     /// is cleared only after the scene serializer reports success.
     [[nodiscard]] bool SaveScene();
 
@@ -1061,7 +1061,7 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> CreateContentCatalogueItem(
         std::string_view itemId, const std::filesystem::path& directory);
 
-    /// Makes a Widget Blueprint (`.aewbp`) in `directory`: a Canvas with a title Text and a Start
+    /// Makes a Widget Blueprint (`.acpp`) in `directory`: a Canvas with a title Text and a Start
     /// Button, and a graph where clicking Start sets the title. The document is not touched.
     /// Returns its path, or nothing when it could not be written.
     [[nodiscard]] std::optional<std::filesystem::path> CreateWidgetBlueprintAsset(const std::filesystem::path& directory,
@@ -1145,7 +1145,7 @@ public:
     bool OpenEntityEditor(const std::filesystem::path& assetPath);
 
     // ---- Motion Montage Editor ---------------------------------------------------------------------------
-    /// An open Motion Montage (`.aemontage`): the asset being edited, its undo, the preview's
+    /// An open Motion Montage (`.acast`): the asset being edited, its undo, the preview's
     /// playhead and playback, and the preview character in a scene of its own.
     struct MontageEditSession final {
         std::filesystem::path path;
@@ -1200,7 +1200,7 @@ public:
     /// What the Widget Editor's Designer shows in a 3D View (UIView3DComponent's look): the widget's
     /// Stage, with the asset on its ModelSpot.
     struct WidgetPreviewRequest final {
-        /// The entity asset on the ModelSpot, as the project reads it ("assets/Hero.aentity"), or
+        /// The entity asset on the ModelSpot, as the project reads it ("assets/Hero.asset"), or
         /// empty: the Stage alone.
         std::string assetPath;
         float yawDegrees = 0.0F;
@@ -1225,7 +1225,7 @@ public:
     [[nodiscard]] bool IsEntityEditorLoading() const noexcept;
 
     /// Opens the Retarget window for `animations` (absolute `.acast` paths). `target` is the
-    /// character's content-relative model source or `.aemodel`, or empty to choose in the window.
+    /// character's content-relative model source or `.asset`, or empty to choose in the window.
     void OpenRetargetWindow(std::vector<std::filesystem::path> animations, std::filesystem::path target = {});
     /// Opens the Retarget window for an explicit multi-selection of content-relative files/folders:
     /// strictly only the selected items (expanding any selected folders recursively) are included.
@@ -1283,7 +1283,7 @@ public:
     bool CloseEntityEditor(bool save);
 
     /// Imports every take of the FBX at `absoluteSource` as a skeletal `.acast` beside it, named
-    /// "<file>_<take>.aeanim". A clip newer than the FBX is left alone, so this is cheap to call on
+    /// "<file>_<take>.acast". A clip newer than the FBX is left alone, so this is cheap to call on
     /// every refresh. Returns the paths written.
     std::vector<std::filesystem::path> ImportModelAnimations(const std::filesystem::path& absoluteSource);
     /// Extracts model animation takes on the shared loading workers and registers their assets on
@@ -1315,7 +1315,7 @@ public:
     [[nodiscard]] std::vector<EntityCompileProblem> CollectEntityStructureProblems();
     /// Puts the make-up problems in the open entity's problem list. True when they changed.
     bool RefreshEntityStructureProblems();
-    /// The Blueprint panel's unsaved graph for a `.aebp` path, so Compile checks what is being
+    /// The Blueprint panel's unsaved graph for a `.acpp` path, so Compile checks what is being
     /// edited. Unset or empty: the file on disk.
     std::function<std::optional<Asset::BlueprintAsset>(const std::string& path)> m_openBlueprintProvider;
     /// Writes the Entity Editor's open Blueprint graph when it has unsaved edits (set by its window):
@@ -1401,7 +1401,7 @@ public:
     [[nodiscard]] static std::optional<std::filesystem::path> RenameContentFile(const std::filesystem::path& file,
                                                                                    std::string_view newStem);
 
-    /// Copies `file` next to itself under the first free name ("Hero 2.aentity"). Folders are
+    /// Copies `file` next to itself under the first free name ("Hero 2.asset"). Folders are
     /// copied whole. Returns the copy's path.
     [[nodiscard]] static std::optional<std::filesystem::path> DuplicateContentFile(const std::filesystem::path& file);
 
@@ -1416,7 +1416,7 @@ public:
     /// destructive authoring command and is rejected outside Edit mode or without a sole selection.
     [[nodiscard]] bool DiscardSelectedPrefabOverridesAndRefresh();
 
-    /// Replaces the editable document scene with the active .aescene file. A backup scene is
+    /// Replaces the editable document scene with the active .asset file. A backup scene is
     /// created before destructive mutation and restored if deserialization fails; the editor camera
     /// remains outside the document root set.
     [[nodiscard]] bool LoadScene();
@@ -1958,7 +1958,7 @@ public:
     /// DescribeScriptAssetProblem.
     [[nodiscard]] bool AssignScriptToSelectedEntity(const std::string& path);
     /// Why `path` cannot be assigned as a script, in words fit to show beside the field; empty when
-    /// it can. A path must be project-relative and name an existing Blueprint (`.aebp`).
+    /// it can. A path must be project-relative and name an existing Blueprint (`.acpp`).
     [[nodiscard]] std::string DescribeScriptAssetProblem(const std::string& path) const;
     /// The script assets Quick Load offers, sorted: every one the document already uses, plus every
     /// Blueprint in the project's scripts folder.
@@ -2191,7 +2191,7 @@ private:
     /// The Retarget window's work, called every frame while it is open: a finished job's result,
     /// a fresh plan (and preview) when the character or the files changed.
     void TickRetargetWindow();
-    /// The rigged characters the Retarget window offers (model sources and .aemodel files).
+    /// The rigged characters the Retarget window offers (model sources and .asset files).
     [[nodiscard]] std::vector<std::filesystem::path> RetargetCandidates() const;
     /// Generate: conforms the character and the animations in the background. False when it cannot now.
     bool StartRetarget();
@@ -2258,7 +2258,7 @@ private:
     [[nodiscard]] bool IsRetargetedModelCurrent(const std::filesystem::path& relativeSource) const;
     /// Marks (or unmarks, after Undo) a model source's imported model as conformed by Retarget.
     void MarkRetargetedModel(const std::filesystem::path& relativeSource, bool retargeted);
-    /// The character file behind a Retarget target: the `.aemodel` itself, or a model source's imported model.
+    /// The character file behind a Retarget target: the `.asset` itself, or a model source's imported model.
     [[nodiscard]] std::filesystem::path ResolveRetargetModelFile(const std::filesystem::path& target) const;
 
     struct EntityEditorMeshCacheEntry final {
@@ -2342,7 +2342,7 @@ private:
     };
 
     /// A file's primary presentation type. Registry correlation is deliberately a separate badge:
-    /// one registered `.aemodel` row therefore remains Mesh + Registered, never an ambiguous tag.
+    /// one registered `.asset` row therefore remains Mesh + Registered, never an ambiguous tag.
     enum class AssetTableItemType {
         Folder,
         Scene,
@@ -2814,7 +2814,7 @@ private:
     // Sets the project's input map and registers it with the input system at once.
     void CommitInputMap(std::vector<Input::InputAction> actions);
     /// A double-click on a row that stands for a file opens it: an entity asset behind an instance
-    /// (Entity Editor), or the .aescene behind the level's Viewport. True when the row had something
+    /// (Entity Editor), or the .asset behind the level's Viewport. True when the row had something
     /// to open, so the Double-Click preference must not also act on it.
     [[nodiscard]] bool OpenHierarchyRowTarget(Scene::Entity entity);
     /// A type a section may draw inside itself, and the hosts that type prefers over this one.
@@ -2825,7 +2825,7 @@ private:
     /// Applies the component add or remove a row asked for on the previous frame, before this
     /// frame's sections take any pointer into component storage. See m_pendingComponentChange.
     void ApplyPendingComponentChange();
-    /// A combo over the project's assets with `extension` (".aeanim"), with a Browse row that
+    /// A combo over the project's assets with `extension` (".acast"), with a Browse row that
     /// opens the floating picker. Returns the pick, if any; kInvalidAssetGuid means "(none)"
     /// was picked. `title` names the picker window, defaulting to "Browse <extension>".
     [[nodiscard]] std::optional<Asset::AssetGuid> DrawAssetPicker(const char* id, Asset::AssetGuid value,
@@ -2848,12 +2848,12 @@ private:
     /// Saves `settings` as `source`'s sidecar and imports it again to the `.aetex` beside it, so every
     /// material and slot using that texture shows the new import. False when the import fails.
     [[nodiscard]] bool ReimportTexture(const std::filesystem::path& source, const Asset::TextureImportSettings& settings);
-    /// The mesh of a model file: a `.aemodel` is registered as it stands, and a model source
+    /// The mesh of a model file: a `.asset` is registered as it stands, and a model source
     /// (.fbx/.glb/.gltf/.obj) is copied into Content when it is outside it and then converted, so
     /// the GUID a mesh slot receives is always one the mesh loader can actually read.
     ///
     /// This is the other half of the reason a mesh slot must never be handed a source file directly:
-    /// LoadMeshAsset reads the `.aemodel` envelope and nothing else, so registering an FBX put a
+    /// LoadMeshAsset reads the `.asset` envelope and nothing else, so registering an FBX put a
     /// name in the slot that resolved to a path and then failed to load every frame - a mesh the
     /// author could see assigned and never see drawn. Textures have the same shape of problem and
     /// solve it the same way (see PublishTextureSource), except there the runtime can decode the
@@ -2872,7 +2872,7 @@ private:
     std::vector<PendingMaterialEditor> m_pendingMaterialEditors;
     /// Auto-populates a SkinComponent from an entity's assigned model or attached Skeleton3D.
     bool AutoPopulateSkinFromModel(Scene::Entity entity, Scene::SkinComponent& skin);
-    /// The mesh asset an entity draws with, read through the `.aemodel` the importer wrote beside a
+    /// The mesh asset an entity draws with, read through the `.asset` the importer wrote beside a
     /// model source. Empty when nothing is assigned, the file will not read, or the entity draws a
     /// procedural primitive (which owns no asset).
     [[nodiscard]] std::optional<Asset::MeshAsset> LoadEntityMeshAsset(Scene::Entity entity);
@@ -3060,8 +3060,8 @@ private:
     [[nodiscard]] Asset::AssetGuid RegisterImportedModelArtifacts(const std::filesystem::path& importedModel);
     /// What the last project refresh read from a model source's file, or null if it is not one.
     [[nodiscard]] const EditorModelSourceInfo* FindModelSourceInfo(const std::filesystem::path& relativeSource) const;
-    /// The animation-only model source a `.acast` clip was imported from (`<source>.aeanim` or
-    /// `<source>_<take>.aeanim` beside it), by content-relative path; empty when it has none.
+    /// The animation-only model source a `.acast` clip was imported from (`<source>.acast` or
+    /// `<source>_<take>.acast` beside it), by content-relative path; empty when it has none.
     [[nodiscard]] std::filesystem::path FindAnimationClipSource(const std::filesystem::path& relativeClip) const;
     /// What a model source's file holds, read now if the last refresh did not cover it.
     ///
@@ -3480,7 +3480,7 @@ private:
         };
         std::vector<MorphPreviewTarget> morphPreview;
         /// Blend-shape names of each previewed object's mesh, in the mesh's own order, read once per
-        /// object while its mesh stays the same: parsing a .aemodel on every frame would be the
+        /// object while its mesh stays the same: parsing a .asset on every frame would be the
         /// most expensive thing in the tab.
         struct MorphTargetNames final {
             Scene::Entity entity = Scene::kInvalidEntity;
@@ -3556,7 +3556,7 @@ private:
     bool EditAnimationTimelineClip(const std::function<void(Asset::AnimationClipAsset&)>& change);
     void UndoAnimationTimeline();
     void RedoAnimationTimeline();
-    /// Writes the edited clip to its .aeanim.
+    /// Writes the edited clip to its .acast.
     void SaveAnimationTimelineClip();
     /// K: a key on the selected bone (else the clip's own track) at the playhead.
     void InsertAnimationTimelineKey();
