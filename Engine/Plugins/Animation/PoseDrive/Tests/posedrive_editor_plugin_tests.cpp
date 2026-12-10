@@ -66,8 +66,8 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
     EXPECT_EQ(schema, Api::MakeStarterSchema());
 
     EXPECT_TRUE(host.Unload("ae.posedrive"));
-    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aeposedb").extension.empty()) << "the type goes with the plugin";
-    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aesc").extension.empty()) << "the schema type goes with the plugin";
+    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".asset", kPoseDatabaseKind).extension.empty()) << "the type goes with the plugin";
+    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".asset", kPoseSchemaKind).extension.empty()) << "the schema type goes with the plugin";
     PluginServices::UnregisterEditorPluginServices(services);
     std::filesystem::remove_all(directory);
 }
@@ -101,7 +101,7 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsTheTakedownTypeAndCreatesAFileTheEngin
     ASSERT_EQ(set.rows.size(), 1U);
 
     EXPECT_TRUE(host.Unload("ae.posedrive"));
-    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aetakedown").extension.empty()) << "the type goes with the plugin";
+    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".asset", kPoseTakedownKind).extension.empty()) << "the type goes with the plugin";
     PluginServices::UnregisterEditorPluginServices(services);
     std::filesystem::remove_all(directory);
 }
@@ -135,7 +135,7 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsTheInteractionTypeAndCreatesAFileTheEn
     ASSERT_EQ(set.roles.size(), 2U);
 
     EXPECT_TRUE(host.Unload("ae.posedrive"));
-    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".aeinteraction").extension.empty()) << "the type goes with the plugin";
+    EXPECT_TRUE(Editor::EditorAssetTypes().Find(".asset", kPoseInteractionKind).extension.empty()) << "the type goes with the plugin";
     PluginServices::UnregisterEditorPluginServices(services);
     std::filesystem::remove_all(directory);
 }
