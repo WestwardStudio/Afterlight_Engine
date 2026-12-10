@@ -59,33 +59,56 @@ InteractionDocument::InteractionDocument(DocumentIo io) : m_io(std::move(io)) {}
 
 DocumentResult InteractionDocument::Open(const std::filesystem::path& path) {
     const std::optional<std::string> payload = m_io.read ? m_io.read(PathToUtf8(path), kPoseInteractionKind) : std::nullopt;
-    InteractionSet set;
     if (!payload.has_value()) {
         return Fail(DocumentCode::CannotRead, PathToUtf8(path.filename()) + " is not a readable interaction set.");
     }
-    if (const InteractionResult parsed = ParseInteractionSet(*payload, set); !parsed.IsValid()) {
-        return Fail(DocumentCode::CannotRead, PathToUtf8(path.filename()) + ": " + (parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message));
+    InteractionVariants asset;
+    // Keep v1 files in v1 until their runtime consumer has migrated; v2 files must retain every variant.
+    const bool isV1 = ImportSingleInteraction(*payload, asset).IsValid();
+    if (!isV1) {
+        if (const auto parsed = ParseInteractionVariants(*payload, asset); !parsed.IsValid()) {
+            return Fail(DocumentCode::CannotRead, PathToUtf8(path.filename()) + ": " +
+                        (parsed.field.empty() ? parsed.message : parsed.field + ": " + parsed.message));
+        }
     }
     m_open = true;
+    m_versionTwo = !isV1;
     m_path = path;
-    m_set = set;
-    m_saved = std::move(set);
+    m_asset = std::move(asset);
+    m_saved = m_asset;
+    m_selected = 0U;
+    RefreshSelected();
     m_undo.clear();
     m_redo.clear();
     return {};
+}
+
+void InteractionDocument::RefreshSelected() {
+    m_set = m_asset.variants[m_selected].pair;
+    m_set.library = m_asset.library;
+}
+
+bool InteractionDocument::SelectVariant(const std::size_t index) {
+    if (!m_open || index >= m_asset.variants.size() || index == m_selected) {
+        return false;
+    }
+    m_selected = index;
+    RefreshSelected();
+    return true;
 }
 
 DocumentResult InteractionDocument::Save() {
     if (!m_open) {
         return Fail(DocumentCode::CannotWrite, "There is no interaction set open.");
     }
-    if (const std::string problem = ValidateInteractionSet(m_set); !problem.empty()) {
+    if (const std::string problem = ValidateInteractionVariants(m_asset); !problem.empty()) {
         return Fail(DocumentCode::InvalidSchema, "The set is not valid, so it is not saved: " + problem);
     }
-    if (!m_io.write || !m_io.write(PathToUtf8(m_path), kPoseInteractionKind, WriteInteractionSetJson(m_set))) {
+    const std::string payload = m_versionTwo ? WriteInteractionVariantsJson(m_asset) : WriteInteractionSetJson(m_set);
+    if (payload.empty() || !m_io.write || !m_io.write(PathToUtf8(m_path), kPoseInteractionKind, payload)) {
         return Fail(DocumentCode::CannotWrite, "Could not write " + PathToUtf8(m_path.filename()) + ".");
     }
-    m_saved = m_set;
+    m_saved = m_asset;
     return {};
 }
 
@@ -93,21 +116,29 @@ std::string InteractionDocument::Apply(const std::function<std::string(Interacti
     if (!m_open) {
         return "There is no interaction set open.";
     }
-    InteractionSet copy = m_set;
-    if (std::string problem = edit(copy); !problem.empty()) {
+    InteractionSet pair = m_set;
+    if (std::string problem = edit(pair); !problem.empty()) {
         return problem;
     }
-    if (std::string problem = ValidateInteractionSet(copy); !problem.empty()) {
-        return problem;
-    }
-    if (copy == m_set) {
+    if (pair == m_set) {
         return {};
     }
-    m_undo.push_back(std::move(m_set));
+    InteractionVariants copy = m_asset;
+    if (!m_versionTwo) {
+        copy.id = pair.id;
+    }
+    copy.library = std::move(pair.library);
+    pair.library.clear();
+    copy.variants[m_selected].pair = std::move(pair);
+    if (std::string problem = ValidateInteractionVariants(copy); !problem.empty()) {
+        return problem;
+    }
+    m_undo.push_back({std::move(m_asset), m_selected});
     if (m_undo.size() > kMaximumUndoSteps) {
         m_undo.erase(m_undo.begin());
     }
-    m_set = std::move(copy);
+    m_asset = std::move(copy);
+    RefreshSelected();
     m_redo.clear();
     return {};
 }
@@ -116,9 +147,11 @@ bool InteractionDocument::Undo() {
     if (m_undo.empty()) {
         return false;
     }
-    m_redo.push_back(std::move(m_set));
-    m_set = std::move(m_undo.back());
+    m_redo.push_back({std::move(m_asset), m_selected});
+    m_asset = std::move(m_undo.back().asset);
+    m_selected = m_undo.back().selected;
     m_undo.pop_back();
+    RefreshSelected();
     return true;
 }
 
@@ -126,9 +159,11 @@ bool InteractionDocument::Redo() {
     if (m_redo.empty()) {
         return false;
     }
-    m_undo.push_back(std::move(m_set));
-    m_set = std::move(m_redo.back());
+    m_undo.push_back({std::move(m_asset), m_selected});
+    m_asset = std::move(m_redo.back().asset);
+    m_selected = m_redo.back().selected;
     m_redo.pop_back();
+    RefreshSelected();
     return true;
 }
 

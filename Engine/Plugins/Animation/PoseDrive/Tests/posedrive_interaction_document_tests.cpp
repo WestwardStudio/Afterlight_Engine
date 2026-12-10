@@ -63,6 +63,41 @@ TEST(InteractionDocumentTest, TheStarterIsValidAndOpens) {
     EXPECT_TRUE(ValidateInteractionSet(rig.document.Set()).empty());
 }
 
+TEST(InteractionDocumentTest, EditingOneVariantRetainsOtherPairsAndDirectedSettings) {
+    Rig fixture;
+    InteractionSet first = fixture.document.Set();
+    first.id = "first";
+    InteractionSet second = fixture.document.Set();
+    second.id = "second";
+    DirectedInteractionProfile profile;
+    profile.initiator = "leader";
+    profile.recipient = "partner";
+    profile.completed.recipient.kind = InteractionExitKind::Clip;
+    profile.completed.recipient.clip = "follow-up";
+    const InteractionVariants original{"group", "Animations/moves.acast", {{first, profile}, {second, std::nullopt}}};
+    const std::string filename = "variants.asset";
+    fixture.files.files[filename] = WriteInteractionVariantsJson(original);
+    ASSERT_FALSE(fixture.files.files[filename].empty());
+    ASSERT_TRUE(fixture.document.Open(filename).IsOk());
+    EXPECT_FALSE(fixture.document.SelectVariant(10));
+    ASSERT_TRUE(fixture.document.SelectVariant(1));
+    EXPECT_FALSE(fixture.document.IsDirty());
+    EXPECT_EQ(fixture.document.Set().library, original.library);
+    EXPECT_EQ(fixture.document.SetRoleClip(0, "new-clip"), "");
+    ASSERT_TRUE(fixture.document.Undo());
+    EXPECT_EQ(fixture.document.Set(), (InteractionSet{second.id, original.library, second.leader,
+                                                      second.roles, second.links, second.start, second.correction}));
+    ASSERT_TRUE(fixture.document.Redo());
+    ASSERT_TRUE(fixture.document.Save().IsOk());
+    InteractionVariants saved;
+    ASSERT_TRUE(ParseInteractionVariants(fixture.files.files[filename], saved).IsValid());
+    EXPECT_EQ(saved.id, original.id);
+    EXPECT_EQ(saved.library, original.library);
+    ASSERT_EQ(saved.variants.size(), 2U);
+    EXPECT_EQ(saved.variants[0], original.variants[0]);
+    EXPECT_EQ(saved.variants[1].pair.roles[0].clip, "new-clip");
+}
+
 TEST(InteractionDocumentTest, OpeningRefusesWhatIsNotAnInteractionSet) {
     MemoryFiles files;
     InteractionDocument document(files.Io());

@@ -4,6 +4,7 @@
 
 #include "posedrive_document.h"
 #include "posedrive_interaction_search.h"
+#include "posedrive_interaction_variants.h"
 #include "posedrive_pair_group.h"
 
 #include <cstddef>
@@ -62,7 +63,7 @@ public:
         return m_open;
     }
     [[nodiscard]] bool IsDirty() const noexcept {
-        return m_open && m_set != m_saved;
+        return m_open && m_asset != m_saved;
     }
     [[nodiscard]] const std::filesystem::path& Path() const noexcept {
         return m_path;
@@ -70,6 +71,11 @@ public:
     [[nodiscard]] const InteractionSet& Set() const noexcept {
         return m_set;
     }
+
+    [[nodiscard]] const InteractionVariants& Variants() const noexcept { return m_asset; }
+    [[nodiscard]] std::size_t SelectedVariant() const noexcept { return m_selected; }
+    /// Changes what is edited, not the asset or its undo history.
+    [[nodiscard]] bool SelectVariant(std::size_t index);
 
     // Edits. Each is one undo step and returns the reason it was refused (the set is then unchanged), or empty.
     [[nodiscard]] std::string SetId(const std::string& id);
@@ -121,10 +127,20 @@ private:
     DocumentIo m_io;
     bool m_open = false;
     std::filesystem::path m_path;
+    struct Snapshot final {
+        InteractionVariants asset;
+        std::size_t selected = 0U;
+    };
+    void RefreshSelected();
+
+    // The existing editor works on one complete pair at a time. Its library path is projected from the shared asset.
     InteractionSet m_set;
-    InteractionSet m_saved;
-    std::vector<InteractionSet> m_undo;
-    std::vector<InteractionSet> m_redo;
+    InteractionVariants m_asset;
+    InteractionVariants m_saved;
+    std::vector<Snapshot> m_undo;
+    std::vector<Snapshot> m_redo;
+    std::size_t m_selected = 0U;
+    bool m_versionTwo = false;
 };
 
 } // namespace AE::PoseDrive

@@ -155,6 +155,7 @@ private:
     ae::Widget m_numberRows;
     ae::Widget m_clipRows;
     std::vector<ae::Widget> m_clipCombos;
+    ae::Widget m_variantCombo;
     ae::Widget m_libraryCombo;
     ae::Widget m_testResult;
     ae::Table m_problems;

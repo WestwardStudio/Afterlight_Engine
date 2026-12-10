@@ -241,6 +241,20 @@ ae::Widget InteractionEditor::BuildToolbar() {
         }
     }));
     row.Add(m_redoButton, Centre());
+    if (m_document.Variants().variants.size() > 1U) {
+        std::vector<std::string> labels;
+        for (const auto& variant : m_document.Variants().variants) {
+            labels.push_back(variant.pair.id);
+        }
+        m_variantCombo = ae::Combo(labels, static_cast<int>(m_document.SelectedVariant()));
+        m_variantCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+            if (event.row >= 0 && self.m_document.SelectVariant(static_cast<std::size_t>(event.row))) {
+                self.Changed();
+            }
+        }));
+        row.Add(ae::Label("Variant"), Centre());
+        row.Add(m_variantCombo, Centre());
+    }
     return row;
 }
 
@@ -491,6 +505,12 @@ std::vector<std::string> InteractionEditor::GraphNumbersRead() const {
 }
 
 void InteractionEditor::Refresh() {
+    if (m_variantCombo) {
+        const auto selected = static_cast<int>(m_document.SelectedVariant());
+        if (m_variantCombo.SelectedIndex() != selected) {
+            m_variantCombo.Selected(selected);
+        }
+    }
     m_saveButton.Enabled(m_document.IsDirty());
     m_undoButton.Enabled(m_document.CanUndo());
     m_redoButton.Enabled(m_document.CanRedo());
