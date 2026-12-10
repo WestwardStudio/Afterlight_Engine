@@ -44,14 +44,14 @@ TEST(PluginAssetsService, APluginRegistersAnAssetTypeTheEditorListsAndRemovesOnU
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
     EXPECT_EQ(Notes(), (std::vector<std::string>{"second register: busy", "bad extension: refused"}));
 
-    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".aetest");
+    const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".asset", AE_ASSET_KIND_POSE_DATABASE);
     EXPECT_EQ(type.label, "Test Asset");
     EXPECT_EQ(type.addGroup, "Tests");
 
     Notes().clear();
     const std::filesystem::path directory = std::filesystem::temp_directory_path() / "ae_plugin_assets_test";
     std::filesystem::create_directories(directory);
-    const std::string file = (directory / "new.aetest").generic_string();
+    const std::string file = (directory / "new.asset").generic_string();
     EXPECT_TRUE(type.create(file));
     EXPECT_TRUE(type.open(file));
     EXPECT_EQ(Notes(), (std::vector<std::string>{"create", file, "write own: ok", "write other: denied", "open", file}));
