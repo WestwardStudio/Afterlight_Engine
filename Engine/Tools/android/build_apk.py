@@ -146,10 +146,7 @@ def stage_plugins(bin_dir: Path, assets: Path, abi: str) -> list[str]:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(item, target)
         names.append(relative.as_posix())
-    manifests = sorted(destination.rglob("*.uplugin"))
-    descriptor_folders = {manifest.parent for manifest in manifests}
-    manifests.extend(path for path in sorted(destination.rglob("plugin.json"))
-                     if path.parent not in descriptor_folders)
+    manifests = sorted(destination.rglob("*.plugin"))
     for manifest in manifests:
         try:
             metadata = json.loads(manifest.read_text(encoding="utf-8"))
