@@ -298,9 +298,10 @@ void EditorDetails::AddMaterialSection(const std::filesystem::path& absolutePath
         if (tip[0] != '\0') {
             b->setTooltip(tip);
         }
+        const PickerSpec pickerSpec = PickerSpecFor({".aetex", ".png"});
         const prism::Ref<prism::Widget> dropTarget =
             WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, slot,
-                             PickerSpecFor({".aetex", ".png"}).loadable, useFile);
+                             pickerSpec.loadable, pickerSpec.assetKinds, useFile);
         m_grid->addRow(category, label, dropTarget, tip);
 
         // How the map is read, once the slot holds one.
