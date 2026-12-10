@@ -130,6 +130,54 @@ constexpr std::array<ChannelKind, 15> kChannelKinds{ChannelKind::JointPosition, 
     return out;
 }
 
+[[nodiscard]] std::string MotionText(const DocumentClip& clip) {
+    if (!clip.metadataValid) {
+        return clip.missing ? "Missing" : "Unknown";
+    }
+    std::vector<std::string> kinds;
+    if (clip.hasBones) kinds.emplace_back("Skeletal");
+    if (clip.objectSampleCount > 0U || clip.objectTrackCount > 0U) kinds.emplace_back("Object");
+    if (clip.morphTrackCount > 0U) kinds.emplace_back("Facial");
+    std::string out = kinds.empty() ? "No tracks" : JoinStrings(kinds);
+    out += " · " + FormatFloat(static_cast<float>(clip.durationSeconds)) + "s";
+    if (clip.eventCount > 0U) out += " · " + std::to_string(clip.eventCount) + " events";
+    return out;
+}
+
+[[nodiscard]] bool MatchesClipFilter(const DocumentClip& clip, const std::string& query) {
+    if (query.empty()) return true;
+    std::string searchable = Lower(clip.name);
+    const auto append = [&searchable](const std::vector<std::string>& values) {
+        for (const std::string& value : values) searchable += " " + Lower(value);
+    };
+    append(clip.tags);
+    append(clip.requirements);
+    if (clip.missing) searchable += " missing";
+    if (clip.metadataValid) {
+        if (clip.hasBones) searchable += " skeletal bones";
+        if (clip.hasRest) searchable += " rest skeleton";
+        if (clip.conformed) searchable += " conformed retargeted";
+        if (clip.objectSampleCount > 0U || clip.objectTrackCount > 0U) searchable += " object transform";
+        if (clip.morphTrackCount > 0U) searchable += " facial morph blendshape";
+        if (clip.eventCount > 0U) searchable += " events markers";
+        searchable += " " + FormatFloat(static_cast<float>(clip.durationSeconds));
+        searchable += " " + std::to_string(clip.boneTrackCount) + " bones";
+        searchable += " " + std::to_string(clip.restBoneCount) + " restbones";
+    }
+    // Every word must match. This lets a user combine e.g. "walk skeletal conformed" without
+    // requiring the words to be adjacent in the clip name.
+    std::size_t start = 0U;
+    while (start < query.size()) {
+        while (start < query.size() && std::isspace(static_cast<unsigned char>(query[start])) != 0) ++start;
+        if (start == query.size()) break;
+        std::size_t end = start;
+        while (end < query.size() && std::isspace(static_cast<unsigned char>(query[end])) == 0) ++end;
+        if (searchable.find(query.substr(start, end - start)) == std::string::npos) return false;
+        start = end;
+    }
+    return true;
+}
+
 [[nodiscard]] std::string JoinStrings(const std::vector<std::string>& values) {
     std::string out;
     for (std::size_t i = 0U; i < values.size(); ++i) {
@@ -380,7 +428,8 @@ ae::Widget DatabaseEditor::BuildLeft() {
                      {"loop", "Loop", 52.0F, 40.0F, AE_ALIGN_CENTER},
                      {"copies", "Copies", 120.0F, 60.0F, AE_ALIGN_START},
                      {"needs", "Needs", 150.0F, 60.0F, AE_ALIGN_START},
-                     {"tags", "Tags", 200.0F, 60.0F, AE_ALIGN_START}});
+                     {"tags", "Tags", 200.0F, 60.0F, AE_ALIGN_START},
+                     {"motion", "Motion", 150.0F, 80.0F, AE_ALIGN_START}});
     m_clips.Cells(Guard(weak, [](DatabaseEditor& self, const int row, const int col) -> std::string {
         if (row < 0 || row >= static_cast<int>(self.m_visible.size())) {
             return {};
@@ -392,7 +441,8 @@ ae::Widget DatabaseEditor::BuildLeft() {
         case 2: return clip.looping ? "loop" : "";
         case 3: return CopiesText(clip);
         case 4: return JoinStrings(clip.requirements);
-        default: return JoinStrings(clip.tags);
+        case 5: return JoinStrings(clip.tags);
+        default: return MotionText(clip);
         }
     }));
     m_clips.OnActivate(Guard(weak, [](DatabaseEditor& self, const ae::Event&) { self.EditTags(self.SelectedClips()); }));
@@ -749,7 +799,7 @@ void DatabaseEditor::RefreshClips() {
     const std::string needle = Lower(m_filter);
     const auto& clips = m_document.Clips();
     for (std::size_t i = 0U; i < clips.size(); ++i) {
-        if (needle.empty() || Lower(clips[i].name).find(needle) != std::string::npos) {
+        if (MatchesClipFilter(clips[i], needle)) {
             m_visible.push_back(static_cast<int>(i));
         }
     }
