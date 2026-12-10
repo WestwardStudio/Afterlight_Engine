@@ -675,42 +675,40 @@ TEST_F(AssetImporterTest, Import_ImporterReportsFailure_ReturnsInvalidAndLogsErr
 }
 
  
-TEST_F(AssetImporterTest, ShortNativeExtensions_AreCanonicalAndLegacyExtensionsRemainReadable) {
-    struct ExtensionCase { std::string_view legacy; std::string_view canonical; AssetKind kind; };
-    constexpr std::array<ExtensionCase, 23> cases{{
-        {".aescene", ".ascn", AssetKind::Scene},
-        {".aentity", ".aent", AssetKind::Prefab},
-        {".aeprefab", ".apfb", AssetKind::Prefab},
-        {".aewbp", ".awbp", AssetKind::Prefab},
-        {".aemodel", ".amdl", AssetKind::Mesh},
-        {".aetex", ".atex", AssetKind::Texture},
-        {".aeshader", ".ashd", AssetKind::Shader},
-        {".aemat", ".amat", AssetKind::Material},
-        {".aeanim", ".aanm", AssetKind::Animation},
-        {".aeskel", ".askl", AssetKind::Skeleton},
-        {".aeanimlib", ".aanl", AssetKind::AnimationLibrary},
-        {".aefont", ".afnt", AssetKind::Font},
-        {".aemontage", ".amnt", AssetKind::MotionMontage},
-        {".aebp", ".abp", AssetKind::Blueprint},
-        {".aefx", ".avfx", AssetKind::ParticleSystem},
-        {".aeaudio", ".aaud", AssetKind::Audio},
-        {".aetable", ".atbl", AssetKind::DataTable},
-        {".aeposedb", ".apdb", AssetKind::PoseDatabase},
-        {".aeposerouter", ".aprtr", AssetKind::PoseRouter},
-        {".aetraversal", ".atrv", AssetKind::PoseTraversal},
-        {".aeenvironment", ".aenv", AssetKind::PoseEnvironment},
-        {".aeinteraction", ".aint", AssetKind::PoseInteraction},
-        {".aetakedown", ".atkd", AssetKind::PoseTakedown},
-    }};
-    for (const ExtensionCase& entry : cases) {
-        EXPECT_EQ(CanonicalAssetExtensionForExtension(entry.legacy), entry.canonical);
-        EXPECT_EQ(CanonicalAssetExtensionForExtension(entry.canonical), entry.canonical);
-        EXPECT_EQ(ExpectedAssetKindForExtension(entry.legacy), entry.kind);
-        EXPECT_EQ(ExpectedAssetKindForExtension(entry.canonical), entry.kind);
-        EXPECT_TRUE(IsCookableNativeEnvelopeExtension(entry.canonical));
+TEST_F(AssetImporterTest, CanonicalAssetExtensionsUseTypedEnvelopeKinds) {
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Mesh), "asset");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Audio), "asset");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::ParticleSystem), "asset");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Skeleton), "arig");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Animation), "acast");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::MotionMontage), "acast");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Material), "astd");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Shader), "ashd");
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Blueprint), "acpp");
+
+    for (const std::string_view extension : {".asset", ".arig", ".acast", ".astd", ".aorm", ".ashd", ".acpp"}) {
+        EXPECT_TRUE(IsCookableNativeEnvelopeExtension(extension));
+        EXPECT_EQ(CanonicalAssetExtensionForExtension(extension).value_or(""), NormalizeAssetExtension(extension));
+    }
+    for (const std::string_view retired : {".aescene", ".aemodel", ".aetex", ".aemat", ".amat", ".aanm", ".askl", ".amdl", ".avfx", ".aaud", ".atkd"}) {
+        EXPECT_FALSE(IsCookableNativeEnvelopeExtension(retired));
+        EXPECT_FALSE(CanonicalAssetExtensionForExtension(retired).has_value());
+        EXPECT_FALSE(ExpectedAssetKindForExtension(retired).has_value());
     }
     EXPECT_FALSE(CanonicalAssetExtensionForExtension(".aebundle").has_value());
     EXPECT_FALSE(CanonicalAssetExtensionForExtension(".aesave").has_value());
+}
+
+TEST_F(AssetImporterTest, GenericAssetAndAnimationExtensionsReadKindFromEnvelope) {
+    const std::filesystem::path genericPath = std::filesystem::temp_directory_path() / "ae_generic_asset.asset";
+    const std::filesystem::path animationPath = std::filesystem::temp_directory_path() / "ae_generic_animation.acast";
+    const std::vector<std::byte> payload{};
+    ASSERT_TRUE(WriteAeFile(genericPath, AssetKind::Mesh, payload));
+    ASSERT_TRUE(WriteAeFile(animationPath, AssetKind::MotionMontage, payload));
+    EXPECT_EQ(ExpectedAssetKindForPath(genericPath), AssetKind::Mesh);
+    EXPECT_EQ(ExpectedAssetKindForPath(animationPath), AssetKind::MotionMontage);
+    std::filesystem::remove(genericPath);
+    std::filesystem::remove(animationPath);
 }
 
 } // namespace

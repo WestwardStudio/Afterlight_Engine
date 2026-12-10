@@ -15,110 +15,16 @@ struct EnvelopeExtensionEntry final {
     bool cookableContent;
 };
 
-constexpr std::array<EnvelopeExtensionEntry, 51> kEnvelopeExtensionTable{{
-    {"aescene", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
-    {"aeprefab", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
-    {"aentity", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
-    {"aewbp", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
-    {"aebundle", AssetKind::Bundle, AssetImportSourceKind::Unknown, false},
-    {"aemodel", AssetKind::Mesh, AssetImportSourceKind::MeshEnvelope, true},
-    {"aetex", AssetKind::Texture, AssetImportSourceKind::TextureEnvelope, true},
-    {"aeshader", AssetKind::Shader, AssetImportSourceKind::ShaderEnvelope, true},
-    {"aemat", AssetKind::Material, AssetImportSourceKind::MaterialEnvelope, true},
-    {"aematerial", AssetKind::Material, AssetImportSourceKind::MaterialEnvelope, true},
-    {"aesave", AssetKind::Save, AssetImportSourceKind::Unknown, false},
-    {"aetable", AssetKind::DataTable, AssetImportSourceKind::DataTableEnvelope, true},
-    {"aeaudio", AssetKind::Audio, AssetImportSourceKind::AudioEnvelope, true},
-    {"aeanim", AssetKind::Animation, AssetImportSourceKind::AnimationEnvelope, true},
-    {"aeskel", AssetKind::Skeleton, AssetImportSourceKind::SkeletonEnvelope, true},
-    {"aeanimlib", AssetKind::AnimationLibrary, AssetImportSourceKind::AnimationLibraryEnvelope, true},
-    {"aefont", AssetKind::Font, AssetImportSourceKind::FontEnvelope, true},
-    {"aemontage", AssetKind::MotionMontage, AssetImportSourceKind::MotionMontageEnvelope, true},
-    {"aemontagelib", AssetKind::MontageLibrary, AssetImportSourceKind::MontageLibraryEnvelope, true},
-    {"aebp", AssetKind::Blueprint, AssetImportSourceKind::BlueprintEnvelope, true},
-    {"aefx", AssetKind::ParticleSystem, AssetImportSourceKind::ParticleSystemEnvelope, true},
-    {"aeposedb", AssetKind::PoseDatabase, AssetImportSourceKind::PoseDatabaseEnvelope, true},
-    {"aeposerouter", AssetKind::PoseRouter, AssetImportSourceKind::PoseRouterEnvelope, true},
-    {"aetraversal", AssetKind::PoseTraversal, AssetImportSourceKind::PoseTraversalEnvelope, true},
-    {"aeenvironment", AssetKind::PoseEnvironment, AssetImportSourceKind::PoseEnvironmentEnvelope, true},
-    {"aeinteraction", AssetKind::PoseInteraction, AssetImportSourceKind::PoseInteractionEnvelope, true},
-    {"aetakedown", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
-    {"aesc", AssetKind::PoseSchema, AssetImportSourceKind::PoseSchemaEnvelope, true},
-    {"ascn", AssetKind::Scene, AssetImportSourceKind::SceneEnvelope, true},
-    {"aent", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
-    {"apfb", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
-    {"awbp", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
-    {"amdl", AssetKind::Mesh, AssetImportSourceKind::MeshEnvelope, true},
-    {"atex", AssetKind::Texture, AssetImportSourceKind::TextureEnvelope, true},
+constexpr std::array<EnvelopeExtensionEntry, 5> kEnvelopeExtensionTable{{
+    {"arig", AssetKind::Skeleton, AssetImportSourceKind::SkeletonEnvelope, true},
+    {"astd", AssetKind::Material, AssetImportSourceKind::MaterialEnvelope, true},
+    {"aorm", AssetKind::Texture, AssetImportSourceKind::TextureEnvelope, true},
     {"ashd", AssetKind::Shader, AssetImportSourceKind::ShaderEnvelope, true},
-    {"amat", AssetKind::Material, AssetImportSourceKind::MaterialEnvelope, true},
-    {"aanm", AssetKind::Animation, AssetImportSourceKind::AnimationEnvelope, true},
-    {"askl", AssetKind::Skeleton, AssetImportSourceKind::SkeletonEnvelope, true},
-    {"aanl", AssetKind::AnimationLibrary, AssetImportSourceKind::AnimationLibraryEnvelope, true},
-    {"afnt", AssetKind::Font, AssetImportSourceKind::FontEnvelope, true},
-    {"amnt", AssetKind::MotionMontage, AssetImportSourceKind::MotionMontageEnvelope, true},
-    {"abp", AssetKind::Blueprint, AssetImportSourceKind::BlueprintEnvelope, true},
-    {"avfx", AssetKind::ParticleSystem, AssetImportSourceKind::ParticleSystemEnvelope, true},
-    {"aaud", AssetKind::Audio, AssetImportSourceKind::AudioEnvelope, true},
-    {"atbl", AssetKind::DataTable, AssetImportSourceKind::DataTableEnvelope, true},
-    {"apdb", AssetKind::PoseDatabase, AssetImportSourceKind::PoseDatabaseEnvelope, true},
-    {"aprtr", AssetKind::PoseRouter, AssetImportSourceKind::PoseRouterEnvelope, true},
-    {"atrv", AssetKind::PoseTraversal, AssetImportSourceKind::PoseTraversalEnvelope, true},
-    {"aenv", AssetKind::PoseEnvironment, AssetImportSourceKind::PoseEnvironmentEnvelope, true},
-    {"aint", AssetKind::PoseInteraction, AssetImportSourceKind::PoseInteractionEnvelope, true},
-    {"atkd", AssetKind::PoseTakedown, AssetImportSourceKind::PoseTakedownEnvelope, true},
+    {"acpp", AssetKind::Blueprint, AssetImportSourceKind::BlueprintEnvelope, true},
 }};
 
-constexpr std::array<std::string_view, 49> kBuiltInGenericEnvelopeExtensions{{
-    "aescene",
-    "aeprefab",
-    "aentity",
-    "aewbp",
-    "aemodel",
-    "aetex",
-    "aeshader",
-    "aemat",
-    "aematerial",
-    "aetable",
-    "aeaudio",
-    "aeanim",
-    "aeskel",
-    "aeanimlib",
-    "aefont",
-    "aemontage",
-    "aemontagelib",
-    "aebp",
-    "aefx",
-    "aeposedb",
-    "aeposerouter",
-    "aetraversal",
-    "aeenvironment",
-    "aeinteraction",
-    "aetakedown",
-    "aesc",
-    "ascn",
-    "aent",
-    "apfb",
-    "awbp",
-    "amdl",
-    "atex",
-    "ashd",
-    "amat",
-    "aanm",
-    "askl",
-    "aanl",
-    "afnt",
-    "amnt",
-    "abp",
-    "avfx",
-    "aaud",
-    "atbl",
-    "apdb",
-    "aprtr",
-    "atrv",
-    "aenv",
-    "aint",
-    "atkd",
+constexpr std::array<std::string_view, 7> kBuiltInGenericEnvelopeExtensions{{
+    "asset", "arig", "acast", "astd", "aorm", "ashd", "acpp",
 }};
 
 constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
@@ -143,31 +49,32 @@ constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
 
 std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind kind) noexcept {
     switch (kind) {
-        case AssetKind::Scene: return "ascn";
-        case AssetKind::Prefab: return "apfb";
-        case AssetKind::Mesh: return "amdl";
-        case AssetKind::Texture: return "atex";
+        case AssetKind::Skeleton: return "arig";
+        case AssetKind::Animation:
+        case AssetKind::AnimationLibrary:
+        case AssetKind::MotionMontage:
+        case AssetKind::MontageLibrary: return "acast";
+        case AssetKind::Material: return "astd";
         case AssetKind::Shader: return "ashd";
-        case AssetKind::Material: return "amat";
-        case AssetKind::Animation: return "aanm";
-        case AssetKind::Skeleton: return "askl";
-        case AssetKind::AnimationLibrary: return "aanl";
-        case AssetKind::Font: return "afnt";
-        case AssetKind::MotionMontage: return "amnt";
-        case AssetKind::Blueprint: return "abp";
-        case AssetKind::ParticleSystem: return "avfx";
-        case AssetKind::DataTable: return "atbl";
-        case AssetKind::Audio: return "aaud";
-        case AssetKind::PoseDatabase: return "apdb";
-        case AssetKind::PoseRouter: return "aprtr";
-        case AssetKind::PoseTraversal: return "atrv";
-        case AssetKind::PoseEnvironment: return "aenv";
-        case AssetKind::PoseInteraction: return "aint";
-        case AssetKind::PoseTakedown: return "atkd";
-        case AssetKind::PoseSchema: return "aesc";
+        case AssetKind::Blueprint: return "acpp";
         case AssetKind::Bundle:
-        case AssetKind::Save:
-            return std::nullopt;
+        case AssetKind::Save: return std::nullopt;
+        case AssetKind::Scene:
+        case AssetKind::Prefab:
+        case AssetKind::Blob:
+        case AssetKind::Mesh:
+        case AssetKind::Texture:
+        case AssetKind::DataTable:
+        case AssetKind::Audio:
+        case AssetKind::Font:
+        case AssetKind::ParticleSystem:
+        case AssetKind::PoseDatabase:
+        case AssetKind::PoseRouter:
+        case AssetKind::PoseTraversal:
+        case AssetKind::PoseEnvironment:
+        case AssetKind::PoseInteraction:
+        case AssetKind::PoseTakedown:
+        case AssetKind::PoseSchema: return "asset";
     }
     return std::nullopt;
 }
@@ -210,15 +117,23 @@ std::optional<AssetKind> ExpectedAssetKindForExtension(const std::string_view ex
 }
 
 std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path) {
-    return ExpectedAssetKindForExtension(path.extension().string());
+    const std::string extension = NormalizeAssetPathExtension(path);
+    if (extension == "asset" || extension == "acast") {
+        const auto envelope = ReadAeFile(path);
+        if (!envelope.has_value()) return std::nullopt;
+        const AssetKind kind = envelope->first.assetType;
+        if (extension == "asset" && (kind == AssetKind::Bundle || kind == AssetKind::Save)) return std::nullopt;
+        if (extension == "acast" && kind != AssetKind::Animation && kind != AssetKind::AnimationLibrary &&
+            kind != AssetKind::MotionMontage && kind != AssetKind::MontageLibrary) return std::nullopt;
+        return kind;
+    }
+    return ExpectedAssetKindForExtension(extension);
 }
 
 bool IsCookableNativeEnvelopeExtension(const std::string_view extension) {
     const std::string normalized = NormalizeAssetExtension(extension);
-    if (const EnvelopeExtensionEntry* const entry = FindEnvelopeExtensionEntry(normalized); entry != nullptr) {
-        return entry->cookableContent;
-    }
-    return false;
+    if (normalized == "asset" || normalized == "acast") return true;
+    return FindEnvelopeExtensionEntry(normalized) != nullptr;
 }
 
 bool IsCookableRuntimeTextExtension(const std::string_view extension) {
@@ -244,6 +159,8 @@ AssetImportSourceKind ClassifyImportSourceKindForExtension(const std::string_vie
     if (normalized == "txt") {
         return AssetImportSourceKind::PlainText;
     }
+    if (normalized == "asset") return AssetImportSourceKind::Unknown;
+    if (normalized == "acast") return AssetImportSourceKind::AnimationEnvelope;
     if (const EnvelopeExtensionEntry* const entry = FindEnvelopeExtensionEntry(normalized);
         entry != nullptr && entry->importSourceKind != AssetImportSourceKind::Unknown) {
         return entry->importSourceKind;
