@@ -557,7 +557,7 @@ AnimationClipSummary InspectAnimationClipFileSummary(const std::filesystem::path
 }
 
 bool LoadAnimationClipAsset(const std::filesystem::path& path, AnimationClipAsset& outClip) {
-    // A take kept inside a model ("Hero.aemodel#Walk") is read from the model.
+    // A take kept inside a model ("Hero.asset#Walk") is read from the model.
     std::filesystem::path model;
     std::string take;
     if (SplitEmbeddedClipPath(path, model, take)) {
