@@ -482,7 +482,7 @@ void RouterEditor::OpenWinningDatabase() {
     }
     const std::string wanted = m_test.match.database;
     const DocumentIo io = MakeEditorIo();
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeposedb")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::string path = ContentPath(file.path);
         const std::optional<std::string> payload = io.read ? io.read(path, kPoseDatabaseKind) : std::nullopt;
         PoseDatabaseFile database;
@@ -499,7 +499,7 @@ void RouterEditor::OpenWinningDatabase() {
             return;
         }
     }
-    SetStatus("The router selected database '" + wanted + "', but its .aeposedb asset is not available in this project.", true);
+    SetStatus("The router selected database '" + wanted + "', but its .asset asset is not available in this project.", true);
 }
 
 void RouterEditor::RunTest() {
@@ -929,7 +929,7 @@ void RouterEditor::FillDialog() {
 std::vector<std::string> RouterEditor::ProjectDatabases() const {
     std::vector<std::string> ids;
     const DocumentIo io = MakeEditorIo();
-    for (const ae::ProjectFile& file : ae::ListFiles(".aeposedb")) {
+    for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::optional<std::string> payload = io.read(ContentPath(file.path), kPoseDatabaseKind);
         PoseDatabaseFile parsed;
         std::string id = payload.has_value() && ParsePoseDatabaseFile(*payload, parsed) ? parsed.databaseId : std::string{};
