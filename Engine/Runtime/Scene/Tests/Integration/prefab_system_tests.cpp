@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ae_file_envelope.h"
 #include "asset_database.h"
 #include "log_sink.h"
 #include "logger.h"
@@ -488,6 +489,43 @@ TEST_F(PrefabSystemTest, SaveThenInstantiate_ProducesEntityWithSameComponentValu
     EXPECT_EQ(entityManager.GetComponent<PrefabInstanceComponent>(instance).instanceRevision, *expectedRevision);
 
     std::filesystem::remove(prefabPath);
+}
+
+TEST_F(PrefabSystemTest, TypedAssetCanBeSavedAndReopenedWithoutClobberingOtherKinds) {
+    const auto root = std::filesystem::path("ae_prefab_tests_typed_asset");
+    std::filesystem::remove_all(root);
+    ASSERT_TRUE(std::filesystem::create_directory(root));
+    const Entity source = entityManager.CreateEntity();
+    entityManager.AddComponent<MeshComponent>(source, MeshComponent{Asset::AssetGuid{21}, Asset::AssetGuid{22}});
+
+    const auto prefabPath = root / "Character.asset";
+    const auto guid = prefabSystem.SavePrefab(entityManager, assetDatabase, source, prefabPath);
+    ASSERT_NE(guid, Asset::kInvalidAssetGuid);
+    ASSERT_EQ(prefabSystem.SavePrefab(entityManager, assetDatabase, source, prefabPath), guid);
+    const auto header = Asset::ReadAeFileHeader(prefabPath);
+    ASSERT_TRUE(header.has_value());
+    EXPECT_EQ(header->assetType, Asset::AssetKind::Prefab);
+    const auto instance = prefabSystem.Instantiate(entityManager, sceneGraph, assetDatabase, guid, kInvalidEntity);
+    ASSERT_NE(instance, kInvalidEntity);
+    EXPECT_EQ(entityManager.GetComponent<MeshComponent>(instance).meshGuid, Asset::AssetGuid{21});
+
+    const auto other = root / "Other.asset";
+    const std::vector<std::byte> original{std::byte{'{'}, std::byte{'}'}};
+    ASSERT_TRUE(Asset::WriteAeFile(other, Asset::AssetKind::PoseSchema, original));
+    EXPECT_EQ(prefabSystem.SavePrefab(entityManager, assetDatabase, source, other), Asset::kInvalidAssetGuid);
+    const auto unchanged = Asset::ReadAeFile(other);
+    ASSERT_TRUE(unchanged.has_value());
+    EXPECT_EQ(unchanged->first.assetType, Asset::AssetKind::PoseSchema);
+    EXPECT_EQ(unchanged->second, original);
+
+    std::error_code error;
+    const auto alias = root / "Alias.asset";
+    std::filesystem::create_symlink(prefabPath.filename(), alias, error);
+    if (!error) {
+        EXPECT_EQ(prefabSystem.SavePrefab(entityManager, assetDatabase, source, alias), Asset::kInvalidAssetGuid);
+        EXPECT_TRUE(std::filesystem::is_symlink(alias));
+    }
+    std::filesystem::remove_all(root);
 }
 
 TEST_F(PrefabSystemTest, InstantiateWithRevision_StampsRevisionAndRejectsZero) {
