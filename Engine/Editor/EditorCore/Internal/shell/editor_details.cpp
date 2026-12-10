@@ -101,9 +101,9 @@ constexpr std::array<std::string_view, 3> kCustomDrawn{"component.name", "compon
 /// as if it were picked (in the document of the window it is dropped in).
 class AssetSlotDrop final : public prism::Border {
 public:
-    AssetSlotDrop(std::function<std::filesystem::path()> contentRoot, std::vector<std::string> kinds,
+    AssetSlotDrop(std::function<std::filesystem::path()> contentRoot, std::vector<std::string> kinds, std::vector<Asset::AssetKind> assetKinds,
                      std::function<void(const std::filesystem::path&)> use)
-        : m_contentRoot(std::move(contentRoot)), m_kinds(std::move(kinds)), m_use(std::move(use)) {}
+        : m_contentRoot(std::move(contentRoot)), m_kinds(std::move(kinds)), m_assetKinds(std::move(assetKinds)), m_use(std::move(use)) {}
     bool onDragEnter(const prism::DragDropEvent& e) override { return Hot(Accepts(e).has_value()); }
     bool onDragOver(const prism::DragDropEvent& e) override { return Hot(Accepts(e).has_value()); }
     void onDragLeave() override { static_cast<void>(Hot(false)); }
@@ -145,23 +145,7 @@ private:
         const std::filesystem::path candidate =
             (m_contentRoot ? m_contentRoot() : std::filesystem::path{}) / std::filesystem::path{*relative};
         const auto allowsKind = [&](const Asset::AssetKind kind) {
-            const auto has = [&](const char* token) {
-                return std::find(m_kinds.begin(), m_kinds.end(), std::string(token)) != m_kinds.end();
-            };
-            switch (kind) {
-                case Asset::AssetKind::Mesh: return has(".aemodel") || has(".amdl");
-                case Asset::AssetKind::Texture: return has(".aetex") || has(".atex") || has(".png");
-                case Asset::AssetKind::Material: return has(".aemat") || has(".aematerial") || has(".amat");
-                case Asset::AssetKind::Shader: return has(".aematgraph") || has(".aeshader") || has(".ashd");
-                case Asset::AssetKind::Audio: return has(".aeaudio") || has(".aaud") || has(".wav");
-                case Asset::AssetKind::Animation: return has(".aeanim") || has(".aanm");
-                case Asset::AssetKind::AnimationLibrary: return has(".aeanimlib") || has(".aanl");
-                case Asset::AssetKind::MotionMontage: return has(".aemontage") || has(".amnt");
-                case Asset::AssetKind::MontageLibrary: return has(".aemontagelib");
-                case Asset::AssetKind::Skeleton: return has(".aeskel") || has(".arig");
-                case Asset::AssetKind::Blueprint: return has(".aebp") || has(".acpp");
-                default: return false;
-            }
+            return std::find(m_assetKinds.begin(), m_assetKinds.end(), kind) != m_assetKinds.end();
         };
         if (extension == ".asset" || extension == ".acast" || extension == ".arig" ||
             extension == ".astd" || extension == ".aorm" || extension == ".ashd" || extension == ".acpp") {
@@ -173,14 +157,15 @@ private:
     }
     std::function<std::filesystem::path()> m_contentRoot;
     std::vector<std::string> m_kinds;
+    std::vector<Asset::AssetKind> m_assetKinds;
     std::function<void(const std::filesystem::path&)> m_use;
     bool m_hot = false;
 };
 
 [[nodiscard]] prism::Ref<prism::Widget> MakeAssetDrop(std::function<std::filesystem::path()> contentRoot, prism::Ref<prism::Widget> slot,
-                                                         std::vector<std::string> kinds,
+                                                         std::vector<std::string> kinds, std::vector<Asset::AssetKind> assetKinds,
                                                          std::function<void(const std::filesystem::path&)> use) {
-    auto drop = prism::make<AssetSlotDrop>(std::move(contentRoot), std::move(kinds), std::move(use));
+    auto drop = prism::make<AssetSlotDrop>(std::move(contentRoot), std::move(kinds), std::move(assetKinds), std::move(use));
     drop->setChild(std::move(slot));
     return drop;
 }
@@ -288,8 +273,9 @@ public:
 } // namespace
 
 prism::Ref<prism::Widget> WithAssetDrop(std::function<std::filesystem::path()> contentRoot, prism::Ref<prism::Widget> slot,
-                                           std::vector<std::string> kinds, std::function<void(const std::filesystem::path&)> use) {
-    return MakeAssetDrop(std::move(contentRoot), std::move(slot), std::move(kinds), std::move(use));
+                                           std::vector<std::string> kinds, std::vector<Asset::AssetKind> assetKinds,
+                                           std::function<void(const std::filesystem::path&)> use) {
+    return MakeAssetDrop(std::move(contentRoot), std::move(slot), std::move(kinds), std::move(assetKinds), std::move(use));
 }
 
 EditorDetails::EditorDetails(Editor& editor) : m_editor(editor) {}
@@ -1255,7 +1241,8 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
             } else {
                 editor = pick;
             }
-            editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, editor, PickerSpecFor(extensions).loadable, useFile);
+            const PickerSpec pickerSpec = PickerSpecFor(extensions);
+            editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, editor, pickerSpec.loadable, pickerSpec.assetKinds, useFile);
         }
     } else if (property.typeId == Scene::kPropertyTypeBitMask32) {
         auto button = prism::make<prism::Button>("", prism::Icon::None, prism::ButtonStyle::Default);
@@ -1484,7 +1471,8 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         } else {
             editor = button;
         }
-        editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, editor, PickerSpecFor(extensions).loadable, useFile);
+        const PickerSpec pickerSpec = PickerSpecFor(extensions);
+        editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, editor, pickerSpec.loadable, pickerSpec.assetKinds, useFile);
     } else if (property.typeId == Scene::kPropertyTypeEntity) {
         auto button = prism::make<prism::Button>("Default", prism::Icon::None, prism::ButtonStyle::Default);
         std::weak_ptr<prism::Button> weak = button;
