@@ -1148,12 +1148,31 @@ public:
     [[nodiscard]] bool SupportsLines() const noexcept {
         const auto* service = Plugin::Viewport();
         return m_widget && service != nullptr && service->header.version >= 2U &&
-               service->header.structSize >= sizeof(AeViewportService) && service->setLines != nullptr;
+               service->header.structSize >= offsetof(AeViewportService, startReplay) && service->setLines != nullptr;
     }
     void SetLines(const std::vector<AeViewLine>& lines) {
         if (SupportsLines()) {
             Plugin::Viewport()->setLines(Plugin::Host(), m_widget.Id(), lines.data(), static_cast<std::uint32_t>(lines.size()));
         }
+    }
+    [[nodiscard]] bool SupportsReplay() const noexcept {
+        const auto* service = Plugin::Viewport();
+        return m_widget && service != nullptr && service->header.version >= 3U &&
+               service->header.structSize >= sizeof(AeViewportService) &&
+               service->startReplay && service->stopReplay && service->showReplay;
+    }
+    [[nodiscard]] bool StartReplay(std::uint32_t index, std::uint32_t generation,
+                                   AeViewportReplayRecorded callback, void* user) {
+        return SupportsReplay() &&
+               Plugin::Viewport()->startReplay(Plugin::Host(), m_widget.Id(), index, generation, callback, user) == AE_OK;
+    }
+    void StopReplay() {
+        if (SupportsReplay()) Plugin::Viewport()->stopReplay(Plugin::Host(), m_widget.Id());
+    }
+    [[nodiscard]] AeViewportReplayInfo ShowReplay(std::uint64_t ordinal) {
+        AeViewportReplayInfo info{};
+        if (SupportsReplay()) Plugin::Viewport()->showReplay(Plugin::Host(), m_widget.Id(), ordinal, &info);
+        return info;
     }
     void Frame(const float x, const float y, const float z, const float radius) {
         if (m_widget) {

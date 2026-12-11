@@ -9,6 +9,7 @@
 #include "posedrive_movement_pane.h"
 
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <filesystem>
 #include <vector>
@@ -32,6 +33,7 @@ struct PoseSearchMatch final {
 class PoseSearchEditor final : public std::enable_shared_from_this<PoseSearchEditor> {
 public:
     explicit PoseSearchEditor(std::string databasePath);
+    ~PoseSearchEditor();
     [[nodiscard]] bool Start();
     [[nodiscard]] const std::string& Error() const noexcept { return m_error; }
     [[nodiscard]] bool Dirty() const noexcept { return m_document.IsDirty(); }
@@ -53,6 +55,9 @@ private:
     void RefreshLiveTrace();
     void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
+    void RefreshReplay();
+    void RememberReplayDecision(std::uint64_t ordinal, double seconds);
+    void ShowReplayPanel(bool show);
     void SelectClip(int row);
     void PreviewSelection();
     void PreviewMatch(int row);
@@ -104,6 +109,21 @@ private:
     ae::Widget m_traceStatus, m_traceSourceLabel, m_traceSequence, m_traceBack, m_traceForward, m_traceLatest;
     ae::Widget m_traceDecision, m_traceRoute, m_traceDatabase, m_tracePlaying;
     ae::Table m_traceRows, m_traceChannels;
+    ae::View m_replayView;
+    ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
+               m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack;
+    AeViewportReplayInfo m_replayInfo{};
+    std::uint64_t m_replayOrdinal = 0U;
+    struct ReplayDecision final {
+        std::uint64_t ordinal = 0U;
+        double seconds = 0.0;
+        std::shared_ptr<const PoseSearchTraceFrame> decision;
+    };
+    std::deque<ReplayDecision> m_replayDecisions;
+    bool m_replayVisible = false, m_replaySettingSlider = false, m_replayUnavailable = false;
+    bool m_replayPlaying = false;
+    double m_replayPlaybackStart = 0.0;
+    std::chrono::steady_clock::time_point m_replayPlaybackClock{};
     ae::View m_tracePathView;
     ae::Widget m_tracePathPanel, m_tracePathToggle, m_tracePathLegend, m_traceCostsHeading;
     bool m_traceShowPaths = false;

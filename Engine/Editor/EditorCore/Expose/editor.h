@@ -1016,7 +1016,8 @@ public:
     [[nodiscard]] std::uint64_t RenderStudioPreview(StudioPreviewSession& session, const Math::Vector2& size,
                                                        Math::Vector2& outUsed, const EditorViewportInput& input,
                                                        std::vector<ViewportBone> bones,
-                                                       std::vector<ViewportPreviewLine> lines);
+                                                       std::vector<ViewportPreviewLine> lines,
+                                                       const std::function<void(Core::EngineServices&)>& prepare = {});
     /// Closes the session's world.
     void EndStudioPreview(StudioPreviewSession& session);
 

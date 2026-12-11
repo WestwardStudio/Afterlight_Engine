@@ -38,6 +38,15 @@ typedef struct AeViewLine {
     float width;   /* pixels */
 } AeViewLine;
 
+/* Editor-only replay of one live graph owner. Ordinals start at 1; 0 means newest. */
+typedef struct AeViewportReplayInfo {
+    uint64_t oldest, newest, displayed, renderedFrame;
+    double seconds; /* captured presentation clock relative to the start */
+    int32_t recording;
+    uint32_t boneCount, meshCount;
+} AeViewportReplayInfo;
+typedef void (*AeViewportReplayRecorded)(void* user, uint64_t ordinal, double seconds);
+
 typedef struct AeViewportService {
     AeServiceHeader header;
 
@@ -50,6 +59,12 @@ typedef struct AeViewportService {
     AeResult (*frame)(const AeHost* host, AeWidget view, const float* focus, float radius);
     /* Since table version 2. Replaces the previous lines; count 0 clears them. */
     AeResult (*setLines)(const AeHost* host, AeWidget view, const AeViewLine* lines, uint32_t count);
+    /* Since table version 3. The callback runs on the editor thread after the final pose was copied.
+     * stopReplay clears the callback and freezes samples; releasing the view drops the recording. */
+    AeResult (*startReplay)(const AeHost* host, AeWidget view, uint32_t ownerIndex, uint32_t ownerGeneration,
+                            AeViewportReplayRecorded recorded, void* user);
+    AeResult (*stopReplay)(const AeHost* host, AeWidget view);
+    AeResult (*showReplay)(const AeHost* host, AeWidget view, uint64_t ordinal, AeViewportReplayInfo* out);
 } AeViewportService;
 
 #ifdef __cplusplus

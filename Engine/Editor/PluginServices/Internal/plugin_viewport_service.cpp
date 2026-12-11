@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "plugin_services_internal.h"
+#include "plugin_replay_buffer.h"
+#include "abstract_animation_objects_3d.h"
+#include "animation_graph_component.h"
+#include "hierarchy_component.h"
+#include "mesh_component.h"
+#include "skeleton_3d.h"
+#include "surface_instance_component.h"
+#include "world_transform_component.h"
 
 #include "editor.h"
 #include "editor_host.h"
@@ -11,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -19,6 +28,34 @@ namespace AE::PluginServices {
 
 namespace {
 
+struct ReplayMesh final {
+    Scene::Entity source, replica = Scene::kInvalidEntity;
+    Scene::MeshComponent mesh;
+    std::optional<Scene::SurfaceInstanceComponent> surfaces;
+};
+
+struct RecordedPose final {
+    double seconds = 0.0;
+    std::uint64_t renderedFrame = 0U;
+    Scene::WorldTransformComponent world;
+    std::vector<Scene::SkeletonBonePose> bones;
+    std::vector<Scene::WorldTransformComponent> meshes;
+};
+
+struct ReplayRec final {
+    Scene::Entity graphOwner, root, skeleton, replica = Scene::kInvalidEntity;
+    const Core::EngineServices* source = nullptr;
+    Scene::Skeleton3DComponent rig;
+    std::vector<ReplayMesh> meshes;
+    ReplayBuffer<RecordedPose> buffer;
+    AeViewportReplayRecorded callback = nullptr;
+    void* user = nullptr;
+    std::uint64_t displayed = 0U, applied = 0U;
+    double originTime = 0.0;
+    Math::Vector3 origin{};
+    bool recording = true;
+};
+
 /// One view a plugin made: the widget, its studio world and what to draw in it.
 struct ViewRec final {
     std::weak_ptr<prism::EngineView> widget;
@@ -26,6 +63,7 @@ struct ViewRec final {
     std::vector<Editor::Editor::ViewportBone> bones;
     std::vector<Editor::Editor::ViewportPreviewLine> lines;
     Alive alive;
+    std::unique_ptr<ReplayRec> replay;
 };
 
 std::vector<std::shared_ptr<ViewRec>>& Views() {
@@ -132,18 +170,218 @@ AeResult SetLines(const AeHost* host, const AeWidget handle, const AeViewLine* l
     return AE_OK;
 }
 
+void Stop(ReplayRec& replay) noexcept {
+    replay.recording = false;
+    replay.callback = nullptr;
+    replay.user = nullptr;
+}
+
+AeResult StartReplay(const AeHost* host, const AeWidget handle, const std::uint32_t index,
+                     const std::uint32_t generation, const AeViewportReplayRecorded callback, void* user) {
+    const auto view = ViewOf(host, handle);
+    auto* editor = BoundEditor();
+    if (!view || !editor || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
+    if (editor->GetPlayModeState() != Editor::EditorPlayModeState::Playing) return AE_ERR_FAILED;
+    if (view->replay && view->replay->recording) return AE_ERR_BUSY;
+    editor->EndStudioPreview(view->session);
+    view->replay.reset();
+    auto& live = editor->GetActiveServices();
+    auto& em = live.GetEntityManager();
+    const Scene::Entity owner{index, generation};
+    if (!em.IsAlive(owner) || !em.HasComponent<Scene::AnimationGraphComponent>(owner)) return AE_ERR_NOT_FOUND;
+    const auto driver = Scene::ResolveAnimationDriver(em, owner);
+    const auto root = Scene::ResolveAnimationDriverTargetEntity(em, owner, driver);
+    if (!em.IsAlive(root)) return AE_ERR_NOT_FOUND;
+
+    auto replay = std::make_unique<ReplayRec>();
+    replay->graphOwner = owner;
+    replay->root = root;
+    replay->source = &live;
+    replay->callback = callback;
+    replay->user = user;
+    auto& graph = live.GetSceneGraph();
+    std::vector<Scene::Entity> queue{root};
+    constexpr std::size_t kMaximumEntities = 4096U, kMaximumMeshes = 16U;
+    for (std::size_t next = 0U; next < queue.size(); ++next) {
+        const auto entity = queue[next];
+        if (em.HasComponent<Scene::Skeleton3DComponent>(entity)) {
+            // More than one rig would need the renderer's multi-rig binding state. Don't show
+            // secondary rigs on the wrong skeleton under the guise of exact replay.
+            if (replay->skeleton != Scene::kInvalidEntity) return AE_ERR_UNSUPPORTED;
+            replay->skeleton = entity;
+            const auto& rig = em.GetComponent<Scene::Skeleton3DComponent>(entity);
+            if (!rig.enabled || rig.bones.empty() || rig.bones.size() > Scene::kMaximumSkeletonBones) return AE_ERR_UNSUPPORTED;
+            replay->rig.skeletonAssetPath = rig.skeletonAssetPath;
+            replay->rig.bones = rig.bones;
+        }
+        if (em.HasComponent<Scene::MeshComponent>(entity)) {
+            const auto& mesh = em.GetComponent<Scene::MeshComponent>(entity);
+            if (mesh.meshGuid != Asset::kInvalidAssetGuid && mesh.visibilityLayers != 0U) {
+                if (replay->meshes.size() == kMaximumMeshes) return AE_ERR_UNSUPPORTED;
+                ReplayMesh copy{entity, Scene::kInvalidEntity, mesh, {}};
+                if (em.HasComponent<Scene::SurfaceInstanceComponent>(entity)) {
+                    copy.surfaces = em.GetComponent<Scene::SurfaceInstanceComponent>(entity);
+                }
+                replay->meshes.push_back(std::move(copy));
+            }
+        }
+        const auto children = graph.GetCachedChildren(em, entity);
+        if (queue.size() + children.size() > kMaximumEntities) return AE_ERR_UNSUPPORTED;
+        queue.insert(queue.end(), children.begin(), children.end());
+    }
+    if (replay->skeleton == Scene::kInvalidEntity) return AE_ERR_NOT_FOUND;
+    view->replay = std::move(replay);
+    return AE_OK;
+}
+
+AeResult StopReplay(const AeHost* host, const AeWidget handle) {
+    const auto view = ViewOf(host, handle);
+    if (!view || !view->replay || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
+    Stop(*view->replay);
+    return AE_OK;
+}
+
+AeResult ShowReplay(const AeHost* host, const AeWidget handle, const std::uint64_t ordinal, AeViewportReplayInfo* out) {
+    const auto view = ViewOf(host, handle);
+    if (!view || !view->replay || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
+    if (!out) return AE_ERR_INVALID_ARGUMENT;
+    auto& replay = *view->replay;
+    const auto* pose = replay.buffer.Find(ordinal, replay.displayed);
+    *out = {replay.buffer.Oldest(), replay.buffer.Newest(), replay.displayed, pose ? pose->renderedFrame : 0U,
+            pose ? pose->seconds : 0.0, replay.recording ? 1 : 0, static_cast<std::uint32_t>(replay.rig.bones.size()),
+            static_cast<std::uint32_t>(replay.meshes.size())};
+    return AE_OK;
+}
+
+Scene::TransformComponent PreviewTransform(const Scene::WorldTransformComponent& world, const Math::Vector3& origin) {
+    Scene::TransformComponent pose;
+    pose.localPosition = {world.worldPosition.x - origin.x, world.worldPosition.y - origin.y, world.worldPosition.z - origin.z};
+    pose.localRotation = world.worldRotation;
+    pose.localScale = world.worldScale;
+    return pose;
+}
+
+void ApplyReplay(ReplayRec& replay, Core::EngineServices& services) {
+    if (replay.displayed == 0U || replay.applied == replay.displayed) return;
+    std::uint64_t displayed = 0U;
+    const auto* pose = replay.buffer.Find(replay.displayed, displayed);
+    if (!pose) return;
+    auto& em = services.GetEntityManager();
+    auto& graph = services.GetSceneGraph();
+    if (replay.replica == Scene::kInvalidEntity) {
+        replay.replica = em.CreateEntity();
+        graph.AttachTransform(em, replay.replica, {});
+        em.AddComponent<Scene::Skeleton3DComponent>(replay.replica, replay.rig);
+        for (auto& mesh : replay.meshes) {
+            mesh.replica = em.CreateEntity();
+            graph.AttachTransform(em, mesh.replica, {});
+            graph.SetParent(em, mesh.replica, replay.replica);
+            em.AddComponent<Scene::MeshComponent>(mesh.replica, mesh.mesh);
+            if (mesh.surfaces) em.AddComponent<Scene::SurfaceInstanceComponent>(mesh.replica, *mesh.surfaces);
+        }
+    }
+    em.GetComponent<Scene::Skeleton3DComponent>(replay.replica).pose = pose->bones;
+    for (std::size_t i = 0U; i < replay.meshes.size(); ++i) {
+        graph.SetLocalTransform(em, replay.meshes[i].replica, PreviewTransform(pose->meshes[i], replay.origin));
+    }
+    graph.Update(em);
+    replay.applied = replay.displayed;
+}
+
+std::vector<Editor::Editor::ViewportBone> ReplayBones(ReplayRec& replay) {
+    std::uint64_t displayed = 0U;
+    const auto* pose = replay.displayed != 0U ? replay.buffer.Find(replay.displayed, displayed) : nullptr;
+    if (!pose || !replay.meshes.empty()) return {};
+    std::vector<Scene::WorldTransformComponent> world;
+    std::vector<Editor::Editor::ViewportBone> lines;
+    const auto root = Scene::MakeWorldTransformFromLocal(PreviewTransform(pose->world, replay.origin));
+    for (std::size_t i = 0U; i < pose->bones.size(); ++i) {
+        const auto& bone = pose->bones[i];
+        const auto parent = replay.rig.bones[i].parentIndex;
+        Scene::TransformComponent local;
+        local.localPosition = bone.position;
+        local.localRotation = bone.rotation;
+        local.localScale = bone.scale;
+        const auto& from = parent >= 0 && static_cast<std::size_t>(parent) < i ? world[static_cast<std::size_t>(parent)] : root;
+        const auto to = Scene::ComposeWorldTransform(from, local);
+        if (parent >= 0 && static_cast<std::size_t>(parent) < i) {
+            Editor::Editor::ViewportBone line;
+            line.head = {from.worldPosition.x, from.worldPosition.y, from.worldPosition.z};
+            line.tail = {to.worldPosition.x, to.worldPosition.y, to.worldPosition.z};
+            lines.push_back(line);
+        }
+        world.push_back(to);
+    }
+    return lines;
+}
+
 const AeViewportService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 2U},
+    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 3U},
     &CreateView,
     &SetBones,
     &Frame,
     &SetLines,
+    &StartReplay,
+    &StopReplay,
+    &ShowReplay,
 };
 
 } // namespace
 
 const AeViewportService* ViewportServiceTable() noexcept {
     return &kTable;
+}
+
+void CapturePluginReplayFrame(Editor::Editor& editor, const std::uint64_t renderedFrame, const double timeSeconds) {
+    auto& live = editor.GetActiveServices();
+    auto& em = live.GetEntityManager();
+    for (const auto& view : Views()) {
+        auto* replay = view->replay.get();
+        if (!replay || !replay->recording) continue;
+        if (view->widget.expired() || !view->alive->load() ||
+            editor.GetPlayModeState() != Editor::EditorPlayModeState::Playing || replay->source != &live ||
+            !em.IsAlive(replay->graphOwner) || !em.IsAlive(replay->skeleton) ||
+            !em.HasComponent<Scene::WorldTransformComponent>(replay->skeleton) ||
+            !em.HasComponent<Scene::Skeleton3DComponent>(replay->skeleton)) {
+            Stop(*replay);
+            continue;
+        }
+        const auto& rig = em.GetComponent<Scene::Skeleton3DComponent>(replay->skeleton);
+        if (!rig.enabled || rig.bones != replay->rig.bones) {
+            Stop(*replay);
+            continue;
+        }
+        RecordedPose pose{};
+        pose.renderedFrame = renderedFrame;
+        pose.world = em.GetComponent<Scene::WorldTransformComponent>(replay->skeleton);
+        if (pose.world.dirty || !Scene::IsWorldTransformComponentValid(pose.world)) continue;
+        bool valid = true;
+        for (const auto& mesh : replay->meshes) {
+            if (!em.IsAlive(mesh.source) || !em.HasComponent<Scene::WorldTransformComponent>(mesh.source) ||
+                !em.HasComponent<Scene::MeshComponent>(mesh.source) ||
+                em.GetComponent<Scene::MeshComponent>(mesh.source).meshGuid != mesh.mesh.meshGuid) {
+                Stop(*replay);
+                valid = false;
+                break;
+            }
+            const auto& world = em.GetComponent<Scene::WorldTransformComponent>(mesh.source);
+            if (world.dirty || !Scene::IsWorldTransformComponentValid(world)) { valid = false; break; }
+            pose.meshes.push_back(world);
+        }
+        if (!valid) continue;
+        if (replay->buffer.Newest() == 0U) {
+            replay->originTime = timeSeconds;
+            replay->origin = pose.world.worldPosition;
+        }
+        pose.seconds = timeSeconds - replay->originTime;
+        pose.bones = Scene::GetSkeletonCurrentPose(rig);
+        const auto bytes = sizeof(RecordedPose) + pose.bones.capacity() * sizeof(Scene::SkeletonBonePose) +
+                           pose.meshes.capacity() * sizeof(Scene::WorldTransformComponent);
+        const double seconds = pose.seconds;
+        if (replay->buffer.Push(std::move(pose), bytes) && replay->callback) {
+            replay->callback(replay->user, replay->buffer.Newest(), seconds);
+        }
+    }
 }
 
 void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const int window, const prism::Widget* root,
@@ -171,7 +409,9 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
         Math::Vector2 used{0.0F, 0.0F};
         const std::uint64_t texture = editor.RenderStudioPreview(
             view->session, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
-            used, input, view->bones, view->lines);
+            used, input, view->replay ? ReplayBones(*view->replay) : view->bones, view->lines, [view](Core::EngineServices& services) {
+                if (view->replay) ApplyReplay(*view->replay, services);
+            });
         host.ApplyViewCursor(window, input);
         if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
             Editor::EditorHost::ViewImage image{};
