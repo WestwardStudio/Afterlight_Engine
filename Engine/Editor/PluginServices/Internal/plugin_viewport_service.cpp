@@ -2,6 +2,7 @@
 
 #include "plugin_services_internal.h"
 #include "plugin_replay_buffer.h"
+#include "plugin_view_visibility.h"
 #include "abstract_animation_objects_3d.h"
 #include "animation_graph_component.h"
 #include "hierarchy_component.h"
@@ -482,7 +483,7 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
     });
     for (const auto& view : Views()) {
         const auto widget = view->widget.lock();
-        if (!widget || !widget->visible() || (root != nullptr && !widget->isDescendantOf(root))) {
+        if (!widget || !IsPluginViewVisible(*widget, root)) {
             continue;
         }
         const prism::Rect rect = widget->rect();
