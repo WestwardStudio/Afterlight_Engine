@@ -57,6 +57,9 @@ private:
     void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
     void RefreshReplay();
+    [[nodiscard]] ae::Widget BuildReplayInspector(const ae::Widget& overview);
+    void ShowReplayInspectorPage(int page);
+    void RefreshReplayInspector(bool refreshTables = false);
     void RefreshReplayTimeline();
     void SeekReplayTimeline(float fraction);
     void RememberReplayDecision(std::uint64_t ordinal, double seconds);
@@ -118,6 +121,11 @@ private:
                m_replayTrajectories, m_replayDetails, m_replayDetailsToggle, m_replaySource,
                m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop,
                m_replayTrackName, m_replayTrackReadout;
+    ae::Widget m_inspectorTabs, m_inspectorPages, m_inspectorScoreFrame, m_inspectorScoreSummary,
+               m_inspectorScoreRow, m_inspectorChannelFrame, m_inspectorChannelGap;
+    ae::Table m_inspectorScores, m_inspectorChannels;
+    int m_replayInspectorPage = 0;
+    bool m_replayInspectorDirty = true;
     ae::Timeline m_replayTimeline;
     std::string m_selectedReplayTrack;
     std::map<std::string, std::pair<ClipGuid, std::string>> m_replayClipTracks;

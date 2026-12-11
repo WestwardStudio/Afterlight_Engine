@@ -2,6 +2,7 @@
 
 #include "posedrive_pose_search_editor.h"
 #include "posedrive_preview_trajectory.h"
+#include "posedrive_replay_costs.h"
 
 #include "posedrive_ae_clip.h"
 #include "posedrive_editor_io.h"
@@ -209,6 +210,24 @@ std::string TraceCost(float value) {
     char cost[32];
     std::snprintf(cost, sizeof(cost), "%.5g", static_cast<double>(value));
     return cost;
+}
+
+std::string TraceDelta(const std::optional<float> difference) {
+    if (!difference) return "—";
+    if (*difference == 0.0F) return "0";
+    char out[32];
+    std::snprintf(out, sizeof(out), "%+.4g", static_cast<double>(*difference));
+    return out;
+}
+
+std::string TraceClipName(const PoseSearchTraceRow& row) {
+    if (row.row < 0) return "—";
+    if (row.clipId.empty()) return row.clip ? std::to_string(row.clip) : "—";
+    return ParseBuiltClipId(row.clipId) ? row.clipId.substr(0U, row.clipId.rfind('@')) : row.clipId;
+}
+
+const PoseSearchTraceRow& ReplayScoreRow(const PoseSearchTraceFrame& frame, const int row) {
+    return row == 0 ? frame.selected : row == 1 ? frame.continuing : frame.candidate;
 }
 
 std::string TraceName(const std::string& name) {
@@ -426,8 +445,6 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         body.Add(viewport, ae::Slot::Pane(0.0F, 245.0F).Stretch(1.0F));
         auto details = ae::VBox(5.0);
         details.Padding(9.0);
-        details.Add(Heading("Details"));
-        details.Add(ae::Separator());
         details.Add(Heading("Capture"));
         m_replaySource = Dim("No capture");
         m_replayStatus = Dim("Start a capture from Live Trace.");
@@ -461,8 +478,8 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         }
         details.Add(ae::Separator());
         details.Add(Dim("Drag to orbit · Scroll or pinch to zoom"));
-        m_replayDetails = ae::Panel().Add(ae::Scroll().Add(details.FixedWidth(184.0)));
-        body.Add(m_replayDetails, ae::Slot::Pane(268.0F, 208.0F));
+        m_replayDetails = ae::Panel().Add(BuildReplayInspector(details));
+        body.Add(m_replayDetails, ae::Slot::Pane(294.0F, 220.0F));
 
         auto transport = ae::HBox(5.0);
         transport.Padding(4.0);
@@ -527,6 +544,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
             if (ae::Timeline::SupportsHierarchy()) {
                 m_replayTimeline.On(AE_EVENT_SELECT, Guard(weak, [](PoseSearchEditor& self, const ae::Event& event) {
                     self.m_selectedReplayTrack = event.text;
+                    self.ShowReplayInspectorPage(event.text == "search" ? 1 : 0);
                     self.RefreshLiveTrace();
                 }));
             }
@@ -550,6 +568,118 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     return workspace;
 }
 
+ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
+    const auto weak = weak_from_this();
+    auto inspector = ae::VBox(3.0);
+    auto header = ae::VBox(4.0);
+    header.Padding(6.0);
+    m_inspectorTabs = ae::Segmented({"Overview", "Scores", "Channels"}, 0);
+    m_inspectorTabs.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event& event) {
+        self.ShowReplayInspectorPage(event.row);
+    }));
+    header.Add(m_inspectorTabs);
+    inspector.Add(header);
+    m_inspectorPages = ae::Stack();
+    auto overviewContent = overview;
+    m_inspectorPages.Add(ae::Scroll().Add(overviewContent.FixedWidth(184.0)));
+
+    auto score = ae::VBox(6.0);
+    score.Padding(8.0);
+    score.Add(Heading("Recorded decision"));
+    m_inspectorScoreFrame = Dim("No decision recorded for this frame");
+    m_inspectorScoreSummary = Dim("");
+    score.Add(m_inspectorScoreFrame);
+    score.Add(m_inspectorScoreSummary);
+    m_inspectorScores.Columns({{"role", "Role", 76.0F, 55.0F, AE_ALIGN_START},
+                               {"clip", "Animation", 134.0F, 64.0F, AE_ALIGN_START},
+                               {"cost", "Cost", 55.0F, 45.0F, AE_ALIGN_CENTER}});
+    m_inspectorScores.Sortable(false).FixedHeight(118.0F);
+    m_inspectorScores.Cells(CellTextGuard(weak, [](PoseSearchEditor& self, int row, int column) -> std::string {
+        if (!self.m_traceView.frame || row < 0 || row > 2) return {};
+        const auto& frame = *self.m_traceView.frame;
+        const auto& pose = ReplayScoreRow(frame, row);
+        if (column == 0) return row == 0 ? "Selected" : row == 1 ? "Continuing" : "Best";
+        if (column == 1) return TraceClipName(pose);
+        if (pose.row < 0) return "—";
+        if (row == 0) {
+            const auto cost = SelectedReplayCost(frame);
+            return cost ? TraceCost(*cost) : "—";
+        }
+        return TraceCost(row == 1 ? frame.continuingCost : frame.candidateCost);
+    }));
+    m_inspectorScores.OnSelect(Guard(weak, [](PoseSearchEditor& self) { self.RefreshReplayInspector(); }));
+    score.Add(m_inspectorScores);
+    m_inspectorScoreRow = Dim("Select a row to inspect its clip sample.");
+    score.Add(m_inspectorScoreRow);
+    score.Add(ae::Separator());
+    score.Add(Dim("Lower cost is better."));
+    score.Add(Dim("Only the best candidate is retained."));
+    m_inspectorPages.Add(ae::Scroll().Add(score.FixedWidth(194.0)));
+
+    auto channels = ae::VBox(6.0);
+    channels.Padding(8.0);
+    channels.Add(Heading("Cost by channel"));
+    m_inspectorChannelFrame = Dim("No channel costs at this frame");
+    channels.Add(m_inspectorChannelFrame);
+    m_inspectorChannels.Columns({{"channel", "Channel", 117.0F, 68.0F, AE_ALIGN_START},
+                                 {"current", "Current", 50.0F, 43.0F, AE_ALIGN_CENTER},
+                                 {"best", "Best", 47.0F, 40.0F, AE_ALIGN_CENTER},
+                                 {"delta", "Delta", 51.0F, 42.0F, AE_ALIGN_CENTER}});
+    m_inspectorChannels.Sortable(false);
+    m_inspectorChannels.Cells(CellTextGuard(weak, [](PoseSearchEditor& self, int row, int column) -> std::string {
+        if (!self.m_traceView.frame || row < 0 || static_cast<std::size_t>(row) >= self.m_traceView.frame->channelCosts.size()) {
+            return {};
+        }
+        const auto& cost = self.m_traceView.frame->channelCosts[static_cast<std::size_t>(row)];
+        if (column == 0) return cost.channelId;
+        if (column == 1) return TraceCost(cost.continuing);
+        if (column == 2) return TraceCost(cost.candidate);
+        return TraceDelta(ReplayCostDelta(cost.candidate, cost.continuing));
+    }));
+    channels.Add(m_inspectorChannels, ae::Slot::Fill());
+    m_inspectorChannelGap = Dim("");
+    channels.Add(m_inspectorChannelGap);
+    channels.Add(Dim("Negative delta favors the candidate."));
+    m_inspectorPages.Add(channels);
+    inspector.Add(m_inspectorPages, ae::Slot::Fill());
+    return inspector;
+}
+
+void PoseSearchEditor::ShowReplayInspectorPage(const int page) {
+    if (page < 0 || page > 2 || m_replayInspectorPage == page) return;
+    m_replayInspectorPage = page;
+    m_inspectorTabs.Selected(page);
+    m_inspectorPages.Selected(page);
+}
+
+void PoseSearchEditor::RefreshReplayInspector(const bool refreshTables) {
+    if (!m_replayVisible || !m_inspectorPages) return;
+    const auto& frame = m_traceView.frame;
+    const std::string stamp = "Frame " + std::to_string(m_replayInfo.renderedFrame) +
+        " · " + TimeText(m_replayInfo.seconds);
+    m_inspectorScoreFrame.Text(frame ? stamp : "No decision recorded for this frame");
+    m_inspectorScoreSummary.Text(frame ? std::string(PoseSearchReasonName(frame->reason)) +
+        (frame->fromCache ? " · Cached result" : frame->searched ? " · Searched" : " · No search") : "");
+    const auto selection = m_inspectorScores.Selection();
+    std::string clipSample = frame ? "Select a row to inspect its clip sample." : "";
+    if (frame && !selection.empty() && selection.front() >= 0 && selection.front() <= 2) {
+        const auto& pose = ReplayScoreRow(*frame, selection.front());
+        clipSample = pose.row < 0 ? "This pose was not recorded." :
+            "DB row " + std::to_string(pose.row) + " · " + TimeText(pose.timeSeconds) + " in clip";
+    }
+    m_inspectorScoreRow.Text(clipSample).Tooltip(clipSample);
+    const bool hasChannels = frame && !frame->channelCosts.empty();
+    m_inspectorChannelFrame.Text(hasChannels ? stamp : "No channel costs at this frame");
+    const auto gap = frame ? LargestReplayChannelGap(*frame) : std::nullopt;
+    const std::string gapText = gap
+        ? "Largest gap: " + frame->channelCosts[gap->channelIndex].channelId + " " + TraceDelta(gap->delta) : "";
+    m_inspectorChannelGap.Text(gapText).Tooltip(gapText).Visible(!gapText.empty());
+    if (refreshTables) {
+        m_inspectorScores.Rows(frame ? 3 : 0).Refresh();
+        m_inspectorChannels.Rows(hasChannels ? static_cast<int>(frame->channelCosts.size()) : 0).Refresh();
+    }
+}
+
 void PoseSearchEditor::RememberReplayDecision(const std::uint64_t ordinal, const double seconds) {
     auto decision = m_traceCapture ? m_traceCapture->Read(0U).frame : std::optional<PoseSearchTraceFrame>{};
     std::shared_ptr<const PoseSearchTraceFrame> snapshot;
@@ -567,6 +697,7 @@ void PoseSearchEditor::RememberReplayDecision(const std::uint64_t ordinal, const
 
 void PoseSearchEditor::ShowReplayPanel(const bool show) {
     m_replayVisible = show;
+    m_replayInspectorDirty = true;
     if (!show) m_replayPlaying = false;
     m_liveTraceWorkspace.Visible(!show);
     m_replayPanel.Visible(show);
@@ -811,17 +942,16 @@ void PoseSearchEditor::RefreshLiveTrace() {
                 ? DrawPreviewTrajectory(samples, 0.0F, TrajectoryInk::Query) : std::vector<AeViewLine>{},
                 enabled);
         }
-        const auto nameOf = [](const PoseSearchTraceRow& row) {
-            if (row.clipId.empty()) return std::string{"—"};
-            return ParseBuiltClipId(row.clipId) ? row.clipId.substr(0U, row.clipId.rfind('@')) : row.clipId;
-        };
         m_replayDecisionTrack.Text(recorded
             ? std::string(recorded->switched ? "Switched · " : "Kept · ") + std::string(PoseSearchReasonName(recorded->reason))
             : "No decision at this frame");
-        m_replayMatchedClip.Text(recorded ? "Selected: " + nameOf(recorded->selected) : "");
-        m_replayContinuingClip.Text(recorded ? "Continuing: " + nameOf(recorded->continuing) : "");
-        m_replaySearchStats.Text(recorded ? std::to_string(recorded->candidatesConsidered) + " candidates · " +
+        m_replayMatchedClip.Text(recorded ? "Selected: " + TraceClipName(recorded->selected) : "");
+        m_replayContinuingClip.Text(recorded ? "Continuing: " + TraceClipName(recorded->continuing) : "");
+        m_replaySearchStats.Text(recorded ? std::to_string(recorded->candidatesConsidered) +
+            (recorded->candidatesConsidered == 1U ? " candidate · " : " candidates · ") +
             std::to_string(recorded->rowsEvaluated) + " rows evaluated" : "");
+        RefreshReplayInspector(frameChanged || m_replayInspectorDirty);
+        m_replayInspectorDirty = false;
         if (m_replayTrackName) {
             std::string label;
             std::string readout;
