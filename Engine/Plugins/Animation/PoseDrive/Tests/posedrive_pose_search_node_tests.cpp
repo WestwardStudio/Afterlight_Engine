@@ -819,6 +819,40 @@ TEST_F(PredictedPathTest, TheCharacterLooksForTheClipThatLeadsWhereThePlayerIsGo
     EXPECT_EQ(playingClip, kFastGuid) << "a player who asks for 2 m/s gets the clip that covers 2 m in a second";
 }
 
+TEST_F(PredictedPathTest, LiveTraceCapturesTheScoredQueryAndBothClipPathsOnASuddenTurn) {
+    fixture.schema = TrajectorySchema();
+    fixture.schema.channels.front().offsetsSeconds = {0.5F, 1.0F};
+    auto& end = fixture.fast->bones.front().samples.back().pose.position;
+    end.x = end.z;
+    end.z = 0.0F;
+    ASSERT_TRUE(fixture.Build(Native::Quantization::UInt8));
+    Load();
+    MakeNode(Predicting({Number("predict.halflife", 0.0F)}));
+    node->SetTraceCapture(true);
+    SetMove(0.5F);
+    ASSERT_TRUE(Step());
+    ASSERT_EQ(playingClip, kSlowGuid);
+    move = Math::Vector3{2.0F, 0.0F, 0.0F};
+    ASSERT_TRUE(Step());
+    ASSERT_EQ(playingClip, kFastGuid);
+    const auto* frame = node->LastTraceFrame();
+    ASSERT_NE(frame, nullptr);
+    ASSERT_TRUE(frame->switched);
+    EXPECT_EQ(frame->continuing.clip, kSlowGuid);
+    EXPECT_EQ(frame->selected.clip, kFastGuid);
+    ASSERT_EQ(frame->queryPath.size(), 2U);
+    ASSERT_EQ(frame->continuingPath.size(), 2U);
+    ASSERT_EQ(frame->selectedPath.size(), 2U);
+    EXPECT_FLOAT_EQ(frame->queryPath.front().seconds, 0.5F);
+    EXPECT_NEAR(frame->queryPath.back().position[0], 2.0F, 0.01F);
+    EXPECT_NEAR(frame->queryPath.back().position[1], 0.0F, 0.01F);
+    EXPECT_NEAR(frame->continuingPath.back().position[0], 0.0F, 0.02F);
+    EXPECT_NEAR(frame->continuingPath.back().position[1], 0.5F, 0.02F);
+    EXPECT_NEAR(frame->selectedPath.back().position[0], 2.0F, 0.02F);
+    EXPECT_NEAR(frame->selectedPath.back().position[1], 0.0F, 0.02F);
+    EXPECT_FALSE(frame->queryPath.back().facing.has_value());
+}
+
 TEST_F(PredictedPathTest, ASlowResponseKeepsTheCharacterOnTheClipItIsIn) {
     LoadTrajectoryDatabase();
     MakeNode(Predicting({Number("predict.halflife", 5.0F), Text("predict.current", "now")}));

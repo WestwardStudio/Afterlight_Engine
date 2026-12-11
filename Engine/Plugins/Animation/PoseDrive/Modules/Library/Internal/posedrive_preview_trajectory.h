@@ -23,7 +23,8 @@ struct PreviewTrajectorySample final {
 };
 
 [[nodiscard]] inline std::vector<AeViewLine> DrawPreviewTrajectory(
-    const std::vector<PreviewTrajectorySample>& samples, const float columnX = 0.0F) {
+    const std::vector<PreviewTrajectorySample>& samples, const float columnX = 0.0F,
+    const std::optional<std::array<float, 3>> overrideColour = std::nullopt) {
     constexpr float kHeight = 0.045F;
     constexpr int kMarkerSides = 10;
     constexpr std::size_t kMaxLines = 16384U;
@@ -34,8 +35,9 @@ struct PreviewTrajectorySample final {
     constexpr Colour kPresent{0.95F, 0.95F, 1.0F};
     std::vector<AeViewLine> lines;
     const auto line = [&](const float ax, const float az, const float bx, const float bz, const Colour& c, const float px) {
+        const auto& tint = overrideColour ? *overrideColour : c;
         if (lines.size() < kMaxLines && std::hypot(ax - bx, az - bz) > 1.0e-5F) {
-            lines.push_back({{ax + columnX, kHeight, az}, {bx + columnX, kHeight, bz}, {c[0], c[1], c[2]}, px});
+            lines.push_back({{ax + columnX, kHeight, az}, {bx + columnX, kHeight, bz}, {tint[0], tint[1], tint[2]}, px});
         }
     };
     const PreviewTrajectorySample* previous = nullptr;

@@ -8,6 +8,7 @@
 #include "posedrive_environment_profile.h"
 #include "posedrive_traversal_library.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -168,6 +169,14 @@ struct PoseSearchTraceChannelCost final {
     bool operator==(const PoseSearchTraceChannelCost&) const = default;
 };
 
+/// Schema-space ground position (metres) and optional facing decoded from the exact scored features.
+struct PoseSearchTracePathPoint final {
+    float seconds = 0.0F;
+    std::array<float, 2> position{};
+    std::optional<std::array<float, 2>> facing;
+    bool operator==(const PoseSearchTracePathPoint&) const = default;
+};
+
 /// One actual runtime decision. A router's pending match need not be the database that was searched.
 struct PoseSearchTraceFrame final {
     std::uint64_t inputFrame = 0U;
@@ -190,6 +199,9 @@ struct PoseSearchTraceFrame final {
     bool fromCache = false;
     bool switched = false;
     std::vector<PoseSearchTraceChannelCost> channelCosts;
+    std::vector<PoseSearchTracePathPoint> queryPath;
+    std::vector<PoseSearchTracePathPoint> continuingPath;
+    std::vector<PoseSearchTracePathPoint> selectedPath;
     bool operator==(const PoseSearchTraceFrame&) const = default;
 };
 

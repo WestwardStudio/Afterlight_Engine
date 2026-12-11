@@ -273,6 +273,19 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     timeline.Add(m_traceLatest,Center());
     m_traceSequence = Dim("");
     timeline.Add(m_traceSequence,Center());
+    if (m_tracePathView.SupportsLines()) {
+        m_tracePathToggle = ae::Button("Compare paths");
+        m_tracePathToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) {
+            self.m_traceShowPaths = !self.m_traceShowPaths;
+            self.m_tracePathPanel.Visible(self.m_traceShowPaths);
+            self.m_traceRows.Visible(!self.m_traceShowPaths);
+            self.m_traceCostsHeading.Visible(!self.m_traceShowPaths);
+            self.m_traceChannels.Visible(!self.m_traceShowPaths);
+            self.m_tracePathToggle.Text(self.m_traceShowPaths ? "Show costs" : "Compare paths");
+            self.RefreshTracePaths(self.m_traceShowPaths);
+        }));
+        timeline.Add(m_tracePathToggle, Center());
+    }
     panel.Add(timeline);
 
     m_traceDecision = Heading("");
@@ -303,7 +316,8 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         return row == 2 ? "—" : TraceCost(row == 0 ? frame.continuingCost : frame.candidateCost);
     }));
     panel.Add(m_traceRows,ae::Slot::Fill().Stretch(1.0F));
-    panel.Add(Heading("Squared cost by schema channel"));
+    m_traceCostsHeading = Heading("Squared cost by schema channel");
+    panel.Add(m_traceCostsHeading);
     m_traceChannels.Columns({{"channel","Channel",230.0F,125.0F,AE_ALIGN_START},
                              {"continuing","Continuing",110.0F,80.0F,AE_ALIGN_START},
                              {"candidate","Candidate",110.0F,80.0F,AE_ALIGN_START}});
@@ -314,6 +328,20 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         return TraceCost(col == 1 ? cost.continuing : cost.candidate);
     }));
     panel.Add(m_traceChannels,ae::Slot::Fill().Stretch(2.0F));
+    if (m_tracePathView.SupportsLines()) {
+        m_tracePathPanel = ae::VBox(6.0);
+        auto header = ae::HBox(8.0);
+        m_tracePathLegend = Dim("");
+        header.Add(m_tracePathLegend, ae::Slot::Fill().Stretch(1.0F));
+        auto frame = ae::Button("Frame paths");
+        frame.OnClick(Guard(weak, [](PoseSearchEditor& self) { self.RefreshTracePaths(true); }));
+        header.Add(frame, Center());
+        m_tracePathPanel.Add(header);
+        m_tracePathPanel.Add(Dim("Same recorded decision and origin. Drag to orbit; pinch or scroll to zoom."));
+        m_tracePathPanel.Add(m_tracePathView.GetWidget(), ae::Slot::Fill());
+        m_tracePathPanel.Visible(false);
+        panel.Add(m_tracePathPanel, ae::Slot::Fill().Stretch(3.0F));
+    }
     return panel;
 }
 
@@ -374,6 +402,7 @@ void PoseSearchEditor::RefreshLiveTrace() {
               " · Dropped " + std::to_string(m_traceView.oldest - 1U)
         : "No decisions recorded");
     if (!frameChanged) return;
+    if (m_traceShowPaths) RefreshTracePaths();
     const auto& frame = m_traceView.frame;
     m_traceDecision.Text(frame ? std::string(PoseSearchReasonName(frame->reason)) +
                   (frame->switched ? " · Switched" : " · No switch") +
@@ -389,6 +418,51 @@ void PoseSearchEditor::RefreshLiveTrace() {
                                 " · Evaluated " + std::to_string(frame->rowsEvaluated) : "");
     m_traceRows.Rows(frame ? 3 : 0).Refresh();
     m_traceChannels.Rows(frame ? static_cast<int>(frame->channelCosts.size()) : 0).Refresh();
+}
+
+void PoseSearchEditor::RefreshTracePaths(const bool frameCamera) {
+    if (!m_traceShowPaths || !m_tracePathView.SupportsLines()) return;
+    if (!m_traceView.frame || m_traceView.frame->queryPath.empty()) {
+        m_tracePathView.SetLines({});
+        m_tracePathLegend.Text("No scored trajectory position samples in this decision.");
+        m_tracePathRadius = 0.0F;
+        return;
+    }
+    const auto& trace = *m_traceView.frame;
+    std::vector<AeViewLine> lines;
+    float extent = 0.0F;
+    const auto draw = [&](const std::vector<PoseSearchTracePathPoint>& path, const std::array<float, 3>& colour,
+                          const float widthScale) {
+        if (path.empty()) return;
+        std::vector<PreviewTrajectorySample> samples;
+        samples.reserve(path.size() + 1U);
+        if (std::none_of(path.begin(), path.end(), [](const auto& p) { return std::fabs(p.seconds) <= 1.0e-5F; })) {
+            samples.push_back({0.0, 0.0F, 0.0F, true, std::nullopt});
+        }
+        for (const auto& point : path) {
+            samples.push_back({point.seconds, point.position[0], point.position[1], true, point.facing});
+            extent = std::max(extent, std::hypot(point.position[0], point.position[1]));
+        }
+        std::ranges::sort(samples, {}, &PreviewTrajectorySample::offset);
+        auto part = DrawPreviewTrajectory(samples, 0.0F, colour);
+        for (auto& line : part) line.width *= widthScale;
+        lines.insert(lines.end(), part.begin(), part.end());
+    };
+    // Draw broad paths first, so coincident samples still show each colour.
+    const bool kept = trace.selected.row >= 0 && trace.selected.row == trace.continuing.row;
+    draw(trace.continuingPath, {1.0F, 0.55F, 0.20F}, 2.2F);
+    if (!kept) draw(trace.selectedPath, {0.18F, 0.87F, 0.42F}, 1.65F);
+    draw(trace.queryPath, {0.12F, 0.72F, 1.0F}, 1.0F);
+    m_tracePathView.SetLines(lines);
+    std::string legend = "Blue: query";
+    if (!trace.continuingPath.empty()) legend += "  |  Orange: continuing";
+    if (kept) legend += " (kept)";
+    else if (!trace.selectedPath.empty()) legend += "  |  Green: selected";
+    m_tracePathLegend.Text(legend);
+    if (frameCamera || m_tracePathRadius == 0.0F) {
+        m_tracePathRadius = std::clamp(extent * 1.3F, 1.0F, 18.0F);
+        m_tracePathView.Frame(0.0F, 0.07F, 0.0F, m_tracePathRadius);
+    }
 }
 
 void PoseSearchEditor::SelectClip(const int row) {

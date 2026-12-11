@@ -51,6 +51,7 @@ private:
     [[nodiscard]] ae::Widget BuildLiveTrace();
     void ShowLiveTrace(bool show);
     void RefreshLiveTrace();
+    void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
     void SelectClip(int row);
     void PreviewSelection();
@@ -103,6 +104,10 @@ private:
     ae::Widget m_traceStatus, m_traceSourceLabel, m_traceSequence, m_traceBack, m_traceForward, m_traceLatest;
     ae::Widget m_traceDecision, m_traceRoute, m_traceDatabase, m_tracePlaying;
     ae::Table m_traceRows, m_traceChannels;
+    ae::View m_tracePathView;
+    ae::Widget m_tracePathPanel, m_tracePathToggle, m_tracePathLegend, m_traceCostsHeading;
+    bool m_traceShowPaths = false;
+    float m_tracePathRadius = 0.0F;
 };
 
 [[nodiscard]] bool OpenPoseSearchInWindow(const std::string& databasePath);

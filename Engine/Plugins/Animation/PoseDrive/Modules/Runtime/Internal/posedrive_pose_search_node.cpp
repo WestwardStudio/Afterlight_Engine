@@ -936,6 +936,59 @@ private:
         return {row, m_entry->clipGuids[sample.clip], m_entry->database->Clips()[sample.clip].id, sample.time};
     }
 
+    [[nodiscard]] std::vector<PoseSearchTracePathPoint> TracePath(const std::span<const float> row) const {
+        const PoseDatabase& database = *m_entry->database;
+        const auto& channels = database.Schema().channels;
+        // Show one matching position/facing pair. Multiple channels may represent different
+        // spaces or roles; never connect different position channels as one line.
+        const auto channelOf = [&](const ChannelKind kind) {
+            return std::find_if(channels.begin(), channels.end(), [&](const FeatureChannel& channel) {
+                return channel.kind == kind && channel.weight > 0.0F;
+            });
+        };
+        const auto position = channelOf(ChannelKind::TrajectoryPosition);
+        const auto facing = channelOf(ChannelKind::TrajectoryFacing);
+        if (position == channels.end() || row.size() != database.Dimensions()) return {};
+
+        const auto decode = [&](const std::uint32_t dim) -> std::optional<float> {
+            const auto scale = database.Dimension(dim);
+            if (!std::isfinite(scale.weight) || scale.weight == 0.0F || !std::isfinite(scale.std) || scale.std <= 0.0F) {
+                return std::nullopt;
+            }
+            const float raw = row[dim] / scale.weight * scale.std + scale.mean;
+            return std::isfinite(raw) ? std::optional<float>{raw} : std::nullopt;
+        };
+        const auto values = [&](const ChannelSpan& span) -> std::optional<std::array<float, 2>> {
+            if (span.dimensions != 2U || span.firstDimension >= row.size() ||
+                row.size() - span.firstDimension < 2U) return std::nullopt;
+            const auto x = decode(span.firstDimension);
+            const auto z = decode(span.firstDimension + 1U);
+            return x && z ? std::optional{std::array{*x, *z}} : std::nullopt;
+        };
+        std::vector<PoseSearchTracePathPoint> path;
+        constexpr std::size_t kPathPointLimit = 48U;
+        for (const auto& span : m_entry->spans) {
+            if (span.kind != ChannelKind::TrajectoryPosition || span.channelId != position->id ||
+                span.offsetIndex >= position->offsetsSeconds.size()) continue;
+            const auto at = values(span);
+            const float seconds = position->offsetsSeconds[span.offsetIndex];
+            if (!at || !std::isfinite(seconds)) continue;
+            if (path.size() == kPathPointLimit) break;
+            path.push_back({seconds, *at, std::nullopt});
+        }
+        for (const auto& span : m_entry->spans) {
+            if (facing == channels.end() || span.kind != ChannelKind::TrajectoryFacing || span.channelId != facing->id ||
+                span.offsetIndex >= facing->offsetsSeconds.size()) continue;
+            const float at = facing->offsetsSeconds[span.offsetIndex];
+            const auto point = std::find_if(path.begin(), path.end(), [at](const auto& p) {
+                return std::fabs(p.seconds - at) <= 1.0e-5F;
+            });
+            if (point != path.end()) point->facing = values(span);
+        }
+        std::ranges::sort(path, {}, &PoseSearchTracePathPoint::seconds);
+        return path;
+    }
+
     void TraceChannelCosts(PoseSearchTraceFrame& frame, const std::span<const float> query) {
         if (query.empty() || !m_entry) {
             return;
@@ -944,6 +997,7 @@ private:
         if (query.size() != database.Dimensions()) {
             return;
         }
+        frame.queryPath = TracePath(query);
         auto& row = m_trace->rowScratch;
         const auto contribute = [&](const PoseSearchTraceRow& ref, const bool playing) {
             if (ref.row < 0) {
@@ -953,6 +1007,8 @@ private:
             if (!database.ReadRow(static_cast<std::uint32_t>(ref.row), row)) {
                 return;
             }
+            if (playing) frame.continuingPath = TracePath(row);
+            if (!playing && frame.selected.row == frame.candidate.row) frame.selectedPath = TracePath(row);
             if (frame.channelCosts.empty()) {
                 const auto& channels = database.Schema().channels;
                 frame.channelCosts.reserve(channels.size());
@@ -980,6 +1036,9 @@ private:
         // Use the actual normalized query and its exact rows, not another search or a re-normalized input.
         contribute(frame.continuing, true);
         contribute(frame.candidate, false);
+        if (frame.selected.row >= 0 && frame.selected.row == frame.continuing.row) {
+            frame.selectedPath = frame.continuingPath;
+        }
     }
 
     void PublishDecision(PoseSearchDecision decision, const std::int64_t continuing, const std::int64_t candidate,
