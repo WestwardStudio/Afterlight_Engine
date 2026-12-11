@@ -279,7 +279,7 @@ std::pair<std::string, std::string> EditorAssetTable::Describe(const ItemType ty
     switch (type) {
         case ItemType::Folder: return {"Folder", "DIR"};
         case ItemType::Scene: return {"World Level", "LVL"};
-        case ItemType::Prefab: return {"Prefab", "PFB"};
+        case ItemType::Prefab:
         case ItemType::Entity: return {"Entity", "ENT"};
         case ItemType::Bundle: return {"Bundle", "BND"};
         case ItemType::Mesh: return {"Static Mesh", "SM"};
@@ -3061,7 +3061,7 @@ void EditorAssetTable::ShowFilterMenu() {
         {Focus::All, "All"},
         {Focus::Folders, "Folders"},
         {Focus::Scene, "Scenes"},
-        {Focus::Prefab, "Prefabs"},
+        {Focus::Prefab, "Entities"},
         {Focus::Bundle, "Bundles"},
         {Focus::Mesh, "Meshes"},
         {Focus::Animation, "Animations"},

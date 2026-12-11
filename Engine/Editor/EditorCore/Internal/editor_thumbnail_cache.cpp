@@ -187,7 +187,6 @@ const char* Editor::GetAssetTableItemTypeLabel(const AssetTableItemType type) no
         case AssetTableItemType::Scene:
             return "Viewport3D"; // a level: it opens as the Viewport3D in the Outliner
         case AssetTableItemType::Prefab:
-            return "Prefab";
         case AssetTableItemType::Entity:
             return "Entity";
         case AssetTableItemType::Bundle:
@@ -255,7 +254,7 @@ const char* Editor::GetAssetTableFocusLabel(const AssetTableTypeFocus focus) noe
         case AssetTableTypeFocus::Scene:
             return "Scene";
         case AssetTableTypeFocus::Prefab:
-            return "Prefab";
+            return "Entity";
         case AssetTableTypeFocus::Bundle:
             return "Bundle";
         case AssetTableTypeFocus::Mesh:
