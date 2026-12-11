@@ -424,11 +424,6 @@ public:
     bool onMouseDown(const prism::MouseEvent& e) override {
         if (e.button == prism::MouseButton::Left) {
             m_owner.SelectEntry(m_entryIndex, (e.mods & prism::ModCtrl) != 0, (e.mods & prism::ModShift) != 0);
-            if (e.clicks >= 2) {
-                m_pressed = false;
-                m_owner.OpenEntry(m_entryIndex);
-                return true;
-            }
             m_pressed = true;
             m_pressPos = e.pos;
             return true;
@@ -454,8 +449,12 @@ public:
         }
         return false;
     }
-    bool onMouseUp(const prism::MouseEvent&) override {
-        m_pressed = false;
+    bool onMouseUp(const prism::MouseEvent& e) override {
+        if (e.button != prism::MouseButton::Left) return false;
+        const bool tapped = std::exchange(m_pressed, false) && m_rect.contains(e.pos);
+        // The host counts only complete, uncancelled taps on this same tile.
+        // Defer opening until release, so a second press can still become a drag.
+        if (tapped && e.clicks == 2) m_owner.OpenEntry(m_entryIndex);
         return true;
     }
     void onMouseLeave() override {
