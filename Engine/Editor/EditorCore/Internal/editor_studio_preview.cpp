@@ -58,6 +58,9 @@ std::uint64_t Editor::RenderStudioPreview(StudioPreviewSession& session, const M
         state.bones = std::move(bones);
         state.input = input;
         texture = m_viewports.studio(size, outUsed, state);
+        if (state.input.cursorRequested) {
+            input.RequestCursor(state.input.requestedCursor);
+        }
     } catch (...) {
         restore();
         throw;

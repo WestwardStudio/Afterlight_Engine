@@ -363,6 +363,7 @@ ae::Widget InteractionEditor::BuildPreviewPane() {
     m_previewNote = Dim("");
     column.Add(m_previewNote);
     if (m_view) {
+        column.Add(Dim("Drag to orbit. Pinch or scroll to zoom."));
         column.Add(m_view.GetWidget(), ae::Slot::Fill());
     } else {
         column.Add(Dim("The editor cannot show a 3D preview."), ae::Slot::Fill());

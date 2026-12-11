@@ -8,8 +8,15 @@
 
 namespace AE::App::Viewports {
 
-MontageViewport::MontageViewport(Editor::Editor& editor, Core::EngineServices& services)
-    : m_editor(editor), m_surface(services) {}
+MontageViewport::MontageViewport(Editor::Editor& editor, Core::EngineServices& services, const bool directOrbit)
+    : m_editor(editor), m_surface(services), m_directOrbit(directOrbit) {
+    if (m_directOrbit) {
+        auto& settings = m_studioCamera.Camera().Settings();
+        settings.allowFullOrbit = false;
+        settings.pitchMin = 0.0F; // Keep the studio floor from obscuring the actors.
+        settings.pitchMax = 1.48F;
+    }
+}
 
 std::uint64_t MontageViewport::Render(const Math::Vector2& availableSize,
                                             Math::Vector2& outUsedSize,
@@ -23,6 +30,14 @@ std::uint64_t MontageViewport::Render(const Math::Vector2& availableSize,
     m_surface.SetShadingMode(overlayState.shadingMode);
     m_surface.ApplyAxisPalette(m_editor, overlayState);
     m_studioCamera.ApplyStudioFraming(overlayState);
+    if (m_directOrbit) {
+        const auto& input = overlayState.input;
+        if (const auto delta = m_orbitInput.Update(input, availableSize)) {
+            m_studioCamera.Camera().Orbit(delta->x, delta->y);
+            input.RequestCursor(Editor::EditorViewportInput::Cursor::Hand);
+        }
+    }
+    // The Android host sends two-finger pinch here as fractional wheel notches.
     m_studioCamera.HandleWheelDolly(overlayState.input);
 
     auto& renderPass = m_surface.RenderPass();
