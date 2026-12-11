@@ -3,7 +3,7 @@
 
 #include <memory>
 
-#include "../Internal/shell/editor_click_sequence.h"
+#include "../../Internal/shell/editor_click_sequence.h"
 
 namespace AE::Editor {
 namespace {
