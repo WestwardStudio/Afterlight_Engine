@@ -20,6 +20,7 @@ class Button;
 class Profiler;
 class Label;
 class LogView;
+class TabView;
 class TableView;
 class TextInput;
 } // namespace prism
@@ -99,6 +100,7 @@ private:
     std::shared_ptr<prism::Label> m_profilerStatus;
     std::shared_ptr<prism::Label> m_profilerSummary;
     std::shared_ptr<prism::Label> m_profilerRuntime;
+    std::shared_ptr<prism::TabView> m_profilerTabs;
     std::shared_ptr<prism::TableView> m_frameTable;
     std::shared_ptr<prism::TableView> m_spanTable;
     std::shared_ptr<prism::TableView> m_counterTable;
