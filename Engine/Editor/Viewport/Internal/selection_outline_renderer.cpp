@@ -15,6 +15,9 @@ namespace ae::render {
 
 namespace {
 
+// Bound comparison and retained memory; large selections use the ordinary draw path.
+constexpr std::size_t kMaxCachedMaskVertices = 4096U;
+
 constexpr std::array<float, 6> kFullscreenTriangle = {
     -1.f, -1.f,
      3.f, -1.f,
@@ -63,6 +66,7 @@ void SelectionOutlineRenderer::Destroy() noexcept {
     if (fullscreenVao_ != 0) { glDeleteVertexArrays(1, &fullscreenVao_); fullscreenVao_ = 0; }
     maskWidth_ = 0;
     maskHeight_ = 0;
+    cachedMaskTriangles_.clear();
 }
 
 std::optional<SelectionOutlineRenderer> SelectionOutlineRenderer::CreateWithBuiltinShaders(std::string& outError) {
@@ -106,6 +110,7 @@ bool SelectionOutlineRenderer::EnsureMask(const int width, const int height) {
     if (maskFbo_ != 0 && maskWidth_ == width && maskHeight_ == height) {
         return true;
     }
+    cachedMaskTriangles_.clear();
     if (maskTexture_ == 0) glGenTextures(1, &maskTexture_);
     if (maskFbo_ == 0) glGenFramebuffers(1, &maskFbo_);
     glBindTexture(GL_TEXTURE_2D, maskTexture_);
@@ -130,6 +135,7 @@ bool SelectionOutlineRenderer::EnsureMask(const int width, const int height) {
 
 void SelectionOutlineRenderer::DrawMaskPass(const ae::math::Mat4& viewProjection, const int width,
                                             const int height, const std::vector<SelectionOutlineVertex>& triangles) {
+    cachedMaskTriangles_.clear(); // This pass overwrites the shared texture (including ReadMask).
     // ---- pass 1: the silhouette mask ----------------------------------
     // No depth and no culling: the whole selected shape counts, front or back. Overlapping
     // selections keep the stronger weight.
@@ -231,7 +237,19 @@ void SelectionOutlineRenderer::Draw(const ae::math::Mat4& viewProjection, const 
     glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
 
     if (EnsureMask(width, height)) {
-        DrawMaskPass(viewProjection, width, height, triangles);
+        const bool sameMask = triangles.size() == cachedMaskTriangles_.size() &&
+            std::equal(viewProjection.Data(), viewProjection.Data() + 16, cachedMaskViewProjection_.Data()) &&
+            std::equal(triangles.begin(), triangles.end(), cachedMaskTriangles_.begin(),
+                       [](const SelectionOutlineVertex& a, const SelectionOutlineVertex& b) {
+                           return a.x == b.x && a.y == b.y && a.z == b.z && a.weight == b.weight;
+                       });
+        if (!sameMask) {
+            DrawMaskPass(viewProjection, width, height, triangles);
+            if (triangles.size() <= kMaxCachedMaskVertices) {
+                cachedMaskViewProjection_ = viewProjection;
+                cachedMaskTriangles_ = triangles;
+            }
+        }
 
         // ---- pass 2: the band, into the caller's framebuffer --------------
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawFbo));

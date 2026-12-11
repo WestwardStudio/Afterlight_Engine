@@ -143,6 +143,7 @@ private:
         Scene::Entity entity = Scene::kInvalidEntity;
         Math::Vector3 position{};
         Math::Quaternion rotation{};
+        Math::Vector3 scale{1.0F, 1.0F, 1.0F};
     };
 
     static constexpr float kCameraFlightSeconds = 0.45F;

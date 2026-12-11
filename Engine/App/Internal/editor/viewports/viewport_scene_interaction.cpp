@@ -886,7 +886,7 @@ void ViewportSceneInteraction::RenderSelectedOutline(
             if (m_entityManager.IsAlive(ent) &&
                 m_entityManager.HasComponent<Scene::WorldTransformComponent>(ent)) {
                 const auto& wt = m_entityManager.GetComponent<Scene::WorldTransformComponent>(ent);
-                m_lastSelectedSnapshots.push_back({ent, wt.worldPosition, wt.worldRotation});
+                m_lastSelectedSnapshots.push_back({ent, wt.worldPosition, wt.worldRotation, wt.worldScale});
             }
         }
     }
@@ -1543,7 +1543,8 @@ bool ViewportSceneInteraction::AnySelectedEntityMoved() const {
         if (wt.dirty) {
             return true;
         }
-        if (snap.position != wt.worldPosition || snap.rotation != wt.worldRotation) {
+        if (snap.position != wt.worldPosition || snap.rotation != wt.worldRotation ||
+            snap.scale != wt.worldScale) {
             return true;
         }
     }
