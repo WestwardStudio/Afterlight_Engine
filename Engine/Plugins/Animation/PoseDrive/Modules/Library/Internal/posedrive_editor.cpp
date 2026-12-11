@@ -516,6 +516,55 @@ std::string ContentPath(const std::string& relative) {
     return ae::ContentRoot() + "/" + relative;
 }
 
+// The Level Editor opens Search directly, without first opening a Database editor. Files are
+// enumerated by asset kind: .asset also contains unrelated material, model and schema files.
+void LaunchPoseSearch() {
+    auto files = ae::ListAssets(kPoseDatabaseKind);
+    // ListAssets indexes GUID-backed assets; newly created or copied databases may not yet
+    // have a GUID. Probe only those unregistered generic files and require a typed payload.
+    const auto* project = ae::Plugin::Project();
+    if (project && project->readAssetFile) {
+        for (const auto& file : ae::ListFiles(".asset")) {
+            if (file.guid == 0 && project->readAssetFile(ae::Plugin::Host(), ContentPath(file.path).c_str(),
+                                                        kPoseDatabaseKind, nullptr, 0U) != 0U)
+                files.push_back(file);
+        }
+    }
+    if (files.empty()) {
+        ae::ShowDialog("Pose Search", ae::Label("No Pose Database found. Create one in + Add > Animation."),
+                       {{"Close", true, {}}});
+        return;
+    }
+    std::vector<std::string> paths;
+    for (const auto& file : files) paths.push_back(file.path);
+    std::sort(paths.begin(), paths.end());
+    const auto open = [](const std::string& relative) {
+        const auto path = ContentPath(relative);
+        const auto database = Windows().find(path);
+        bool dirty = database != Windows().end() && database->second.editor->Dirty();
+        for (const auto& [id, state] : Entities()) {
+            if (state->linked == path && state->editor && state->editor->Dirty()) dirty = true;
+        }
+        if (dirty) {
+            ae::ShowDialog("Pose Search", ae::Label("Save your open Pose Database before opening it in Pose Search."),
+                           {{"Close", true, {}}});
+        } else if (!OpenPoseSearchInWindow(path)) {
+            ae::ShowDialog("Pose Search", ae::Label("Could not open " + relative + ". Check the Output Log."),
+                           {{"Close", true, {}}});
+        }
+    };
+    if (paths.size() == 1) { open(paths.front()); return; }
+    auto form = ae::VBox(6.0);
+    form.Add(ae::Label("Choose the Pose Database to inspect:"));
+    auto chooser = ae::Combo(paths, 0);
+    form.Add(chooser);
+    ae::ShowDialog("Open Pose Search", form, {{"Cancel", false, {}}, {"Open", true,
+        [open, chooser, paths = std::move(paths)] {
+            const int index = chooser.SelectedIndex();
+            if (index >= 0 && static_cast<std::size_t>(index) < paths.size()) open(paths[index]);
+        }}});
+}
+
 void UpdateLabel(EntityState& state) {
     state.slot.Text(state.linked.empty() ? "Pose Database" : "Pose Database: " + PathToUtf8(PathFromUtf8(state.linked).stem()));
 }
@@ -961,6 +1010,7 @@ bool RegisterEditor() {
     if (!ae::RegisterAssetType(std::move(environment))) {
         return false;
     }
+    if (!ae::AddMenuItem("Window/Pose Search...", LaunchPoseSearch, {}, "search")) return false;
     // The entity's session ends with its Entity Editor; the tab and the slot go with it.
     return ae::RegisterEntitySessions([](ae::EntitySession& session) { EntityOpened(session); },
                                       [](const AeEntitySession id) { Entities().erase(id); });

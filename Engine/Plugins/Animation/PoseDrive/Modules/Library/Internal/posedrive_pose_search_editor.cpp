@@ -1287,7 +1287,10 @@ void PoseSearchEditor::Changed(){++m_revision;Refresh();if(m_document.IsDirty()!
 void PoseSearchEditor::SetStatus(const std::string& text,bool error){if(m_status)m_status.Text(text).Color(error?"error":"dim");}
 void PoseSearchEditor::Save(){const auto r=m_document.Save();SetStatus(r.IsOk()?"Pose Database saved.":r.message,!r.IsOk());Changed();}
 std::vector<ae::MenuItem> PoseSearchEditor::Menus(){auto w=weak_from_this();return{
-    ae::MenuItem::Submenu("File",{ae::MenuItem::Item("Save",Guard(w,[](PoseSearchEditor& s){s.Save();}),"Ctrl+S","save")}),
+    ae::MenuItem::Submenu("File",{ae::MenuItem::Item("Save",Guard(w,[](PoseSearchEditor& s){s.Save();}),"Ctrl+S","save"),
+        ae::MenuItem::Item("Close Pose Search",Guard(w,[](PoseSearchEditor& s){
+            s.RequestClose([path=s.m_path]{Close(path);});
+        }))}),
     ae::MenuItem::Submenu("Edit",{ae::MenuItem::Item("Undo",Guard(w,[](PoseSearchEditor& s){if(s.m_document.Undo())s.Changed();}),"Ctrl+Z","undo"),
                                   ae::MenuItem::Item("Redo",Guard(w,[](PoseSearchEditor& s){if(s.m_document.Redo())s.Changed();}),"Ctrl+Y","redo")})};}
 void PoseSearchEditor::RequestClose(std::function<void()> closed){
@@ -1301,7 +1304,7 @@ bool OpenPoseSearchInWindow(const std::string& path){
     if(auto i=Windows().find(path);i!=Windows().end()){i->second.window.Focus();return true;}
     Closed().clear();auto editor=std::make_shared<PoseSearchEditor>(path);
     if(!editor->Start()){ae::Plugin::Log(AE_LOG_ERROR,"PoseDrive",editor->Error());return false;}
-    ae::WindowSpec spec;spec.title="Pose Search - "+PathToUtf8(PathFromUtf8(path).filename());spec.tabName="Pose Search";
+    ae::WindowSpec spec;spec.title="Pose Search - "+PathToUtf8(PathFromUtf8(path).filename());spec.tabName="Pose Search: "+PathToUtf8(PathFromUtf8(path).stem());
     spec.icon="pose_database";spec.width=1500;spec.height=900;spec.body=editor->Body();spec.toolbar=editor->Toolbar();spec.menus=editor->Menus();
     std::weak_ptr<PoseSearchEditor> weak=editor;spec.onFrame=[weak]{if(auto p=weak.lock())p->Frame();};
     spec.onCloseRequested=[weak,path]{if(auto p=weak.lock())p->RequestClose([path]{Close(path);});};

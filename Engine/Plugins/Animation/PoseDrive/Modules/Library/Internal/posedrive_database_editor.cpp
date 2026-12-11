@@ -384,6 +384,15 @@ ae::Widget DatabaseEditor::BuildToolbar() {
     m_saveButton = ae::ToolButton("save", "Save the database", "Save");
     m_saveButton.OnClick(Guard(weak, [](DatabaseEditor& self) { self.Save(); }));
     row.Add(m_saveButton, Centre());
+    ae::Widget openSearch = ae::ToolButton("search", "Open the dedicated Pose Search workspace", "Pose Search");
+    openSearch.OnClick(Guard(weak, [](DatabaseEditor& self) {
+        if (self.m_document.IsDirty()) {
+            self.Save();
+            if (self.m_document.IsDirty()) return;
+        }
+        static_cast<void>(OpenPoseSearchInWindow(self.m_path));
+    }));
+    row.Add(openSearch, Centre());
     m_undoButton = ae::ToolButton("undo", "Undo the last edit");
     m_undoButton.OnClick(Guard(weak, [](DatabaseEditor& self) {
         if (self.m_document.Undo()) {
@@ -415,15 +424,6 @@ ae::Widget DatabaseEditor::BuildToolbar() {
     row.Add(m_progress, ae::Slot::Aligned(AE_ALIGN_START, AE_ALIGN_CENTER).Margin(6.0F, 0.0F, 6.0F, 0.0F));
     m_progressText = Dim("");
     row.Add(m_progressText, Centre());
-    ae::Widget openSearch = ae::ToolButton("search", "Open the dedicated Pose Search workspace", "Pose Search");
-    openSearch.OnClick(Guard(weak, [](DatabaseEditor& self) {
-        if (self.m_document.IsDirty()) {
-            self.Save();
-            if (self.m_document.IsDirty()) return;
-        }
-        static_cast<void>(OpenPoseSearchInWindow(self.m_path));
-    }));
-    row.Add(openSearch, Centre());
     return row;
 }
 

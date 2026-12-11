@@ -470,6 +470,14 @@ DocumentResult PoseDatabaseDocument::Save() {
     if (!m_schemaProblem.empty()) {
         return Fail(DocumentCode::InvalidSchema, "The schema is not valid, so it is not saved: " + m_schemaProblem);
     }
+    // The Database and Search windows may edit the same file on the UI thread. Never
+    // replace another window's saved changes (or recreate a removed/unreadable file).
+    const auto current = m_io.read ? m_io.read(Utf8(m_path), kPoseDatabaseKind) : std::nullopt;
+    PoseDatabaseFile onDisk;
+    if (!current || !ParsePoseDatabaseFile(*current, onDisk) || onDisk != m_saved) {
+        return Fail(DocumentCode::CannotWrite, "The Pose Database changed on disk or is unreadable. "
+                                               "Nothing was overwritten. Reopen it before editing again.");
+    }
     if (!IsPoseDatabaseFileValid(m_asset) || !m_io.write || !m_io.write(Utf8(m_path), kPoseDatabaseKind, SerializePoseDatabaseFile(m_asset))) {
         return Fail(DocumentCode::CannotWrite, "Could not write " + Utf8(m_path.filename()) + ".");
     }

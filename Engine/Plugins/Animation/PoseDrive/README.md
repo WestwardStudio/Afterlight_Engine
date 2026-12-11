@@ -29,7 +29,7 @@ PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
 ## Inspect a live Pose Search decision
 
 1. Start **Play** on a scene with an active Animation Graph whose output is driven by a Pose Search node.
-2. Release the game mouse with **Esc** if needed. Open the Pose Search workspace from a Pose Database, choose **Live Trace**, select the graph entity and node, and
+2. Release the game mouse with **Esc** if needed. Open **Window > Pose Search...** in the Level Editor and choose a database (or use **Pose Search** beside Save in its Database editor), choose **Live Trace**, select the graph entity and node, and
    press **Start capture**. The stream ID distinguishes separate evaluator instances, even if an entity/node pair is reused.
 3. Compare the requested and active Router rule/database, then inspect the playing, continuing, candidate and selected poses.
    Channel costs are the squared contributions from that decision's actual search; an em dash means unavailable, not zero.
@@ -97,3 +97,5 @@ Linux x86-64 remains the continuously tested desktop target. The Windows library
 Android is an opt-in plugin target on the same Android ABI matrix as Afterlight: `arm64-v8a` and `x86_64`. AEBT builds the plugin's Rust static library for the selected Android Rust target and links the plugin shared object into `Plugins/PoseDrive/libPoseDriveLibrary.so`; the Android package step validates the ELF machine against the package ABI. The CI Android release job is the build/package gate for both ABIs. This does not claim physical-device validation: the plugin must still be exercised on real Android hardware before declaring device-level verification complete.
 
 PoseDrive is disabled by default. A project must explicitly enable it in the Plugins window; it is not loaded merely because its library is present.
+
+Pose Search opens a separate desktop window. On Android it uses an editor page on the existing app surface, not a second Activity. **File > Close Pose Search** returns to the previous view and prompts before discarding unsaved changes. Opening a database asset itself still opens the Database editor.

@@ -148,6 +148,22 @@ TEST_F(PoseDatabaseDocumentTest, StarterSchemaBuildsRetargetedAfterlightAndPelvi
     EXPECT_EQ(db.SampleCount(), report.poses);
 }
 
+TEST_F(PoseDatabaseDocumentTest, ConcurrentDatabaseAndSearchEditorsDoNotOverwriteSavedChanges) {
+    PoseDatabaseDocument database(Resolver()), search(Resolver());
+    ASSERT_TRUE(database.Open(assetPath).IsOk());
+    ASSERT_TRUE(search.Open(assetPath).IsOk());
+    ASSERT_TRUE(database.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(database.Save().IsOk());
+    UseSmallSchema(search);
+    ASSERT_TRUE(search.IsDirty());
+    EXPECT_EQ(search.Save().code, DocumentCode::CannotWrite);
+    EXPECT_TRUE(search.IsDirty());
+    PoseDatabaseDocument reopened(Resolver());
+    ASSERT_TRUE(reopened.Open(assetPath).IsOk());
+    EXPECT_EQ(reopened.AnimationLibrary(), kLibrary);
+    EXPECT_EQ(reopened.Schema(), Api::MakeStarterSchema());
+}
+
 TEST_F(PoseDatabaseDocumentTest, EmbeddedTakeIsPresentOnlyWhenTheHostFindsIt) {
     const auto model = root / "Hero.asset";
     const std::vector meshPayload{std::byte{0}};

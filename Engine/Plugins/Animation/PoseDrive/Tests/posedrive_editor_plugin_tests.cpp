@@ -4,6 +4,9 @@
 // Pose Database asset type, creates a valid file, and takes everything away again when it unloads.
 
 #include "ae_file_envelope.h"
+#include "prism/Menu.h"
+
+#include <algorithm>
 #include "editor_asset_type_extension.h"
 #include "native_plugin_host.h"
 #include "plugin_services_editor.h"
@@ -30,6 +33,15 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
     Plugins::NativePluginHost host(registry, &services);
     const Plugins::NativePluginLoadResult loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+
+    const auto hasSearchLauncher = [] {
+        std::vector<prism::MenuItem> items;
+        prism::MenuExtensions::global().merge("Window", items);
+        return std::any_of(items.begin(), items.end(), [](const auto& i) {
+            return i.label == "Pose Search..." && i.enabled && static_cast<bool>(i.action);
+        });
+    };
+    EXPECT_TRUE(hasSearchLauncher());
 
     const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".asset", kPoseDatabaseKind);
     EXPECT_EQ(type.label, "Pose Database");
@@ -66,6 +78,7 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
     EXPECT_EQ(schema, Api::MakeStarterSchema());
 
     EXPECT_TRUE(host.Unload("ae.posedrive"));
+    EXPECT_FALSE(hasSearchLauncher());
     EXPECT_TRUE(Editor::EditorAssetTypes().Find(".asset", kPoseDatabaseKind).extension.empty()) << "the type goes with the plugin";
     EXPECT_TRUE(Editor::EditorAssetTypes().Find(".asset", kPoseSchemaKind).extension.empty()) << "the schema type goes with the plugin";
     PluginServices::UnregisterEditorPluginServices(services);
