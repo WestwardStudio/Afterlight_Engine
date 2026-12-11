@@ -101,7 +101,7 @@ public:
     /// A new instance for `node`, or null when it cannot be made (the node then shows no pose).
     [[nodiscard]] virtual std::unique_ptr<IAnimationExternalNodeInstance> Create(const AnimationGraphNode& node) const = 0;
     /// The settings an author can set on `node`, for the editor. They may depend on the node's own settings (the rows
-    /// of a takedown depend on which takedown is chosen). Empty when the type does not describe them.
+    /// of an interaction depend on which set is chosen). Empty when the type does not describe them.
     [[nodiscard]] virtual std::vector<AnimationExternalField> Fields(const AnimationGraphNode& node) const {
         static_cast<void>(node);
         return {};
@@ -146,7 +146,7 @@ private:
 [[nodiscard]] std::vector<AnimationExternalField> ParseAnimationExternalFields(std::string_view text);
 
 /// What an author reads for a type: its name without the plugin's prefix (everything up to the last '.'), with the
-/// underscores as spaces and each word capitalised ("posedrive.takedown_role" is "Takedown Role"). The type's own name
+/// underscores as spaces and each word capitalised, with an explicit alias for legacy display naming. The type's own name
 /// is still what a graph file holds.
 [[nodiscard]] std::string AnimationExternalDisplayName(std::string_view typeName);
 

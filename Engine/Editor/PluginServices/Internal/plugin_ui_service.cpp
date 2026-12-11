@@ -63,15 +63,19 @@ public:
         const auto x = [&](const double time) {
             return left + static_cast<float>(length > 0.0 ? (time - m_begin) / length : 0.0) * width;
         };
+        const prism::Color playhead = prism::Color(250, 117, 111);
+        const float tracksBottom = std::min(m_rect.bottom(),
+            m_rect.y + rowHeight * static_cast<float>(1U + m_names.size()));
         c.fillRect(m_rect, t.field);
         for (std::size_t i = 0; i <= m_names.size(); ++i) {
             const float y = m_rect.y + static_cast<float>(i) * rowHeight;
             c.fillRect({m_rect.x, y, m_rect.w, rowHeight}, i == 0 ? t.header : (i % 2 ? t.panel : t.window));
             c.fillRect({m_rect.x, y, left - m_rect.x, rowHeight}, t.header);
-            c.textIn(*t.small, {m_rect.x + 7.0F, y, left - m_rect.x - 9.0F, rowHeight},
-                     i == 0 ? "Time (s)" : m_names[i - 1U], t.textDim);
-            c.fillRect({m_rect.x, y + rowHeight - 1.0F, m_rect.w, 1.0F}, t.border);
+            c.textIn(*t.small, {m_rect.x + 9.0F, y, left - m_rect.x - 12.0F, rowHeight},
+                     i == 0 ? "Time (s)" : m_names[i - 1U], i == 0 ? t.textDim : t.textBright);
+            c.hline(m_rect.x, m_rect.right(), y + rowHeight - 1.0F, t.border);
         }
+        c.vline(left - 1.0F, m_rect.y, tracksBottom, t.border);
         if (width <= 1.0F) return;
         c.pushClip({left, m_rect.y, width + 1.0F, m_rect.h});
         if (length > 0.0) {
@@ -85,7 +89,12 @@ public:
                 const double tick = startTick + i * step;
                 if (!(tick <= m_end)) break;
                 const float at = x(tick);
-                c.fillRect({at, m_rect.y + rowHeight * 0.75F, 1.0F, m_rect.h - rowHeight * 0.75F}, t.border);
+                c.vline(at, m_rect.y + rowHeight * 0.75F, tracksBottom, t.border);
+                const float sub = width * static_cast<float>(step / length) * 0.25F;
+                if (sub > 5.0F) for (int minor = 1; minor <= 3; ++minor) {
+                    const float tickX = at + static_cast<float>(minor) * sub;
+                    if (tickX < right) c.vline(tickX, m_rect.y + rowHeight - 5.0F, m_rect.y + rowHeight, t.border);
+                }
                 char label[32];
                 std::snprintf(label, sizeof(label), "%.*f", decimals, tick);
                 c.textIn(*t.small, {at + 4.0F, m_rect.y, 72.0F, rowHeight}, label, t.textDim);
@@ -99,12 +108,13 @@ public:
             const prism::Color ink = span.accent == 2 ? prism::Color(234, 180, 90) :
                                      span.accent == 1 ? prism::Color(99, 180, 191) : t.textDim;
             if (span.start == span.end && span.accent == 2) {
-                c.fillRect({at - 1.0F, y + 4.0F, 2.0F, rowHeight - 8.0F}, ink);
-                c.fillRect({at - 3.0F, y + 4.0F, 6.0F, 3.0F}, ink);
+                const float mid = y + rowHeight * 0.5F;
+                const prism::Vec2 diamond[]{{at, mid - 3.0F}, {at + 3.0F, mid}, {at, mid + 3.0F}, {at - 3.0F, mid}};
+                c.fillPolygon(diamond, ink);
             } else {
                 const float w = std::max(2.0F, x(span.end) - at - 1.0F);
-                c.fillRoundRect({at, y + 3.0F, w, rowHeight - 6.0F}, 3.0F, ink.alpha(0.28F));
-                c.fillRect({at, y + 3.0F, 2.0F, rowHeight - 6.0F}, ink);
+                c.fillRoundRect({at, y + 3.0F, w, rowHeight - 6.0F}, std::min(3.0F, w * 0.3F), ink.alpha(0.34F));
+                if (w > 12.0F) c.hline(at + 2.0F, at + w - 2.0F, y + 4.0F, ink.alpha(0.75F));
                 if (w > 22.0F && !span.label.empty()) {
                     c.pushClip({at, y, w, rowHeight});
                     c.textIn(*t.small, {at + 6.0F, y, w - 8.0F, rowHeight}, span.label, t.textBright);
@@ -113,9 +123,19 @@ public:
             }
         }
         if (hasContent) {
-            const float head = left + value() * width;
-            c.fillRect({head, m_rect.y + 2.0F, 1.0F, m_rect.h - 2.0F}, prism::Color(250, 117, 111));
-            c.fillRect({head - 3.0F, m_rect.y + 1.0F, 7.0F, 5.0F}, prism::Color(250, 117, 111));
+            const float head = std::round(left + value() * width);
+            c.vline(head, m_rect.y + 2.0F, tracksBottom, playhead);
+            // Clamp the timestamp pill to the ruler, never the time cursor itself.
+            char label[40];
+            std::snprintf(label, sizeof(label), "%.2f s", m_begin + length * value());
+            const float pillWidth = t.small->width(label) + 14.0F;
+            if (pillWidth < width) {
+                const float pillX = std::clamp(head - pillWidth * 0.5F, left, right - pillWidth);
+                const prism::Rect pill{pillX, m_rect.y + 2.0F, pillWidth, rowHeight - 6.0F};
+                c.fillRoundRect(pill, 4.0F, t.window);
+                c.strokeRoundRect(pill, 4.0F, playhead);
+                c.textIn(*t.small, pill, label, t.textBright, prism::HAlign::Center);
+            }
         }
         c.popClip();
         if (focused()) c.strokeRect(m_rect, t.highlight);

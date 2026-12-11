@@ -449,7 +449,7 @@ private:
     }
 };
 
-TakedownRoleSettings ReadTakedownRoleSettings(const ae::GraphNode& node) {
+TakedownRoleSettings ReadLegacyInteractionRoleSettings(const ae::GraphNode& node) {
     TakedownRoleSettings settings;
     static_cast<void>(node.Text("takedown.set", settings.set));
     if (std::string parameters; node.Text("takedown.parameters", parameters) && !parameters.empty()) {
@@ -460,14 +460,14 @@ TakedownRoleSettings ReadTakedownRoleSettings(const ae::GraphNode& node) {
     return settings;
 }
 
-/// The node that plays one side (attacker or victim) of a row of a takedown while the game says the takedown is on.
-class TakedownRoleNodeType final : public ae::GraphNodeType {
+/// Compatibility node for the legacy graph ID and its saved settings.
+class LegacyInteractionRoleNodeType final : public ae::GraphNodeType {
 public:
     [[nodiscard]] std::string Name() const override {
         return std::string(kTakedownRoleNodeType);
     }
     [[nodiscard]] bool OfferedInPalette() const noexcept override { return false; }
-    /// The only thing an author chooses is the takedown: its rows, its sides and its animation library are in it, and the
+    /// The only thing an author chooses is the interaction: its rows, its sides and its animation library are in it, and the
     /// row and the side a character plays come from the game at run time (graph numbers).
     [[nodiscard]] std::vector<ae::GraphField> Fields(const ae::GraphNode&) const override {
         auto sets = ProjectDirectedSetIds();
@@ -510,7 +510,7 @@ private:
     };
     static Resolved Resolve(const ae::GraphNode& node) {
         Resolved resolved;
-        resolved.settings = ReadTakedownRoleSettings(node);
+        resolved.settings = ReadLegacyInteractionRoleSettings(node);
         resolved.set = FindProjectDirectedSet(resolved.settings.set);
         if (!resolved.settings.set.empty() && !resolved.set) {
             static_cast<void>(LoadProjectDatabases());
@@ -558,7 +558,7 @@ std::shared_ptr<InteractionLibrary> LoadedInteractions() {
     return library;
 }
 
-std::shared_ptr<TakedownLibrary> LoadedTakedowns() {
+std::shared_ptr<TakedownLibrary> LoadedLegacyInteractions() {
     static const std::shared_ptr<TakedownLibrary> library = std::make_shared<TakedownLibrary>();
     return library;
 }
@@ -566,7 +566,7 @@ std::shared_ptr<TakedownLibrary> LoadedTakedowns() {
 bool RegisterPoseSearchGraphNode() {
     return ae::RegisterGraphNodeType(std::make_shared<NodeType>()) &&
            ae::RegisterGraphNodeType(std::make_shared<RoleNodeType>()) &&
-           ae::RegisterGraphNodeType(std::make_shared<TakedownRoleNodeType>());
+           ae::RegisterGraphNodeType(std::make_shared<LegacyInteractionRoleNodeType>());
 }
 
 } // namespace AE::PoseDrive

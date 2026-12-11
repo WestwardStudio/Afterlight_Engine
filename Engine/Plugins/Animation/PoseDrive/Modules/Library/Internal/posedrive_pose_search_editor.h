@@ -107,14 +107,15 @@ private:
     std::optional<LivePoseTraceSource> m_recordedSource;
     std::shared_ptr<LivePoseTraceCapture> m_traceCapture;
     LivePoseTraceCapture::View m_traceView;
-    ae::Widget m_authoring, m_livePane, m_liveToggle, m_traceSelector, m_traceToggle;
+    ae::Widget m_authoring, m_livePane, m_liveTraceWorkspace, m_liveToggle, m_traceSelector, m_traceToggle;
     ae::Widget m_traceStatus, m_traceSourceLabel, m_traceSequence, m_traceBack, m_traceForward, m_traceLatest;
     ae::Widget m_traceDecision, m_traceRoute, m_traceDatabase, m_tracePlaying;
     ae::Table m_traceRows, m_traceChannels;
     ae::View m_replayView;
     ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
                m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack,
-               m_replayTrajectories;
+               m_replayTrajectories, m_replayDetails, m_replayDetailsToggle, m_replaySource,
+               m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop;
     ae::Timeline m_replayTimeline;
     std::uint64_t m_timelineOldest = 0U, m_timelineNewest = 0U;
     AeViewportReplayInfo m_replayInfo{};

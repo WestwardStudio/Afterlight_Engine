@@ -174,7 +174,7 @@ std::string TakedownCommands::RunWithNames(const std::string& command, const std
         }
         answer["ok"] = true;
         if (command == "explain") {
-            answer["lines"] = ExplainTakedown(*recording);
+            answer["lines"] = interaction ? ExplainInteraction(*recording) : ExplainTakedown(*recording);
             return answer.dump();
         }
         const std::string text = WriteTakedownRecordingJson(*recording);

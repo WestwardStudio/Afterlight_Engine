@@ -13,8 +13,8 @@ inline constexpr std::string_view kPoseDatabaseExtension = ".asset";
 inline constexpr std::string_view kPoseRouterExtension = ".asset";
 /// The Traversal Rules asset type.
 inline constexpr std::string_view kPoseTraversalExtension = ".asset";
-/// The Takedown asset type.
-inline constexpr std::string_view kPoseTakedownExtension = ".asset";
+/// File extension used by the legacy Interaction asset type.
+inline constexpr std::string_view kLegacyInteractionExtension = ".asset";
 
 /// The Interaction asset type.
 inline constexpr std::string_view kPoseInteractionExtension = ".asset";

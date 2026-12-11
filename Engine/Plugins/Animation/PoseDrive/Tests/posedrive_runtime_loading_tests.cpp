@@ -388,7 +388,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     EXPECT_NE(takedownType->Validate(victimNode).find("not in the project"), std::string::npos);
     EXPECT_EQ(takedownType->Create(victimNode), nullptr);
     victimNode.externalParameters.clear();
-    EXPECT_NE(takedownType->Validate(victimNode).find("no takedown is chosen"), std::string::npos);
+    EXPECT_NE(takedownType->Validate(victimNode).find("no interaction is chosen"), std::string::npos);
 
     // What the editor shows for the nodes: the project's takedowns, interactions, rows and roles as choices that follow
     // what is chosen, and the library choice and numbers at their defaults.
@@ -436,7 +436,7 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     Scene::AnimationGraphNode made;
     ASSERT_TRUE(Scene::InitializeAnimationExternalNode(made, std::string(kTakedownRoleNodeType)));
     EXPECT_EQ(made.externalParameters.size(), 1U) << "every described setting is there";
-    EXPECT_EQ(Scene::AnimationExternalDisplayName(kTakedownRoleNodeType), "Takedown Role");
+    EXPECT_EQ(Scene::AnimationExternalDisplayName(kTakedownRoleNodeType), "Legacy Interaction Role");
     EXPECT_EQ(Scene::AnimationExternalDisplayName(kInteractionRoleNodeType), "Interaction Role");
 
     // The takedown commands: the game starts a takedown by entity ids and the two characters, which have no animation of

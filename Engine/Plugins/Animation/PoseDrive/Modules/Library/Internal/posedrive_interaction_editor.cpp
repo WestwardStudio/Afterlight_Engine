@@ -91,6 +91,13 @@ namespace {
     return row;
 }
 
+[[nodiscard]] ae::Widget InspectorField(const std::string& name, const ae::Widget& widget, const std::string& tooltip = {}) {
+    ae::Widget field = ae::VBox(2.0);
+    field.Add(Dim(name).Tooltip(tooltip.empty() ? name : tooltip));
+    field.Add(widget);
+    return field;
+}
+
 /// A weak reference to `self`: a callback made with it does nothing once the editor is gone.
 template <class F>
 [[nodiscard]] auto Guard(const std::weak_ptr<InteractionEditor>& weak, F fn) {
@@ -195,28 +202,55 @@ ae::Widget InteractionEditor::Toolbar() {
 }
 
 ae::Widget InteractionEditor::Body(const bool toolbar) {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
     ae::Widget window = ae::VBox();
     if (toolbar) {
         ae::Widget bar = ae::Panel();
         bar.Add(BuildToolbar());
         window.Add(bar);
     }
-    ae::Widget top = ae::SplitH();
-    top.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 640.0F).Stretch(3.0F));
-    top.Add(ae::Panel().Add(BuildRulesPane()), ae::Slot::Pane(0.0F, 340.0F).Stretch(2.0F));
-    ae::Widget bottom = ae::SplitH();
-    bottom.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(2.0F));
-    bottom.Add(ae::Panel().Add(BuildRolesPane()), ae::Slot::Pane(0.0F, 440.0F).Stretch(1.0F));
-    bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 260.0F).Stretch(1.0F));
+    // Like the Level Editor: viewport grows into free space, with Details on the right and a dock below.
+    ae::Widget centre = ae::SplitH();
+    centre.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 100.0F).Stretch(1.0F));
+    m_detailsPane = ae::Panel();
+    m_detailsPane.Add(BuildDetailsPane());
+    centre.Add(m_detailsPane, ae::Slot::Pane(348.0F, 184.0F));
+
+    ae::Widget dockPages = ae::Stack();
+    dockPages.Add(BuildRolesPane());
+    dockPages.Add(BuildRulesPane());
+    dockPages.Add(BuildProblemsPane());
+    m_authoringDock = ae::Panel();
+    m_authoringDock.Add(dockPages).Visible(false);
     ae::Widget body = ae::SplitV();
-    body.Add(top, ae::Slot::Pane(0.0F, 170.0F).Stretch(1.0F));
-    body.Add(bottom, ae::Slot::Pane(520.0F, 300.0F));
+    body.Add(centre, ae::Slot::Pane(0.0F, 112.0F).Stretch(1.0F));
+    body.Add(m_authoringDock, ae::Slot::Pane(228.0F, 130.0F));
     window.Add(body, ae::Slot::Fill());
 
+    ae::Widget dockBar = ae::HBox(6.0);
+    dockBar.Padding(4.0);
+    ae::Widget sections = ae::Segmented({"Viewport", "Roles", "Rules", "Problems"}, 0);
+    sections.Tooltip("Open a dock panel below the viewport, or choose Viewport to close it.");
+    sections.OnChanged(Guard(weak, [dockPages](InteractionEditor& self, const ae::Event& event) {
+        if (event.row > 0) {
+            ae::Widget pages = dockPages;
+            pages.Selected(event.row - 1);
+        }
+        self.m_authoringDock.Visible(event.row > 0);
+    }));
+    dockBar.Add(sections, Centre());
+    dockBar.Add(ae::HBox(), ae::Slot::Fill());
+    ae::Widget details = ae::CheckBox("Details", true);
+    details.Tooltip("Show Test and Clips beside the viewport.");
+    details.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+        self.m_detailsPane.Visible(event.value > 0.0F);
+    }));
+    dockBar.Add(details, Centre());
+    window.Add(dockBar);
+
     m_status = Dim("");
-    ae::Widget footer = ae::HBox(8.0);
-    footer.Add(m_status, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F).Margin(8.0F, 2.0F, 8.0F, 2.0F));
-    window.Add(footer);
+    m_status.Visible(false);
+    window.Add(m_status, ae::Slot::Pad(4.0F));
     m_shownRevision = 0U;
     return window;
 }
@@ -337,44 +371,30 @@ ae::Widget InteractionEditor::BuildRulesPane() {
 
 ae::Widget InteractionEditor::BuildPreviewPane() {
     const std::weak_ptr<InteractionEditor> weak = weak_from_this();
-    ae::Widget column = ae::VBox(4.0);
-    column.Padding(8.0);
-    column.Add(Heading("Preview"));
-    ae::Widget placement = ae::Combo({"Test positions", "Matched placement"}, 0);
+    ae::Widget column = ae::VBox(2.0);
+    ae::Widget tools = ae::HBox(6.0);
+    tools.Padding(4.0);
+    ae::Widget frame = ae::ToolButton("focus", "Frame both test positions", "Frame");
+    frame.OnClick(Guard(weak, [](InteractionEditor& self) { self.FramePreview(); }));
+    tools.Add(frame, Centre());
+    ae::Widget placement = ae::Combo({"Test positions", "Matched placement"}, m_previewMatched ? 1 : 0);
+    placement.Tooltip("Test positions move the roles independently. Matched placement shows the authored anchors and contact correction.");
     placement.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
         self.m_previewMatched = event.row == 1;
     }));
-    column.Add(Row("Placement", placement, "Test positions move the two roles independently. Matched placement shows the authored anchors and contact correction."));
-    std::vector<std::string> items{"(none)"};
-    for (const std::string& library : m_libraries) {
-        items.push_back(library);
-    }
-    const auto chosen = std::ranges::find(m_libraries, m_checkAgainst);
-    m_libraryCombo = ae::Combo(items, chosen == m_libraries.end() ? 0 : static_cast<int>(chosen - m_libraries.begin()) + 1);
-    m_libraryCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
-        const int index = event.row - 1;
-        const std::string chosen = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
-        // Kept in the interaction (saved with it), so a node needs only the interaction.
-        self.Report(self.m_document.SetLibrary(chosen));
-    }));
-    column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from, saved with the interaction; it also checks the clip names under Problems"));
-    m_clipRows = ae::VBox(4.0);
-    column.Add(m_clipRows);
-    m_previewNote = Dim("");
-    column.Add(m_previewNote);
+    tools.Add(placement, Centre());
+    tools.Add(Dim("Drag to orbit  |  Pinch or scroll to zoom"), ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    column.Add(tools);
     if (m_view) {
-        column.Add(Dim("Drag to orbit. Pinch or scroll to zoom."));
         column.Add(m_view.GetWidget(), ae::Slot::Fill());
     } else {
         column.Add(Dim("The editor cannot show a 3D preview."), ae::Slot::Fill());
     }
     ae::Widget transport = ae::HBox(6.0);
+    transport.Padding(4.0);
     m_playButton = ae::ToolButton("pause", "Play or pause the clips");
     m_playButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.m_playing = !self.m_playing; }));
     transport.Add(m_playButton, Centre());
-    ae::Widget frame = ae::ToolButton("focus", "Frame both test positions", "Frame");
-    frame.OnClick(Guard(weak, [](InteractionEditor& self) { self.FramePreview(); }));
-    transport.Add(frame, Centre());
     m_scrubber = ae::Slider(0.0, 1.0, 0.0);
     m_scrubber.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
         self.m_seeking = true;
@@ -392,13 +412,54 @@ ae::Widget InteractionEditor::BuildPreviewPane() {
     return column;
 }
 
+ae::Widget InteractionEditor::BuildClipsPane() {
+    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
+    ae::Widget column = ae::VBox(6.0);
+    column.Padding(8.0);
+    std::vector<std::string> items{"(none)"};
+    items.insert(items.end(), m_libraries.begin(), m_libraries.end());
+    const auto chosen = std::ranges::find(m_libraries, m_checkAgainst);
+    m_libraryCombo = ae::Combo(items, chosen == m_libraries.end() ? 0 : static_cast<int>(chosen - m_libraries.begin()) + 1);
+    m_libraryCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
+        const int index = event.row - 1;
+        const std::string chosen = index >= 0 && index < static_cast<int>(self.m_libraries.size()) ? self.m_libraries[static_cast<std::size_t>(index)] : std::string{};
+        // Kept in the interaction (saved with it), so a node needs only the interaction.
+        self.Report(self.m_document.SetLibrary(chosen));
+    }));
+    column.Add(InspectorField("Animation library", m_libraryCombo, "Saved with the interaction and used to validate role clips."));
+    m_clipRows = ae::VBox(6.0);
+    column.Add(m_clipRows);
+    m_previewNote = Dim("");
+    column.Add(m_previewNote);
+    return column;
+}
+
+ae::Widget InteractionEditor::BuildDetailsPane() {
+    const auto weak = weak_from_this();
+    ae::Widget inspector = ae::VBox(4.0);
+    ae::Widget header = ae::HBox(6.0);
+    header.Padding(4.0);
+    header.Add(Heading("Details"), Centre());
+    ae::Widget tabs = ae::Segmented({"Test", "Clips"}, 0);
+    header.Add(tabs, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    inspector.Add(header);
+    ae::Widget pages = ae::Stack();
+    // The scroll box fills the panel, but uses its child's measured width as a minimum. Keep that demand
+    // below the splitter minimum so a long clip name or test result never pushes controls off-screen.
+    pages.Add(ae::Scroll().Add(BuildTestPane().FixedWidth(164.0)));
+    pages.Add(ae::Scroll().Add(BuildClipsPane().FixedWidth(164.0)));
+    tabs.OnChanged(Guard(weak, [pages](InteractionEditor&, const ae::Event& event) {
+        ae::Widget stack = pages;
+        stack.Selected(event.row);
+    }));
+    inspector.Add(pages, ae::Slot::Fill());
+    return inspector;
+}
+
 ae::Widget InteractionEditor::BuildTestPane() {
     const std::weak_ptr<InteractionEditor> weak = weak_from_this();
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
-    column.Add(Heading("Test"));
-    column.Add(Dim("Set the leader's position, then test the partner's distance and direction. Angles are in radians."));
-    ae::Widget controls = ae::HBox(18.0);
     ae::Widget leaderControls = ae::VBox(4.0);
     leaderControls.Add(Heading("Leader"));
     ae::Widget partnerControls = ae::VBox(4.0);
@@ -406,7 +467,6 @@ ae::Widget InteractionEditor::BuildTestPane() {
     const auto field = [&](const std::string& label, const int part) {
         const float value = part == 0 ? m_leader.position.x : part == 1 ? m_leader.position.z : m_leader.yaw;
         ae::Widget input = ae::TextInput(FormatNumber(value), "0");
-        input.FixedWidth(148.0);
         input.OnChanged(Guard(weak, [part](InteractionEditor& self, const ae::Event& event) {
             float parsed = 0.0F;
             if (!ParseFloat(event.text, parsed)) {
@@ -418,9 +478,9 @@ ae::Widget InteractionEditor::BuildTestPane() {
         }));
         leaderControls.Add(Row(label, input));
     };
-    field("Leader x", 0);
-    field("Leader z", 1);
-    field("Leader yaw", 2);
+    field("X (m)", 0);
+    field("Z (m)", 1);
+    field("Yaw (rad)", 2);
     const auto slider = [&](const std::string& label, const double low, const double high, const double value, ae::Widget InteractionEditor::*readout,
                             const std::function<void(InteractionEditor&, float)>& set) {
         ae::Widget input = ae::Slider(low, high, value);
@@ -431,19 +491,17 @@ ae::Widget InteractionEditor::BuildTestPane() {
         }));
         this->*readout = Dim("");
         ae::Widget line = ae::HBox(6.0);
-        // This pane scrolls. Keep the complete slider and numeric readout visible in its default width.
-        input.FixedWidth(156.0);
-        (this->*readout).FixedWidth(54.0);
-        line.Add(input, Centre());
+        (this->*readout).FixedWidth(62.0);
+        line.Add(input, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
         line.Add(this->*readout, Centre());
-        partnerControls.Add(Row(label, line));
+        partnerControls.Add(InspectorField(label, line));
     };
     slider("Partner distance", 0.0, 6.0, m_distance, &InteractionEditor::m_distanceLabel, [](InteractionEditor& self, const float v) { self.m_distance = v; });
     slider("Partner bearing", -std::numbers::pi, std::numbers::pi, m_bearing, &InteractionEditor::m_bearingLabel, [](InteractionEditor& self, const float v) { self.m_bearing = v; });
     slider("Partner facing", -std::numbers::pi, std::numbers::pi, m_facing, &InteractionEditor::m_facingLabel, [](InteractionEditor& self, const float v) { self.m_facing = v; });
-    controls.Add(leaderControls, ae::Slot::Fill().Stretch(1.0F));
-    controls.Add(partnerControls, ae::Slot::Fill().Stretch(1.0F));
-    column.Add(controls);
+    column.Add(leaderControls);
+    column.Add(ae::Separator());
+    column.Add(partnerControls);
     PlacePartner();
     m_numberRows = ae::VBox(4.0);
     column.Add(m_numberRows);
@@ -458,7 +516,7 @@ ae::Widget InteractionEditor::BuildProblemsPane() {
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
     column.Add(Heading("Problems"));
-    column.Add(Dim("Checked against the animation library chosen in the Preview."));
+    column.Add(Dim("Checked against the animation library in Details > Clips."));
     m_problemSummary = Dim("");
     column.Add(m_problemSummary);
     m_problems.Columns({{"problem", "What", 640.0F, 120.0F, AE_ALIGN_START}});
@@ -518,7 +576,7 @@ void InteractionEditor::Frame() {
 
 void InteractionEditor::SetStatus(const std::string& text, const bool problem) {
     if (m_status) {
-        m_status.Text(text).Color(problem ? "error" : "dim");
+        m_status.Text(text).Color(problem ? "error" : "dim").Visible(!text.empty());
     }
 }
 
@@ -637,7 +695,7 @@ void InteractionEditor::RunTest() {
     } else {
         text = "It fits (margin " + FormatNumber(m_test.margin) + ").";
     }
-    m_testResult.Text(text).Color(m_test.fits ? "text" : "error");
+    m_testResult.Text(text).Tooltip(text).Color(m_test.fits ? "text" : "error");
 }
 
 // ------------------------------------------------------------------------------------------------ the tables
@@ -1242,7 +1300,7 @@ void InteractionEditor::RebuildClipRows() {
             self.Report(self.m_document.SetRoleClip(r, names[static_cast<std::size_t>(index)]));
         }));
         m_clipCombos.push_back(combo);
-        m_clipRows.Add(Row(roles[r].id + " clip", combo, "The clip this role plays"));
+        m_clipRows.Add(InspectorField(roles[r].id + " clip", combo, "The clip this role plays"));
     }
 }
 
@@ -1356,14 +1414,14 @@ void InteractionEditor::TickPreview() {
         }
         std::string note;
         if (m_checkAgainst.empty()) {
-            note = m_libraries.empty() ? "There is no Animation Library in the project. Create one (+ Add > Animation), put the clips in it, then choose it above."
-                                       : "Choose an animation library above to pick and play the clips; the crosses and arrows show where each role would stand.";
+            note = m_libraries.empty() ? "Create an Animation Library with + Add > Animation."
+                                       : "Choose a library to preview clips.";
         } else if (clips.empty()) {
-            note = m_checkAgainst + " has no clips yet. Put the roles' clips in it, then pick them above.";
+            note = "The selected library has no clips.";
         } else {
-            note = "One colour per role. Crosses mark where each role starts.";
+            note = "Crosses mark each role's start.";
         }
-        m_previewNote.Text(note);
+        m_previewNote.Text(note).Tooltip(note);
     }
     const auto now = std::chrono::steady_clock::now();
     const double dt = m_ticked ? std::min(0.25, std::chrono::duration<double>(now - m_lastTick).count()) : 0.0;

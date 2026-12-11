@@ -72,7 +72,7 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsThePoseDatabaseToTheEditorAndRemovesIt
     std::filesystem::remove_all(directory);
 }
 
-TEST(PoseDriveEditorPlugin, TheLibraryAddsTheTakedownTypeAndCreatesAFileTheEngineReads) {
+TEST(PoseDriveEditorPlugin, TheLibraryKeepsTheLegacyInteractionTypeReadableButHiddenFromAdd) {
     Plugins::PluginServiceRegistry services;
     ASSERT_TRUE(PluginRuntime::RegisterRuntimePluginServices(services));
     ASSERT_TRUE(PluginServices::RegisterEditorPluginServices(services));
@@ -82,7 +82,8 @@ TEST(PoseDriveEditorPlugin, TheLibraryAddsTheTakedownTypeAndCreatesAFileTheEngin
     ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
 
     const Editor::EditorAssetTypeExtension type = Editor::EditorAssetTypes().Find(".asset", kPoseTakedownKind);
-    EXPECT_EQ(type.label, "Takedown");
+    EXPECT_EQ(type.label, "Legacy Interaction");
+    EXPECT_TRUE(type.hideFromAdd);
     EXPECT_EQ(type.addGroup, "Animation");
 
     const std::filesystem::path directory = ::AE::Tests::ScratchRoot() / "posedrive_editor_takedown";

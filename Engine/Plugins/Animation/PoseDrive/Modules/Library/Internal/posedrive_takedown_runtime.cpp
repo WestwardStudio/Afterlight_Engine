@@ -86,7 +86,7 @@ std::string Prepare(Runtime& runtime, const std::string& set, const std::string&
 
 } // namespace
 
-bool RegisterTakedownRuntime() {
+bool RegisterInteractionRuntime() {
     if (Instance() != nullptr) {
         return true;
     }
@@ -139,7 +139,7 @@ bool RegisterTakedownRuntime() {
     return true;
 }
 
-void ShutdownTakedownRuntime() {
+void ShutdownInteractionRuntime() {
     if (Instance() == nullptr) {
         return;
     }

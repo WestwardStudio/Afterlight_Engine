@@ -18,9 +18,8 @@ namespace AE::PoseDrive {
 /// The Interaction editor, built out of the engine's widgets (ae.ui.v1) and shown by a window of its own.
 ///
 ///   [ Save | Undo Redo ]
-///   [ the roles: id, clip, anchor, contacts | when it fits, the links between contacts, the correction window ]
-///   [ preview: the roles' clips played together, with the library and the clips to pick | test | problems ]
-///   [ status ]
+///   [ viewport and transport | Details: Test / Clips ]
+///   [ optional dock: Roles / Rules / Problems ]
 ///
 /// A click on a cell opens a menu or a dialog for it. The document (`InteractionDocument`) holds every edit; this class
 /// shows it and sends edits to it. Every callback it gives a widget holds a weak reference to the editor, so a widget
@@ -64,6 +63,8 @@ private:
     [[nodiscard]] ae::Widget BuildRolesPane();
     [[nodiscard]] ae::Widget BuildRulesPane();
     [[nodiscard]] ae::Widget BuildPreviewPane();
+    [[nodiscard]] ae::Widget BuildClipsPane();
+    [[nodiscard]] ae::Widget BuildDetailsPane();
     [[nodiscard]] ae::Widget BuildTestPane();
     [[nodiscard]] ae::Widget BuildProblemsPane();
 
@@ -176,6 +177,8 @@ private:
     ae::Widget m_scrubber;
     ae::Widget m_clock;
     ae::Widget m_previewNote;
+    ae::Widget m_detailsPane;
+    ae::Widget m_authoringDock;
     ae::Widget m_distanceLabel;
     ae::Widget m_bearingLabel;
     ae::Widget m_facingLabel;

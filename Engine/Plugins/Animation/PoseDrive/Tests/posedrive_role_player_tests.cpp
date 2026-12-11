@@ -327,7 +327,7 @@ TEST(TakedownRoleTest, ANodeNamesWhatCannotWork) {
         settings.set = set;
         return ValidateTakedownNode(settings, *library, clips);
     };
-    EXPECT_NE(problem("", ClipOf).find("no takedown is chosen"), std::string::npos);
+    EXPECT_NE(problem("", ClipOf).find("no interaction is chosen"), std::string::npos);
     EXPECT_NE(problem("other", ClipOf).find("not in the project"), std::string::npos);
     EXPECT_NE(problem("silent", ClipOf).find("no animation library"), std::string::npos) << "the set names none";
 }
