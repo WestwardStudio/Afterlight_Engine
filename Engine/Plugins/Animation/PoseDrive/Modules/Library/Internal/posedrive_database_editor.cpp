@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_database_editor.h"
+#include "posedrive_preview_trajectory.h"
 
 #include "posedrive_ae_clip.h"
 #include "posedrive_editor_io.h"
@@ -27,6 +28,7 @@ namespace AE::PoseDrive {
 
 namespace {
 
+constexpr float kGhostSpacing = 1.0F;
 constexpr std::array<const char*, 3> kQuantizationNames{"float32", "float16", "uint8"};
 constexpr std::array<const char*, 2> kMirrorAxisNames{"x", "z"};
 constexpr std::array<const char*, 4> kIndexNames{"auto", "linear", "kd", "vp"};
@@ -662,8 +664,15 @@ ae::Widget DatabaseEditor::BuildCenter() {
     transport.Add(m_clock, Centre());
     m_trajectoryBox = ae::CheckBox("Trajectory", true);
     m_trajectoryBox.Tooltip("Show where the root is at the offsets of the schema's trajectory channels: blue before the pose, orange after");
-    transport.Add(m_trajectoryBox, Centre());
+    m_trajectoryBox.Enabled(m_view.SupportsLines());
+    m_bonesBox = ae::CheckBox("Bones", true);
+    auto overlays = ae::HBox(10.0);
+    overlays.Padding(6.0);
+    overlays.Add(m_trajectoryBox, Centre());
+    overlays.Add(m_bonesBox, Centre());
+    overlays.Add(Dim("Blue: past  |  Orange: future"), Centre());
     column.Add(transport);
+    column.Add(overlays);
 
     // The panels under the preview: one at a time, chosen by the tabs.
     ae::Widget bottom = ae::VBox();
@@ -956,17 +965,18 @@ void DatabaseEditor::TickPreview() {
     }
     m_playButton.Icon(m_playing ? "pause" : "play");
     if (m_view) {
-        std::vector<AeViewBone> bones = PreviewBones();
-        if (m_trajectoryBox && m_trajectoryBox.IsChecked()) {
-            const std::vector<AeViewBone> trajectory = TrajectoryViewBones();
-            bones.insert(bones.end(), trajectory.begin(), trajectory.end());
-        }
         for (const Match& match : m_matches) {
             static_cast<void>(ClipOfAsset(match.clip));
         }
-        const std::vector<AeViewBone> ghosts = GhostBones();
-        bones.insert(bones.end(), ghosts.begin(), ghosts.end());
+        std::vector<AeViewBone> bones;
+        if (m_bonesBox.IsChecked()) {
+            bones = PreviewBones();
+            const auto ghosts = GhostBones();
+            bones.insert(bones.end(), ghosts.begin(), ghosts.end());
+        }
         m_view.SetBones(bones);
+        m_view.SetLines(m_view.SupportsLines() && m_trajectoryBox.IsChecked() ? PreviewLines()
+                                                                           : std::vector<AeViewLine>{});
     }
 }
 
@@ -977,150 +987,20 @@ std::vector<AeViewBone> DatabaseEditor::PreviewBones() const {
     return PoseBones(*m_previewClip, m_time, m_previewLooping, 0.0F, 0);
 }
 
-std::vector<AeViewBone> DatabaseEditor::TrajectoryViewBones() const {
-    if (!m_previewClip) {
-        return {};
+std::vector<AeViewLine> DatabaseEditor::PreviewLines() const {
+    const auto& schema = m_document.Schema();
+    std::vector<AeViewLine> lines;
+    if (m_previewClip) lines = PreviewTrajectory(*m_previewClip, schema, m_time, m_previewLooping);
+    for (std::size_t i = 0U; i < m_matches.size(); ++i) {
+        const auto& match = m_matches[i];
+        const auto found = m_ghostClips.find(match.clip);
+        if (found == m_ghostClips.end() || found->second == nullptr) continue;
+        const auto ghost = PreviewTrajectory(*found->second, schema, match.time, match.looping,
+                                               kGhostSpacing * static_cast<float>(i + 1U));
+        if (lines.size() + ghost.size() > 16384U) break;
+        lines.insert(lines.end(), ghost.begin(), ghost.end());
     }
-    // Draw both the path points and the root's facing at each authored trajectory offset. They are
-    // independent schema channels: a facing-only schema still gets a useful preview.
-    std::vector<float> positionOffsets;
-    std::vector<float> facingOffsets;
-    for (const FeatureChannel& channel : m_document.Schema().channels) {
-        std::vector<float>* offsets = nullptr;
-        if (channel.kind == ChannelKind::TrajectoryPosition) {
-            offsets = &positionOffsets;
-        } else if (channel.kind == ChannelKind::TrajectoryFacing) {
-            offsets = &facingOffsets;
-        }
-        if (offsets == nullptr) {
-            continue;
-        }
-        for (const float offset : channel.offsetsSeconds) {
-            if (std::isfinite(offset) && std::ranges::find(*offsets, offset) == offsets->end()) {
-                offsets->push_back(offset);
-            }
-        }
-    }
-    if (positionOffsets.empty() && facingOffsets.empty()) {
-        return {};
-    }
-    std::ranges::sort(positionOffsets);
-    std::ranges::sort(facingOffsets);
-
-    const auto rootOf = [this](const double time, float& x, float& z) {
-        for (const Api::PosedJoint& joint : Api::SamplePose(*m_previewClip, time, m_previewLooping)) {
-            if (joint.parent < 0) {
-                x = joint.x;
-                z = joint.z;
-                return true;
-            }
-        }
-        return false;
-    };
-    const auto facingOf = [this](const double time, float& x, float& z) {
-        std::vector<LocalTransform> local;
-        std::vector<WorldBone> world;
-        if (!PoseSkeleton(*m_previewClip, time, m_previewLooping, local, world)) {
-            return false;
-        }
-        const auto& bones = m_previewClip->Bones();
-        const auto root = std::ranges::find_if(bones, [this](const ClipBone& bone) {
-            return bone.name == m_document.Schema().rootJoint;
-        });
-        if (root == bones.end()) {
-            return false;
-        }
-        const std::size_t index = static_cast<std::size_t>(root - bones.begin());
-        if (index >= world.size()) {
-            return false;
-        }
-        const Math::Vector3 forward = Math::RotateVector(world[index].rotation, m_document.Schema().forwardAxis);
-        const float length = std::sqrt(forward.x * forward.x + forward.z * forward.z);
-        if (!std::isfinite(length) || length <= 1.0e-5F) {
-            return false;
-        }
-        x = forward.x / length;
-        z = forward.z / length;
-        return true;
-    };
-
-    float originX = 0.0F;
-    float originZ = 0.0F;
-    if (!rootOf(m_time, originX, originZ)) {
-        return {};
-    }
-    constexpr float kHeight = 0.02F;
-    constexpr float kMark = 0.06F;
-    constexpr float kFacingLength = 0.20F;
-    constexpr float kArrowHeadLength = 0.065F;
-    constexpr float kArrowHeadWidth = 0.045F;
-    std::vector<AeViewBone> bones;
-    const auto segment = [&bones](const float x0, const float z0, const float x1, const float z1,
-                                  const float r, const float g, const float b) {
-        AeViewBone bone{};
-        bone.head[0] = x0;
-        bone.head[1] = bone.tail[1] = kHeight;
-        bone.head[2] = z0;
-        bone.tail[0] = x1;
-        bone.tail[2] = z1;
-        bone.hasColor = 1;
-        bone.color[0] = r;
-        bone.color[1] = g;
-        bone.color[2] = b;
-        bones.push_back(bone);
-    };
-
-    bool have = false;
-    float lastX = 0.0F;
-    float lastZ = 0.0F;
-    for (const float offset : positionOffsets) {
-        float x = 0.0F;
-        float z = 0.0F;
-        if (!rootOf(m_time + static_cast<double>(offset), x, z)) {
-            continue;
-        }
-        x -= originX;
-        z -= originZ;
-        const bool past = offset < 0.0F;
-        const float r = past ? 0.35F : 1.0F;
-        const float g = past ? 0.65F : 0.55F;
-        const float b = past ? 1.0F : 0.20F;
-        if (have) {
-            segment(lastX, lastZ, x, z, r, g, b);
-        }
-        segment(x - kMark, z, x + kMark, z, r, g, b);
-        segment(x, z - kMark, x, z + kMark, r, g, b);
-        lastX = x;
-        lastZ = z;
-        have = true;
-    }
-
-    for (const float offset : facingOffsets) {
-        float x = 0.0F;
-        float z = 0.0F;
-        float facingX = 0.0F;
-        float facingZ = 0.0F;
-        const double sampleTime = m_time + static_cast<double>(offset);
-        if (!rootOf(sampleTime, x, z) || !facingOf(sampleTime, facingX, facingZ)) {
-            continue;
-        }
-        x -= originX;
-        z -= originZ;
-        const float tipX = x + facingX * kFacingLength;
-        const float tipZ = z + facingZ * kFacingLength;
-        const float sideX = -facingZ;
-        const float sideZ = facingX;
-        const float headBaseX = tipX - facingX * kArrowHeadLength;
-        const float headBaseZ = tipZ - facingZ * kArrowHeadLength;
-        const bool past = offset < 0.0F;
-        const float r = past ? 0.25F : 1.0F;
-        const float g = past ? 0.85F : 0.78F;
-        const float b = past ? 1.0F : 0.15F;
-        segment(x, z, tipX, tipZ, r, g, b);
-        segment(tipX, tipZ, headBaseX + sideX * kArrowHeadWidth, headBaseZ + sideZ * kArrowHeadWidth, r, g, b);
-        segment(tipX, tipZ, headBaseX - sideX * kArrowHeadWidth, headBaseZ - sideZ * kArrowHeadWidth, r, g, b);
-    }
-    return bones;
+    return lines;
 }
 
 std::vector<AeViewBone> DatabaseEditor::PoseBones(const PoseClip& clip, const double time, const bool looping, const float offsetX,
@@ -1189,7 +1069,6 @@ std::string Fixed(const double value, const int decimals) {
     std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, value);
     return buffer;
 }
-constexpr float kGhostSpacing = 1.0F;
 constexpr std::size_t kMaximumMatches = 8U;
 /// Seconds either side of the query in its own clip that count as "the same pose", so it is not its own best match.
 constexpr double kQueryNeighborhood = 0.2;
@@ -1360,60 +1239,6 @@ std::vector<AeViewBone> DatabaseEditor::GhostBones() const {
         const std::vector<AeViewBone> ghost = PoseBones(*found->second, match.time, match.looping,
                                                         kGhostSpacing * static_cast<float>(i + 1U), isPicked ? 2 : 1);
         bones.insert(bones.end(), ghost.begin(), ghost.end());
-        // Where the matched character goes: its root's path a moment before and after the matched pose.
-        const std::vector<AeViewBone> path = TrajectoryBones(*found->second, match, kGhostSpacing * static_cast<float>(i + 1U), isPicked);
-        bones.insert(bones.end(), path.begin(), path.end());
-    }
-    return bones;
-}
-
-std::vector<AeViewBone> DatabaseEditor::TrajectoryBones(const PoseClip& clip, const Match& match, const float offsetX,
-                                                        const bool picked) const {
-    constexpr int kSteps = 10;
-    constexpr double kReach = 0.5;
-    const auto rootOf = [&](const double time, float& x, float& z) {
-        for (const Api::PosedJoint& joint : Api::SamplePose(clip, time, match.looping)) {
-            if (joint.parent < 0) {
-                x = joint.x;
-                z = joint.z;
-                return true;
-            }
-        }
-        return false;
-    };
-    float originX = 0.0F;
-    float originZ = 0.0F;
-    if (!rootOf(match.time, originX, originZ)) {
-        return {};
-    }
-    std::vector<AeViewBone> bones;
-    float lastX = 0.0F;
-    float lastZ = 0.0F;
-    bool have = false;
-    for (int step = 0; step <= kSteps; ++step) {
-        float x = 0.0F;
-        float z = 0.0F;
-        if (!rootOf(match.time - kReach + 2.0 * kReach * static_cast<double>(step) / kSteps, x, z)) {
-            continue;
-        }
-        x -= originX;
-        z -= originZ;
-        if (have) {
-            AeViewBone bone{};
-            bone.head[0] = lastX + offsetX;
-            bone.head[2] = lastZ;
-            bone.tail[0] = x + offsetX;
-            bone.tail[2] = z;
-            bone.head[1] = bone.tail[1] = 0.02F;
-            bone.hasColor = 1;
-            bone.color[0] = picked ? 0.30F : 0.85F;
-            bone.color[1] = picked ? 0.85F : 0.70F;
-            bone.color[2] = picked ? 0.45F : 0.25F;
-            bones.push_back(bone);
-        }
-        lastX = x;
-        lastZ = z;
-        have = true;
     }
     return bones;
 }

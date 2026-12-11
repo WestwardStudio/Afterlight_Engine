@@ -714,6 +714,13 @@ public:
         std::array<float, 3> colour{};
     };
 
+    struct ViewportPreviewLine final {
+        std::array<float, 3> from{};
+        std::array<float, 3> to{};
+        std::array<float, 3> colour{};
+        float widthPixels = 2.0F;
+    };
+
     struct ViewportOverlayState final {
         bool orthographic = false;
         // The named view the camera is in (User once it is orbited freely), and a counter bumped
@@ -787,6 +794,7 @@ public:
         bool collisionShapesVisible = false;
         /// This frame's wireframe, rebuilt only while `collisionShapesVisible` is set.
         std::vector<ViewportColliderLine> colliderLines;
+        std::vector<ViewportPreviewLine> previewLines;
 
         // A studio view for presenting rather than editing (the Retarget window): sky, ground and
         // a faded floor instead of the grid, no toolbar or corner gizmo, no selection, and a
@@ -1007,7 +1015,8 @@ public:
     /// `outUsed` is the part of it that holds the image. Makes the session's world on first use.
     [[nodiscard]] std::uint64_t RenderStudioPreview(StudioPreviewSession& session, const Math::Vector2& size,
                                                        Math::Vector2& outUsed, const EditorViewportInput& input,
-                                                       std::vector<ViewportBone> bones);
+                                                       std::vector<ViewportBone> bones,
+                                                       std::vector<ViewportPreviewLine> lines);
     /// Closes the session's world.
     void EndStudioPreview(StudioPreviewSession& session);
 

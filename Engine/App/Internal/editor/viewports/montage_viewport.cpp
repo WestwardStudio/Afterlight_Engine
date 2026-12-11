@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 #include "engine_services.h"
 
@@ -44,7 +46,14 @@ std::uint64_t MontageViewport::Render(const Math::Vector2& availableSize,
     renderPass.Settings().viewEnvironment = false;
     renderPass.Settings().viewGrid = false;
     ViewportStudioCamera::UploadBoneOverlays(renderPass, overlayState);
-    renderPass.SetColliderWireframes({});
+    std::vector<ae::gizmo::GizmoLine> lines;
+    lines.reserve(overlayState.previewLines.size());
+    for (const auto& line : overlayState.previewLines) {
+        lines.push_back({{line.from[0], line.from[1], line.from[2]},
+                         {line.to[0], line.to[1], line.to[2]},
+                         {line.colour[0], line.colour[1], line.colour[2]}, line.widthPixels});
+    }
+    renderPass.SetColliderWireframes(std::move(lines));
     renderPass.SetCameraFrustumMesh({});
 
     m_surface.ApplyPreviewLighting(overlayState, true);

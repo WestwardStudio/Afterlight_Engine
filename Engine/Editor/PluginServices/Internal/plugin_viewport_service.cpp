@@ -12,6 +12,7 @@
 #include <cmath>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace AE::PluginServices {
@@ -23,6 +24,7 @@ struct ViewRec final {
     std::weak_ptr<prism::EngineView> widget;
     Editor::Editor::StudioPreviewSession session;
     std::vector<Editor::Editor::ViewportBone> bones;
+    std::vector<Editor::Editor::ViewportPreviewLine> lines;
     Alive alive;
 };
 
@@ -104,11 +106,38 @@ AeResult Frame(const AeHost* host, const AeWidget handle, const float* focus, co
     return AE_OK;
 }
 
+AeResult SetLines(const AeHost* host, const AeWidget handle, const AeViewLine* lines, const std::uint32_t count) {
+    const auto view = ViewOf(host, handle);
+    if (!view) {
+        return AE_ERR_NOT_FOUND;
+    }
+    if ((lines == nullptr && count != 0U) || count > 16384U) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    const auto finite = [](const float (&v)[3]) {
+        return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+    };
+    std::vector<Editor::Editor::ViewportPreviewLine> next;
+    next.reserve(count);
+    for (std::uint32_t i = 0U; i < count; ++i) {
+        const auto& l = lines[i];
+        if (!finite(l.from) || !finite(l.to) || !finite(l.color) || !std::isfinite(l.width) || l.width <= 0.0F) {
+            return AE_ERR_INVALID_ARGUMENT;
+        }
+        next.push_back({{l.from[0], l.from[1], l.from[2]}, {l.to[0], l.to[1], l.to[2]},
+                        {std::clamp(l.color[0], 0.0F, 1.0F), std::clamp(l.color[1], 0.0F, 1.0F),
+                         std::clamp(l.color[2], 0.0F, 1.0F)}, std::clamp(l.width, 1.0F, 12.0F)});
+    }
+    view->lines = std::move(next);
+    return AE_OK;
+}
+
 const AeViewportService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 1U},
+    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 2U},
     &CreateView,
     &SetBones,
     &Frame,
+    &SetLines,
 };
 
 } // namespace
@@ -142,7 +171,7 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
         Math::Vector2 used{0.0F, 0.0F};
         const std::uint64_t texture = editor.RenderStudioPreview(
             view->session, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
-            used, input, view->bones);
+            used, input, view->bones, view->lines);
         host.ApplyViewCursor(window, input);
         if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
             Editor::EditorHost::ViewImage image{};

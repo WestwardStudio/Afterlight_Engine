@@ -1145,6 +1145,16 @@ public:
             Plugin::Viewport()->setBones(Plugin::Host(), m_widget.Id(), bones.data(), static_cast<std::uint32_t>(bones.size()));
         }
     }
+    [[nodiscard]] bool SupportsLines() const noexcept {
+        const auto* service = Plugin::Viewport();
+        return m_widget && service != nullptr && service->header.version >= 2U &&
+               service->header.structSize >= sizeof(AeViewportService) && service->setLines != nullptr;
+    }
+    void SetLines(const std::vector<AeViewLine>& lines) {
+        if (SupportsLines()) {
+            Plugin::Viewport()->setLines(Plugin::Host(), m_widget.Id(), lines.data(), static_cast<std::uint32_t>(lines.size()));
+        }
+    }
     void Frame(const float x, const float y, const float z, const float radius) {
         if (m_widget) {
             const float focus[3] = {x, y, z};

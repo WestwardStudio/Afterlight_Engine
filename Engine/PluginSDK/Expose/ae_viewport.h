@@ -9,7 +9,7 @@
  * Capability: "ae.editor.viewport". Editor only. UI thread only.
  *
  * A view is a widget (put it in a parent with ae.ui.v1) that shows a studio world of its own with a camera the user
- * orbits: the level is never touched. The plugin says what to draw (bones, in world space, metres) and the editor
+ * orbits: the level is never touched. The plugin says what to draw (bones and lines, in world space, metres) and the editor
  * renders it while the view is on screen. The camera, grid and lighting are the editor's.
  */
 
@@ -30,6 +30,14 @@ typedef struct AeViewBone {
     float color[3];   /* 0..1 */
 } AeViewBone;
 
+/* A depth-tested line overlay, independent of skeleton bones. */
+typedef struct AeViewLine {
+    float from[3];
+    float to[3];
+    float color[3]; /* 0..1 */
+    float width;   /* pixels */
+} AeViewLine;
+
 typedef struct AeViewportService {
     AeServiceHeader header;
 
@@ -40,6 +48,8 @@ typedef struct AeViewportService {
     AeResult (*setBones)(const AeHost* host, AeWidget view, const AeViewBone* bones, uint32_t count);
     /* Frames `focus` (metres) at `radius` on the next render. */
     AeResult (*frame)(const AeHost* host, AeWidget view, const float* focus, float radius);
+    /* Since table version 2. Replaces the previous lines; count 0 clears them. */
+    AeResult (*setLines)(const AeHost* host, AeWidget view, const AeViewLine* lines, uint32_t count);
 } AeViewportService;
 
 #ifdef __cplusplus

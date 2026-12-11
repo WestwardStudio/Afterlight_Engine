@@ -99,6 +99,10 @@ TEST(PluginViewportService, IsRegisteredWithItsCapabilityAndMakesNoViewWithoutAn
     EXPECT_EQ(entry.requiredCapability, AE_CAPABILITY_EDITOR_VIEWPORT);
     const auto* table = static_cast<const AeViewportService*>(entry.table);
     EXPECT_EQ(table->createView(nullptr), 0U) << "not a plugin's host table";
+    EXPECT_EQ(table->header.version, 2U);
+    EXPECT_EQ(table->header.structSize, sizeof(AeViewportService));
+    ASSERT_NE(table->setLines, nullptr);
+    EXPECT_EQ(table->setLines(nullptr, 0U, nullptr, 0U), AE_ERR_NOT_FOUND);
     UnregisterEditorPluginServices(services);
 }
 

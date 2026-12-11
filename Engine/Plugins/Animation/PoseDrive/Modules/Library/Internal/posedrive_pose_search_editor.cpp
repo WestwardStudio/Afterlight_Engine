@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_pose_search_editor.h"
+#include "posedrive_preview_trajectory.h"
 
 #include "posedrive_ae_clip.h"
 #include "posedrive_editor_io.h"
@@ -120,6 +121,16 @@ ae::Widget PoseSearchEditor::BuildPreview() {
     auto col=ae::VBox();
     if(m_view)col.Add(m_view.GetWidget(),ae::Slot::Fill());
     else col.Add(Dim("The viewport service is unavailable."),ae::Slot::Fill());
+    auto overlays = ae::HBox(10.0);
+    overlays.Padding(6.0);
+    m_trajectoryBox = ae::CheckBox("Trajectory", true);
+    m_trajectoryBox.Enabled(m_view.SupportsLines());
+    m_trajectoryBox.Tooltip("Show trajectory position and facing at the Schema's sample times");
+    m_bonesBox = ae::CheckBox("Bones", true);
+    overlays.Add(m_trajectoryBox, Center());
+    overlays.Add(m_bonesBox, Center());
+    overlays.Add(Dim("Blue: past  |  Orange: future"), Center());
+    col.Add(overlays);
     auto transport=ae::HBox(6.0);transport.Padding(6.0);
     const auto weak=weak_from_this();
     m_play=ae::ToolButton("pause","Play or pause animation preview");
@@ -536,13 +547,18 @@ void PoseSearchEditor::LoadPreview() {
 }
 
 void PoseSearchEditor::TickPreview() {
-    if(!m_previewClip){m_view.SetBones({});if(m_clock)m_clock.Text("0.00 / 0.00 s");if(m_play)m_play.Icon(m_playing?"pause":"play");return;}
+    if(!m_previewClip){m_view.SetLines({});m_view.SetBones({});if(m_clock)m_clock.Text("0.00 / 0.00 s");if(m_play)m_play.Icon(m_playing?"pause":"play");return;}
     const auto now=std::chrono::steady_clock::now();
     const double dt=m_ticked?std::min(0.25,std::chrono::duration<double>(now-m_lastTick).count()):0.0;
     m_lastTick=now;m_ticked=true;
     const double duration=std::max(0.001,m_previewClip->Duration());
     if(m_playing&&!m_seeking){m_time+=dt;if(m_previewLooping)m_time=std::fmod(m_time,duration);else m_time=std::min(m_time,duration);}
-    auto pose=Api::SamplePose(*m_previewClip,m_time,m_previewLooping);
+    m_view.SetLines(m_view.SupportsLines() && m_trajectoryBox.IsChecked()
+        ? PreviewTrajectory(*m_previewClip, m_document.Schema(), m_time, m_previewLooping, 0.0F,
+                            m_previewMirrored && m_previewMirrorX, m_previewMirrored && !m_previewMirrorX)
+        : std::vector<AeViewLine>{});
+    auto pose=m_bonesBox.IsChecked() ? Api::SamplePose(*m_previewClip,m_time,m_previewLooping)
+                                     : std::vector<Api::PosedJoint>{};
     if(m_previewMirrored)Api::MirrorPreviewPose(pose,m_previewClip->Bones(),m_previewMirrorPairs,m_previewMirrorX);
     std::vector<AeViewBone> bones;bones.reserve(pose.size());
     float ox=0.0F,oz=0.0F;

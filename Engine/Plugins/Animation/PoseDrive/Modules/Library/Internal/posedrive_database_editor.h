@@ -107,7 +107,7 @@ private:
     void LoadPreviewClip();
     [[nodiscard]] std::vector<AeViewBone> PreviewBones() const;
     /// The root's path at the offsets of the schema's trajectory channels around the previewed pose: what the search reads.
-    [[nodiscard]] std::vector<AeViewBone> TrajectoryViewBones() const;
+    [[nodiscard]] std::vector<AeViewLine> PreviewLines() const;
     /// `clip` posed at `time` as view bones, standing at `offsetX` with its root's ground position taken out. `look`:
     /// 0 the preview (joints the schema reads in the accent colour), 1 a ghost, 2 the picked ghost.
     [[nodiscard]] std::vector<AeViewBone> PoseBones(const PoseClip& clip, double time, bool looping, float offsetX, int look) const;
@@ -126,7 +126,6 @@ private:
     [[nodiscard]] std::shared_ptr<const PoseDatabase> BuiltDatabase(std::string& problem);
     [[nodiscard]] std::shared_ptr<const PoseClip> ClipOfAsset(AssetId clip);
     [[nodiscard]] std::vector<AeViewBone> GhostBones() const;
-    [[nodiscard]] std::vector<AeViewBone> TrajectoryBones(const PoseClip& clip, const Match& match, float offsetX, bool picked) const;
 
     std::string m_path;
     PoseDatabaseDocument m_document;
@@ -167,7 +166,7 @@ private:
     ae::Widget m_playButton;
     ae::Widget m_scrubber;
     ae::Widget m_clock;
-    ae::Widget m_trajectoryBox;
+    ae::Widget m_trajectoryBox, m_bonesBox;
     ae::Widget m_idField;
     ae::Widget m_rateField;
     ae::Widget m_rootField;

@@ -83,6 +83,7 @@ private:
     std::vector<std::pair<std::string, std::string>> m_previewMirrorPairs;
     std::string m_filterTag;
     ae::View m_view;
+    ae::Widget m_trajectoryBox, m_bonesBox;
     std::shared_ptr<MovementPane> m_movement;
     ae::Table m_clips;
     ae::Widget m_tags, m_play, m_scrubber, m_clock, m_save, m_undo, m_redo, m_status, m_clipSummary;
