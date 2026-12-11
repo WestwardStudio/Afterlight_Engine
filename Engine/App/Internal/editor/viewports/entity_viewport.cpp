@@ -88,7 +88,7 @@ std::uint64_t EntityViewport::Render(const Math::Vector2& availableSize,
     if (overlayState.hostDrawsGizmos && !lookThroughCamera.has_value()) {
         m_interaction.ExportSceneDepthForHost(m_surface, overlayState, width, height);
     } else {
-        overlayState.sceneDepth.clear();
+        overlayState.sceneDepth.reset();
         overlayState.sceneDepthWidth = overlayState.sceneDepthHeight = 0;
     }
 

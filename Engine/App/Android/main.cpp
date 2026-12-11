@@ -76,6 +76,16 @@ struct Host {
         Cancel(); touch.reset();
         if (engine) { engine->Shutdown(); engine.reset(); }
     }
+    bool recoveryAttempted = false;
+    void RecoverGraphics() {
+        Stop();
+        cube = label = AE::Scene::kInvalidEntity;
+        presentationBaseline = frameAttempts = 0U;
+        frameReported = previousTouch = false;
+        if (recoveryAttempted) { Fail("repeated EGL context loss"); return; }
+        recoveryAttempted = true;
+        Start();
+    }
     void UpdateDemo() {
         auto& services = engine->GetServices();
         auto& entities = services.GetEntityManager();
@@ -98,6 +108,7 @@ struct Host {
             diagnostics.glDrawCallsIssued > 0U) {
             __android_log_print(ANDROID_LOG_INFO, "AfterlightEngine", "AE_ANDROID_RENDERED");
             frameReported = true;
+            recoveryAttempted = false;
         }
         if (label == AE::Scene::kInvalidEntity) return;
         auto& text = entities.GetComponent<AE::Scene::UITextComponent>(label);
@@ -192,8 +203,8 @@ void Command(android_app* app, int32_t command) {
         if (host.engine) {
             auto* window = dynamic_cast<AE::Window::AndroidWindowManager*>(&host.engine->GetServices().GetWindowManager());
             if (window == nullptr || !window->AttachNativeWindow(app->window)) {
-                __android_log_print(ANDROID_LOG_ERROR, "AfterlightEngine", "EGL context recovery failed; runtime stopped");
-                host.Stop(); host.Fail("EGL context recovery failed");
+                __android_log_print(ANDROID_LOG_ERROR, "AfterlightEngine", "EGL context recovery failed; restarting runtime");
+                host.RecoverGraphics();
             } else __android_log_print(ANDROID_LOG_INFO, "AfterlightEngine", "AE_ANDROID_SURFACE_ATTACHED");
         } else host.Start();
         break;
@@ -246,6 +257,21 @@ void ExtractProject(android_app* app) {
         return true;
     };
     if (!safe(manifest)) throw std::runtime_error("Invalid manifest path");
+    std::string revision;
+    if (auto* asset = AAssetManager_open(app->activity->assetManager, "project-content.sha256", AASSET_MODE_BUFFER)) {
+        std::array<char, 64> data{};
+        if (AAsset_getLength64(asset) == 64 && AAsset_read(asset, data.data(), data.size()) == 64)
+            revision.assign(data.data(), data.size());
+        AAsset_close(asset);
+    }
+    const std::filesystem::path installed = "cooked-project";
+    std::string previous;
+    std::ifstream("installed-project.sha256") >> previous;
+    if (!revision.empty() && previous == revision && std::filesystem::is_regular_file(installed / manifest) &&
+        std::filesystem::is_regular_file(installed / "cooked.json")) {
+        cookedProject = std::filesystem::absolute(installed / manifest);
+        return;
+    }
     const std::filesystem::path stage = "cooked-project-extracting";
     std::filesystem::remove_all(stage); std::filesystem::create_directory(stage);
     std::uint64_t total = 0;
@@ -271,11 +297,25 @@ void ExtractProject(android_app* app) {
             output.write(buffer.data(),chunk); copied += chunk;
         }
         AAsset_close(asset);
+        output.close();
         if (chunk < 0 || copied != bytes || !output) throw std::runtime_error("Project extraction failed");
     }
     if (!std::filesystem::is_regular_file(stage/manifest) || !std::filesystem::is_regular_file(stage/"cooked.json"))
         throw std::runtime_error("Cooked project metadata missing");
-    std::filesystem::remove_all("cooked-project"); std::filesystem::rename(stage,"cooked-project");
+    std::filesystem::remove("installed-project.sha256");
+    const std::filesystem::path backup = "cooked-project-previous";
+    if (std::filesystem::exists(installed)) {
+        std::filesystem::remove_all(backup);
+        std::filesystem::rename(installed, backup);
+    }
+    try {
+        std::filesystem::rename(stage, installed);
+    } catch (const std::filesystem::filesystem_error&) {
+        if (std::filesystem::exists(backup)) std::filesystem::rename(backup, installed);
+        throw;
+    }
+    std::filesystem::remove_all(backup);
+    if (!revision.empty()) std::ofstream("installed-project.sha256") << revision;
     cookedProject = std::filesystem::absolute(std::filesystem::path("cooked-project")/manifest);
 }
 void CopyPlugins(android_app* app) {
@@ -387,16 +427,19 @@ extern "C" void android_main(android_app* app) {
     }
     while (app->destroyRequested == 0) {
         const bool active = host.engine && host.resumed && app->window != nullptr;
-        android_poll_source* source = nullptr;
-        const int result = ALooper_pollOnce(active ? 0 : -1, nullptr, nullptr, reinterpret_cast<void**>(&source));
-        if (result >= 0 && source != nullptr) source->process(app, source);
+        for (int dispatched = 0; dispatched < 16 && !app->destroyRequested; ++dispatched) {
+            android_poll_source* source = nullptr;
+            const int timeout = !active && dispatched == 0 ? -1 : 0;
+            if (ALooper_pollOnce(timeout, nullptr, nullptr, reinterpret_cast<void**>(&source)) < 0) break;
+            if (source != nullptr) source->process(app, source);
+        }
         if (app->destroyRequested != 0) break;
         if (host.engine && host.resumed && app->window != nullptr) {
             try {
                 host.engine->TickFrame(); host.UpdateDemo();
                 if (!host.engine->GetServices().GetWindowManager().IsValid()) {
-                    __android_log_print(ANDROID_LOG_ERROR, "AfterlightEngine", "EGL context lost; runtime stopped safely");
-                    host.Stop(); host.Fail("EGL context lost");
+                    __android_log_print(ANDROID_LOG_ERROR, "AfterlightEngine", "EGL context lost; restarting runtime");
+                    host.RecoverGraphics();
                 }
             }
             catch (const std::exception& error) {

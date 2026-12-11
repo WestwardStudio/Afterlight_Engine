@@ -9,6 +9,7 @@ AEActivity compiled from JAVA_SOURCES, with the resources (launcher icon) under 
 local debug key (created on first use) unless --keystore is given.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -182,6 +183,7 @@ def stage_cooked_project(manifest: Path, assets: Path, parser) -> list:
         parser.error("Missing or invalid cooked runtime file index; recook the project")
     total = 0
     lines = []
+    digest = hashlib.sha256(manifest.name.encode("utf-8") + b"\0")
     for name in sorted(names):
         relative = Path(name)
         if relative.is_absolute() or not relative.parts or any(part in {".", ".."} for part in relative.parts):
@@ -198,8 +200,14 @@ def stage_cooked_project(manifest: Path, assets: Path, parser) -> list:
         destination = assets / COOKED_ASSETS / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, destination)
+        digest.update(relative.as_posix().encode("utf-8") + b"\0")
+        digest.update(destination.stat().st_size.to_bytes(8, "big"))
+        with destination.open("rb") as staged:
+            while chunk := staged.read(1024 * 1024):
+                digest.update(chunk)
         lines.append(relative.as_posix())
     (assets / COOKED_INDEX).write_text(manifest.name + "\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    (assets / "project-content.sha256").write_text(digest.hexdigest(), encoding="ascii")
     return lines
 
 

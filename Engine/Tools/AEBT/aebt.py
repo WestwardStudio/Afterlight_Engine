@@ -448,7 +448,7 @@ class BuildCache:
             return False
 
         recorded = self.data.get(str(obj_file))
-        if recorded is not None and recorded.get("cmd") != cmd_str:
+        if recorded is None or recorded.get("cmd") != cmd_str or not dep_file.is_file():
             return False
 
         # Check source file mtime vs object file mtime
