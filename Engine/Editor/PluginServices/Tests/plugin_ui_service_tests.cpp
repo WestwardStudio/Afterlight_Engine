@@ -76,7 +76,10 @@ TEST(PluginUiService, APluginBuildsAPanelOutOfEditorWidgetsAndHearsTheirEvents) 
 
     const prism::Ref<prism::Widget> root = WidgetOfHandle(RootHandle());
     ASSERT_NE(root, nullptr);
-    ASSERT_EQ(root->children().size(), 6U);
+    ASSERT_EQ(root->children().size(), 7U);
+    EXPECT_TRUE(Noted("timeline tracks: ok"));
+    EXPECT_TRUE(Noted("bad timeline track: refused"));
+    EXPECT_TRUE(Noted("bad timeline time: refused"));
 
     auto* label = Child<prism::Label>(*root, 0U);
     auto* button = Child<prism::Button>(*root, 1U);
@@ -109,6 +112,19 @@ TEST(PluginUiService, APluginBuildsAPanelOutOfEditorWidgetsAndHearsTheirEvents) 
     EXPECT_EQ(Notes(), (std::vector<std::string>{"event 1 row=-1 value=0 text=", "event 3 row=-1 value=0 text=typed",
                                                   "event 2 row=2 value=0 text=", "event 5 row=1 value=0 text="}));
 
+    auto* timeline = Child<prism::Slider>(*root, 6U);
+    ASSERT_NE(timeline, nullptr);
+    timeline->arrange({0.0F, 0.0F, 400.0F, 80.0F});
+    Notes().clear();
+    EXPECT_FALSE(timeline->onMouseDown({{30.0F, 32.0F}, prism::MouseButton::Left}));
+    EXPECT_TRUE(Notes().empty()) << "the track headers are not part of the time axis";
+    EXPECT_TRUE(timeline->onMouseDown({{276.0F, 32.0F}, prism::MouseButton::Left}));
+    EXPECT_FLOAT_EQ(timeline->value(), 0.5F);
+    EXPECT_TRUE(timeline->onMouseMove({{420.0F, 32.0F}, prism::MouseButton::None}));
+    EXPECT_TRUE(timeline->onMouseUp({{420.0F, 32.0F}, prism::MouseButton::Left}));
+    EXPECT_EQ(Notes(), (std::vector<std::string>{"event 2 row=-1 value=0.5 text=", "event 2 row=-1 value=1 text=",
+                                                  "event 3 row=-1 value=1 text="}));
+
     // After the plugin unloads its widgets (kept alive here) answer nothing and its handles are gone.
     const AeWidget handle = RootHandle();
     Notes().clear();
@@ -117,6 +133,7 @@ TEST(PluginUiService, APluginBuildsAPanelOutOfEditorWidgetsAndHearsTheirEvents) 
     Notes().clear();
     button->onClick();
     table->onActivate(0);
+    timeline->onMouseDown({{180.0F, 32.0F}, prism::MouseButton::Left});
     EXPECT_EQ(table->cellText(0, 0), "");
     EXPECT_TRUE(Notes().empty()) << "no call into the unloaded library";
     UnregisterEditorPluginServices(services);

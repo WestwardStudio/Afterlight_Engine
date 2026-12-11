@@ -106,6 +106,20 @@ int32_t Initialize(const AeHost* host) {
     NoteResult("a box in itself", g_ui->add(host, root, root, nullptr) == AE_OK);
     NoteResult("a label in a label", g_ui->add(host, label, button, nullptr) == AE_OK);
 
+    if (g_ui->header.version >= 2U && g_ui->header.structSize >= sizeof(AeUiService)) {
+        const AeWidget timeline = g_ui->create(host, AE_WIDGET_TIMELINE);
+        const char* names[] = {"Recorded pose", "Animation"};
+        AeUiTimelineSpan span{sizeof(AeUiTimelineSpan), 1U, 2.0, 6.0, "Sprint", 1};
+        NoteResult("timeline tracks", g_ui->timelineSetTracks(host, timeline, 2.0, 6.0, names, 2U, &span, 1U) == AE_OK);
+        span.track = 2U;
+        NoteResult("bad timeline track", g_ui->timelineSetTracks(host, timeline, 2.0, 6.0, names, 2U, &span, 1U) == AE_OK);
+        span.track = 1U;
+        span.endSeconds = 7.0;
+        NoteResult("bad timeline time", g_ui->timelineSetTracks(host, timeline, 2.0, 6.0, names, 2U, &span, 1U) == AE_OK);
+        g_ui->setCallback(host, timeline, AE_EVENT_CHANGED, &OnEvent, nullptr);
+        g_ui->setCallback(host, timeline, AE_EVENT_COMMIT, &OnEvent, nullptr);
+        g_ui->add(host, root, timeline, nullptr);
+    }
     // Handles the plugin let go of keep working in their parent.
     g_ui->release(host, label);
     char line[64];

@@ -48,6 +48,7 @@ typedef int32_t AeWidgetKind;
 #define AE_WIDGET_SEPARATOR 15
 #define AE_WIDGET_SEGMENTED 16 /* a row of exclusive choices */
 #define AE_WIDGET_TABLE 17     /* rows and columns; the plugin answers for the cells */
+#define AE_WIDGET_TIMELINE 19 /* v2: read-only time tracks with a normalized scrubber */
 #define AE_WIDGET_STACK 18     /* children on top of each other, one shown (AE_NUM_SELECTED) */
 
 /* Text properties (setText / getText). */
@@ -152,6 +153,14 @@ typedef struct AeUiDialogButton {
     void* user;
 } AeUiDialogButton;
 
+typedef struct AeUiTimelineSpan {
+    uint32_t structSize;
+    uint32_t track;
+    double startSeconds, endSeconds; /* equal endpoints draw an event marker */
+    const char* label; /* copied by the host, optional */
+    int32_t accent; /* 0 neutral, 1 animation, 2 decision */
+} AeUiTimelineSpan;
+
 typedef struct AeUiService {
     AeServiceHeader header;
 
@@ -192,6 +201,10 @@ typedef struct AeUiService {
     /* A modal dialog around `content`; each button closes it after its callback. */
     AeResult (*showDialog)(const AeHost* host, const char* title, AeWidget content, const AeUiDialogButton* buttons,
                            uint32_t buttonCount, float width);
+    /* v2: names and spans are copied. Times are in seconds; widget VALUE and events are normalized 0..1. */
+    AeResult (*timelineSetTracks)(const AeHost* host, AeWidget widget, double startSeconds, double endSeconds,
+                                  const char* const* trackNames, uint32_t trackCount,
+                                  const AeUiTimelineSpan* spans, uint32_t spanCount);
 } AeUiService;
 
 #ifdef __cplusplus

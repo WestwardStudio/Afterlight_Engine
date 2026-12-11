@@ -4,6 +4,7 @@
 
 #include "plugin_host_context.h"
 #include "plugin_services_editor.h"
+#include "prism/Canvas.h"
 #include "prism/Containers.h"
 #include "prism/Controls.h"
 #include "prism/Layouts.h"
@@ -15,6 +16,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -27,6 +30,114 @@
 namespace AE::PluginServices {
 
 namespace {
+
+/// A scrub-only track panel. Reuse the slider's focus, drag capture and accessibility rather than inventing
+/// another input path. The label gutter never participates in scrubbing.
+class TrackTimeline final : public prism::Slider {
+public:
+    struct Span {
+        std::uint32_t track;
+        double start, end;
+        std::string label;
+        int accent;
+    };
+    TrackTimeline() : Slider(0.0F, 1.0F, 0.0F) {}
+    void Tracks(double begin, double end, std::vector<std::string> names, std::vector<Span> spans) {
+        const bool resize = m_names.size() != names.size();
+        m_begin = begin;
+        m_end = end;
+        m_names = std::move(names);
+        m_spans = std::move(spans);
+        if (resize) relayout();
+        invalidate();
+    }
+    prism::Vec2 measure(prism::Vec2) override {
+        return m_desired = constrain({240.0F, RowHeight() * static_cast<float>(1U + m_names.size())});
+    }
+    void paint(prism::Canvas& c) override {
+        const auto& t = prism::theme();
+        const float rowHeight = RowHeight();
+        const float left = Left(), right = Right();
+        const float width = right - left;
+        const double length = m_end - m_begin;
+        const auto x = [&](const double time) {
+            return left + static_cast<float>(length > 0.0 ? (time - m_begin) / length : 0.0) * width;
+        };
+        c.fillRect(m_rect, t.field);
+        for (std::size_t i = 0; i <= m_names.size(); ++i) {
+            const float y = m_rect.y + static_cast<float>(i) * rowHeight;
+            c.fillRect({m_rect.x, y, m_rect.w, rowHeight}, i == 0 ? t.header : (i % 2 ? t.panel : t.window));
+            c.fillRect({m_rect.x, y, left - m_rect.x, rowHeight}, t.header);
+            c.textIn(*t.small, {m_rect.x + 7.0F, y, left - m_rect.x - 9.0F, rowHeight},
+                     i == 0 ? "Time (s)" : m_names[i - 1U], t.textDim);
+            c.fillRect({m_rect.x, y + rowHeight - 1.0F, m_rect.w, 1.0F}, t.border);
+        }
+        if (width <= 1.0F) return;
+        c.pushClip({left, m_rect.y, width + 1.0F, m_rect.h});
+        if (length > 0.0) {
+            const double target = length / std::max(1.0F, width / 85.0F);
+            const double decade = std::pow(10.0, std::floor(std::log10(target)));
+            const double unit = target / decade;
+            const double step = decade * (unit < 2.0 ? 2.0 : unit < 5.0 ? 5.0 : 10.0);
+            const int decimals = step >= 1.0 ? 0 : std::min(6, static_cast<int>(std::ceil(-std::log10(step))));
+            const double startTick = std::ceil(m_begin / step) * step;
+            for (int i = 0; i < 128; ++i) {
+                const double tick = startTick + i * step;
+                if (!(tick <= m_end)) break;
+                const float at = x(tick);
+                c.fillRect({at, m_rect.y + rowHeight * 0.75F, 1.0F, m_rect.h - rowHeight * 0.75F}, t.border);
+                char label[32];
+                std::snprintf(label, sizeof(label), "%.*f", decimals, tick);
+                c.textIn(*t.small, {at + 4.0F, m_rect.y, 72.0F, rowHeight}, label, t.textDim);
+            }
+        }
+        bool hasContent = false;
+        for (const auto& span : m_spans) {
+            hasContent = true;
+            const float at = x(span.start);
+            const float y = m_rect.y + static_cast<float>(span.track + 1U) * rowHeight;
+            const prism::Color ink = span.accent == 2 ? prism::Color(234, 180, 90) :
+                                     span.accent == 1 ? prism::Color(99, 180, 191) : t.textDim;
+            if (span.start == span.end && span.accent == 2) {
+                c.fillRect({at - 1.0F, y + 4.0F, 2.0F, rowHeight - 8.0F}, ink);
+                c.fillRect({at - 3.0F, y + 4.0F, 6.0F, 3.0F}, ink);
+            } else {
+                const float w = std::max(2.0F, x(span.end) - at - 1.0F);
+                c.fillRoundRect({at, y + 3.0F, w, rowHeight - 6.0F}, 3.0F, ink.alpha(0.28F));
+                c.fillRect({at, y + 3.0F, 2.0F, rowHeight - 6.0F}, ink);
+                if (w > 22.0F && !span.label.empty()) {
+                    c.pushClip({at, y, w, rowHeight});
+                    c.textIn(*t.small, {at + 6.0F, y, w - 8.0F, rowHeight}, span.label, t.textBright);
+                    c.popClip();
+                }
+            }
+        }
+        if (hasContent) {
+            const float head = left + value() * width;
+            c.fillRect({head, m_rect.y + 2.0F, 1.0F, m_rect.h - 2.0F}, prism::Color(250, 117, 111));
+            c.fillRect({head - 3.0F, m_rect.y + 1.0F, 7.0F, 5.0F}, prism::Color(250, 117, 111));
+        }
+        c.popClip();
+        if (focused()) c.strokeRect(m_rect, t.highlight);
+    }
+    bool onMouseDown(const prism::MouseEvent& e) override {
+        return e.pos.x >= Left() && Right() > Left() && Slider::onMouseDown(Translate(e));
+    }
+    bool onMouseMove(const prism::MouseEvent& e) override { return Slider::onMouseMove(Translate(e)); }
+
+private:
+    [[nodiscard]] float Left() const { return m_rect.x + std::min(156.0F, m_rect.w * 0.40F); }
+    [[nodiscard]] float Right() const { return m_rect.right() - 4.0F; }
+    [[nodiscard]] static float RowHeight() { return std::max(24.0F, prism::theme().controlH); }
+    [[nodiscard]] prism::MouseEvent Translate(prism::MouseEvent e) const {
+        const float fraction = std::clamp((e.pos.x - Left()) / std::max(1.0F, Right() - Left()), 0.0F, 1.0F);
+        e.pos.x = m_rect.x + 2.0F + fraction * std::max(1.0F, m_rect.w - 4.0F);
+        return e;
+    }
+    double m_begin = 0.0, m_end = 0.0;
+    std::vector<std::string> m_names;
+    std::vector<Span> m_spans;
+};
 
 /// What a widget answers to: the plugin's callbacks. The widget's own events hold it, so they keep firing after the
 /// plugin released its handle, and stop (silently) once the plugin unloads.
@@ -356,6 +467,7 @@ bool EventFits(const AeWidgetKind kind, const AeEventKind event) {
         return event == AE_EVENT_CLICK || event == AE_EVENT_CHANGED;
     case AE_WIDGET_TEXT_INPUT:
     case AE_WIDGET_SLIDER:
+    case AE_WIDGET_TIMELINE:
         return event == AE_EVENT_CHANGED || event == AE_EVENT_COMMIT;
     case AE_WIDGET_CHECKBOX:
     case AE_WIDGET_COMBO:
@@ -403,6 +515,8 @@ prism::Ref<prism::Widget> MakeWidget(const AeWidgetKind kind) {
         return prism::make<prism::Slider>(0.0F, 1.0F, 0.0F);
     case AE_WIDGET_PROGRESS:
         return prism::make<prism::ProgressBar>();
+    case AE_WIDGET_TIMELINE:
+        return prism::make<TrackTimeline>();
     case AE_WIDGET_SEPARATOR:
         return prism::make<prism::Separator>(prism::Orientation::Horizontal);
     case AE_WIDGET_SEGMENTED:
@@ -1103,8 +1217,36 @@ AeResult ShowDialog(const AeHost* host, const char* title, const AeWidget conten
     return AE_OK;
 }
 
+AeResult TimelineSetTracks(const AeHost* host, const AeWidget handle, const double begin, const double end,
+                           const char* const* names, const std::uint32_t tracks,
+                           const AeUiTimelineSpan* spans, const std::uint32_t count) {
+    const auto ui = UiOf(host);
+    if (!ui || !OnUiThread()) return AE_ERR_DENIED;
+    auto* timeline = As<TrackTimeline>(Find(*ui, handle));
+    if (!timeline) return AE_ERR_NOT_FOUND;
+    if (!std::isfinite(begin) || !std::isfinite(end) || !std::isfinite(end - begin) || end < begin ||
+        tracks > 16U || count > 8192U || (tracks && !names) || (count && !spans)) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    std::vector<std::string> trackNames;
+    trackNames.reserve(tracks);
+    for (std::uint32_t i = 0; i < tracks; ++i) trackNames.emplace_back(Safe(names[i]));
+    std::vector<TrackTimeline::Span> blocks;
+    blocks.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& span = spans[i];
+        if (span.structSize < sizeof(AeUiTimelineSpan) || span.track >= tracks ||
+            !(span.startSeconds >= begin && span.endSeconds <= end && span.startSeconds <= span.endSeconds)) {
+            return AE_ERR_INVALID_ARGUMENT;
+        }
+        blocks.push_back({span.track, span.startSeconds, span.endSeconds, Safe(span.label), span.accent});
+    }
+    timeline->Tracks(begin, end, std::move(trackNames), std::move(blocks));
+    return AE_OK;
+}
+
 const AeUiService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeUiService)), 1U},
+    {static_cast<std::uint32_t>(sizeof(AeUiService)), 2U},
     &Create,
     &Release,
     &Add,
@@ -1122,6 +1264,7 @@ const AeUiService kTable{
     &ShowMenu,
     &ShowSearchMenu,
     &ShowDialog,
+    &TimelineSetTracks,
 };
 
 } // namespace

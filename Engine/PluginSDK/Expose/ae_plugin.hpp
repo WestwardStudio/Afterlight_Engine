@@ -244,7 +244,7 @@ class Widget {
 public:
     Widget() = default;
     explicit Widget(const AeWidgetKind kind) {
-        if (Plugin::Ui() != nullptr) {
+        if (kind != 0 && Plugin::Ui() != nullptr) {
             Adopt(Plugin::Ui()->create(Plugin::Host(), kind));
         }
     }
@@ -531,6 +531,24 @@ inline Widget Slider(const double lo, const double hi, const double value) {
     widget.Range(lo, hi).Value(value);
     return widget;
 }
+class Timeline final : public Widget {
+public:
+    Timeline() : Widget(Supported() ? AE_WIDGET_TIMELINE : 0) {}
+    [[nodiscard]] static bool Supported() noexcept {
+        const auto* ui = Plugin::Ui();
+        return ui && ui->header.version >= 2U && ui->header.structSize >= sizeof(AeUiService) &&
+               ui->timelineSetTracks != nullptr;
+    }
+    void Tracks(const double start, const double end, const std::vector<const char*>& names,
+                const std::vector<AeUiTimelineSpan>& spans) const {
+        if (*this && Supported()) {
+            Plugin::Ui()->timelineSetTracks(Plugin::Host(), Id(), start, end, names.data(),
+                                          static_cast<std::uint32_t>(names.size()), spans.data(),
+                                          static_cast<std::uint32_t>(spans.size()));
+        }
+    }
+};
+
 inline Widget Progress() {
     return Widget(AE_WIDGET_PROGRESS);
 }

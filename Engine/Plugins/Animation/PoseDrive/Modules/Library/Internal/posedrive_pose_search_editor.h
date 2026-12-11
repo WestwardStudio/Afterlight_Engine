@@ -56,6 +56,8 @@ private:
     void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
     void RefreshReplay();
+    void RefreshReplayTimeline();
+    void SeekReplayTimeline(float fraction);
     void RememberReplayDecision(std::uint64_t ordinal, double seconds);
     void ShowReplayPanel(bool show);
     void SelectClip(int row);
@@ -113,6 +115,8 @@ private:
     ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
                m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack,
                m_replayTrajectories;
+    ae::Timeline m_replayTimeline;
+    std::uint64_t m_timelineOldest = 0U, m_timelineNewest = 0U;
     AeViewportReplayInfo m_replayInfo{};
     std::uint64_t m_replayOrdinal = 0U;
     struct ReplayDecision final {

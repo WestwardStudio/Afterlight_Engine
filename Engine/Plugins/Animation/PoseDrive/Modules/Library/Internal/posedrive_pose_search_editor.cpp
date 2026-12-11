@@ -23,6 +23,10 @@ ae::Widget Row(const std::string& name,const ae::Widget& field) {
     auto row=ae::HBox(8.0);auto label=ae::Label(name);label.FixedWidth(100.0).Color("dim");
     row.Add(label,Center());row.Add(field,ae::Slot::Fill().Stretch(1.0F));return row;
 }
+const std::vector<const char*>& ReplayTrackNames() {
+    static const std::vector<const char*> names{"Character", "    Animation clip", "    Pose Search"};
+    return names;
+}
 std::string TimeText(double value) { char b[40];std::snprintf(b,sizeof(b),"%.2f s",value);return b; }
 template<class F> auto Guard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
     return [weak,fn=std::move(fn)](auto&&... args) {
@@ -240,6 +244,8 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
                     self.m_replayUnavailable = false;
                     if (self.m_replayView.SupportsReplay()) {
                         self.m_replayDecisions.clear();
+                        self.m_timelineOldest = self.m_timelineNewest = 0U;
+                        self.m_replayTimeline.Tracks(0.0, 0.0, ReplayTrackNames(), {});
                         self.m_replayInfo = {};
                         self.m_replayUnavailable = !self.m_replayView.StartReplay(
                             source->owner.index, source->owner.generation,
@@ -366,7 +372,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     }
     if (m_replayView.SupportsReplay()) {
         m_replayPanel = ae::VBox(6.0);
-        m_replayPanel.Add(Heading("Character  /  AnimGraph  /  Pose Search"));
+        m_replayPanel.Add(Heading("Full Replay"));
         m_replayStatus = Dim("Start a live capture with a supported character.");
         m_replayPanel.Add(m_replayStatus);
         m_replayPoseTrack = Dim("Character / Final pose");
@@ -424,9 +430,18 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         transport.Add(m_replayBack,Center());
         transport.Add(m_replayNext,Center());
         transport.Add(m_replayFollow,Center());
-        transport.Add(m_replaySlider,ae::Slot::Fill().Stretch(1.0F));
+        if (m_replayTimeline) {
+            m_replayTimeline.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event& event) {
+                self.SeekReplayTimeline(event.value);
+            }));
+            m_replayTimeline.Tooltip("Drag to scrub the recorded pose. Gold ticks mark Pose Search switches.");
+            m_replayTimeline.Tracks(0.0, 0.0, ReplayTrackNames(), {});
+        } else {
+            transport.Add(m_replaySlider,ae::Slot::Fill().Stretch(1.0F));
+        }
         transport.Add(m_replayClock,Center());
         m_replayPanel.Add(transport);
+        if (m_replayTimeline) m_replayPanel.Add(m_replayTimeline);
         if (m_replayView.SupportsReplayTrajectories()) {
             auto overlay = ae::HBox(8.0);
             m_replayTrajectories = ae::CheckBox("Trajectories", true);
@@ -501,6 +516,7 @@ void PoseSearchEditor::RefreshReplay() {
     m_replayFollow.Enabled(hasFrames && m_replayOrdinal != 0U);
     m_replayPlay.Enabled(hasFrames && !m_replayInfo.recording && m_replayInfo.oldest < m_replayInfo.newest)
                 .Text(m_replayPlaying ? "Pause replay" : "Play replay");
+    RefreshReplayTimeline();
     m_replaySlider.Enabled(hasFrames && m_replayInfo.oldest < m_replayInfo.newest);
     m_replaySettingSlider = true;
     m_replaySlider.Value(m_replayInfo.newest > m_replayInfo.oldest ?
@@ -514,6 +530,81 @@ void PoseSearchEditor::RefreshReplay() {
         : hasFrames ? (m_replayInfo.meshCount != 0U ? "Recorded final pose. Scrub to inspect the matching decision."
                                                  : "Recorded final skeleton. This owner has no replay mesh.")
         : "Start capture to record a character's final pose.");
+}
+
+void PoseSearchEditor::SeekReplayTimeline(const float fraction) {
+    if (m_replayDecisions.empty() || !std::isfinite(fraction)) return;
+    const auto begin = m_replayDecisions.begin(), end = m_replayDecisions.end();
+    m_replayPlaying = false;
+    if (fraction <= 0.0F) {
+        m_replayOrdinal = begin->ordinal;
+    } else if (fraction >= 1.0F) {
+        m_replayOrdinal = m_replayDecisions.back().ordinal;
+    } else {
+        const double seconds = std::lerp(begin->seconds, m_replayDecisions.back().seconds, fraction);
+        auto at = std::lower_bound(begin, end, seconds,
+            [](const ReplayDecision& frame, const double time) { return frame.seconds < time; });
+        if (at == end || (at != begin && seconds - std::prev(at)->seconds <= at->seconds - seconds)) --at;
+        m_replayOrdinal = at->ordinal;
+    }
+    RefreshLiveTrace();
+}
+
+void PoseSearchEditor::RefreshReplayTimeline() {
+    if (!m_replayTimeline) return;
+    const auto oldest = m_replayInfo.oldest, newest = m_replayInfo.newest;
+    const bool hasRange = m_replayDecisions.size() > 1U;
+    const double begin = m_replayDecisions.empty() ? 0.0 : m_replayDecisions.front().seconds;
+    const double end = m_replayDecisions.empty() ? 0.0 : m_replayDecisions.back().seconds;
+    if (m_timelineOldest != oldest || m_timelineNewest != newest) {
+        m_timelineOldest = oldest;
+        m_timelineNewest = newest;
+        std::vector<AeUiTimelineSpan> spans;
+        std::map<ClipGuid, std::string> names;
+        if (oldest && !m_replayDecisions.empty()) {
+            spans.push_back({sizeof(AeUiTimelineSpan), 0U, begin, end, "Recorded final pose", 0});
+            for (const auto& clip : m_document.Clips()) {
+                if (clip.clip && !clip.name.empty()) names.try_emplace(clip.clip, clip.name);
+            }
+            for (const auto& sample : m_replayDecisions) {
+                if (!sample.decision) continue;
+                const auto& frame = *sample.decision;
+                for (const auto* row : {&frame.continuing, &frame.selected}) {
+                    if (row->clip && !row->clipId.empty() && !names.contains(row->clip)) {
+                        const auto name = ParseBuiltClipId(row->clipId)
+                            ? row->clipId.substr(0U, row->clipId.rfind('@')) : row->clipId;
+                        names.try_emplace(row->clip, name);
+                    }
+                }
+            }
+            ClipGuid active = 0U;
+            double clipStart = begin;
+            const auto closeClip = [&](const double time) {
+                if (!active) return;
+                const auto it = names.try_emplace(active, "Clip " + std::to_string(active)).first;
+                spans.push_back({sizeof(AeUiTimelineSpan), 1U, clipStart, time, it->second.c_str(), 1});
+            };
+            const PoseSearchTraceFrame* previous = nullptr;
+            for (const auto& sample : m_replayDecisions) {
+                const auto* frame = sample.decision.get();
+                const ClipGuid playing = frame ? frame->playingClip : 0U;
+                if (playing != active) {
+                    closeClip(sample.seconds);
+                    active = playing;
+                    clipStart = sample.seconds;
+                }
+                // One marker per observed runtime switch, not a marker on every rendered frame that shared it.
+                if (frame && frame != previous && frame->switched) {
+                    spans.push_back({sizeof(AeUiTimelineSpan), 2U, sample.seconds, sample.seconds, nullptr, 2});
+                }
+                previous = frame;
+            }
+            closeClip(end);
+        }
+        m_replayTimeline.Tracks(begin, end, ReplayTrackNames(), spans);
+    }
+    m_replayTimeline.Enabled(hasRange && end > begin).Value(end > begin
+        ? std::clamp((m_replayInfo.seconds - begin) / (end - begin), 0.0, 1.0) : 0.0);
 }
 
 PoseSearchEditor::~PoseSearchEditor() { StopLiveTrace(); }
