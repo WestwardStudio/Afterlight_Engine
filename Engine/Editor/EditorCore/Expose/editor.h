@@ -808,6 +808,8 @@ public:
         // drawing the viewport, never authored by the user.
         bool entityAuthoringView = false;
         std::array<float, 3> studioTarget{0.0F, 1.0F, 0.0F};
+        // Camera-only translation for a moving replay subject. Keeps recorded world motion intact.
+        std::array<float, 3> studioFollowOffset{};
         float studioRadius = 1.5F;
         std::uint32_t studioFramingSerial = 0U;
         /// A zoom the host asked for (a button, not the wheel or a pinch): dolly by `studioZoomNotches` once per serial.

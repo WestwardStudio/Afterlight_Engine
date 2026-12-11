@@ -17,6 +17,7 @@
 #include "prism/EngineView.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -51,6 +52,7 @@ struct ReplayRec final {
     AeViewportReplayRecorded callback = nullptr;
     void* user = nullptr;
     std::uint64_t displayed = 0U, applied = 0U;
+    std::array<float, 3> followOffset{};
     double originTime = 0.0;
     Math::Vector3 origin{};
     bool recording = true;
@@ -247,6 +249,10 @@ AeResult ShowReplay(const AeHost* host, const AeWidget handle, const std::uint64
     if (!out) return AE_ERR_INVALID_ARGUMENT;
     auto& replay = *view->replay;
     const auto* pose = replay.buffer.Find(ordinal, replay.displayed);
+    replay.followOffset = pose ? std::array{pose->world.worldPosition.x - replay.origin.x,
+                                            pose->world.worldPosition.y - replay.origin.y,
+                                            pose->world.worldPosition.z - replay.origin.z}
+                               : std::array<float, 3>{};
     *out = {replay.buffer.Oldest(), replay.buffer.Newest(), replay.displayed, pose ? pose->renderedFrame : 0U,
             pose ? pose->seconds : 0.0, replay.recording ? 1 : 0, static_cast<std::uint32_t>(replay.rig.bones.size()),
             static_cast<std::uint32_t>(replay.meshes.size())};
@@ -407,6 +413,7 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
         const float scale =
             std::isfinite(input.dpiScale) && input.dpiScale > 0.0F ? std::clamp(input.dpiScale, 0.25F, 8.0F) : 1.0F;
         Math::Vector2 used{0.0F, 0.0F};
+        view->session.overlay.studioFollowOffset = view->replay ? view->replay->followOffset : std::array<float, 3>{};
         const std::uint64_t texture = editor.RenderStudioPreview(
             view->session, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
             used, input, view->replay ? ReplayBones(*view->replay) : view->bones, view->lines, [view](Core::EngineServices& services) {
