@@ -95,8 +95,9 @@ private:
     void ShowRoleMenu(int row, float x, float y);
     void ShowClipMenu(int row, float x, float y);
     void ShowContactsMenu(int row, float x, float y);
-    void ShowConditionsMenu(float x, float y);
-    void ShowLinksMenu(float x, float y);
+    void ShowConditionMenu(int row, float x, float y);
+    void ShowLinkMenu(int row, float x, float y);
+    void ShowTestResult();
 
     void AskText(const std::string& title, const std::string& label, const std::string& initial, const std::string& accept,
                  std::function<void(const std::string&)> onAccepted);
@@ -161,6 +162,8 @@ private:
     ae::Table m_roles;
     ae::Table m_conditions;
     ae::Table m_links;
+    ae::Widget m_conditionsHint;
+    ae::Widget m_linksHint;
     ae::Widget m_correctionLabel;
     ae::Widget m_directedSetupButton;
     ae::Widget m_directedExitsButton;
@@ -174,6 +177,7 @@ private:
     bool m_syncingVariants = false;
     ae::Widget m_libraryCombo;
     ae::Widget m_testResult;
+    ae::Widget m_testState;
     ae::Table m_problems;
     ae::Widget m_problemSummary;
     ae::Widget m_playButton;

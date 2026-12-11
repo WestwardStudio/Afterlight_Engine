@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <limits>
 #include <numbers>
+#include <sstream>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -119,21 +120,6 @@ template <class F>
         }
     };
 }
-
-/// "partner.distance 0 .. 2.5", "partner.distance up to 2", "env.slope from 10".
-[[nodiscard]] std::string DescribeCondition(const TraversalCondition& condition) {
-    if (condition.hasMin && condition.hasMax) {
-        return condition.name + " " + FormatNumber(condition.min) + " .. " + FormatNumber(condition.max);
-    }
-    if (condition.hasMin) {
-        return condition.name + " from " + FormatNumber(condition.min);
-    }
-    if (condition.hasMax) {
-        return condition.name + " up to " + FormatNumber(condition.max);
-    }
-    return condition.name;
-}
-
 
 [[nodiscard]] std::string Point(const Math::Vector3& v) {
     return FormatNumber(v.x) + ", " + FormatNumber(v.y) + ", " + FormatNumber(v.z);
@@ -370,29 +356,58 @@ ae::Widget InteractionEditor::BuildRulesPane() {
     const std::weak_ptr<InteractionEditor> weak = weak_from_this();
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
-    column.Add(Heading("Fits when"));
-    column.Add(Dim("All the conditions must hold; none means anywhere. Click for the menu."));
+    // One scrollable table at a time. Both must still be actionable when they have zero rows.
+    ae::Widget header = ae::HBox(4.0);
+    ae::Widget selector = ae::Segmented({"Conditions", "Contact links"}, 0);
+    header.Add(selector, Centre());
+    header.Add(ae::HBox(), ae::Slot::Fill());
+    ae::Widget add = ae::ToolButton("plus", "Add to the visible list", "Add condition");
+    header.Add(add, Centre());
+    column.Add(header);
+    ae::Widget pages = ae::Stack();
+    ae::Widget conditionsPage = ae::VBox(3.0);
+    m_conditionsHint = Dim("");
+    conditionsPage.Add(m_conditionsHint);
     m_conditions.Columns({{"name", "Number", 150.0F, 80.0F, AE_ALIGN_START}, {"range", "Range", 170.0F, 80.0F, AE_ALIGN_START}});
     m_conditions.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int col) { return self.ConditionCell(row, col); }));
     m_conditions.Sortable(false);
-    m_conditions.OnCellClick(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowConditionsMenu(event.x, event.y); }));
-    m_conditions.OnContext(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowConditionsMenu(event.x, event.y); }));
-    column.Add(m_conditions, ae::Slot::Fill());
-    column.Add(Heading("Links"));
-    column.Add(Dim("Two contacts of two roles that should meet; the followers are moved to the leader's."));
+    const auto conditionActions = Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowConditionMenu(event.row, event.x, event.y); });
+    m_conditions.OnCellClick(conditionActions).OnContext(conditionActions);
+    conditionsPage.Add(m_conditions, ae::Slot::Fill());
+    pages.Add(conditionsPage);
+
+    ae::Widget linksPage = ae::VBox(3.0);
+    m_linksHint = Dim("");
+    linksPage.Add(m_linksHint);
     m_links.Columns({{"from", "From", 120.0F, 60.0F, AE_ALIGN_START}, {"to", "To", 120.0F, 60.0F, AE_ALIGN_START}, {"weight", "Weight", 60.0F, 40.0F, AE_ALIGN_END}});
     m_links.Cells(Guard(weak, [](InteractionEditor& self, const int row, const int col) { return self.LinkCell(row, col); }));
     m_links.Sortable(false);
-    m_links.OnCellClick(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowLinksMenu(event.x, event.y); }));
-    m_links.OnContext(Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowLinksMenu(event.x, event.y); }));
-    column.Add(m_links, ae::Slot::Fill());
+    const auto linkActions = Guard(weak, [](InteractionEditor& self, const ae::Event& event) { self.ShowLinkMenu(event.row, event.x, event.y); });
+    m_links.OnCellClick(linkActions).OnContext(linkActions);
+    linksPage.Add(m_links, ae::Slot::Fill());
     ae::Widget correction = ae::HBox(6.0);
     m_correctionLabel = Dim("", "regular");
     correction.Add(m_correctionLabel, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
-    ae::Widget edit = ae::ToolButton("settings", "Which part of the clip the last offset to the anchors is worked off over", "Correction");
+    ae::Widget edit = ae::ToolButton("settings", "Adjust when the roles move into their contact anchors", "Correction");
     edit.OnClick(Guard(weak, [](InteractionEditor& self) { self.CorrectionDialog(); }));
     correction.Add(edit, Centre());
-    column.Add(correction);
+    linksPage.Add(correction);
+    pages.Add(linksPage);
+    column.Add(pages, ae::Slot::Fill());
+    // Dispatch against the visible page, including when the selected list is empty.
+    add.OnClick(Guard(weak, [pages](InteractionEditor& self) {
+        if (pages.SelectedIndex() == 1) {
+            self.LinkDialog(-1);
+        } else {
+            self.ConditionDialog(-1);
+        }
+    }));
+    selector.OnChanged(Guard(weak, [pages, add](InteractionEditor&, const ae::Event& event) {
+        ae::Widget stack = pages;
+        ae::Widget button = add;
+        stack.Selected(event.row == 1 ? 1 : 0);
+        button.Text(event.row == 1 ? "Add link" : "Add condition");
+    }));
     return column;
 }
 
@@ -488,7 +503,9 @@ ae::Widget InteractionEditor::BuildTestPane() {
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
     ae::Widget leaderControls = ae::VBox(4.0);
-    leaderControls.Add(Dim("Saved test setup").Tooltip("Test placement is saved separately. It does not change the role anchors or rules."));
+    m_testState = Dim("");
+    m_testState.Tooltip("Save stores test values in project data, separate from authored role anchors and rules.");
+    leaderControls.Add(m_testState);
     leaderControls.Add(Heading("Leader"));
     ae::Widget partnerControls = ae::VBox(4.0);
     partnerControls.Add(Heading("Partner"));
@@ -496,9 +513,11 @@ ae::Widget InteractionEditor::BuildTestPane() {
         const float value = part == 0 ? m_testSetup.leader.position.x : part == 1 ? m_testSetup.leader.position.z : m_testSetup.leader.yaw;
         ae::Widget input = ae::TextInput(FormatNumberInput(value), "0");
         input.OnChanged(Guard(weak, [part](InteractionEditor& self, const ae::Event& event) {
+            self.SetStatus({});
             float parsed = 0.0F;
             self.m_invalidLeaderFields[static_cast<std::size_t>(part)] = !ParseFloat(event.text, parsed);
             if (self.m_invalidLeaderFields[static_cast<std::size_t>(part)]) {
+                self.m_testStale = true;
                 return;
             }
             (part == 0 ? self.m_testSetup.leader.position.x : part == 1 ? self.m_testSetup.leader.position.z : self.m_testSetup.leader.yaw) = parsed;
@@ -514,6 +533,7 @@ ae::Widget InteractionEditor::BuildTestPane() {
                             const std::function<void(InteractionEditor&, float)>& set) {
         ae::Widget input = ae::Slider(low, high, value);
         input.OnChanged(Guard(weak, [set](InteractionEditor& self, const ae::Event& event) {
+            self.SetStatus({});
             set(self, static_cast<float>(event.value));
             self.PlacePartner();
             self.m_testStale = true;
@@ -528,15 +548,20 @@ ae::Widget InteractionEditor::BuildTestPane() {
     slider("Partner distance", 0.0, InteractionTestSetup::kMaximumDistance, m_testSetup.distance, &InteractionEditor::m_distanceLabel, [](InteractionEditor& self, const float v) { self.m_testSetup.distance = v; });
     slider("Partner bearing", -InteractionTestSetup::kMaximumAngle, InteractionTestSetup::kMaximumAngle, m_testSetup.bearing, &InteractionEditor::m_bearingLabel, [](InteractionEditor& self, const float v) { self.m_testSetup.bearing = v; });
     slider("Partner facing", -InteractionTestSetup::kMaximumAngle, InteractionTestSetup::kMaximumAngle, m_testSetup.facing, &InteractionEditor::m_facingLabel, [](InteractionEditor& self, const float v) { self.m_testSetup.facing = v; });
+    ae::Widget result = ae::HBox(4.0);
+    m_testResult = Heading("");
+    result.Add(m_testResult, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    ae::Widget why = ae::ToolButton("info", "Explain the live test result", "Why?");
+    why.OnClick(Guard(weak, [](InteractionEditor& self) { self.ShowTestResult(); }));
+    result.Add(why, Centre());
+    column.Add(result);
+    column.Add(ae::Separator());
     column.Add(leaderControls);
     column.Add(ae::Separator());
     column.Add(partnerControls);
     PlacePartner();
     m_numberRows = ae::VBox(4.0);
     column.Add(m_numberRows);
-    m_testResult = ae::Label("");
-    m_testResult.Font("semibold");
-    column.Add(m_testResult);
     return column;
 }
 
@@ -677,6 +702,8 @@ void InteractionEditor::Refresh() {
         m_problemSummary.Text(summary);
         const CorrectionWindow& window = m_document.Set().correction;
         m_correctionLabel.Text("Correction window: " + FormatNumber(window.from) + " .. " + FormatNumber(window.to) + " of the clip");
+        m_conditionsHint.Text(m_document.Set().start.empty() ? "No conditions. Any starting position is allowed." : "All conditions must pass. Select a row to edit.");
+        m_linksHint.Text(m_document.Set().links.empty() ? "No links. Add a link to align two role contacts." : "Select a link to edit its contacts or weight.");
         m_conditions.Rows(static_cast<int>(m_document.Set().start.size())).Refresh();
         m_links.Rows(static_cast<int>(m_document.Set().links.size())).Refresh();
     }
@@ -695,6 +722,7 @@ void InteractionEditor::RebuildNumbersStrip() {
         const auto found = m_testSetup.graphNumbers.find(name);
         ae::Widget field = ae::TextInput(found == m_testSetup.graphNumbers.end() ? std::string{} : FormatNumberInput(found->second), "not set");
         field.OnChanged(Guard(weak, [name](InteractionEditor& self, const ae::Event& event) {
+            self.SetStatus({});
             double value = 0.0;
             if (ParseNumber(event.text, value)) {
                 self.m_testSetup.graphNumbers[name] = value;
@@ -728,7 +756,34 @@ void InteractionEditor::RunTest() {
     } else {
         text = "It fits (margin " + FormatNumber(m_test.margin) + ").";
     }
-    m_testResult.Text(text).Tooltip(text).Color(m_test.fits ? "text" : "error");
+    const bool invalid = HasInvalidTestInput();
+    m_testState.Text(invalid ? "Fix invalid test values" : m_testSetup != m_savedTestSetup ? "Unsaved test values" : "No unsaved test values");
+    m_testResult.Text(invalid ? "Invalid input" : !m_test.problem.empty() ? "Test unavailable" : m_test.fits ? "Match" : "No match")
+        .Tooltip(invalid ? "Correct the test numbers first." : text).Color(!invalid && m_test.fits && m_test.problem.empty() ? "text" : "error");
+}
+
+void InteractionEditor::ShowTestResult() {
+    const bool invalid = HasInvalidTestInput();
+    const std::string reason = invalid ? "Correct the invalid numbers in Test before relying on this result."
+        : !m_test.problem.empty() ? m_test.problem
+        : !m_test.fits ? m_test.reason
+        : "All start conditions passed. Match margin: " + FormatNumber(m_test.margin) + ".";
+    ae::Widget content = ae::VBox(4.0);
+    content.Padding(8.0);
+    // ae::Label is single-line. Use separate rows, inside a scroll area, so a phone does not need hover
+    // to inspect a long failure reason. Keep user-authored UTF-8 names intact.
+    std::istringstream words(reason);
+    std::string line;
+    for (std::string word; words >> word;) {
+        if (!line.empty() && line.size() + word.size() + 1U > 35U) {
+            content.Add(ae::Label(line));
+            line.clear();
+        }
+        if (!line.empty()) line += " ";
+        line += word;
+    }
+    if (!line.empty()) content.Add(ae::Label(line));
+    ae::ShowDialog("Placement test result", content, {{"Close", true, {}}}, 360.0F);
 }
 
 // ------------------------------------------------------------------------------------------------ the tables
@@ -897,40 +952,22 @@ void InteractionEditor::ShowContactsMenu(const int row, const float x, const flo
     ae::ShowMenu(items, x, y);
 }
 
-void InteractionEditor::ShowConditionsMenu(const float x, const float y) {
-    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
-    std::vector<ae::MenuItem> items;
-    items.push_back(ae::MenuItem::Item("Add a condition...", Guard(weak, [](InteractionEditor& self) { self.ConditionDialog(-1); }), "", "plus"));
-    std::vector<ae::MenuItem> edit;
-    std::vector<ae::MenuItem> remove;
-    const auto& start = m_document.Set().start;
-    for (std::size_t i = 0U; i < start.size(); ++i) {
-        const std::string text = DescribeCondition(start[i]);
-        const int condition = static_cast<int>(i);
-        edit.push_back(ae::MenuItem::Item(text, Guard(weak, [condition](InteractionEditor& self) { self.ConditionDialog(condition); })));
-        remove.push_back(ae::MenuItem::Item(text, Guard(weak, [i](InteractionEditor& self) { self.Report(self.m_document.RemoveStartCondition(i)); })));
-    }
-    items.push_back(ae::MenuItem::Submenu("Edit a condition", std::move(edit)));
-    items.push_back(ae::MenuItem::Submenu("Remove a condition", std::move(remove)));
-    ae::ShowMenu(items, x, y);
+void InteractionEditor::ShowConditionMenu(const int row, const float x, const float y) {
+    if (row < 0 || static_cast<std::size_t>(row) >= m_document.Set().start.size()) return;
+    const auto weak = weak_from_this();
+    ae::ShowMenu({ae::MenuItem::Item("Edit condition...", Guard(weak, [row](InteractionEditor& self) { self.ConditionDialog(row); })),
+                  ae::MenuItem::Item("Remove condition", Guard(weak, [row](InteractionEditor& self) {
+                      self.Report(self.m_document.RemoveStartCondition(static_cast<std::size_t>(row)));
+                  }))}, x, y);
 }
 
-void InteractionEditor::ShowLinksMenu(const float x, const float y) {
-    const std::weak_ptr<InteractionEditor> weak = weak_from_this();
-    std::vector<ae::MenuItem> items;
-    items.push_back(ae::MenuItem::Item("Add a link...", Guard(weak, [](InteractionEditor& self) { self.LinkDialog(-1); }), "", "plus"));
-    std::vector<ae::MenuItem> edit;
-    std::vector<ae::MenuItem> remove;
-    const auto& links = m_document.Set().links;
-    for (std::size_t i = 0U; i < links.size(); ++i) {
-        const std::string text = links[i].fromRole + "." + links[i].fromContact + " - " + links[i].toRole + "." + links[i].toContact;
-        const int link = static_cast<int>(i);
-        edit.push_back(ae::MenuItem::Item(text, Guard(weak, [link](InteractionEditor& self) { self.LinkDialog(link); })));
-        remove.push_back(ae::MenuItem::Item(text, Guard(weak, [i](InteractionEditor& self) { self.Report(self.m_document.RemoveLink(i)); })));
-    }
-    items.push_back(ae::MenuItem::Submenu("Edit a link", std::move(edit)));
-    items.push_back(ae::MenuItem::Submenu("Remove a link", std::move(remove)));
-    ae::ShowMenu(items, x, y);
+void InteractionEditor::ShowLinkMenu(const int row, const float x, const float y) {
+    if (row < 0 || static_cast<std::size_t>(row) >= m_document.Set().links.size()) return;
+    const auto weak = weak_from_this();
+    ae::ShowMenu({ae::MenuItem::Item("Edit link...", Guard(weak, [row](InteractionEditor& self) { self.LinkDialog(row); })),
+                  ae::MenuItem::Item("Remove link", Guard(weak, [row](InteractionEditor& self) {
+                      self.Report(self.m_document.RemoveLink(static_cast<std::size_t>(row)));
+                  }))}, x, y);
 }
 
 // ------------------------------------------------------------------------------------------------ dialogs
@@ -1548,6 +1585,7 @@ void InteractionEditor::Save() {
             return;
         }
         m_savedTestSetup = m_testSetup;
+        m_testStale = true;
         SetStatus(savedAsset ? "Interaction and test setup saved." : "Test setup saved.");
         return;
     }
