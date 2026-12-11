@@ -115,6 +115,39 @@ TEST_F(PoseDatabaseDocumentTest, AStarterDatabaseIsValidAndOpens) {
     EXPECT_EQ(document.OutputPath().extension(), ".pddb");
 }
 
+// The actual Build Database command prepares a request, starts the async native build and writes a .pddb.
+TEST_F(PoseDatabaseDocumentTest, StarterSchemaBuildsRetargetedAfterlightAndPelvisClipsWithoutRenamingAssets) {
+    SKIP_WITHOUT_RUST();
+    for (std::uint64_t i = 0U; i < 3U; ++i) {
+        auto clip = MakeClip("walk-" + std::to_string(i), 1.0F);
+        const std::string rootName = i == 0U ? "AE_Hips_CE" : (i == 1U ? "pelvis" : "mixamorig:Hips");
+        clip.rest[0].bone = clip.bones[0].bone = rootName;
+        clip.rest[1].bone = i == 0U ? "AE_Foot_LE" : (i == 1U ? "foot_l" : "mixamorig:LeftFoot");
+        clip.rest[2].bone = i == 0U ? "AE_Foot_RE" : (i == 1U ? "foot_r" : "mixamorig:RightFoot");
+        clip.rest.push_back(AnimationAssetRestBone{i == 0U ? "AE_Head_CE" : "Head", 0, {0,1,0}, {}, {1,1,1}});
+        const auto file = root / ("retarget-" + std::to_string(i) + ".acast");
+        ASSERT_TRUE(Asset::SaveAnimationClipAsset(clip, file));
+        files[100U + i] = file;
+    }
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_EQ(document.Schema(), Api::MakeStarterSchema());
+    Api::BuildRequest plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+    auto job = Api::StartBuild(std::move(plan));
+    ASSERT_NE(job, nullptr);
+    job->Wait();
+    Api::BuildReport report;
+    ASSERT_TRUE(job->Finish(report));
+    ASSERT_TRUE(report.ok) << report.message;
+    PoseDatabase db;
+    ASSERT_TRUE(PoseDatabase::Load(document.OutputPath(), db).IsOk());
+    EXPECT_GT(db.SampleCount(), 0U);
+    EXPECT_EQ(db.Clips().size(), 3U);
+    EXPECT_EQ(db.SampleCount(), report.poses);
+}
+
 TEST_F(PoseDatabaseDocumentTest, EmbeddedTakeIsPresentOnlyWhenTheHostFindsIt) {
     const auto model = root / "Hero.asset";
     const std::vector meshPayload{std::byte{0}};

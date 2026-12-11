@@ -10,6 +10,7 @@ namespace {
 
 class MovingClip final : public PoseClip {
 public:
+    explicit MovingClip(std::string rootName = "Hips") { bones[1].name = std::move(rootName); }
     const std::string& Id() const noexcept override { return id; }
     double Duration() const noexcept override { return 2.0; }
     bool Skeletal() const noexcept override { return true; }
@@ -61,6 +62,18 @@ TEST(PreviewTrajectoryTest, UsesSchemaRootAndCarriesAForwardSampleAcrossALoop) {
     EXPECT_NEAR(lines.front().from[2], 0.5F, 0.001F);
     EXPECT_NEAR(lines.front().to[2], 1.0F, 0.001F);
     EXPECT_FLOAT_EQ(lines.front().width, 2.1F);
+}
+
+TEST(PreviewTrajectoryTest, StarterSchemaAndRetargetedHipsUseTheSameTrajectory) {
+    const auto schema = SchemaOf(ChannelKind::TrajectoryPosition, {0.25F});
+    const auto original = PreviewTrajectory(MovingClip{}, schema, 1.9, true);
+    const auto retargeted = PreviewTrajectory(MovingClip{"AE_Hips_CE"}, schema, 1.9, true);
+    ASSERT_FALSE(original.empty());
+    ASSERT_EQ(original.size(), retargeted.size());
+    for (std::size_t i = 0; i < original.size(); ++i) {
+        EXPECT_FLOAT_EQ(original[i].from[2], retargeted[i].from[2]);
+        EXPECT_FLOAT_EQ(original[i].to[2], retargeted[i].to[2]);
+    }
 }
 
 TEST(PreviewTrajectoryTest, FacingOnlyHasNoExtraPathAndMirrorsWithPreview) {

@@ -152,10 +152,10 @@ enum class TrajectoryInk { Clip, Query, Continuing, Selected };
     }
     if (offsets.empty()) return {};
     const auto& bones = clip.Bones();
-    const auto root = std::ranges::find(bones, schema.rootJoint, &ClipBone::name);
+    const auto root = FindSchemaJoint(bones, schema.rootJoint);
     const auto base = std::ranges::find_if(bones, [](const ClipBone& b) { return b.parent < 0; });
-    if (root == bones.end() || base == bones.end()) return {};
-    const auto rootIndex = static_cast<std::size_t>(root - bones.begin());
+    if (!root || base == bones.end()) return {};
+    const auto rootIndex = static_cast<std::size_t>(*root);
     const auto baseIndex = static_cast<std::size_t>(base - bones.begin());
     const double duration = clip.Duration();
     std::vector<LocalTransform> local;
