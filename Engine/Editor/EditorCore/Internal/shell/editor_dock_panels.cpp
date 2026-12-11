@@ -541,21 +541,13 @@ void EditorDockPanels::FeedTimeline(const bool shown, const float gpuMs) {
                                        diagnostics.decalTrianglesExtracted +
                                        diagnostics.vfxInstancesDrawn * 2U);
     if (m_editor.m_profilerCapture.IsActive()) {
-        const Core::DiagnosticCaptureBundle live = m_editor.m_profilerCapture.Snapshot();
-        std::uint64_t latest = 0U;
-        for (const Core::DiagnosticSpan& span : live.spans) {
-            latest = std::max(latest, span.frameNumber);
-        }
+        const auto spans = m_editor.m_profilerCapture.SnapshotLatestFrameSpans();
         std::uint64_t start = ~std::uint64_t{0};
-        for (const Core::DiagnosticSpan& span : live.spans) {
-            if (span.frameNumber == latest) {
-                start = std::min(start, span.beginTimestampNanoseconds);
-            }
+        for (const Core::DiagnosticSpan& span : spans) {
+            start = std::min(start, span.beginTimestampNanoseconds);
         }
-        for (const Core::DiagnosticSpan& span : live.spans) {
-            if (span.frameNumber != latest || span.endTimestampNanoseconds < span.beginTimestampNanoseconds) {
-                continue;
-            }
+        frame.scopes.reserve(spans.size());
+        for (const Core::DiagnosticSpan& span : spans) {
             prism::ProfileScope scope;
             scope.name = span.name;
             scope.track = (span.category == Core::DiagnosticCategory::Gpu)
