@@ -597,7 +597,7 @@ void EditorDetails::Rebuild(const Scene::Entity entity) {
     }
     // A model's own materials (one per surface), edited in place like a slot's.
     if (em.HasComponent<Scene::MeshComponent>(entity)) {
-        if (const std::optional<Asset::MeshAsset> mesh = m_editor.LoadEntityMeshAsset(entity); mesh.has_value()) {
+        if (const auto mesh = m_editor.LoadEntityMeshAsset(entity); mesh) {
             for (std::size_t i = 0; i < mesh->materialGuids.size(); ++i) {
                 const std::filesystem::path path = m_editor.m_services->GetAssetDatabase().Resolve(mesh->materialGuids[i]);
                 if (!path.empty()) {

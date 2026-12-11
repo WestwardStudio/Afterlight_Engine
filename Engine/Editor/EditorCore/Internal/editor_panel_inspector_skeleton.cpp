@@ -177,19 +177,8 @@ std::optional<Asset::GltfSkeleton> Editor::ReadSkeletonForModelFile(
     if (importedPath.empty() || !std::filesystem::is_regular_file(importedPath, ec)) {
         return std::nullopt;
     }
-    const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(importedPath, ec);
-    const Asset::MeshAsset* meshPtr = nullptr;
-    Asset::MeshAsset loadedMesh;
-    if (!ec && m_inspectorMeshAssetCache.has_value() &&
-        m_inspectorMeshAssetCache->resolvedPath == importedPath &&
-        m_inspectorMeshAssetCache->lastWriteTime == writeTime) {
-        meshPtr = &m_inspectorMeshAssetCache->meshAsset;
-    } else if (Asset::LoadMeshAsset(importedPath, loadedMesh)) {
-        if (!ec) {
-            m_inspectorMeshAssetCache = EntityEditorMeshCacheEntry{importedPath, writeTime, loadedMesh};
-        }
-        meshPtr = &loadedMesh;
-    }
+    const auto mesh = LoadCachedInspectorMesh(importedPath);
+    const auto* meshPtr = mesh.get();
     // First, prefer the sibling .arig rig authored directly for this model (including Retarget's
     // A-pose humanoid skeleton), with matching joint hierarchy, binds, and scale.
     std::filesystem::path skelPath = importedPath;

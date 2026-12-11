@@ -457,7 +457,7 @@ Scene::Entity Editor::CreateDocumentSceneObject(
         // box in the middle of it.
         if (kind == Scene::Objects::SceneObjectKind::Collider3D &&
             entityManager.HasComponent<Scene::ColliderComponent>(entity)) {
-            if (const std::optional<Asset::MeshAsset> mesh = LoadColliderSourceMesh(entity); mesh.has_value()) {
+            if (const auto mesh = LoadColliderSourceMesh(entity); mesh) {
                 Scene::ColliderComponent fitted = entityManager.GetComponent<Scene::ColliderComponent>(entity);
                 if (Scene::FitColliderToMesh(*mesh, Scene::ColliderFitMode::Auto, fitted).fitted &&
                     Scene::IsColliderComponentValid(fitted)) {

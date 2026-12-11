@@ -2287,7 +2287,7 @@ private:
     struct EntityEditorMeshCacheEntry final {
         std::filesystem::path resolvedPath;
         std::filesystem::file_time_type lastWriteTime{};
-        Asset::MeshAsset meshAsset;
+        std::shared_ptr<const Asset::MeshAsset> meshAsset;
     };
     mutable std::optional<EntityEditorMeshCacheEntry> m_inspectorMeshAssetCache;
 
@@ -2900,10 +2900,13 @@ private:
     /// The mesh asset an entity draws with, read through the `.asset` the importer wrote beside a
     /// model source. Empty when nothing is assigned, the file will not read, or the entity draws a
     /// procedural primitive (which owns no asset).
-    [[nodiscard]] std::optional<Asset::MeshAsset> LoadEntityMeshAsset(Scene::Entity entity);
+    // Inspector consumers share an immutable mesh. A held reference remains valid if another model
+    // replaces the one-entry cache (for example while resolving the model's companion rig).
+    [[nodiscard]] std::shared_ptr<const Asset::MeshAsset> LoadCachedInspectorMesh(const std::filesystem::path& path) const;
+    [[nodiscard]] std::shared_ptr<const Asset::MeshAsset> LoadEntityMeshAsset(Scene::Entity entity);
     /// The model mesh a collider on `entity` should match: the entity's own, or its parent's when
     /// the collider sits on a child. Empty for a primitive shape, a missing or unreadable mesh.
-    [[nodiscard]] std::optional<Asset::MeshAsset> LoadColliderSourceMesh(Scene::Entity entity);
+    [[nodiscard]] std::shared_ptr<const Asset::MeshAsset> LoadColliderSourceMesh(Scene::Entity entity);
     /// Sizes the capsules of `ragdollEntity` to the skinned model around its bones, so the colliders follow the
     /// model whatever its size or build. Leaves the preset sizes when there is no skinned mesh under the model, or
     /// its joints do not match the skeleton. Returns a short note for the status bar ("Fitted 18 capsules to the
