@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <numbers>
 #include <string_view>
 #include <type_traits>
@@ -50,7 +51,7 @@ namespace {
 
 [[nodiscard]] bool ParseFloat(std::string_view text, float& out) {
     double value = 0.0;
-    if (!ParseNumber(text, value)) {
+    if (!ParseNumber(text, value) || std::abs(value) > std::numeric_limits<float>::max()) {
         return false;
     }
     out = static_cast<float>(value);
@@ -61,6 +62,13 @@ namespace {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%g", value);
     return buffer;
+}
+
+template <class Float>
+[[nodiscard]] std::string FormatNumberInput(const Float value) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.*g", std::numeric_limits<Float>::max_digits10, static_cast<double>(value));
+    return text;
 }
 
 [[nodiscard]] ae::Widget Dim(const std::string& text, const std::string& font = "small") {
@@ -131,6 +139,22 @@ template <class F>
     return FormatNumber(v.x) + ", " + FormatNumber(v.y) + ", " + FormatNumber(v.z);
 }
 
+[[nodiscard]] std::filesystem::path FindTestSetupPath(const std::filesystem::path& assetPath) {
+    const auto contentRoot = PathFromUtf8(ae::ContentRoot());
+    const auto relative = assetPath.lexically_normal().lexically_relative(contentRoot.lexically_normal());
+    if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") {
+        return {};
+    }
+    // Get the GUID from the editor's cached project index. The type is already established by Document::Open;
+    // ListAssets would needlessly read each indexed file's header again.
+    for (const auto& file : ae::ListFiles(PathToUtf8(relative.extension()))) {
+        if (PathFromUtf8(file.path) == relative) {
+            return InteractionTestSetupPath(contentRoot, file.guid);
+        }
+    }
+    return {};
+}
+
 constexpr float kRoleColours[8][3] = {{0.95F, 0.45F, 0.30F}, {0.35F, 0.65F, 0.95F}, {0.45F, 0.85F, 0.45F}, {0.90F, 0.80F, 0.30F},
                                       {0.75F, 0.50F, 0.90F}, {0.30F, 0.85F, 0.85F}, {0.95F, 0.55F, 0.75F}, {0.70F, 0.70F, 0.70F}};
 
@@ -186,6 +210,9 @@ bool InteractionEditor::Start() {
         m_error = result.message;
         return false;
     }
+    m_testSetupPath = FindTestSetupPath(PathFromUtf8(m_path));
+    m_testSetup = LoadInteractionTestSetup(m_testSetupPath).value_or(InteractionTestSetup{});
+    m_savedTestSetup = m_testSetup;
     m_libraries = ProjectLibraries();
     m_checkAgainst = m_document.Set().library;
     if (!m_checkAgainst.empty() && std::ranges::find(m_libraries, m_checkAgainst) == m_libraries.end()) {
@@ -259,7 +286,7 @@ ae::Widget InteractionEditor::BuildToolbar() {
     const std::weak_ptr<InteractionEditor> weak = weak_from_this();
     ae::Widget row = ae::HBox(4.0);
     row.Padding(4.0);
-    m_saveButton = ae::ToolButton("save", "Save the interaction", "Save");
+    m_saveButton = ae::ToolButton("save", "Save the interaction and its test setup", "Save");
     m_saveButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.Save(); }));
     row.Add(m_saveButton, Centre());
     m_undoButton = ae::ToolButton("undo", "Undo the last edit");
@@ -461,18 +488,20 @@ ae::Widget InteractionEditor::BuildTestPane() {
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
     ae::Widget leaderControls = ae::VBox(4.0);
+    leaderControls.Add(Dim("Saved test setup").Tooltip("Test placement is saved separately. It does not change the role anchors or rules."));
     leaderControls.Add(Heading("Leader"));
     ae::Widget partnerControls = ae::VBox(4.0);
     partnerControls.Add(Heading("Partner"));
     const auto field = [&](const std::string& label, const int part) {
-        const float value = part == 0 ? m_leader.position.x : part == 1 ? m_leader.position.z : m_leader.yaw;
-        ae::Widget input = ae::TextInput(FormatNumber(value), "0");
+        const float value = part == 0 ? m_testSetup.leader.position.x : part == 1 ? m_testSetup.leader.position.z : m_testSetup.leader.yaw;
+        ae::Widget input = ae::TextInput(FormatNumberInput(value), "0");
         input.OnChanged(Guard(weak, [part](InteractionEditor& self, const ae::Event& event) {
             float parsed = 0.0F;
-            if (!ParseFloat(event.text, parsed)) {
+            self.m_invalidLeaderFields[static_cast<std::size_t>(part)] = !ParseFloat(event.text, parsed);
+            if (self.m_invalidLeaderFields[static_cast<std::size_t>(part)]) {
                 return;
             }
-            (part == 0 ? self.m_leader.position.x : part == 1 ? self.m_leader.position.z : self.m_leader.yaw) = parsed;
+            (part == 0 ? self.m_testSetup.leader.position.x : part == 1 ? self.m_testSetup.leader.position.z : self.m_testSetup.leader.yaw) = parsed;
             self.PlacePartner();
             self.m_testStale = true;
         }));
@@ -496,9 +525,9 @@ ae::Widget InteractionEditor::BuildTestPane() {
         line.Add(this->*readout, Centre());
         partnerControls.Add(InspectorField(label, line));
     };
-    slider("Partner distance", 0.0, 6.0, m_distance, &InteractionEditor::m_distanceLabel, [](InteractionEditor& self, const float v) { self.m_distance = v; });
-    slider("Partner bearing", -std::numbers::pi, std::numbers::pi, m_bearing, &InteractionEditor::m_bearingLabel, [](InteractionEditor& self, const float v) { self.m_bearing = v; });
-    slider("Partner facing", -std::numbers::pi, std::numbers::pi, m_facing, &InteractionEditor::m_facingLabel, [](InteractionEditor& self, const float v) { self.m_facing = v; });
+    slider("Partner distance", 0.0, InteractionTestSetup::kMaximumDistance, m_testSetup.distance, &InteractionEditor::m_distanceLabel, [](InteractionEditor& self, const float v) { self.m_testSetup.distance = v; });
+    slider("Partner bearing", -InteractionTestSetup::kMaximumAngle, InteractionTestSetup::kMaximumAngle, m_testSetup.bearing, &InteractionEditor::m_bearingLabel, [](InteractionEditor& self, const float v) { self.m_testSetup.bearing = v; });
+    slider("Partner facing", -InteractionTestSetup::kMaximumAngle, InteractionTestSetup::kMaximumAngle, m_testSetup.facing, &InteractionEditor::m_facingLabel, [](InteractionEditor& self, const float v) { self.m_testSetup.facing = v; });
     column.Add(leaderControls);
     column.Add(ae::Separator());
     column.Add(partnerControls);
@@ -566,8 +595,8 @@ void InteractionEditor::Frame() {
     }
     Refresh();
     TickPreview();
-    if (m_document.IsDirty() != m_shownDirty) {
-        m_shownDirty = m_document.IsDirty();
+    if (const bool dirty = Dirty(); dirty != m_shownDirty) {
+        m_shownDirty = dirty;
         if (m_onDirty) {
             m_onDirty(m_shownDirty);
         }
@@ -600,7 +629,7 @@ std::vector<std::string> InteractionEditor::GraphNumbersRead() const {
 }
 
 void InteractionEditor::Refresh() {
-    m_saveButton.Enabled(m_document.IsDirty());
+    m_saveButton.Enabled(Dirty());
     m_undoButton.Enabled(m_document.CanUndo());
     m_redoButton.Enabled(m_document.CanRedo());
     if (m_shownRevision == m_revision && !m_testStale) {
@@ -660,16 +689,21 @@ void InteractionEditor::RebuildNumbersStrip() {
     const std::weak_ptr<InteractionEditor> weak = weak_from_this();
     m_numberRows.Clear();
     const std::vector<std::string> names = GraphNumbersRead();
-    std::erase_if(m_graphNumbers, [&](const auto& entry) { return std::ranges::find(names, entry.first) == names.end(); });
+    // Changing variants rebuilds these inputs; keep the valid values for other variants.
+    m_invalidGraphNumbers.clear();
     for (const std::string& name : names) {
-        const auto found = m_graphNumbers.find(name);
-        ae::Widget field = ae::TextInput(found == m_graphNumbers.end() ? std::string{} : FormatNumber(found->second), "not set");
+        const auto found = m_testSetup.graphNumbers.find(name);
+        ae::Widget field = ae::TextInput(found == m_testSetup.graphNumbers.end() ? std::string{} : FormatNumberInput(found->second), "not set");
         field.OnChanged(Guard(weak, [name](InteractionEditor& self, const ae::Event& event) {
             double value = 0.0;
             if (ParseNumber(event.text, value)) {
-                self.m_graphNumbers[name] = value;
+                self.m_testSetup.graphNumbers[name] = value;
+                self.m_invalidGraphNumbers.erase(name);
+            } else if (Trim(event.text).empty()) {
+                self.m_testSetup.graphNumbers.erase(name);
+                self.m_invalidGraphNumbers.erase(name);
             } else {
-                self.m_graphNumbers.erase(name);
+                self.m_invalidGraphNumbers.insert(name);
             }
             self.m_testStale = true;
         }));
@@ -678,10 +712,9 @@ void InteractionEditor::RebuildNumbersStrip() {
 }
 
 void InteractionEditor::RunTest() {
-    const std::map<std::string, double> numbers = m_graphNumbers;
-    m_test = m_document.Test(m_leader, m_partner, [numbers](const std::string& name, double& out) {
-        const auto found = numbers.find(name);
-        if (found == numbers.end()) {
+    m_test = m_document.Test(m_testSetup.leader, m_partner, [this](const std::string& name, double& out) {
+        const auto found = m_testSetup.graphNumbers.find(name);
+        if (found == m_testSetup.graphNumbers.end()) {
             return false;
         }
         out = found->second;
@@ -920,10 +953,10 @@ void InteractionEditor::AnchorDialog(const int role) {
         return;
     }
     const PlanarPose& anchor = roles[static_cast<std::size_t>(role)].anchor;
-    const ae::Widget x = ae::TextInput(FormatNumber(anchor.position.x), "0");
-    const ae::Widget y = ae::TextInput(FormatNumber(anchor.position.y), "0");
-    const ae::Widget z = ae::TextInput(FormatNumber(anchor.position.z), "0");
-    const ae::Widget yaw = ae::TextInput(FormatNumber(anchor.yaw), "radians");
+    const ae::Widget x = ae::TextInput(FormatNumberInput(anchor.position.x), "0");
+    const ae::Widget y = ae::TextInput(FormatNumberInput(anchor.position.y), "0");
+    const ae::Widget z = ae::TextInput(FormatNumberInput(anchor.position.z), "0");
+    const ae::Widget yaw = ae::TextInput(FormatNumberInput(anchor.yaw), "radians");
     ae::Widget form = ae::VBox(6.0);
     form.Padding(8.0);
     form.Add(Dim("Where the clip is built around, in the clip's own root frame (x right, y up, z ahead, yaw in radians)."));
@@ -1261,21 +1294,18 @@ void InteractionEditor::DirectedExitDialog(const DirectedExitPhase phase, const 
 // ------------------------------------------------------------------------------------------------ preview
 
 void InteractionEditor::PlacePartner() {
-    const float sine = std::sin(m_bearing + m_leader.yaw);
-    const float cosine = std::cos(m_bearing + m_leader.yaw);
-    m_partner.position = Math::Vector3{m_leader.position.x + m_distance * sine, m_leader.position.y, m_leader.position.z + m_distance * cosine};
-    m_partner.yaw = m_facing;
+    m_partner = m_testSetup.PartnerPose();
     char text[32];
     if (m_distanceLabel) {
-        std::snprintf(text, sizeof(text), "%.2f m", m_distance);
+        std::snprintf(text, sizeof(text), "%.2f m", m_testSetup.distance);
         m_distanceLabel.Text(text);
     }
     if (m_bearingLabel) {
-        std::snprintf(text, sizeof(text), "%.2f rad", m_bearing);
+        std::snprintf(text, sizeof(text), "%.2f rad", m_testSetup.bearing);
         m_bearingLabel.Text(text);
     }
     if (m_facingLabel) {
-        std::snprintf(text, sizeof(text), "%.2f rad", m_facing);
+        std::snprintf(text, sizeof(text), "%.2f rad", m_testSetup.facing);
         m_facingLabel.Text(text);
     }
 }
@@ -1329,8 +1359,8 @@ void InteractionEditor::LoadPreviewClips() {
 std::vector<AeViewBone> InteractionEditor::PreviewBones() {
     std::vector<AeViewBone> bones;
     // Where the two stand now: a cross and an arrow for the facing, in dark colours.
-    AddCross(bones, m_leader.position, 0.12F, 0.55F, 0.28F, 0.20F);
-    AddFacing(bones, m_leader, 0.55F, 0.28F, 0.20F);
+    AddCross(bones, m_testSetup.leader.position, 0.12F, 0.55F, 0.28F, 0.20F);
+    AddFacing(bones, m_testSetup.leader, 0.55F, 0.28F, 0.20F);
     AddCross(bones, m_partner.position, 0.12F, 0.20F, 0.35F, 0.55F);
     AddFacing(bones, m_partner, 0.20F, 0.35F, 0.55F);
     const InteractionSet& set = m_document.Set();
@@ -1342,7 +1372,7 @@ std::vector<AeViewBone> InteractionEditor::PreviewBones() {
             members.push_back(GroupMember{set.roles[r].id, "c" + std::to_string(r), duration > 0.0 ? duration : 1.0});
         }
         matched = PairGroup::Start(std::make_shared<const InteractionSet>(set), std::move(members),
-                                   AnchorBetween(m_leader, m_partner), 0.0).group;
+                                   AnchorBetween(m_testSetup.leader, m_partner), 0.0).group;
         if (!matched) {
             return bones;
         }
@@ -1352,7 +1382,7 @@ std::vector<AeViewBone> InteractionEditor::PreviewBones() {
         const float* colour = kRoleColours[r];
         const std::string& role = set.roles[r].id;
         const PlanarPose base = matched ? matched->BasePlacement(role)
-                                       : InteractionTestPreviewPose(set, role, m_leader, m_partner).value_or(PlanarPose{});
+                                       : InteractionTestPreviewPose(set, role, m_testSetup.leader, m_partner).value_or(PlanarPose{});
         AddCross(bones, base.position, 0.1F, colour[0], colour[1], colour[2]);
         AddFacing(bones, base, colour[0], colour[1], colour[2]);
         if (!m_previewClips[r]) {
@@ -1455,10 +1485,10 @@ void InteractionEditor::TickPreview() {
 
 void InteractionEditor::FramePreview() {
     if (m_view) {
-        const float cx = (m_leader.position.x + m_partner.position.x) * 0.5F;
-        const float cz = (m_leader.position.z + m_partner.position.z) * 0.5F;
-        const float span = std::max(2.0F, std::hypot(m_leader.position.x - m_partner.position.x,
-                                                    m_leader.position.z - m_partner.position.z));
+        const float cx = (m_testSetup.leader.position.x + m_partner.position.x) * 0.5F;
+        const float cz = (m_testSetup.leader.position.z + m_partner.position.z) * 0.5F;
+        const float span = std::max(2.0F, std::hypot(m_testSetup.leader.position.x - m_partner.position.x,
+                                                    m_testSetup.leader.position.z - m_partner.position.z));
         m_view.Frame(cx, 0.5F, cz, std::max(1.2F, span * 0.75F));
     }
 }
@@ -1487,21 +1517,48 @@ std::vector<std::string> InteractionEditor::LibraryClips() const {
 
 // ------------------------------------------------------------------------------------------------ saving and closing
 
+bool InteractionEditor::HasInvalidTestInput() const noexcept {
+    return std::ranges::any_of(m_invalidLeaderFields, [](const bool invalid) { return invalid; }) ||
+           !m_invalidGraphNumbers.empty();
+}
+
 void InteractionEditor::Save() {
-    const DocumentResult result = m_document.Save();
-    if (result.IsOk()) {
+    if (HasInvalidTestInput()) {
+        SetStatus("Enter valid numbers in Details > Test before saving.", true);
+        return;
+    }
+    const bool savedAsset = m_document.IsDirty();
+    if (savedAsset) {
+        const DocumentResult result = m_document.Save();
+        if (!result.IsOk()) {
+            SetStatus(result.message, true);
+            return;
+        }
         // The graph palette and bindings may already have the v1 or earlier v2 version cached.
         static_cast<void>(LoadProjectDatabases());
+        Changed();
     }
-    Changed();
-    SetStatus(result.IsOk() ? "Saved." : result.message, !result.IsOk());
+    if (m_testSetup != m_savedTestSetup) {
+        if (m_testSetupPath.empty()) {
+            m_testSetupPath = FindTestSetupPath(PathFromUtf8(m_path));
+        }
+        if (!SaveInteractionTestSetup(m_testSetupPath, m_testSetup)) {
+            SetStatus(savedAsset ? "Interaction saved, but the test setup could not be written to project data."
+                                 : "Could not write the test setup to project data.", true);
+            return;
+        }
+        m_savedTestSetup = m_testSetup;
+        SetStatus(savedAsset ? "Interaction and test setup saved." : "Test setup saved.");
+        return;
+    }
+    SetStatus(savedAsset ? "Interaction saved." : "Already saved.");
 }
 
 void InteractionEditor::RequestClose(std::function<void()> onClosed) {
     if (m_closeAsked) {
         return;
     }
-    if (!m_document.IsDirty()) {
+    if (!Dirty()) {
         onClosed();
         return;
     }
@@ -1521,7 +1578,7 @@ void InteractionEditor::RequestClose(std::function<void()> onClosed) {
     buttons.push_back({"Save", true, Guard(weak, [](InteractionEditor& self) {
                            self.m_closeAsked = false;
                            self.Save();
-                           if (!self.m_document.IsDirty() && self.m_onClosed) {
+                           if (!self.Dirty() && self.m_onClosed) {
                                self.m_onClosed();
                            }
                        })});

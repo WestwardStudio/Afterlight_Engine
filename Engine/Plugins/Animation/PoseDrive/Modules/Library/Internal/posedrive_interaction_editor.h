@@ -5,11 +5,13 @@
 #include "ae_plugin.hpp"
 #include "posedrive_clip.h"
 #include "posedrive_interaction_document.h"
+#include "posedrive_interaction_test_setup.h"
 
+#include <array>
 #include <chrono>
 #include <functional>
-#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -40,7 +42,7 @@ public:
         return m_path;
     }
     [[nodiscard]] bool Dirty() const noexcept {
-        return m_document.IsDirty();
+        return m_document.IsDirty() || m_testSetup != m_savedTestSetup || HasInvalidTestInput();
     }
 
     [[nodiscard]] ae::Widget Body(bool toolbar = false);
@@ -80,6 +82,7 @@ private:
     void Report(const std::string& refusal);
     /// The partner's pose from the three numbers the sliders hold, relative to the leader.
     void PlacePartner();
+    [[nodiscard]] bool HasInvalidTestInput() const noexcept;
     void TickPreview();
     void FramePreview();
     void LoadPreviewClips();
@@ -129,12 +132,12 @@ private:
 
     // Where the two characters stand for the test (x to the right, z ahead, yaw in radians): the leader by numbers, the
     // partner by how far, which way (radians from the leader's facing) and which way it faces.
-    PlanarPose m_leader;
+    std::filesystem::path m_testSetupPath;
+    InteractionTestSetup m_testSetup;
+    InteractionTestSetup m_savedTestSetup;
     PlanarPose m_partner;
-    float m_distance = 1.0F;
-    float m_bearing = 0.0F;
-    float m_facing = 3.14159265F;
-    std::map<std::string, double> m_graphNumbers;
+    std::array<bool, 3> m_invalidLeaderFields{};
+    std::set<std::string> m_invalidGraphNumbers;
     InteractionTestResult m_test;
     std::vector<InteractionProblem> m_problemList;
     std::vector<std::string> m_libraries;
