@@ -63,6 +63,10 @@ TEST(PoseDriveReplayInspector, KeepsTinyAndLargeMeasuredValuesLegibleWithoutRoun
     EXPECT_EQ(CompactReplayNumber(600000.0F), "6e5");
     EXPECT_EQ(CompactReplayNumber(-77.12F, true), "-77");
     EXPECT_EQ(CompactReplayNumber(0.123F), "0.12");
+    EXPECT_EQ(ReplayScoreText(77.657F, true), "77.657");
+    EXPECT_EQ(ReplayScoreText(1.3316e-12F, true), "1e-12");
+    EXPECT_EQ(ReplayScoreText(1.3316e-12F), "1.3316e-12");
+    EXPECT_EQ(ReplayScoreText(std::nullopt, true), "—");
 }
 
 } // namespace

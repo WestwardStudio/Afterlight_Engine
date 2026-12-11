@@ -122,7 +122,7 @@ private:
                m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop,
                m_replayTrackName, m_replayTrackReadout;
     ae::Widget m_inspectorTabs, m_inspectorPages, m_inspectorScoreFrame, m_inspectorScoreSummary,
-               m_inspectorScoreRow, m_inspectorChannelFrame, m_inspectorChannelGap,
+               m_inspectorScoreRow, m_inspectorScoreValue, m_inspectorChannelFrame, m_inspectorChannelGap,
                m_inspectorChannelName, m_inspectorChannelValues;
     ae::Table m_inspectorScores, m_inspectorChannels;
     int m_replayInspectorPage = 0;

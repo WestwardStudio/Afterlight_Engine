@@ -230,6 +230,12 @@ const PoseSearchTraceRow& ReplayScoreRow(const PoseSearchTraceFrame& frame, cons
     return row == 0 ? frame.selected : row == 1 ? frame.continuing : frame.candidate;
 }
 
+std::optional<float> ReplayScoreCost(const PoseSearchTraceFrame& frame, const int row) {
+    if (ReplayScoreRow(frame, row).row < 0) return std::nullopt;
+    if (row == 0) return SelectedReplayCost(frame);
+    return CapturedReplayCost(row == 1 ? frame.continuingCost : frame.candidateCost);
+}
+
 std::string TraceName(const std::string& name) {
     return name.empty() ? "—" : name;
 }
@@ -600,17 +606,14 @@ ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
         const auto& pose = ReplayScoreRow(frame, row);
         if (column == 0) return row == 0 ? "Selected" : row == 1 ? "Current" : "Best";
         if (column == 1) return TraceClipName(pose);
-        if (pose.row < 0) return "—";
-        if (row == 0) {
-            const auto cost = SelectedReplayCost(frame);
-            return cost ? TraceCost(*cost) : "—";
-        }
-        return TraceCost(row == 1 ? frame.continuingCost : frame.candidateCost);
+        return ReplayScoreText(ReplayScoreCost(frame, row), true);
     }));
     m_inspectorScores.OnSelect(Guard(weak, [](PoseSearchEditor& self) { self.RefreshReplayInspector(); }));
     score.Add(m_inspectorScores);
-    m_inspectorScoreRow = Dim("Select a row to inspect its clip sample.");
+    m_inspectorScoreRow = Dim("Select a row for clip sample and cost.");
     score.Add(m_inspectorScoreRow);
+    m_inspectorScoreValue = Dim("");
+    score.Add(m_inspectorScoreValue);
     score.Add(ae::Separator());
     score.Add(Dim("Lower cost is better."));
     score.Add(Dim("Only the best candidate is retained."));
@@ -666,13 +669,17 @@ void PoseSearchEditor::RefreshReplayInspector(const bool refreshTables) {
     m_inspectorScoreSummary.Text(frame ? std::string(PoseSearchReasonName(frame->reason)) +
         (frame->fromCache ? " · Cached result" : frame->searched ? " · Searched" : " · No search") : "");
     const auto selection = m_inspectorScores.Selection();
-    std::string clipSample = frame ? "Select a row to inspect its clip sample." : "";
+    std::string clipSample = frame ? "Select a row for clip sample and cost." : "";
+    std::string scoreValue;
     if (frame && !selection.empty() && selection.front() >= 0 && selection.front() <= 2) {
         const auto& pose = ReplayScoreRow(*frame, selection.front());
         clipSample = pose.row < 0 ? "This pose was not recorded." :
             "DB row " + std::to_string(pose.row) + " · " + TimeText(pose.timeSeconds) + " in clip";
+        const auto cost = ReplayScoreCost(*frame, selection.front());
+        if (pose.row >= 0) scoreValue = cost ? "Recorded cost: " + ReplayScoreText(cost) : "Cost not recorded.";
     }
     m_inspectorScoreRow.Text(clipSample).Tooltip(clipSample);
+    m_inspectorScoreValue.Text(scoreValue).Tooltip(scoreValue).Visible(!scoreValue.empty());
     const bool hasChannels = frame && !frame->channelCosts.empty();
     m_inspectorChannelFrame.Text(hasChannels ? stamp : "No channel costs at this frame");
     const auto gap = frame ? LargestReplayChannelGap(*frame) : std::nullopt;

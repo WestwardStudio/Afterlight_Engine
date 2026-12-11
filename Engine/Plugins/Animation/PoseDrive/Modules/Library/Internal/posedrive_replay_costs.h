@@ -54,6 +54,15 @@ namespace AE::PoseDrive {
     return text;
 }
 
+/// Preserve normal precision where it fits, but keep extreme totals readable in the Scores table.
+[[nodiscard]] inline std::string ReplayScoreText(const std::optional<float> value, const bool narrow = false) {
+    if (!value || !CapturedReplayCost(*value)) return "—";
+    char result[32];
+    std::snprintf(result, sizeof(result), "%.5g", static_cast<double>(*value));
+    const std::string precise(result);
+    return narrow && precise.size() > 6U ? CompactReplayNumber(value) : precise;
+}
+
 struct ReplayChannelGap final {
     std::size_t channelIndex;
     float delta;
