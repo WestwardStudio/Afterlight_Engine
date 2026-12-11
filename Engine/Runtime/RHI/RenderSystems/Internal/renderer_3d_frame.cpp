@@ -378,9 +378,11 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     m_impl->lastFrameDiagnostics.visibilityClusters = m_impl->visibilitySet.clusters.size();
     m_impl->lastFrameDiagnostics.distanceCulledEntities = m_impl->visibilitySet.distanceCulledEntities;
 
-    m_impl->ExtractPrimitiveItems(entityManager, frustum, viewPosition, frustumCullingFrozen,
+    std::vector<Scene::Occluder3DSnapshot> occluders;
+    Scene::CollectOccluder3DSnapshots(entityManager, occluders);
+    m_impl->ExtractPrimitiveItems(entityManager, frustum, viewPosition, frustumCullingFrozen, occluders,
                                      m_impl->primitiveItems);
-    m_impl->ExtractUnmaterialedMeshItems(entityManager, frustum, viewPosition, frustumCullingFrozen,
+    m_impl->ExtractUnmaterialedMeshItems(entityManager, frustum, viewPosition, frustumCullingFrozen, occluders,
                                             m_impl->primitiveItems);
 
     // Foliage / MultiMeshInstance3D extraction with active wind zone sway.
@@ -937,8 +939,6 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         ParticleRenderSnapshot particleSnapshot =
             ParticleRenderBridge::Extract(*m_impl->particleRuntimeForFrame);
         const std::size_t extracted = particleSnapshot.items.size();
-        std::vector<Scene::Occluder3DSnapshot> occluders;
-        Scene::CollectOccluder3DSnapshots(entityManager, occluders);
         std::erase_if(particleSnapshot.items, [&entityManager, &occluders, &viewPosition](
                                                   const ParticleRenderItem& item) {
             return Scene::IsWorldPartition3DDrawHidden(entityManager, item.entity) ||
@@ -3295,11 +3295,9 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     if (!capturingProbe && graphExecuted) {
         constexpr std::uint32_t kHiZWidth = 64U;
         constexpr std::uint32_t kHiZHeight = 36U;
-        std::vector<float> hiZDepth(static_cast<std::size_t>(kHiZWidth) * kHiZHeight, 1.0F);
+        std::vector<float> hiZDepth;
         bool anyOccluderRasterized = false;
-        std::vector<Scene::Occluder3DSnapshot> hiZOccluders;
-        Scene::CollectOccluder3DSnapshots(entityManager, hiZOccluders);
-        for (const Scene::Occluder3DSnapshot& occ : hiZOccluders) {
+        for (const Scene::Occluder3DSnapshot& occ : occluders) {
             if (!occ.config.enabled) {
                 continue;
             }
@@ -3352,6 +3350,9 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                 std::clamp(minV, 0.0F, 1.0F) * static_cast<float>(kHiZHeight - 1U));
             const std::uint32_t y1 = static_cast<std::uint32_t>(
                 std::clamp(maxV, 0.0F, 1.0F) * static_cast<float>(kHiZHeight - 1U));
+            if (hiZDepth.empty()) {
+                hiZDepth.assign(static_cast<std::size_t>(kHiZWidth) * kHiZHeight, 1.0F);
+            }
             for (std::uint32_t py = y0; py <= y1; ++py) {
                 for (std::uint32_t px = x0; px <= x1; ++px) {
                     float& dst = hiZDepth[static_cast<std::size_t>(py) * kHiZWidth + px];

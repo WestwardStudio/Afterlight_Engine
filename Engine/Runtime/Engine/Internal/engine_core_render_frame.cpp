@@ -952,6 +952,8 @@ EngineCore::FrameRenderPacket EngineCore::PrepareFrameRenderPacket() {
     }
 
     if (packet.activeCamera != Scene::kInvalidEntity) {
+        // Editor panels size their own targets. Resize for the window only when it will draw a camera.
+        SyncAdaptiveRenderResolution();
         if (m_vfxWorld != nullptr) {
             Math::Vector3 cameraPos{};
             Math::Vector3 cameraForward{0.0F, 0.0F, -1.0F};

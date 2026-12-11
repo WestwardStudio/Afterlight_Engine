@@ -895,7 +895,7 @@ public:
         /// viewCamera.eye, one float per texel, row 0 at the top (+1e30 where nothing was drawn).
         /// The buffer may be smaller than the view; it always covers all of it. Empty when the
         /// renderer had none this frame (the shell then draws without occlusion).
-        mutable std::vector<float> sceneDepth;
+        mutable std::shared_ptr<const std::vector<float>> sceneDepth;
         mutable int sceneDepthWidth = 0;
         mutable int sceneDepthHeight = 0;
         /// Output: the ground grid the shell draws, with the renderer's own settings.

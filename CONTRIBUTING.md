@@ -9,7 +9,7 @@ Thank you for your interest in contributing to the **AfterlightEngine**! This do
 - **No Third-Party Commercial Engine Names**: By engine policy, do not reference or benchmark proprietary commercial game engines by name in codebase documentation, comments, commit messages, or PRs. Refer to architectural concepts generically (e.g., "current-generation standards", "analytic two-bone IK", "forward+ clustered shading").
 - **Strict Module Boundary Discipline**: Keep runtime dependencies cleanly separated. Core modules (`ae_core`, `ae_math`, `ae_memory`, `ae_entity`) must not depend on higher-level systems (`ae_render`, `ae_scene`, `ae_editor`).
 - **One Truth per Concept**: Component definitions belong in `Engine/Runtime/Component`. Node definitions and object recipes belong in `Engine/Runtime/Objects`. Do not duplicate component structs across directories.
-- **Survey Before Authoring**: Review existing implementations and `docs/ARCHITECTURE_GUIDE.md` before introducing new systems or abstractions.
+- **Survey Before Authoring**: Review the owning module’s implementation, tests, and `*.Build.cs` dependencies before introducing a system or abstraction. Executable entry modules are listed in `Engine/Source/Targets/*.Target.cs`.
 
 ---
 
@@ -18,9 +18,9 @@ Thank you for your interest in contributing to the **AfterlightEngine**! This do
 - **Standard**: The entire engine compiles under **C++23** (`cxx_std_23`).
 - **Warnings as Errors**: All code must build cleanly with zero warnings (`-Wall -Wextra -Wpedantic` on GCC/Clang, `/W4 /WX` on MSVC).
 - **Naming Conventions**:
-  - Types and classes end with `AE` (e.g., `TransformComponent`, `PhysicsConstraintSystem`).
-  - Public functions and member methods end with `AE` (e.g., `Solve()`, `AddDistanceConstraint()`).
-  - Constants use `k` prefix with camelCase and end with `AE` (e.g., `kConstraintEpsilon`, `kMaximumConstraints`).
+  - Use PascalCase for types and classes (e.g., `TransformComponent`, `PhysicsConstraintSystem`).
+  - Use PascalCase for public functions and member methods (e.g., `Solve()`, `AddDistanceConstraint()`).
+  - Constants use `k` prefix followed by a PascalCase name (e.g., `kConstraintEpsilon`, `kMaximumConstraints`).
   - Member variables use trailing underscore `m_name` or `name_`.
 - **Safety & Resource Management**:
   - Use `[[nodiscard]]` on all pure queries, validation helpers, factories, and return values that indicate success/failure or mutation codes.
