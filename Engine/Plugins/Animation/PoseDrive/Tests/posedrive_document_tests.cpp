@@ -11,12 +11,19 @@
 
 #include "posedrive_database_builder.h"
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <future>
+#include <functional>
 #include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -66,6 +73,25 @@ PoseSchema SmallSchema() {
     schema.channels = {foot, velocity};
     return schema;
 }
+
+class SampleProbe final : public PoseClip {
+public:
+    SampleProbe(std::shared_ptr<const PoseClip> clip, std::function<void()> beforeSample)
+        : m_clip(std::move(clip)), m_beforeSample(std::move(beforeSample)) {}
+    const std::string& Id() const noexcept override { return m_clip->Id(); }
+    double Duration() const noexcept override { return m_clip->Duration(); }
+    bool Skeletal() const noexcept override { return m_clip->Skeletal(); }
+    bool Conformed() const noexcept override { return m_clip->Conformed(); }
+    const std::vector<ClipBone>& Bones() const noexcept override { return m_clip->Bones(); }
+    bool SampleLocal(double time, bool loop, std::vector<LocalTransform>& out) const override {
+        m_beforeSample();
+        return m_clip->SampleLocal(time, loop, out);
+    }
+
+private:
+    std::shared_ptr<const PoseClip> m_clip;
+    std::function<void()> m_beforeSample;
+};
 
 class PoseDatabaseDocumentTest : public ::testing::Test {
 protected:
@@ -146,6 +172,126 @@ TEST_F(PoseDatabaseDocumentTest, StarterSchemaBuildsRetargetedAfterlightAndPelvi
     EXPECT_GT(db.SampleCount(), 0U);
     EXPECT_EQ(db.Clips().size(), 3U);
     EXPECT_EQ(db.SampleCount(), report.poses);
+}
+
+TEST_F(PoseDatabaseDocumentTest, CancellingAfterCookBeforeFinishKeepsThePreviousDatabase) {
+    SKIP_WITHOUT_RUST();
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    UseSmallSchema(document);
+    const auto path = document.OutputPath();
+    {
+        std::ofstream original(path, std::ios::binary);
+        original << "previous-db";
+    }
+    Api::BuildRequest plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+    const auto job = Api::StartBuild(std::move(plan));
+    ASSERT_NE(job, nullptr);
+    job->Wait();
+    ASSERT_EQ(job->Progress().state, Api::BuildState::Succeeded);
+    job->Cancel();
+    Api::BuildReport reported;
+    ASSERT_TRUE(job->Finish(reported));
+    EXPECT_FALSE(reported.ok);
+    EXPECT_NE(reported.message.find("cancelled"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(path.string() + ".tmp"));
+    std::ifstream retained(path, std::ios::binary);
+    std::string contents;
+    std::getline(retained, contents);
+    EXPECT_TRUE(contents == "previous-db") << "previous output was replaced";
+}
+
+TEST_F(PoseDatabaseDocumentTest, AClipExceptionFailsTheJobWithoutTerminatingTheEditor) {
+    SKIP_WITHOUT_RUST();
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    UseSmallSchema(document);
+    Api::BuildRequest plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+    plan.clips.front().clip = std::make_shared<SampleProbe>(plan.clips.front().clip, [] {
+        throw std::runtime_error("fixture could not sample the clip");
+    });
+    const auto job = Api::StartBuild(std::move(plan));
+    ASSERT_NE(job, nullptr);
+    job->Wait();
+    Api::BuildReport report;
+    ASSERT_TRUE(job->Finish(report));
+    EXPECT_FALSE(report.ok);
+    EXPECT_NE(report.message.find("fixture could not sample the clip"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(document.OutputPath()));
+}
+
+TEST_F(PoseDatabaseDocumentTest, DroppingTheBuildReturnsWhileTheWorkerFinishesItsCurrentStep) {
+    SKIP_WITHOUT_RUST();
+    using namespace std::chrono_literals;
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    UseSmallSchema(document);
+    Api::BuildRequest plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+
+    std::promise<void> enteredPromise, resumePromise;
+    auto entered = enteredPromise.get_future();
+    const auto resume = resumePromise.get_future().share();
+    std::atomic<bool> enteredOnce{false};
+    plan.clips.front().clip = std::make_shared<SampleProbe>(plan.clips.front().clip, [&] {
+        if (!enteredOnce.exchange(true)) enteredPromise.set_value();
+        resume.wait();
+    });
+    auto job = Api::StartBuild(std::move(plan));
+    ASSERT_NE(job, nullptr);
+    if (entered.wait_for(3s) != std::future_status::ready) {
+        resumePromise.set_value();
+        job->Cancel();
+        Api::WaitForBuilds();
+        FAIL() << "The sample worker did not start.";
+    }
+    auto closed = std::async(std::launch::async, [owned = std::move(job)]() mutable { owned.reset(); });
+    const auto status = closed.wait_for(1s);
+    resumePromise.set_value();
+    closed.get();
+    Api::WaitForBuilds();
+    EXPECT_EQ(status, std::future_status::ready);
+    EXPECT_FALSE(std::filesystem::exists(document.OutputPath()));
+}
+
+TEST_F(PoseDatabaseDocumentTest, AnUpToDateCheckDoesNotSampleClipsOnTheCallerThread) {
+    SKIP_WITHOUT_RUST();
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    UseSmallSchema(document);
+    Api::BuildRequest first;
+    ASSERT_TRUE(document.PrepareBuild(first).IsOk());
+    auto initial = Api::StartBuild(std::move(first));
+    ASSERT_NE(initial, nullptr);
+    initial->Wait();
+    Api::BuildReport result;
+    ASSERT_TRUE(initial->Finish(result));
+    ASSERT_TRUE(result.ok) << result.message;
+    const auto timestamp = std::filesystem::last_write_time(document.OutputPath());
+
+    const auto caller = std::this_thread::get_id();
+    std::atomic<bool> calledOnCaller{false}, sampled{false};
+    Api::BuildRequest repeat;
+    ASSERT_TRUE(document.PrepareBuild(repeat).IsOk());
+    repeat.skipIfCurrent = true;
+    repeat.clips.front().clip = std::make_shared<SampleProbe>(repeat.clips.front().clip, [&] {
+        sampled.store(true);
+        if (std::this_thread::get_id() == caller) calledOnCaller.store(true);
+    });
+    auto check = Api::StartBuild(std::move(repeat));
+    ASSERT_NE(check, nullptr);
+    check->Wait();
+    ASSERT_TRUE(check->Finish(result));
+    EXPECT_TRUE(result.upToDate);
+    EXPECT_TRUE(sampled.load());
+    EXPECT_FALSE(calledOnCaller.load());
+    EXPECT_EQ(std::filesystem::last_write_time(document.OutputPath()), timestamp);
 }
 
 TEST_F(PoseDatabaseDocumentTest, ConcurrentDatabaseAndSearchEditorsDoNotOverwriteSavedChanges) {

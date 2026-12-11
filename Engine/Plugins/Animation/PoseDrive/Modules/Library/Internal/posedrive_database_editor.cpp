@@ -17,7 +17,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
+#include <new>
 #include <optional>
 #include <string_view>
 #include <type_traits>
@@ -328,10 +330,7 @@ template <class F>
 DatabaseEditor::DatabaseEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo()) {}
 
 DatabaseEditor::~DatabaseEditor() {
-    if (m_job.build) {
-        m_job.build->Cancel();
-        m_job.build->Wait();
-    }
+    if (m_job.build) m_job.build->Cancel();
 }
 
 bool DatabaseEditor::Start() {
@@ -1349,7 +1348,7 @@ void DatabaseEditor::Save() {
     SetStatus(result.IsOk() ? "Saved." : result.message, !result.IsOk());
 }
 
-void DatabaseEditor::StartBuild(const bool force) {
+void DatabaseEditor::StartBuild(const bool force) try {
     if (IsBuilding()) {
         return;
     }
@@ -1370,6 +1369,10 @@ void DatabaseEditor::StartBuild(const bool force) {
         return;
     }
     SetStatus("Building...");
+} catch (const std::bad_alloc&) {
+    SetStatus("There is not enough memory to prepare this build.", true);
+} catch (const std::exception&) {
+    SetStatus("Could not prepare the database build. Check the clip files and try again.", true);
 }
 
 void DatabaseEditor::CancelBuild() {
@@ -1392,7 +1395,14 @@ void DatabaseEditor::FollowBuild() {
         return;
     }
     Api::BuildReport report;
-    const bool taken = m_job.build->Finish(report);
+    bool taken = false;
+    try {
+        taken = m_job.build->Finish(report);
+    } catch (const std::exception&) {
+        m_job.build.reset();
+        SetStatus("Could not finish the database build. Check free storage and try again.", true);
+        return;
+    }
     m_job.build.reset();
     m_progressText.Text("");
     if (!taken) {
@@ -1411,7 +1421,12 @@ void DatabaseEditor::FollowBuild() {
                                 PathToUtf8(m_document.OutputPath().filename());
     Changed();
     // The graph nodes of the running editor use the database just built.
-    static_cast<void>(LoadProjectDatabases());
+    try {
+        static_cast<void>(LoadProjectDatabases());
+    } catch (const std::exception&) {
+        SetStatus("Database saved, but it could not be reloaded for preview.", true);
+        return;
+    }
     SetStatus("Built: " + summary + ".");
     m_buildSummary.Text("Last build: " + summary +
                         (report.droppedSamples != 0U ? ", " + std::to_string(report.droppedSamples) + " left out at clip ends" : ""));

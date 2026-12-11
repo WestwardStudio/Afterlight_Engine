@@ -3,10 +3,10 @@
 #include "posedrive_api.h"
 
 #include "posedrive_async_build.h"
-#include "posedrive_build_key.h"
 #include "posedrive_database_builder.h"
 
 #include <algorithm>
+#include <atomic>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -53,10 +53,9 @@ public:
     Build(std::shared_ptr<DatabaseBuildJob> job, std::filesystem::path output, std::vector<std::string> names)
         : m_job(std::move(job)), m_output(std::move(output)), m_names(std::move(names)) {}
     ~Build() override {
-        if (m_job) {
-            m_job->Cancel();
-            m_job->Wait();
-        }
+        // The job owns its inputs. Closing a tab requests cancellation without joining it
+        // on the UI thread; plugin shutdown still joins every worker.
+        if (m_job && !m_taken) m_job->Cancel();
     }
     [[nodiscard]] BuildProgress Progress() const override {
         const JobProgress progress = m_job->Progress();
@@ -66,6 +65,7 @@ public:
         return m_job->IsFinished();
     }
     void Cancel() noexcept override {
+        m_cancelled.store(true, std::memory_order_relaxed);
         m_job->Cancel();
     }
     void Wait() override {
@@ -77,11 +77,16 @@ public:
         }
         BuildResult result;
         PoseDatabase database;
-        if (!m_job->Take(result, database)) {
+        bool upToDate = false;
+        if (!m_job->Take(result, database, &upToDate)) {
             return false;
         }
         m_taken = true;
         report = {};
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            report.message = "The build was cancelled. No database was replaced.";
+            return true;
+        }
         if (!result.IsOk()) {
             report.message = result.message.empty() ? "The build failed." : result.message;
             if (result.clipIndex >= 0 && static_cast<std::size_t>(result.clipIndex) < m_names.size()) {
@@ -89,6 +94,13 @@ public:
                 if (!name.empty()) report.message = name + ": " + report.message;
             }
             if (result.code == BuildCode::ClipNotConformed) report.message += " Retarget and save the clip, or exclude it.";
+            return true;
+        }
+        if (upToDate) {
+            report.ok = true;
+            report.upToDate = true;
+            report.poses = static_cast<std::uint32_t>(database.SampleCount());
+            report.dimensions = static_cast<std::uint32_t>(database.Dimensions());
             return true;
         }
         std::filesystem::path temporary = m_output;
@@ -100,6 +112,11 @@ public:
             return true;
         }
         std::error_code error;
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            std::filesystem::remove(temporary, error);
+            report.message = "The build was cancelled. No database was replaced.";
+            return true;
+        }
         std::filesystem::rename(temporary, m_output, error);
         if (error) {
             std::filesystem::remove(temporary, error);
@@ -117,39 +134,7 @@ private:
     std::shared_ptr<DatabaseBuildJob> m_job;
     std::filesystem::path m_output;
     std::vector<std::string> m_names;
-    bool m_taken = false;
-};
-
-/// A build that has nothing to do: the database on disk is current.
-class CurrentBuild final : public IBuild {
-public:
-    CurrentBuild(const std::uint32_t poses, const std::uint32_t dimensions, const std::uint32_t clips)
-        : m_poses(poses), m_dimensions(dimensions), m_clips(clips) {}
-    [[nodiscard]] BuildProgress Progress() const override {
-        return BuildProgress{BuildState::Succeeded, m_clips, m_clips};
-    }
-    [[nodiscard]] bool IsFinished() const override {
-        return true;
-    }
-    void Cancel() noexcept override {}
-    void Wait() override {}
-    [[nodiscard]] bool Finish(BuildReport& report) override {
-        if (m_taken) {
-            return false;
-        }
-        m_taken = true;
-        report = {};
-        report.ok = true;
-        report.upToDate = true;
-        report.poses = m_poses;
-        report.dimensions = m_dimensions;
-        return true;
-    }
-
-private:
-    std::uint32_t m_poses;
-    std::uint32_t m_dimensions;
-    std::uint32_t m_clips;
+    std::atomic<bool> m_cancelled{false};
     bool m_taken = false;
 };
 
@@ -223,23 +208,6 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
         }
         options.mirror = &*mirror;
     }
-    if (request.skipIfCurrent) {
-        PoseDatabase existing;
-        if (std::error_code ignored; std::filesystem::exists(request.output, ignored) &&
-                                     PoseDatabase::Load(request.output, existing).IsOk() && existing.BuildKey() != 0U) {
-            std::vector<PoseDrive::BuildClip> view;
-            view.reserve(clips.size());
-            for (const AsyncClip& entry : clips) {
-                view.push_back(PoseDrive::BuildClip{entry.clip.get(), entry.looping, entry.tags, entry.ranges, entry.addMirrored, entry.timeWarps});
-            }
-            const BuildKeyResult key = ComputeBuildKey(request.schema, options, view);
-            if (key.ok && key.key == existing.BuildKey()) {
-                return std::make_shared<CurrentBuild>(static_cast<std::uint32_t>(existing.SampleCount()),
-                                                      static_cast<std::uint32_t>(existing.Dimensions()),
-                                                      static_cast<std::uint32_t>(clips.size()));
-            }
-        }
-    }
     // Capture the submitted order, independent of any selection/library edits while the job runs.
     std::vector<std::string> names;
     names.reserve(clips.size());
@@ -250,7 +218,8 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
             label.find_first_not_of("0123456789", at + 1) == std::string::npos) label.resize(at);
         names.push_back(std::move(label));
     }
-    std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options, std::move(mirror));
+    const auto currentOutput = request.skipIfCurrent ? request.output : std::filesystem::path{};
+    auto job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options, std::move(mirror), currentOutput);
     if (!job) {
         return nullptr;
     }
