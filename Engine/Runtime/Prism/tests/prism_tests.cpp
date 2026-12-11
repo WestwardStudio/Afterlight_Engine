@@ -3411,6 +3411,79 @@ static void testTableView(Application& app) {
   (void)app;
 }
 
+static void testTableTouchScroll(Application& app) {
+  SECTION("table_touch_scroll");
+  app.setPointerKind(PointerKind::Touch);
+  auto table = make<TableView>();
+  table->addColumn({"name", "Name", 120});
+  table->addColumn({"tags", "Tags", 130});
+  table->addColumn({"test", "Test", 180});
+  table->setRowCount(20);
+  table->arrange({0, 0, 240, 180});
+  int selected = 0, clicked = 0, activated = 0, column = -1;
+  table->onSelect = [&](const std::vector<int>&) { ++selected; };
+  table->onCellClick = [&](int, int c, Vec2) { ++clicked; column = c; };
+  table->onActivate = [&](int) { ++activated; };
+
+  const auto pointer = [](const Vec2 at) {
+    MouseEvent event;
+    event.button = MouseButton::Left;
+    event.pos = at;
+    return event;
+  };
+  auto tap = pointer({160, table->headerHeight() + 15});
+  CHECK(table->onMouseDown(tap) && selected == 0 && clicked == 0);
+  // A tap with a small amount of finger movement still opens the original cell.
+  table->onMouseMove(pointer({158, tap.pos.y + 2}));
+  CHECK(table->onMouseUp(tap) && selected == 1 && clicked == 1 && column == 1);
+  const auto selection = table->selection();
+
+  // Axis lock: a later movement on the other axis does not scroll or click.
+  const auto start = pointer({160, 120});
+  table->onMouseDown(start);
+  table->onMouseMove(pointer({140, 116}));
+  table->onMouseMove(pointer({50, 65}));
+  table->onMouseUp(pointer({50, 65}));
+  CHECK(near(table->scrollX(), 110) && table->scrollY() == 0);
+  CHECK(selected == 1 && clicked == 1 && table->selection() == selection);
+
+  table->onMouseDown(start);
+  table->onMouseMove(pointer({156, 108}));
+  table->onMouseMove(pointer({102, 62}));
+  table->onMouseUp(pointer({102, 62}));
+  CHECK(near(table->scrollX(), 110) && near(table->scrollY(), 58));
+  CHECK(selected == 1 && clicked == 1);
+
+  // A compact list with no horizontal overflow must not scroll vertically in
+  // response to a sideways swipe, or mistake the swipe for a tap.
+  table->arrange({0, 0, 680, 180});
+  table->onMouseDown(start);
+  table->onMouseMove(pointer({125, 112}));
+  table->onMouseUp(pointer({125, 70}));
+  CHECK(table->scrollX() == 0 && near(table->scrollY(), 58));
+  CHECK(selected == 1 && clicked == 1);
+
+  // Wide tables with only a few rows still support horizontal swiping.
+  table->setRowCount(1);
+  table->arrange({0, 0, 240, 180});
+  const auto shortStart = pointer({160, table->headerHeight() + 12});
+  table->onMouseDown(shortStart);
+  table->onMouseUp(pointer({30, shortStart.pos.y}));
+  CHECK(near(table->scrollX(), 130) && table->scrollY() == 0 && clicked == 1);
+  auto doubleTap = pointer({150, shortStart.pos.y});
+  doubleTap.clicks = 2;
+  table->onMouseDown(doubleTap);
+  CHECK(activated == 0);
+  table->onMouseUp(doubleTap);
+  CHECK(activated == 1 && clicked == 1);
+
+  app.setPointerKind(PointerKind::Mouse);
+  table->onMouseDown(pointer({150, shortStart.pos.y}));
+  CHECK(clicked == 2 && column == 2); // Existing desktop mouse-down behavior.
+  table->onMouseUp(pointer({150, shortStart.pos.y}));
+  CHECK(clicked == 2);
+}
+
 static void testMenuExtensions(Application& app) {
   SECTION("menu_extensions");
   MenuExtensions mx;
@@ -4574,6 +4647,7 @@ int main(int argc, char** argv) {
   testAccessibility(app);
   testAccessibilityBridge(app);
   testTableView(app);
+  testTableTouchScroll(app);
   testMenuExtensions(app);
   testProfiler(app);
   testComplexText(app);
