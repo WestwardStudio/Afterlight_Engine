@@ -529,6 +529,28 @@ TEST_F(PoseDatabaseDocumentTest, ABuildNeedsALibrarySomeClipsAndAValidSchema) {
     EXPECT_EQ(plan.clips.size(), 3U);
 }
 
+TEST_F(PoseDatabaseDocumentTest, BuildFailureNamesTheSubmittedClipAndExplainsHowToFixIt) {
+    SKIP_WITHOUT_RUST();
+    auto bad = MakeClip("source-name", 1.0F);
+    bad.conformed = false;
+    ASSERT_TRUE(Asset::SaveAnimationClipAsset(bad, files[101U]));
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    UseSmallSchema(document);
+    Api::BuildRequest plan;
+    ASSERT_TRUE(document.PrepareBuild(plan).IsOk());
+    auto job = Api::StartBuild(std::move(plan));
+    ASSERT_NE(job, nullptr);
+    job->Wait();
+    Api::BuildReport report;
+    ASSERT_TRUE(job->Finish(report));
+    EXPECT_FALSE(report.ok);
+    EXPECT_TRUE(report.message.starts_with("Clip1:")) << report.message;
+    EXPECT_NE(report.message.find("Retarget"), std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(document.OutputPath()));
+}
+
 TEST_F(PoseDatabaseDocumentTest, AMissingClipFileIsReportedWhenBuilding) {
     files.erase(101U);
     PoseDatabaseDocument document(Resolver());

@@ -50,7 +50,8 @@ namespace {
 
 class Build final : public IBuild {
 public:
-    Build(std::shared_ptr<DatabaseBuildJob> job, std::filesystem::path output) : m_job(std::move(job)), m_output(std::move(output)) {}
+    Build(std::shared_ptr<DatabaseBuildJob> job, std::filesystem::path output, std::vector<std::string> names)
+        : m_job(std::move(job)), m_output(std::move(output)), m_names(std::move(names)) {}
     ~Build() override {
         if (m_job) {
             m_job->Cancel();
@@ -83,6 +84,11 @@ public:
         report = {};
         if (!result.IsOk()) {
             report.message = result.message.empty() ? "The build failed." : result.message;
+            if (result.clipIndex >= 0 && static_cast<std::size_t>(result.clipIndex) < m_names.size()) {
+                const auto& name = m_names[static_cast<std::size_t>(result.clipIndex)];
+                if (!name.empty()) report.message = name + ": " + report.message;
+            }
+            if (result.code == BuildCode::ClipNotConformed) report.message += " Retarget and save the clip, or exclude it.";
             return true;
         }
         std::filesystem::path temporary = m_output;
@@ -110,6 +116,7 @@ public:
 private:
     std::shared_ptr<DatabaseBuildJob> m_job;
     std::filesystem::path m_output;
+    std::vector<std::string> m_names;
     bool m_taken = false;
 };
 
@@ -233,11 +240,21 @@ std::shared_ptr<IBuild> StartBuild(BuildRequest request) {
             }
         }
     }
+    // Capture the submitted order, independent of any selection/library edits while the job runs.
+    std::vector<std::string> names;
+    names.reserve(clips.size());
+    for (const auto& input : clips) {
+        std::string label = input.clip ? input.clip->Id() : "";
+        // The document names built clips "<library label>@<numeric guid>".
+        if (const auto at = label.rfind('@'); at != std::string::npos && at > 0 && at + 1 < label.size() &&
+            label.find_first_not_of("0123456789", at + 1) == std::string::npos) label.resize(at);
+        names.push_back(std::move(label));
+    }
     std::shared_ptr<DatabaseBuildJob> job = DatabaseBuildJob::StartBuild(std::move(request.schema), std::move(clips), options, std::move(mirror));
     if (!job) {
         return nullptr;
     }
-    return std::make_shared<Build>(std::move(job), std::move(request.output));
+    return std::make_shared<Build>(std::move(job), std::move(request.output), std::move(names));
 }
 
 void WaitForBuilds() {
