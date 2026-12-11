@@ -67,21 +67,32 @@ bool PoseSearchEditor::Start() {
     return true;
 }
 
-ae::Widget PoseSearchEditor::Toolbar(){auto toolbar=BuildToolbar();Refresh();return toolbar;}
+ae::Widget PoseSearchEditor::Toolbar(){auto toolbar=BuildToolbar();m_shownRevision=0;Refresh();return toolbar;}
 
 ae::Widget PoseSearchEditor::Body() {
     auto root=ae::VBox();
-    auto main=ae::SplitH();
-    main.Add(ae::Panel().Add(BuildClipList()),ae::Slot::Pane(300.0F,220.0F));
-    auto right=ae::SplitV();
-    auto upper=ae::SplitH();
-    upper.Add(ae::Panel().Add(BuildPreview()),ae::Slot::Pane(0.0F,440.0F).Stretch(1.0F));
-    upper.Add(ae::Panel().Add(BuildTagInspector()),ae::Slot::Pane(250.0F,180.0F));
-    right.Add(upper,ae::Slot::Pane(0.0F,280.0F).Stretch(1.0F));
-    m_movement=std::make_shared<MovementPane>(m_document,Guard(weak_from_this(),[](PoseSearchEditor& self){self.Changed();}));
-    right.Add(ae::Panel().Add(m_movement->Build()),ae::Slot::Pane(300.0F,200.0F));
-    main.Add(right,ae::Slot::Pane(0.0F,620.0F).Stretch(1.0F));
-    m_authoring = main;
+    const auto weak = weak_from_this();
+    m_authoring = ae::VBox(4.0);
+    m_clipPages = ae::Stack();
+    m_clipPages.Add(BuildClipList());
+    m_clipPages.Add(BuildTagInspector());
+    m_movement = std::make_shared<MovementPane>(m_document, Guard(weak, [](PoseSearchEditor& self) { self.Changed(); }));
+    m_movementPage = ae::Panel().Add(m_movement->Build());
+#ifdef __ANDROID__
+    m_pageTabs = ae::Segmented({"Clips", "Inspect", "Preview", "Movement"}, 0);
+    m_clipPages.Add(BuildPreview());
+    m_browse = m_clipPages;
+#else
+    m_pageTabs = ae::Segmented({"Clips", "Inspect", "Movement"}, 0);
+    m_browse = ae::SplitH();
+    m_browse.Add(ae::Panel().Add(m_clipPages), ae::Slot::Pane(340.0F, 200.0F));
+    m_browse.Add(ae::Panel().Add(BuildPreview()), ae::Slot::Pane(0.0F, 240.0F).Stretch(1.0F));
+#endif
+    m_pageTabs.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event& e) { self.ShowAuthoringPage(e.row); }));
+    m_authoring.Add(m_pageTabs);
+    m_authoring.Add(m_browse, ae::Slot::Fill());
+    m_authoring.Add(m_movementPage, ae::Slot::Fill());
+    ShowAuthoringPage(0);
     root.Add(m_authoring,ae::Slot::Fill());
     m_livePane = BuildLiveTrace();
     m_livePane.Visible(false);
@@ -89,8 +100,31 @@ ae::Widget PoseSearchEditor::Body() {
     m_status=Dim("");
     root.Add(m_status);
     Refresh();
-    if (m_selected >= 0) { LoadPreview(); RefreshTags(); }
+    if (m_selected >= 0) {
+#ifndef __ANDROID__
+        LoadPreview();
+#endif
+        RefreshTags();
+    }
     return root;
+}
+
+void PoseSearchEditor::ShowAuthoringPage(const int page) {
+#ifdef __ANDROID__
+    constexpr int movement = 3;
+#else
+    constexpr int movement = 2;
+#endif
+    m_authoringPage = std::clamp(page, 0, movement);
+    const bool editMovement = m_authoringPage == movement;
+    m_pageTabs.Selected(m_authoringPage);
+    m_movementPage.Visible(editMovement);
+    m_browse.Visible(!editMovement);
+    if (!editMovement) m_clipPages.Selected(m_authoringPage);
+#ifdef __ANDROID__
+    if ((m_authoringPage == 1 || m_authoringPage == 2) && m_selected >= 0 && m_selected != m_loadedAuthoringRow) LoadPreview();
+#endif
+    m_ticked = false; // no catch-up from time spent on another page
 }
 
 ae::Widget PoseSearchEditor::BuildToolbar() {
@@ -100,7 +134,6 @@ ae::Widget PoseSearchEditor::BuildToolbar() {
     m_undo=ae::ToolButton("undo","Undo");m_undo.OnClick(Guard(weak,[](PoseSearchEditor& self){if(self.m_document.Undo())self.Changed();}));row.Add(m_undo,Center());
     m_redo=ae::ToolButton("redo","Redo");m_redo.OnClick(Guard(weak,[](PoseSearchEditor& self){if(self.m_document.Redo())self.Changed();}));row.Add(m_redo,Center());
     row.Add(ae::Separator(),ae::Slot::Pad(4.0F));
-    row.Add(Heading("Pose Search · "+PathToUtf8(PathFromUtf8(m_path).stem())),Center());
     m_liveToggle = ae::ToolButton("search","Inspect decisions from a running Animation Graph","Live Trace");
     m_liveToggle.OnClick(Guard(weak,[](PoseSearchEditor& self){ self.ShowLiveTrace(!self.m_showLiveTrace); }));
     row.Add(m_liveToggle,Center());
@@ -124,9 +157,14 @@ ae::Widget PoseSearchEditor::BuildClipList() {
         if(column==1){std::string tags;for(const auto& tag:clip.tags)tags+=(tags.empty()?"":", ")+tag;return tags;}
         return clip.enabled?"On":"Off";
     }));
-    m_clips.OnActivate(Guard(weak,[](PoseSearchEditor& self,const ae::Event& event){self.SelectClip(event.row);}));
+    m_clips.OnSelect(Guard(weak, [](PoseSearchEditor& self) {
+        const auto rows = self.m_clips.Selection();
+        if (!rows.empty() && rows.front() != self.m_selected) self.SelectClip(rows.front());
+    }));
+    m_clips.OnActivate(Guard(weak, [](PoseSearchEditor& self, const ae::Event&) { self.PreviewSelection(); }));
     col.Add(m_clips,ae::Slot::Fill());
-    auto preview=ae::Button("Preview selected","play");
+    auto preview=ae::Button("Open clip preview","play");
+    preview.MinHeight(38);
     preview.OnClick(Guard(weak,[](PoseSearchEditor& self){self.PreviewSelection();}));
     col.Add(preview);
     return col;
@@ -164,7 +202,7 @@ ae::Widget PoseSearchEditor::BuildTagInspector() {
     auto root=ae::SplitV();
     auto tags=ae::VBox(6.0);tags.Padding(8.0);
     tags.Add(Heading("Tag Inspector"));
-    tags.Add(Dim("Authored clip tags compared with the selected schema."));
+    tags.Add(Dim("Read only · Edit tags in Pose Database → Clips."));
     m_tags=ae::VBox(4.0);
     tags.Add(ae::Scroll().Add(m_tags),ae::Slot::Fill());
     root.Add(tags,ae::Slot::Pane(0.0F,180.0F).Stretch(1.0F));
@@ -1065,16 +1103,25 @@ void PoseSearchEditor::RefreshTracePaths(const bool frameCamera) {
 
 void PoseSearchEditor::SelectClip(const int row) {
     if(row<0||row>=static_cast<int>(m_document.Clips().size()))return;
-    m_selected=row;LoadPreview();RefreshTags();Refresh();
+    m_selected=row;
+#ifdef __ANDROID__
+    // A touch-scroll starts with a table press. Do not decode every clip a swipe lands on.
+    if (m_authoringPage == 1 || m_authoringPage == 2) LoadPreview();
+#else
+    LoadPreview();
+#endif
+    RefreshTags();
 }
 
 void PoseSearchEditor::PreviewSelection() {
-    const auto selected=m_clips.Selection();
-    if(!selected.empty()) {
-        SelectClip(selected.front());
-    } else if(m_selected>=0) {
-        SelectClip(m_selected);
-    }
+    const auto selected = m_clips.Selection();
+    if (!selected.empty() && selected.front() != m_selected) SelectClip(selected.front());
+    if (m_selected < 0) return;
+#ifdef __ANDROID__
+    ShowAuthoringPage(2);
+#else
+    LoadPreview();
+#endif
 }
 
 void PoseSearchEditor::PreviewMatch(const int row) {
@@ -1099,6 +1146,9 @@ void PoseSearchEditor::PreviewMatch(const int row) {
     m_time = match.time * static_cast<double>(match.speed);
     m_playing = true;
     m_ticked = false;
+#ifdef __ANDROID__
+    ShowAuthoringPage(2);
+#endif
     TickPreview();
     SetStatus("Previewing " + match.clipName + (match.mirrored ? " · mirrored skeleton preview" : "") +
               " at " + TimeText(m_time) + ".");
@@ -1198,13 +1248,15 @@ void PoseSearchEditor::FindSimilar() {
 }
 
 void PoseSearchEditor::LoadPreview() {
+    m_loadedAuthoringRow = m_selected;
     m_previewClip.reset();m_previewGuid=0U;m_previewLooping=false;m_previewMirrored=false;m_time=0.0;m_ticked=false;
     if(m_selected<0||m_selected>=static_cast<int>(m_document.Clips().size()))return;
     const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
     const std::string path=ae::ResolveGuid(clip.clip);
-    if(path.empty())return;
+    if(path.empty()){SetStatus("Missing clip: " + clip.name, true);return;}
     auto loaded=LoadPoseClip(path);
-    if(!loaded||!loaded->Skeletal())return;
+    if(!loaded||!loaded->Skeletal()){SetStatus("Cannot preview " + clip.name + ": no readable skeletal animation.", true);return;}
+    SetStatus("Preview: " + clip.name);
     m_previewClip=std::move(loaded);
     m_previewGuid=clip.clip;
     m_previewLooping=clip.looping;
@@ -1268,16 +1320,24 @@ void PoseSearchEditor::Refresh() {
     if (m_shownRevision == m_revision) return;
     m_shownRevision = m_revision;
     m_clips.Rows(static_cast<int>(m_document.Clips().size())).Refresh();
-    m_clipSummary.Text(std::to_string(m_document.EnabledClipCount())+" of "+std::to_string(m_document.Clips().size())+" clips searchable");
+    m_clipSummary.Text(m_document.Clips().empty() ? "No clips. Choose a library in Pose Database."
+        : std::to_string(m_document.EnabledClipCount())+" of "+std::to_string(m_document.Clips().size())+" clips searchable");
     m_save.Enabled(m_document.IsDirty());m_undo.Enabled(m_document.CanUndo());m_redo.Enabled(m_document.CanRedo());
     if(m_selected!=m_shownSelected){m_shownSelected=m_selected;RefreshTags();}
 }
 
 void PoseSearchEditor::Frame() {
-    if(m_movement)m_movement->Refresh();
+#ifdef __ANDROID__
+    constexpr int movement = 3;
+    const bool showPreview = m_authoringPage == 2;
+#else
+    constexpr int movement = 2;
+    const bool showPreview = m_authoringPage != movement;
+#endif
+    if (!m_showLiveTrace && m_authoringPage == movement && m_movement) m_movement->Refresh();
     if (m_showLiveTrace) {
         if (std::chrono::steady_clock::now() >= m_nextTraceRefresh) RefreshLiveTrace();
-    } else {
+    } else if (showPreview) {
         TickPreview();
     }
     Refresh();

@@ -285,6 +285,10 @@ public:
     [[nodiscard]] bool SetClipEnabled(AssetId clip, bool enabled);
     [[nodiscard]] bool SetClipLooping(AssetId clip, bool looping);
     [[nodiscard]] bool SetClipTags(AssetId clip, std::vector<std::string> tags);
+    /// Applies only explicit additions/removals to the given clips; mixed tags are preserved.
+    /// Validates every ID and tag before changing anything. One dialog = one undo step.
+    [[nodiscard]] bool UpdateClipTags(const std::vector<AssetId>& clips, const std::vector<std::string>& add,
+                                      const std::vector<std::string>& remove);
     /// Also build a mirrored copy of the clip. False for an unknown clip.
     [[nodiscard]] bool SetClipMirrored(AssetId clip, bool mirrored);
     /// Also build copies played at these speeds (an empty list: none). False for an unknown clip or speeds that

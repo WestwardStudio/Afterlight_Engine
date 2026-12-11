@@ -227,6 +227,33 @@ TEST_F(PoseDatabaseDocumentTest, ALibraryGivesItsClipsAndEditsAreRemembered) {
     EXPECT_EQ(again.AnimationLibrary(), kLibrary);
 }
 
+TEST_F(PoseDatabaseDocumentTest, BulkTagEditsPreserveMixedTagsAndUndoAsOneOperation) {
+    PoseDatabaseDocument document(Resolver());
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_TRUE(document.SetClipTags(100U, {"idle"}));
+    ASSERT_TRUE(document.Save().IsOk());
+    EXPECT_TRUE(document.UpdateClipTags({100U, 101U}, {}, {}));
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_FALSE(document.UpdateClipTags({100U, 9999U}, {"turn"}, {}));
+    EXPECT_FALSE(document.UpdateClipTags({100U, 101U}, {"not_declared"}, {}));
+    EXPECT_FALSE(document.UpdateClipTags({100U}, {"turn"}, {"turn"}));
+    EXPECT_FALSE(document.IsDirty());
+    ASSERT_TRUE(document.UpdateClipTags({100U, 101U, 100U}, {"turn"}, {}));
+    EXPECT_EQ(document.Clips()[0].tags, (std::vector<std::string>{"idle", "turn"}));
+    EXPECT_EQ(document.Clips()[1].tags, (std::vector<std::string>{"turn"}));
+    EXPECT_TRUE(document.Clips()[2].tags.empty());
+    ASSERT_TRUE(document.Undo());
+    EXPECT_FALSE(document.IsDirty());
+    ASSERT_TRUE(document.Redo());
+    ASSERT_TRUE(document.UpdateClipTags({100U, 101U}, {}, {"idle"}));
+    ASSERT_TRUE(document.Save().IsOk());
+    PoseDatabaseDocument reopened(Resolver());
+    ASSERT_TRUE(reopened.Open(assetPath).IsOk());
+    EXPECT_EQ(reopened.Clips()[0].tags, (std::vector<std::string>{"turn"}));
+    EXPECT_EQ(reopened.Clips()[1].tags, (std::vector<std::string>{"turn"}));
+}
+
 TEST_F(PoseDatabaseDocumentTest, AnUnreadableLibraryChangesNothing) {
     PoseDatabaseDocument document(Resolver());
     ASSERT_TRUE(document.Open(assetPath).IsOk());

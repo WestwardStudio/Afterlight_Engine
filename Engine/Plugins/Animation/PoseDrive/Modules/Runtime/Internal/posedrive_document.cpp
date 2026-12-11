@@ -643,6 +643,36 @@ bool PoseDatabaseDocument::SetClipTags(const AssetId clip, std::vector<std::stri
     return true;
 }
 
+bool PoseDatabaseDocument::UpdateClipTags(const std::vector<AssetId>& clips, const std::vector<std::string>& add,
+                                          const std::vector<std::string>& remove) {
+    const auto known = [this](const auto& tag) { return std::ranges::find(m_schema.tags, tag) != m_schema.tags.end(); };
+    if (clips.empty() || !std::ranges::all_of(add, known) || !std::ranges::all_of(remove, known) ||
+        std::ranges::any_of(add, [&](const auto& tag) { return std::ranges::find(remove, tag) != remove.end(); })) return false;
+
+    std::unordered_set<AssetId> ids(clips.begin(), clips.end());
+    std::vector<std::pair<std::size_t, std::vector<std::string>>> edits;
+    for (std::size_t i = 0; i < m_clips.size(); ++i) {
+        const auto& clip = m_clips[i];
+        if (!ids.erase(clip.clip)) continue;
+        auto next = clip.tags;
+        std::erase_if(next, [&](const auto& tag) { return std::ranges::find(remove, tag) != remove.end(); });
+        for (const auto& tag : add) {
+            if (std::ranges::find(next, tag) == next.end()) next.push_back(tag);
+        }
+        if (next != clip.tags) {
+            std::ranges::sort(next);
+            edits.emplace_back(i, std::move(next));
+        }
+    }
+    if (!ids.empty()) return false;
+    if (!edits.empty()) {
+        Remember();
+        for (auto& [index, tags] : edits) m_clips[index].tags = std::move(tags);
+        StoreRules();
+    }
+    return true;
+}
+
 bool PoseDatabaseDocument::SetAllClipsEnabled(const bool enabled) {
     if (m_clips.empty() || std::ranges::all_of(m_clips, [&](const DocumentClip& c) { return c.enabled == enabled; })) {
         return !m_clips.empty();

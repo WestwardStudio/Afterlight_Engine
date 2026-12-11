@@ -66,6 +66,7 @@ private:
     void ShowReplayPanel(bool show);
     void SelectClip(int row);
     void PreviewSelection();
+    void ShowAuthoringPage(int page);
     void PreviewMatch(int row);
     void FindSimilar();
     [[nodiscard]] std::shared_ptr<const PoseDatabase> BuiltDatabase(std::string& problem);
@@ -76,6 +77,8 @@ private:
     void Changed();
     void SetStatus(const std::string& text, bool error = false);
 
+    ae::Widget m_pageTabs, m_browse, m_clipPages, m_movementPage;
+    int m_authoringPage = 0, m_loadedAuthoringRow = -1;
     std::string m_path, m_error;
     PoseDatabaseDocument m_document;
     std::function<void(bool)> m_onDirty;

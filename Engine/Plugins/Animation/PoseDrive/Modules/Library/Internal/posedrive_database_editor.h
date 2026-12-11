@@ -91,7 +91,9 @@ private:
     void CancelBuild();
     void FollowBuild();
     void ShowLibraryMenu();
-    void ShowClipMenu(float x, float y);
+    void ShowClipMenu(float x, float y, bool anchored = false);
+    void RefreshSelection();
+    void RecreateClipTable();
     void ToggleSelected(bool loop);
     void EditTags(std::vector<std::size_t> clips);
     void EditSpeeds(std::vector<std::size_t> clips);
@@ -140,6 +142,7 @@ private:
     std::string m_filter;
     std::string m_shownFilter;
     std::vector<int> m_visible;
+    std::vector<AssetId> m_visibleIds;
 
     // The preview: the picked clip's skeleton, played in a view of its own.
     ae::View m_view;
@@ -161,7 +164,10 @@ private:
     ae::Widget m_progress;
     ae::Widget m_progressText;
     ae::Widget m_libraryButton;
-    ae::Widget m_clipSummary;
+    ae::Widget m_clipTableHost;
+    ae::Widget m_clipSummary, m_clipActions, m_editTags, m_selectionLabel;
+    ae::Widget m_workspaceTabs, m_workspacePages;
+    int m_workspacePage = 0;
     ae::Table m_clips;
     ae::Widget m_playButton;
     ae::Widget m_scrubber;
