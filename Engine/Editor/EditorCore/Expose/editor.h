@@ -3748,8 +3748,10 @@ private:
     [[nodiscard]] const std::string& AnimationClipName(Asset::AssetGuid clip);
     /// Changes the AnimationGraph's objects or parameters as one undo step, like an Inspector edit.
     /// False when nothing changed or the result is not a valid graph (the change is dropped).
+    enum class GraphEditPlayback : std::uint8_t { Reset, Preserve };
     bool EditAnimationGraph(Scene::Entity tree,
-                              const std::function<void(Scene::AnimationGraphComponent&)>& change);
+                            const std::function<void(Scene::AnimationGraphComponent&)>& change,
+                            GraphEditPlayback playback = GraphEditPlayback::Reset);
     /// In-flight automatic model imports, by content-relative source path.
     std::map<std::string, Asset::AssetImportJobId> m_modelImportJobs;
     std::size_t m_importBatchTotal = 0U;

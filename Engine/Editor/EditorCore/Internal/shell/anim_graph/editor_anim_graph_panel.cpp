@@ -665,27 +665,36 @@ bool EditorAnimGraphPanel::EditNode(const std::uint32_t id, const std::function<
     });
 }
 
-void EditorAnimGraphPanel::LiveNode(const std::uint32_t id, const std::function<void(Node&)>& change) {
+void EditorAnimGraphPanel::BeginLiveEdit(const Graph& graph, const LivePlayback playback) {
+    if (!m_liveBefore.has_value() || m_liveTree != m_view.tree) {
+        m_liveBefore = graph;
+        m_liveTree = m_view.tree;
+        m_livePlayback = playback;
+    } else if (playback == LivePlayback::Hold) {
+        // Mixing a blend-position change with any generic live edit uses the safe default.
+        m_livePlayback = LivePlayback::Hold;
+    }
+}
+
+void EditorAnimGraphPanel::LiveNode(const std::uint32_t id, const std::function<void(Node&)>& change,
+                                    const LivePlayback playback) {
     Graph* graph = LiveGraph();
     if (graph == nullptr) {
         return;
     }
-    if (!m_liveBefore.has_value()) {
-        m_liveBefore = *graph;
-    }
     if (auto node = std::ranges::find(graph->nodes, id, &Node::id); node != graph->nodes.end()) {
+        BeginLiveEdit(*graph, playback);
         change(*node);
     }
 }
 
-void EditorAnimGraphPanel::LiveParameter(const std::size_t index, const float value, const int axis) {
+void EditorAnimGraphPanel::LiveParameter(const std::size_t index, const float value, const int axis,
+                                         const LivePlayback playback) {
     Graph* graph = LiveGraph();
     if (graph == nullptr || index >= graph->parameters.size()) {
         return;
     }
-    if (!m_liveBefore.has_value()) {
-        m_liveBefore = *graph;
-    }
+    BeginLiveEdit(*graph, playback);
     Scene::AnimationParameter& parameter = graph->parameters[index];
     if (axis == 0) {
         parameter.vector.x = value;
@@ -700,19 +709,21 @@ void EditorAnimGraphPanel::LiveParameter(const std::size_t index, const float va
 
 void EditorAnimGraphPanel::CommitLive() {
     Graph* graph = LiveGraph();
-    if (graph == nullptr || !m_liveBefore.has_value()) {
-        m_liveBefore.reset();
+    auto before = std::exchange(m_liveBefore, std::nullopt);
+    const Scene::Entity tree = std::exchange(m_liveTree, Scene::kInvalidEntity);
+    const auto playback = std::exchange(m_livePlayback, LivePlayback::Hold);
+    if (graph == nullptr || !before.has_value() || tree != m_view.tree) {
         return;
     }
-    // Back to where the gesture started, then the gesture's result as one undo step.
+    // Restore only authoring settings for the single undo entry; the running clip clocks stay live.
     const Graph after = *graph;
-    graph->parameters = m_liveBefore->parameters;
-    graph->nodes = m_liveBefore->nodes;
-    m_liveBefore.reset();
-    static_cast<void>(Edit([&after](Graph& g) {
+    graph->parameters = std::move(before->parameters);
+    graph->nodes = std::move(before->nodes);
+    m_sideDirty = true;
+    static_cast<void>(m_editor.EditAnimationGraph(tree, [&after](Graph& g) {
         g.parameters = after.parameters;
         g.nodes = after.nodes;
-    }));
+    }, playback == LivePlayback::KeepPlaying ? Editor::GraphEditPlayback::Preserve : Editor::GraphEditPlayback::Reset));
 }
 
 // -------------------------------------------------------------------------------------- refresh
@@ -720,7 +731,10 @@ void EditorAnimGraphPanel::CommitLive() {
 void EditorAnimGraphPanel::Refresh(const double deltaSeconds, const bool shown) {
     // The preview is the entity's animation, not a part of the panel: it keeps running with the dock closed.
     // (Started by looking at the page once; an entity whose graph page was never opened keeps its pose.)
-    if (m_graph && !m_liveBefore.has_value() && (shown || m_editor.m_animGraph.previewSkeleton != Scene::kInvalidEntity)) {
+    // The red cross only edits Blend Space coordinates: keep evaluating those values while held,
+    // but do not relax the structural-refresh guard below. Explicit Pause/Step are handled by the preview.
+    const bool mayStep = !m_liveBefore.has_value() || m_livePlayback == LivePlayback::KeepPlaying;
+    if (m_graph && mayStep && (shown || m_editor.m_animGraph.previewSkeleton != Scene::kInvalidEntity)) {
         m_editor.StepAnimationGraphPreview(deltaSeconds);
     }
     if (!shown || !m_graph) {
