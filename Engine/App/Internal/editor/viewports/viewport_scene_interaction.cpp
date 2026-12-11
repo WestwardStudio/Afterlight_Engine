@@ -26,6 +26,7 @@
 #include "primitive_geometry.h"
 #include "primitive_mesh_component.h"
 #include "ae/gizmo/bone_shape.h"
+#include "ae/render/host_depth_refresh.h"
 #include "ae/render/infinite_grid_renderer.h"
 #include "ae/render/selection_outline.h"
 #include "viewport_object_gizmos.h"
@@ -570,8 +571,8 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
                                overlayState.input.IsDown(VpBtn::Middle) ||
                                overlayState.input.IsDown(VpBtn::Right);
     ++m_hostDepthFrameCounter;
-    if (hasCachedDepth && ((depthKey == m_cachedHostDepthKey && !pointerActive && m_hostDepthFrameCounter % 32U != 0U) ||
-                           ((depthKey != m_cachedHostDepthKey || touchDriving) && (m_hostDepthFrameCounter % 8U) != 0U))) {
+    if (!ae::render::ShouldExportHostDepth(hasCachedDepth, depthKey != m_cachedHostDepthKey,
+                                            pointerActive, m_hostDepthFrameCounter)) {
         overlayState.sceneDepth = m_cachedHostDepth;
         overlayState.sceneDepthWidth = m_cachedHostDepthWidth;
         overlayState.sceneDepthHeight = m_cachedHostDepthHeight;
