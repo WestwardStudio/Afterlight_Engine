@@ -73,6 +73,44 @@ TEST(AeFileEnvelopeTest, ReadHeader_RejectsTruncatedDeclaredPayload) {
     std::filesystem::remove(path);
 }
 
+TEST(AeFileEnvelopeTest, DiskReaderMatchesMemoryDecoderAndIgnoresTrailingBytes) {
+    const std::filesystem::path path = "ae_file_envelope_tests_trailing_bytes.asset";
+    auto payload = MakePayload("mesh-contents");
+    auto envelope = EncodeAeFileEnvelope(AssetKind::Mesh, payload);
+    envelope.insert(envelope.end(), 37, std::byte{0xA5});
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char*>(envelope.data()), static_cast<std::streamsize>(envelope.size()));
+        ASSERT_TRUE(file.good());
+    }
+    const auto fromDisk = ReadAeFile(path);
+    const auto fromMemory = DecodeAeFileEnvelope(envelope);
+    ASSERT_TRUE(fromDisk);
+    ASSERT_TRUE(fromMemory);
+    EXPECT_EQ(fromDisk->first.assetType, fromMemory->first.assetType);
+    EXPECT_EQ(fromDisk->second, payload);
+    EXPECT_EQ(fromDisk->second, fromMemory->second);
+    {
+        std::ifstream stream(path, std::ios::binary);
+        std::uint64_t payloadBytes = 0;
+        const auto header = ReadAeFileHeader(stream, payloadBytes);
+        ASSERT_TRUE(header);
+        EXPECT_EQ(header->assetType, AssetKind::Mesh);
+        EXPECT_EQ(payloadBytes, payload.size());
+        EXPECT_EQ(stream.tellg(), static_cast<std::streamoff>(kAeFileEnvelopeHeaderBytes));
+    }
+    std::filesystem::remove(path);
+}
+
+TEST(AeFileEnvelopeTest, DiskReaderRejectsTruncatedPayloadBeforeReturningData) {
+    const std::filesystem::path path = "ae_file_envelope_tests_short_payload.acast";
+    ASSERT_TRUE(WriteAeFile(path, AssetKind::Animation, MakePayload("animation")));
+    std::filesystem::resize_file(path, kAeFileEnvelopeHeaderBytes + 1U);
+    EXPECT_FALSE(ReadAeFile(path));
+    EXPECT_FALSE(ReadAeFileHeader(path));
+    std::filesystem::remove(path);
+}
+
 TEST(AeFileEnvelopeTest, WriteThenRead_EmptyPayload_RoundTrips) {
     const std::filesystem::path path = "ae_file_envelope_tests_empty.aeblob";
     std::filesystem::remove(path);

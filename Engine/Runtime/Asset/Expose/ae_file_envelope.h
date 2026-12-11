@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -121,6 +122,10 @@ DecodeAeFileEnvelope(const std::vector<std::byte>& envelope,
 /// a Bundle file, or vice versa) check `AeFileHeader::assetType` themselves.
 /// Reads and validates only the fixed envelope header; does not load the asset payload.
 [[nodiscard]] std::optional<AeFileHeader> ReadAeFileHeader(const std::filesystem::path& path);
+
+/// Inspect an opened binary, seekable stream from its start. On success leaves it at the first
+/// payload byte and returns the validated declared byte count, without allocating the payload.
+[[nodiscard]] std::optional<AeFileHeader> ReadAeFileHeader(std::istream& stream, std::uint64_t& payloadBytes);
 
 [[nodiscard]] std::optional<std::pair<AeFileHeader, std::vector<std::byte>>>
 ReadAeFile(const std::filesystem::path& path);
