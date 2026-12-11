@@ -598,7 +598,7 @@ ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
         if (!self.m_traceView.frame || row < 0 || row > 2) return {};
         const auto& frame = *self.m_traceView.frame;
         const auto& pose = ReplayScoreRow(frame, row);
-        if (column == 0) return row == 0 ? "Selected" : row == 1 ? "Continuing" : "Best";
+        if (column == 0) return row == 0 ? "Selected" : row == 1 ? "Current" : "Best";
         if (column == 1) return TraceClipName(pose);
         if (pose.row < 0) return "—";
         if (row == 0) {
@@ -621,10 +621,10 @@ ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
     channels.Add(Heading("Cost by channel"));
     m_inspectorChannelFrame = Dim("No channel costs at this frame");
     channels.Add(m_inspectorChannelFrame);
-    m_inspectorChannels.Columns({{"channel", "Channel", 117.0F, 68.0F, AE_ALIGN_START},
-                                 {"current", "Current", 50.0F, 43.0F, AE_ALIGN_CENTER},
-                                 {"best", "Best", 47.0F, 40.0F, AE_ALIGN_CENTER},
-                                 {"delta", "Delta", 51.0F, 42.0F, AE_ALIGN_CENTER}});
+    m_inspectorChannels.Columns({{"channel", "Channel", 98.0F, 66.0F, AE_ALIGN_START},
+                                 {"current", "Now", 51.0F, 43.0F, AE_ALIGN_CENTER},
+                                 {"best", "Best", 51.0F, 43.0F, AE_ALIGN_CENTER},
+                                 {"delta", "Delta", 58.0F, 48.0F, AE_ALIGN_CENTER}});
     m_inspectorChannels.Sortable(false);
     m_inspectorChannels.Cells(CellTextGuard(weak, [](PoseSearchEditor& self, int row, int column) -> std::string {
         if (!self.m_traceView.frame || row < 0 || static_cast<std::size_t>(row) >= self.m_traceView.frame->channelCosts.size()) {
@@ -632,14 +632,19 @@ ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
         }
         const auto& cost = self.m_traceView.frame->channelCosts[static_cast<std::size_t>(row)];
         if (column == 0) return cost.channelId;
-        if (column == 1) return TraceCost(cost.continuing);
-        if (column == 2) return TraceCost(cost.candidate);
-        return TraceDelta(ReplayCostDelta(cost.candidate, cost.continuing));
+        if (column == 1) return CompactReplayNumber(CapturedReplayCost(cost.continuing));
+        if (column == 2) return CompactReplayNumber(CapturedReplayCost(cost.candidate));
+        return CompactReplayNumber(ReplayCostDelta(cost.candidate, cost.continuing), true);
     }));
+    m_inspectorChannels.OnSelect(Guard(weak, [](PoseSearchEditor& self) { self.RefreshReplayInspector(); }));
     channels.Add(m_inspectorChannels, ae::Slot::Fill());
+    m_inspectorChannelName = Heading("");
+    m_inspectorChannelValues = Dim("");
+    channels.Add(m_inspectorChannelName);
+    channels.Add(m_inspectorChannelValues);
     m_inspectorChannelGap = Dim("");
     channels.Add(m_inspectorChannelGap);
-    channels.Add(Dim("Negative delta favors the candidate."));
+    channels.Add(Dim("Negative delta favors Best over Now."));
     m_inspectorPages.Add(channels);
     inspector.Add(m_inspectorPages, ae::Slot::Fill());
     return inspector;
@@ -674,6 +679,18 @@ void PoseSearchEditor::RefreshReplayInspector(const bool refreshTables) {
     const std::string gapText = gap
         ? "Largest gap: " + frame->channelCosts[gap->channelIndex].channelId + " " + TraceDelta(gap->delta) : "";
     m_inspectorChannelGap.Text(gapText).Tooltip(gapText).Visible(!gapText.empty());
+    const auto channelSelection = m_inspectorChannels.Selection();
+    const PoseSearchTraceChannelCost* picked = nullptr;
+    if (hasChannels && !channelSelection.empty() && channelSelection.front() >= 0 &&
+        static_cast<std::size_t>(channelSelection.front()) < frame->channelCosts.size()) {
+        picked = &frame->channelCosts[static_cast<std::size_t>(channelSelection.front())];
+    }
+    const std::string channelName = picked ? picked->channelId : "";
+    const std::string channelValues = picked ? "Now " + TraceCost(picked->continuing) + " · Best " +
+        TraceCost(picked->candidate) + " · Delta " + TraceDelta(ReplayCostDelta(picked->candidate, picked->continuing))
+        : hasChannels ? "Select a channel for precise values." : "";
+    m_inspectorChannelName.Text(channelName).Tooltip(channelName).Visible(!channelName.empty());
+    m_inspectorChannelValues.Text(channelValues).Tooltip(channelValues).Visible(!channelValues.empty());
     if (refreshTables) {
         m_inspectorScores.Rows(frame ? 3 : 0).Refresh();
         m_inspectorChannels.Rows(hasChannels ? static_cast<int>(frame->channelCosts.size()) : 0).Refresh();

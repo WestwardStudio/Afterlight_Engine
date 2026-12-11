@@ -55,5 +55,15 @@ TEST(PoseDriveReplayInspector, FindsTheLargestMeasuredChannelGapWithoutInferring
     EXPECT_FALSE(LargestReplayChannelGap(frame));
 }
 
+TEST(PoseDriveReplayInspector, KeepsTinyAndLargeMeasuredValuesLegibleWithoutRoundingThemToZero) {
+    EXPECT_EQ(CompactReplayNumber(std::nullopt), "—");
+    EXPECT_EQ(CompactReplayNumber(0.0F, true), "0");
+    EXPECT_EQ(CompactReplayNumber(0.00003F, true), "+3e-5");
+    EXPECT_EQ(CompactReplayNumber(-0.00003F, true), "-3e-5");
+    EXPECT_EQ(CompactReplayNumber(600000.0F), "6e5");
+    EXPECT_EQ(CompactReplayNumber(-77.12F, true), "-77");
+    EXPECT_EQ(CompactReplayNumber(0.123F), "0.12");
+}
+
 } // namespace
 } // namespace AE::PoseDrive

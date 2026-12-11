@@ -4,7 +4,9 @@
 #include "posedrive_pose_search_node.h"
 
 #include <cmath>
+#include <cstdio>
 #include <optional>
+#include <string>
 
 namespace AE::PoseDrive {
 
@@ -30,6 +32,26 @@ namespace AE::PoseDrive {
 [[nodiscard]] inline std::optional<float> ReplayCostDelta(const float best, const float current) {
     if (!CapturedReplayCost(best) || !CapturedReplayCost(current)) return std::nullopt;
     return best - current;
+}
+
+/// Short, nonzero-preserving text for a narrow comparison column. The selected row exposes more precision.
+[[nodiscard]] inline std::string CompactReplayNumber(const std::optional<float> value, const bool signedDelta = false) {
+    if (!value || !std::isfinite(*value)) return "—";
+    if (*value == 0.0F) return "0";
+    const float magnitude = std::abs(*value);
+    const bool exponential = magnitude < 0.01F || magnitude >= 1000.0F;
+    // Avoid rounding 999.x up into a long exponent at three significant digits.
+    char result[32];
+    std::snprintf(result, sizeof(result), exponential ? (signedDelta ? "%+.0e" : "%.0e")
+        : (signedDelta ? "%+.2g" : "%.2g"), static_cast<double>(*value));
+    std::string text(result);
+    if (const auto exponent = text.find('e'); exponent != std::string::npos) {
+        auto digits = exponent + 1U;
+        if (text[digits] == '+') text.erase(digits, 1U);
+        else if (text[digits] == '-') ++digits;
+        while (digits + 1U < text.size() && text[digits] == '0') text.erase(digits, 1U);
+    }
+    return text;
 }
 
 struct ReplayChannelGap final {
