@@ -222,6 +222,47 @@ ae::Widget InteractionEditor::Body(const bool toolbar) {
         bar.Add(BuildToolbar());
         window.Add(bar);
     }
+#ifdef __ANDROID__
+    // Landscape has width to show the test beside its result, not height for a dock
+    // below the viewport. Give the other tools the entire page while they're open.
+    auto sections = ae::Segmented({"Viewport", "Test", "Clips", "Roles", "Rules", "Problems"}, 0);
+    sections.MinHeight(34.0);
+    sections.Tooltip("Choose a page. Test also keeps the interactive preview beside its controls.");
+    window.Add(sections);
+    auto body = ae::HBox(4.0);
+    auto preview = ae::Panel().Add(BuildPreviewPane());
+    body.Add(preview, ae::Slot::Fill());
+    auto testContent = ae::VBox();
+    testContent.Add(BuildTestPane(), ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_START).Margin(4.0F, 4.0F, 22.0F, 4.0F));
+    auto test = ae::Panel().Add(ae::Scroll().Add(testContent.FixedWidth(292.0))).FixedWidth(322.0);
+    test.Visible(false);
+    body.Add(test);
+    auto pages = ae::Stack();
+    auto clipsContent = ae::VBox();
+    clipsContent.Padding(12.0);
+    clipsContent.Add(BuildClipsPane().FixedWidth(360.0));
+    pages.Add(ae::Scroll().Add(clipsContent));
+    pages.Add(BuildRolesPane());
+    pages.Add(BuildRulesPane());
+    pages.Add(BuildProblemsPane());
+    pages.Visible(false);
+    body.Add(pages, ae::Slot::Fill());
+    sections.OnChanged(Guard(weak, [preview, test, pages](InteractionEditor& self, const ae::Event& event) {
+        if (event.row < 0 || event.row > 5) return;
+        auto view = preview;
+        auto engineView = self.m_view.GetWidget();
+        auto checks = test;
+        auto stack = pages;
+        view.Visible(event.row <= 1);
+        // Engine views also composite outside the widget tree; do not leave
+        // the old preview rectangle active when a full-width page replaces it.
+        engineView.Visible(event.row <= 1);
+        checks.Visible(event.row == 1);
+        if (event.row >= 2) stack.Selected(event.row - 2);
+        stack.Visible(event.row >= 2);
+    }));
+    window.Add(body, ae::Slot::Fill());
+#else
     // Like the Level Editor: viewport grows into free space, with Details on the right and a dock below.
     ae::Widget centre = ae::SplitH();
     centre.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 100.0F).Stretch(1.0F));
@@ -260,6 +301,7 @@ ae::Widget InteractionEditor::Body(const bool toolbar) {
     }));
     dockBar.Add(details, Centre());
     window.Add(dockBar);
+#endif
 
     m_status = Dim("");
     m_status.Visible(false);
@@ -294,6 +336,16 @@ ae::Widget InteractionEditor::BuildToolbar() {
         m_variantNames.push_back(variant.pair.id);
     }
     m_variantCombo = ae::Combo(m_variantNames, static_cast<int>(m_document.SelectedVariant()));
+#ifdef __ANDROID__
+    m_variantCombo.FixedWidth(148.0).Tooltip("Select an interaction variant");
+    constexpr auto addVariantLabel = "New Variant";
+    constexpr auto setupLabel = "Setup";
+    constexpr auto exitsLabel = "Exits";
+#else
+    constexpr auto addVariantLabel = "Directed Variant";
+    constexpr auto setupLabel = "Directed Setup";
+    constexpr auto exitsLabel = "Directed Exits";
+#endif
     m_variantCombo.OnChanged(Guard(weak, [](InteractionEditor& self, const ae::Event& event) {
         if (!self.m_syncingVariants && event.row >= 0 && self.m_document.SelectVariant(static_cast<std::size_t>(event.row))) {
             self.Changed();
@@ -305,16 +357,16 @@ ae::Widget InteractionEditor::BuildToolbar() {
     row.Add(m_variantLabel, Centre());
     row.Add(m_variantCombo, Centre());
 
-    m_addDirectedVariantButton = ae::ToolButton("plus", "Copy the current two-role variant as a new directed variant", "Directed Variant");
+    m_addDirectedVariantButton = ae::ToolButton("plus", "Copy the current two-role variant as a new directed variant", addVariantLabel);
     m_addDirectedVariantButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.AddDirectedVariantDialog(); }));
     m_addDirectedVariantButton.Enabled(m_document.Set().roles.size() == 2U);
     row.Add(m_addDirectedVariantButton, Centre());
-    m_directedSetupButton = ae::ToolButton("settings", "Roles, placement anchor and approach tolerances", "Directed Setup");
+    m_directedSetupButton = ae::ToolButton("settings", "Roles, placement anchor and approach tolerances", setupLabel);
     m_directedSetupButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.DirectedSetupDialog(); }));
     const bool directed = m_document.Variants().variants[m_document.SelectedVariant()].directed.has_value();
     m_directedSetupButton.Visible(directed);
     row.Add(m_directedSetupButton, Centre());
-    m_directedExitsButton = ae::ToolButton("settings", "What each role does when the variant completes or is interrupted", "Directed Exits");
+    m_directedExitsButton = ae::ToolButton("settings", "What each role does when the variant completes or is interrupted", exitsLabel);
     m_directedExitsButton.OnClick(Guard(weak, [](InteractionEditor& self) { self.ShowDirectedExitsMenu(); }));
     m_directedExitsButton.Visible(directed);
     row.Add(m_directedExitsButton, Centre());
@@ -570,7 +622,11 @@ ae::Widget InteractionEditor::BuildProblemsPane() {
     ae::Widget column = ae::VBox(4.0);
     column.Padding(8.0);
     column.Add(Heading("Problems"));
+#ifdef __ANDROID__
+    column.Add(Dim("Checked against the animation library in Clips."));
+#else
     column.Add(Dim("Checked against the animation library in Details > Clips."));
+#endif
     m_problemSummary = Dim("");
     column.Add(m_problemSummary);
     m_problems.Columns({{"problem", "What", 640.0F, 120.0F, AE_ALIGN_START}});

@@ -366,15 +366,16 @@ ae::Widget DatabaseEditor::Body(const bool toolbar) {
     m_workspacePages.Add(BuildLeft());
     m_workspacePages.Add(ae::Scroll().Add(BuildRight()));
 #ifdef __ANDROID__
-    m_workspaceTabs = ae::Segmented({"Clips", "Details", "Preview"}, 0);
+    m_workspaceTabs = ae::Segmented({"Clips", "Details", "Preview", "Analysis"}, 0);
     m_workspacePages.Add(BuildCenter());
+    m_workspacePages.Add(BuildAnalysisPane());
 #else
     m_workspaceTabs = ae::Segmented({"Clips", "Details"}, 0);
 #endif
     m_workspaceTabs.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& e) {
-        self.m_workspacePage = e.row;
-        self.m_workspacePages.Selected(e.row);
+        self.ShowWorkspacePage(e.row);
     }));
+    ShowWorkspacePage(0);
     sidebar.Add(m_workspaceTabs);
     sidebar.Add(m_workspacePages, ae::Slot::Fill());
 #ifdef __ANDROID__
@@ -400,6 +401,20 @@ ae::Widget DatabaseEditor::Body(const bool toolbar) {
     window.Add(footer);
     m_shownRevision = 0U;
     return window;
+}
+
+void DatabaseEditor::ShowWorkspacePage(const int page) {
+    m_workspacePage = page;
+    m_workspaceTabs.Selected(page);
+    m_workspacePages.Selected(page);
+#ifdef __ANDROID__
+    // The viewport compositor sees the view's own visibility, not the active
+    // Stack page. Hide it explicitly so its old rectangle can't cover controls.
+    if (m_view) {
+        auto viewport = m_view.GetWidget();
+        viewport.Visible(page == 2); // Preview
+    }
+#endif
 }
 
 ae::Widget DatabaseEditor::BuildToolbar() {
@@ -453,7 +468,9 @@ ae::Widget DatabaseEditor::BuildLeft() {
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
 
+#ifndef __ANDROID__
     column.Add(Heading("Animation Library"));
+#endif
     ae::Widget slot = ae::HBox(4.0);
     m_libraryButton = ae::Button("Choose animation library...", "anim_library");
     m_libraryButton.Tooltip("The clips of this library are the clips the database searches");
@@ -465,16 +482,26 @@ ae::Widget DatabaseEditor::BuildLeft() {
         self.Changed();
     }));
     slot.Add(clear, Centre());
+#ifndef __ANDROID__
     column.Add(slot);
-
     column.Add(Heading("Clips"));
-    ae::Widget tools = ae::HBox(4.0);
+#endif
     ae::Widget filter = ae::TextInput("", "Search: name, tag:walk, type:skeletal, duration>=1");
     filter.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
         self.m_filter = event.text;
     }));
+#ifdef __ANDROID__
+    // Retain space for actual clip rows on a short screen rather than stacking
+    // two headings, a library row, a filter and a separate selection readout.
+    auto tools = ae::HBox(8.0);
+    tools.Add(slot, ae::Slot::Fill().Stretch(1.0F));
     tools.Add(filter, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
     column.Add(tools);
+#else
+    auto tools = ae::HBox(4.0);
+    tools.Add(filter, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    column.Add(tools);
+#endif
     auto picks = ae::HBox(5.0);
     m_editTags = ae::Button("Edit tags…");
     m_editTags.MinHeight(38).Tooltip("Assign tags to the selected clips");
@@ -484,9 +511,14 @@ ae::Widget DatabaseEditor::BuildLeft() {
     m_clipActions.MinHeight(38).Tooltip("Include, skip, loop, mirror, or edit clips");
     m_clipActions.OnClick(Guard(weak, [](DatabaseEditor& self) { self.ShowClipMenu(0, 0, true); }));
     picks.Add(m_clipActions, Centre());
-    column.Add(picks);
     m_selectionLabel = Dim("Tap a clip to select it.");
+#ifdef __ANDROID__
+    picks.Add(m_selectionLabel, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+    column.Add(picks);
+#else
+    column.Add(picks);
     column.Add(m_selectionLabel);
+#endif
 
     m_clipTableHost = ae::Panel();
     RecreateClipTable();
@@ -503,6 +535,17 @@ void DatabaseEditor::RecreateClipTable() {
     const auto weak = weak_from_this();
     m_clipTableHost.Clear();
     m_clips = ae::Table();
+#ifdef __ANDROID__
+    // Touch tables scroll vertically. Size these fields so no last column
+    // needs a keyboard modifier to reach at our narrow landscape width.
+    m_clips.Columns({{"on", "On", 38.0F, 36.0F, AE_ALIGN_CENTER},
+                     {"clip", "Clip", 160.0F, 80.0F, AE_ALIGN_START},
+                     {"tags", "Tags", 100.0F, 60.0F, AE_ALIGN_START},
+                     {"loop", "Loop", 52.0F, 40.0F, AE_ALIGN_CENTER},
+                     {"copies", "Copies", 80.0F, 60.0F, AE_ALIGN_START},
+                     {"needs", "Needs", 100.0F, 60.0F, AE_ALIGN_START},
+                     {"motion", "Motion", 142.0F, 80.0F, AE_ALIGN_START}});
+#else
     m_clips.Columns({{"on", "On", 44.0F, 36.0F, AE_ALIGN_CENTER},
                      {"clip", "Clip", 240.0F, 80.0F, AE_ALIGN_START},
                      {"tags", "Tags", 140.0F, 60.0F, AE_ALIGN_START},
@@ -510,6 +553,7 @@ void DatabaseEditor::RecreateClipTable() {
                      {"copies", "Copies", 120.0F, 60.0F, AE_ALIGN_START},
                      {"needs", "Needs", 150.0F, 60.0F, AE_ALIGN_START},
                      {"motion", "Motion", 150.0F, 80.0F, AE_ALIGN_START}});
+#endif
     m_clips.Cells(Guard(weak, [](DatabaseEditor& self, const int row, const int col) -> std::string {
         if (row < 0 || row >= static_cast<int>(self.m_visible.size())) {
             return {};
@@ -679,9 +723,20 @@ ae::Widget DatabaseEditor::BuildCenter() {
     column.Add(overlays);
 #ifdef __ANDROID__
     column.Add(Dim("Past: dashed   ·   Future: solid   ·   Now: diamond"));
+    // The full-height preview keeps its transport visible on short landscape
+    // displays. The same channel/search tools live in the Analysis workspace.
+    return column;
+#else
+    ae::Widget split = ae::SplitV();
+    split.Add(column, ae::Slot::Pane(0.0F, 240.0F).Stretch(1.0F));
+    split.Add(BuildAnalysisPane(), ae::Slot::Pane(250.0F, 120.0F));
+    return split;
 #endif
+}
 
-    // The panels under the preview: one at a time, chosen by the tabs.
+ae::Widget DatabaseEditor::BuildAnalysisPane() {
+    const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
+    // Show one analysis tool at a time.
     ae::Widget bottom = ae::VBox();
     m_bottomTabs = ae::Segmented({"Channels", "Statistics", "Search"}, 0);
     m_bottomTabs.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) { self.ShowBottomTab(event.row); }));
@@ -691,15 +746,12 @@ ae::Widget DatabaseEditor::BuildCenter() {
     bottom.Add(tabRow);
     m_bottomStack = ae::Stack();
     m_bottomStack.Add(BuildChannelsPane());
-    m_bottomStack.Add(BuildStatisticsPane());
+    m_bottomStack.Add(ae::Scroll().Add(BuildStatisticsPane()));
     m_bottomStack.Add(BuildSearchPane());
     bottom.Add(ae::Panel().Add(m_bottomStack), ae::Slot::Fill());
     ShowBottomTab(0);
 
-    ae::Widget split = ae::SplitV();
-    split.Add(column, ae::Slot::Pane(0.0F, 240.0F).Stretch(1.0F));
-    split.Add(bottom, ae::Slot::Pane(250.0F, 120.0F));
-    return split;
+    return bottom;
 }
 
 ae::Widget DatabaseEditor::BuildStatisticsPane() {
@@ -1103,7 +1155,11 @@ ae::Widget DatabaseEditor::BuildSearchPane() {
     find.OnClick(Guard(weak, [](DatabaseEditor& self) { self.FindSimilar(); }));
     header.Add(find, Centre());
     column.Add(header);
+#ifdef __ANDROID__
+    m_searchSummary = Dim("Pause on a pose in Preview, then Find similar here.", "small");
+#else
     m_searchSummary = Dim("Pause the preview on a pose, then Find similar. The matches stand beside it as ghosts.", "small");
+#endif
     column.Add(m_searchSummary);
 
     m_matchTable.Columns({{"rank", "#", 30.0F, 24.0F, AE_ALIGN_START},
@@ -1612,9 +1668,7 @@ void DatabaseEditor::EditTags(std::vector<std::size_t> clips) {
     }
     const auto names = m_document.Schema().tags;
     if (names.empty()) {
-        m_workspaceTabs.Selected(1);
-        m_workspacePages.Selected(1);
-        m_workspacePage = 1;
+        ShowWorkspacePage(1);
         SetStatus("Define tag names in Details → Tags, then return to Clips.");
         return;
     }

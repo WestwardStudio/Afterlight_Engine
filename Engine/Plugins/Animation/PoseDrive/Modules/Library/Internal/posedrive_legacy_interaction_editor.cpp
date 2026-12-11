@@ -2,6 +2,7 @@
 
 #include "posedrive_takedown_editor.h"
 
+#include "posedrive_compact_workbench.h"
 #include "posedrive_editor_io.h"
 #include "posedrive_graph_node.h"
 #include "posedrive_ae_clip.h"
@@ -190,14 +191,23 @@ ae::Widget LegacyInteractionEditor::Body(const bool toolbar) {
         bar.Add(BuildToolbar());
         window.Add(bar);
     }
-    ae::Widget bottom = ae::SplitH();
-    bottom.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(2.0F));
-    bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 380.0F).Stretch(1.0F));
-    bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 260.0F).Stretch(1.0F));
-    ae::Widget body = ae::SplitV();
-    body.Add(ae::Panel().Add(BuildRowsPane()), ae::Slot::Pane(0.0F, 150.0F).Stretch(1.0F));
-    body.Add(bottom, ae::Slot::Pane(520.0F, 300.0F));
-    window.Add(body, ae::Slot::Fill());
+    if constexpr (kCompactPoseWorkbench) {
+        window.Add(CompactPoseWorkbench({
+            {"Variants", BuildRowsPane()},
+            {"Preview", BuildPreviewPane()},
+            {"Test", CompactPoseForm(BuildTestPane())},
+            {"Problems", BuildProblemsPane()},
+        }), ae::Slot::Fill());
+    } else {
+        ae::Widget bottom = ae::SplitH();
+        bottom.Add(ae::Panel().Add(BuildPreviewPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(2.0F));
+        bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 380.0F).Stretch(1.0F));
+        bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 260.0F).Stretch(1.0F));
+        ae::Widget body = ae::SplitV();
+        body.Add(ae::Panel().Add(BuildRowsPane()), ae::Slot::Pane(0.0F, 150.0F).Stretch(1.0F));
+        body.Add(bottom, ae::Slot::Pane(520.0F, 300.0F));
+        window.Add(body, ae::Slot::Fill());
+    }
 
     m_status = Dim("");
     ae::Widget footer = ae::HBox(8.0);
@@ -241,7 +251,9 @@ ae::Widget LegacyInteractionEditor::BuildRowsPane() {
     add.OnClick(Guard(weak, [](LegacyInteractionEditor& self) { self.AddRowDialog(static_cast<int>(self.m_document.Set().rows.size()) - 1); }));
     header.Add(add, Centre());
     column.Add(header);
-    column.Add(Dim("A row fits when all its start conditions hold; the search ranks the rows that fit. Click a cell to edit it."));
+    column.Add(Dim(kCompactPoseWorkbench
+                       ? "Tap a cell to edit it. Swipe sideways for clips and results."
+                       : "A row fits when all its start conditions hold; the search ranks the rows that fit. Click a cell to edit it."));
     m_rows.Columns({{"row", "Row", 90.0F, 60.0F, AE_ALIGN_START},
                     {"anchor", "Pair stands", 100.0F, 70.0F, AE_ALIGN_START},
                     {"tolerance", "Tolerance", 120.0F, 70.0F, AE_ALIGN_START},
@@ -264,7 +276,12 @@ ae::Widget LegacyInteractionEditor::BuildTestPane() {
     ae::Widget column = ae::VBox(6.0);
     column.Padding(8.0);
     column.Add(Heading("Test"));
-    column.Add(Dim("Where the two characters stand: the attacker by numbers (x right, z ahead, yaw in radians), the victim by distance, bearing and facing from the attacker. The Test column says which rows fit."));
+    if constexpr (kCompactPoseWorkbench) {
+        column.Add(Dim("Attacker: x right, z forward, yaw in radians."));
+        column.Add(Dim("Victim: distance, bearing and facing relative to the attacker."));
+    } else {
+        column.Add(Dim("Where the two characters stand: the attacker by numbers (x right, z ahead, yaw in radians), the victim by distance, bearing and facing from the attacker. The Test column says which rows fit."));
+    }
     const auto field = [&](const std::string& label, PlanarPose LegacyInteractionEditor::*pose, const int part) {
         const PlanarPose& current = this->*pose;
         const float value = part == 0 ? current.position.x : part == 1 ? current.position.z : current.yaw;
@@ -293,6 +310,9 @@ ae::Widget LegacyInteractionEditor::BuildTestPane() {
             self.m_testStale = true;
         }));
         this->*readout = Dim("");
+        if constexpr (kCompactPoseWorkbench) {
+            (this->*readout).FixedWidth(62.0);
+        }
         ae::Widget line = ae::HBox(6.0);
         line.Add(input, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
         line.Add(this->*readout, ae::Slot::Aligned(AE_ALIGN_END, AE_ALIGN_CENTER));
@@ -905,6 +925,7 @@ ae::Widget LegacyInteractionEditor::BuildPreviewPane() {
         self.Report(self.m_document.SetLibrary(chosen));
     }));
     column.Add(Row("Animation library", m_libraryCombo, "The library the clips come from, saved with the interaction; it also checks the clip names under Problems"));
+    ae::Widget clipRow = kCompactPoseWorkbench ? ae::HBox(8.0) : ae::Widget{};
     for (std::size_t who = 0U; who < 2U; ++who) {
         m_clipCombos[who] = ae::Combo({"(choose a clip)"}, 0);
         const TakedownWho role = who == 0U ? TakedownWho::Attacker : TakedownWho::Victim;
@@ -916,7 +937,16 @@ ae::Widget LegacyInteractionEditor::BuildPreviewPane() {
             }
             self.Report(self.m_document.SetClip(static_cast<std::size_t>(self.SelectedRow()), role, clips[static_cast<std::size_t>(index)]));
         }));
-        column.Add(Row(who == 0U ? "Attacker clip" : "Victim clip", m_clipCombos[who], "The clip this character plays in the selected row"));
+        ae::Widget picker = Row(who == 0U ? "Attacker clip" : "Victim clip", m_clipCombos[who],
+                                "The clip this character plays in the selected row");
+        if constexpr (kCompactPoseWorkbench) {
+            clipRow.Add(picker, ae::Slot::Fill().Stretch(1.0F));
+        } else {
+            column.Add(picker);
+        }
+    }
+    if constexpr (kCompactPoseWorkbench) {
+        column.Add(clipRow);
     }
     m_previewNote = Dim("");
     column.Add(m_previewNote);

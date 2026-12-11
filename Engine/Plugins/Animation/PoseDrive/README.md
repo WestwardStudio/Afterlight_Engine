@@ -35,6 +35,8 @@ PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
 
 **Pose Search** is for previewing and inspecting rather than assigning tags. **Clips** picks an animation, **Inspect** compares tags and similar poses, and **Movement** edits classification rules. On Android the clip list and preview have separate pages so movement controls do not cover the viewport. **Live Trace** is for a running graph, not the clip preview.
 
+On Android, Pose Database also keeps **Preview** and **Analysis** on separate pages. Preview holds playback and overlays; Analysis holds channels, statistics, and similar-pose search. To compare a pose, pause it in Preview, choose **Analysis → Search → Find similar**, then return to Preview to see the ghosts.
+
 ## Inspect a live Pose Search decision
 
 1. Start **Play** on a scene with an active Animation Graph whose output is driven by a Pose Search node.

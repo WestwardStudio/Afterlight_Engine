@@ -73,9 +73,11 @@ private:
     [[nodiscard]] ae::Widget BuildLeft();
     [[nodiscard]] ae::Widget BuildRight();
     [[nodiscard]] ae::Widget BuildCenter();
+    [[nodiscard]] ae::Widget BuildAnalysisPane();
     [[nodiscard]] ae::Widget BuildChannelsPane();
     [[nodiscard]] ae::Widget BuildStatisticsPane();
     [[nodiscard]] ae::Widget BuildSearchPane();
+    void ShowWorkspacePage(int page);
     [[nodiscard]] ae::Widget Field(const std::string& placeholder, std::function<bool(const std::string&)> apply);
 
     void Refresh();

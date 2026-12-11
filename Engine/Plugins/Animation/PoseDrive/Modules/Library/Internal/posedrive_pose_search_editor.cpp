@@ -124,6 +124,7 @@ void PoseSearchEditor::ShowAuthoringPage(const int page) {
 #ifdef __ANDROID__
     if ((m_authoringPage == 1 || m_authoringPage == 2) && m_selected >= 0 && m_selected != m_loadedAuthoringRow) LoadPreview();
 #endif
+    RefreshWorkspaceViewVisibility();
     m_ticked = false; // no catch-up from time spent on another page
 }
 
@@ -204,13 +205,27 @@ ae::Widget PoseSearchEditor::BuildPreview() {
 }
 
 ae::Widget PoseSearchEditor::BuildTagInspector() {
+#ifdef __ANDROID__
+    // Keep Find and the tag filter above the fold on short landscape screens.
+    auto root=ae::SplitH();
+#else
     auto root=ae::SplitV();
+#endif
     auto tags=ae::VBox(6.0);tags.Padding(8.0);
     tags.Add(Heading("Tag Inspector"));
+#ifdef __ANDROID__
+    tags.Add(Dim("Read only"));
+    tags.Add(Dim("Edit in Pose Database → Clips"));
+#else
     tags.Add(Dim("Read only · Edit tags in Pose Database → Clips."));
+#endif
     m_tags=ae::VBox(4.0);
     tags.Add(ae::Scroll().Add(m_tags),ae::Slot::Fill());
+#ifdef __ANDROID__
+    root.Add(tags,ae::Slot::Pane(216.0F,172.0F));
+#else
     root.Add(tags,ae::Slot::Pane(0.0F,180.0F).Stretch(1.0F));
+#endif
     auto search=ae::VBox(5.0);search.Padding(8.0);
     auto header=ae::HBox(5.0);header.Add(Heading("Similar Poses"),ae::Slot::Aligned(AE_ALIGN_FILL,AE_ALIGN_CENTER).Stretch(1.0F));
     auto find=ae::ToolButton("search","Find nearest poses in the built database","Find");
@@ -237,7 +252,11 @@ ae::Widget PoseSearchEditor::BuildTagInspector() {
     }));
     m_matchTable.OnActivate(Guard(weak,[](PoseSearchEditor& self,const ae::Event& event){self.PreviewMatch(event.row);}));
     search.Add(m_matchTable,ae::Slot::Fill());
+#ifdef __ANDROID__
+    root.Add(search,ae::Slot::Pane(0.0F,225.0F).Stretch(1.0F));
+#else
     root.Add(search,ae::Slot::Pane(230.0F,180.0F));
+#endif
     return root;
 }
 
@@ -287,12 +306,18 @@ std::string TraceName(const std::string& name) {
 ae::Widget PoseSearchEditor::BuildLiveTrace() {
     const auto weak = weak_from_this();
     auto workspace = ae::VBox();
+#ifdef __ANDROID__
+    auto panel = ae::VBox(4.0);
+    panel.Padding(6.0);
+#else
     auto panel = ae::VBox(7.0);
     panel.Padding(12.0);
+#endif
     m_liveTraceWorkspace = panel;
     workspace.Add(panel, ae::Slot::Fill());
+#ifndef __ANDROID__
     panel.Add(Heading("Live Pose Search Trace"));
-
+#endif
 
     auto controls = ae::HBox(8.0);
     m_traceSelector = ae::Combo({"Choose a live source"},0);
@@ -331,7 +356,13 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         guide.Add(Dim("Full Replay opens once a pose has been recorded."));
     }
     m_traceGuide = ae::Panel().Add(guide);
+#ifdef __ANDROID__
+    auto guideScroll = ae::Scroll().Add(m_traceGuide);
+    panel.Add(guideScroll, ae::Slot::Fill());
+    m_traceGuideScroll = guideScroll;
+#else
     panel.Add(m_traceGuide);
+#endif
     auto timeline = ae::HBox(6.0);
     m_traceBack = ae::Button("Previous");
     m_traceForward = ae::Button("Next");
@@ -357,7 +388,9 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     timeline.Add(m_traceLatest,Center());
     m_traceSequence = Dim("");
     m_traceNavigation = timeline;
+#ifndef __ANDROID__
     panel.Add(timeline);
+#endif
     auto actions = ae::HBox(6.0);
     if (m_tracePathView.SupportsLines()) {
         m_tracePathToggle = ae::Button("Compare paths");
@@ -378,7 +411,16 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         actions.Add(m_replayToggle, Center());
     }
     m_traceReviewActions = actions;
+#ifdef __ANDROID__
+    // Keep capture and review actions above the independently scrollable pages.
+    auto reviewBar = ae::HBox(8.0);
+    reviewBar.Add(timeline, Center());
+    reviewBar.Add(actions, Center());
+    panel.Add(reviewBar);
+    m_traceReviewBar = reviewBar;
+#else
     panel.Add(actions);
+#endif
     auto readouts = ae::VBox(3.0);
     m_traceReadouts = readouts;
     readouts.Add(m_traceSequence);
@@ -390,7 +432,9 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     readouts.Add(m_traceRoute);
     readouts.Add(m_traceDatabase);
     readouts.Add(m_tracePlaying);
+#ifndef __ANDROID__
     panel.Add(readouts);
+#endif
     m_traceRows.Columns({{"kind","Decision row",145.0F,100.0F,AE_ALIGN_START},
                          {"name","Animation",195.0F,110.0F,AE_ALIGN_START},
                          {"row","Row",66.0F,52.0F,AE_ALIGN_START},
@@ -410,9 +454,11 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         if (col == 3) return TimeText(pose.timeSeconds);
         return row == 2 ? "—" : TraceCost(row == 0 ? frame.continuingCost : frame.candidateCost);
     }));
+#ifndef __ANDROID__
     panel.Add(m_traceRows,ae::Slot::Fill().Stretch(1.0F));
     m_traceCostsHeading = Heading("Squared cost by schema channel");
     panel.Add(m_traceCostsHeading);
+#endif
     m_traceChannels.Columns({{"channel","Channel",230.0F,125.0F,AE_ALIGN_START},
                              {"continuing","Continuing",110.0F,80.0F,AE_ALIGN_START},
                              {"candidate","Candidate",110.0F,80.0F,AE_ALIGN_START}});
@@ -422,7 +468,27 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         if (col == 0) return cost.channelId;
         return TraceCost(col == 1 ? cost.continuing : cost.candidate);
     }));
+#ifdef __ANDROID__
+    auto stats = ae::VBox(4.0);
+    auto statsTabs = ae::Segmented({"Summary", "Poses", "Costs"}, 0);
+    statsTabs.MinHeight(34.0);
+    stats.Add(statsTabs);
+    auto statsPages = ae::Stack();
+    auto summary = ae::VBox();
+    summary.Add(readouts, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_START).Margin(0.0F, 0.0F, 22.0F, 0.0F));
+    statsPages.Add(ae::Scroll().Add(summary));
+    statsPages.Add(m_traceRows);
+    statsPages.Add(m_traceChannels);
+    statsTabs.OnChanged(Guard(weak, [statsPages](PoseSearchEditor&, const ae::Event& event) {
+        auto pages = statsPages;
+        pages.Selected(event.row);
+    }));
+    stats.Add(statsPages, ae::Slot::Fill());
+    panel.Add(stats, ae::Slot::Fill());
+    m_traceStats = stats;
+#else
     panel.Add(m_traceChannels,ae::Slot::Fill().Stretch(2.0F));
+#endif
     if (m_tracePathView.SupportsLines()) {
         m_tracePathPanel = ae::VBox(6.0);
         auto header = ae::HBox(8.0);
@@ -463,33 +529,23 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
             }));
             bar.Add(m_replayTrajectories, Center());
         }
-        // On phone the viewport and timeline get the first view; the same inspector
-        // remains one tap away. Desktop keeps its established split layout.
-#if defined(__ANDROID__)
-        constexpr bool openInspector = false;
-#else
-        constexpr bool openInspector = true;
-#endif
-        m_replayDetailsToggle = ae::CheckBox("Details", openInspector);
+#ifndef __ANDROID__
+        m_replayDetailsToggle = ae::CheckBox("Details", true);
         m_replayDetailsToggle.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event&) {
-            const bool inspect = self.m_replayDetailsToggle.IsChecked();
-            self.m_replayDetails.Visible(inspect);
-#if defined(__ANDROID__)
-            // Avoid forcing two minimum-width panes side by side on a phone.
-            // The playhead, hierarchy, and playback controls stay in place.
-            self.m_replayViewportPanel.Visible(!inspect);
-#endif
+            self.m_replayDetails.Visible(self.m_replayDetailsToggle.IsChecked());
         }));
         bar.Add(m_replayDetailsToggle, Center());
+        auto body = ae::SplitH();
+#endif
         m_replayPanel.Add(ae::Panel().Add(bar));
 
-        auto body = ae::SplitH();
         auto viewport = ae::Panel();
-        m_replayViewportPanel = viewport;
         auto view = m_replayView.GetWidget();
         view.Visible(false);
         viewport.Add(view, ae::Slot::Fill());
+#ifndef __ANDROID__
         body.Add(viewport, ae::Slot::Pane(0.0F, 245.0F).Stretch(1.0F));
+#endif
         auto details = ae::VBox(5.0);
         details.Padding(9.0);
         details.Add(Heading("Capture"));
@@ -526,8 +582,9 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         details.Add(ae::Separator());
         details.Add(Dim("Drag to orbit · Scroll or pinch to zoom"));
         m_replayDetails = ae::Panel().Add(BuildReplayInspector(details));
-        m_replayDetails.Visible(openInspector);
+#ifndef __ANDROID__
         body.Add(m_replayDetails, ae::Slot::Pane(294.0F, 220.0F));
+#endif
 
         auto transport = ae::HBox(5.0);
         transport.Padding(4.0);
@@ -581,10 +638,17 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         transport.Add(m_replayBack,Center());
         transport.Add(m_replayNext,Center());
         transport.Add(m_replayFollow,Center());
+#ifdef __ANDROID__
+        // Quick scrubbing stays reachable even when reading scores or viewing the pose.
+        transport.Add(m_replaySlider, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
+#else
         transport.Add(ae::HBox(), ae::Slot::Fill());
+#endif
         transport.Add(m_replayClock,Center());
+#ifndef __ANDROID__
         auto sequence = ae::VBox(3.0);
         sequence.Add(transport);
+#endif
         if (m_replayTimeline) {
             m_replayTimeline.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event& event) {
                 self.SeekReplayTimeline(event.value);
@@ -598,8 +662,37 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
             }
             m_replayTimeline.Tooltip("Expand groups on the left. Drag across time to scrub; gold markers are Pose Search switches.");
             ClearReplayTimeline(m_replayTimeline);
+#ifndef __ANDROID__
             sequence.Add(m_replayTimeline);
-        } else {
+#endif
+        }
+#ifdef __ANDROID__
+        // On a shallow landscape display a viewport/timeline split leaves both too
+        // short. The expandable hierarchy gets its own page, not a clipped dock.
+        auto replayTabs = ae::Segmented(m_replayTimeline
+            ? std::vector<std::string>{"Viewport", "Timeline", "Details"}
+            : std::vector<std::string>{"Viewport", "Details"}, 0);
+        replayTabs.MinHeight(34.0);
+        auto replayPages = ae::Stack();
+        replayPages.Add(viewport);
+        if (m_replayTimeline) {
+            auto timelineBody = ae::VBox();
+            timelineBody.Add(m_replayTimeline,
+                ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_START).Margin(0.0F, 0.0F, 22.0F, 0.0F));
+            replayPages.Add(ae::Scroll().Add(timelineBody));
+        }
+        replayPages.Add(m_replayDetails);
+        replayTabs.OnChanged(Guard(weak, [replayPages](PoseSearchEditor& self, const ae::Event& event) {
+            auto pages = replayPages;
+            pages.Selected(event.row);
+            self.m_replayPage = event.row;
+            self.RefreshWorkspaceViewVisibility();
+        }));
+        m_replayPanel.Add(replayTabs);
+        m_replayPanel.Add(replayPages, ae::Slot::Fill());
+        m_replayPanel.Add(transport);
+#else
+        else {
             sequence.Add(m_replaySlider);
         }
         auto dock = ae::SplitV();
@@ -610,6 +703,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         dock.Add(sequencePanel, ae::Slot::Pane(tree ? 164.0F : m_replayTimeline ? 138.0F : 70.0F,
                                               m_replayTimeline ? 122.0F : 64.0F));
         m_replayPanel.Add(dock, ae::Slot::Fill());
+#endif
         m_replayPanel.Visible(false);
         workspace.Add(m_replayPanel, ae::Slot::Fill());
     }
@@ -629,7 +723,11 @@ ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
     inspector.Add(header);
     m_inspectorPages = ae::Stack();
     auto overviewContent = overview;
+#ifdef __ANDROID__
+    m_inspectorPages.Add(ae::Scroll().Add(overviewContent));
+#else
     m_inspectorPages.Add(ae::Scroll().Add(overviewContent.FixedWidth(184.0)));
+#endif
 
     auto score = ae::VBox(6.0);
     score.Padding(8.0);
@@ -659,7 +757,11 @@ ae::Widget PoseSearchEditor::BuildReplayInspector(const ae::Widget& overview) {
     score.Add(ae::Separator());
     score.Add(Dim("Lower cost is better."));
     score.Add(Dim("Only the best candidate is retained."));
+#ifdef __ANDROID__
+    m_inspectorPages.Add(ae::Scroll().Add(score));
+#else
     m_inspectorPages.Add(ae::Scroll().Add(score.FixedWidth(194.0)));
+#endif
 
     auto channels = ae::VBox(6.0);
     channels.Padding(8.0);
@@ -767,14 +869,13 @@ void PoseSearchEditor::ShowReplayPanel(const bool show) {
     if (!show) m_replayPlaying = false;
     m_liveTraceWorkspace.Visible(!show);
     m_replayPanel.Visible(show);
-    auto view = m_replayView.GetWidget();
-    view.Visible(show && m_showLiveTrace);
     if (show) {
         m_traceShowPaths = false;
         m_tracePathPanel.Visible(false);
         m_tracePathToggle.Text("Compare paths");
     }
     m_traceReviewLayout.reset();
+    RefreshWorkspaceViewVisibility();
     RefreshLiveTrace();
 }
 
@@ -928,11 +1029,19 @@ void PoseSearchEditor::UpdateTraceReviewLayout(bool hasDecision, bool hasPose) {
     m_traceReadouts.Visible(hasDecision);
     m_tracePathToggle.Visible(hasDecision);
     m_replayToggle.Visible(hasPose);
-    m_traceReviewActions.Visible((hasDecision && m_tracePathToggle) || (hasPose && m_replayToggle));
+    const bool actionsVisible = (hasDecision && m_tracePathToggle) || (hasPose && m_replayToggle);
+    m_traceReviewActions.Visible(actionsVisible);
     m_tracePathPanel.Visible(layout.paths);
+    RefreshWorkspaceViewVisibility();
+#ifdef __ANDROID__
+    m_traceGuideScroll.Visible(!layout.HasHistory());
+    m_traceReviewBar.Visible(hasDecision || actionsVisible);
+    m_traceStats.Visible(layout.CostsVisible());
+#else
     m_traceRows.Visible(layout.CostsVisible());
     m_traceCostsHeading.Visible(layout.CostsVisible());
     m_traceChannels.Visible(layout.CostsVisible());
+#endif
 }
 
 void PoseSearchEditor::RequestTraceCapture() {
@@ -997,14 +1106,29 @@ void PoseSearchEditor::StopLiveTrace() {
     if (m_traceCapture) m_traceCapture->Stop();
 }
 
+void PoseSearchEditor::RefreshWorkspaceViewVisibility() {
+    // Plugin view textures are composited separately. Hiding only a parent
+    // leaves its last viewport rectangle active on older hosts.
+#ifdef __ANDROID__
+    const bool showAuthoringPreview = m_authoringPage == 2;
+    const bool showReplayPreview = m_replayPage == 0;
+#else
+    const bool showAuthoringPreview = m_authoringPage != 2;
+    constexpr bool showReplayPreview = true;
+#endif
+    auto authoring = m_view.GetWidget();
+    authoring.Visible(!m_showLiveTrace && showAuthoringPreview);
+    auto paths = m_tracePathView.GetWidget();
+    paths.Visible(m_showLiveTrace && !m_replayVisible && m_traceReviewLayout && m_traceReviewLayout->paths);
+    auto replay = m_replayView.GetWidget();
+    replay.Visible(m_showLiveTrace && m_replayVisible && showReplayPreview);
+}
+
 void PoseSearchEditor::ShowLiveTrace(bool show) {
     m_showLiveTrace = show;
     m_livePane.Visible(show);
     m_authoring.Visible(!show);
-    if (m_replayView.SupportsReplay()) {
-        auto view = m_replayView.GetWidget();
-        view.Visible(show && m_replayVisible);
-    }
+    RefreshWorkspaceViewVisibility();
     m_liveToggle.Text(show ? "Database Preview" : "Live Trace");
     if (show) {
         RefreshLiveTrace();

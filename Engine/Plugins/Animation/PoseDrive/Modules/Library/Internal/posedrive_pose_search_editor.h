@@ -54,6 +54,7 @@ private:
     [[nodiscard]] ae::Widget BuildTagInspector();
     [[nodiscard]] ae::Widget BuildLiveTrace();
     void ShowLiveTrace(bool show);
+    void RefreshWorkspaceViewVisibility();
     void RefreshLiveTrace();
     void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
@@ -116,6 +117,7 @@ private:
     std::uint64_t m_traceOrdinal = 0U;
     bool m_traceStartRejected = false;
     ae::Widget m_traceNavigation, m_traceReviewActions, m_traceReadouts, m_traceReplayHint, m_traceGuide;
+    ae::Widget m_traceGuideScroll, m_traceReviewBar, m_traceStats;
     std::optional<TraceReviewLayout> m_traceReviewLayout;
     std::optional<LivePoseTraceSource> m_recordedSource;
     std::shared_ptr<LivePoseTraceCapture> m_traceCapture;
@@ -127,14 +129,14 @@ private:
     ae::View m_replayView;
     ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
                m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack,
-               m_replayTrajectories, m_replayViewportPanel, m_replayDetails, m_replayDetailsToggle, m_replaySource,
+               m_replayTrajectories, m_replayDetails, m_replayDetailsToggle, m_replaySource,
                m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop,
                m_replayTrackName, m_replayTrackReadout;
     ae::Widget m_inspectorTabs, m_inspectorPages, m_inspectorScoreFrame, m_inspectorScoreSummary,
                m_inspectorScoreRow, m_inspectorScoreValue, m_inspectorChannelFrame, m_inspectorChannelGap,
                m_inspectorChannelName, m_inspectorChannelValues;
     ae::Table m_inspectorScores, m_inspectorChannels;
-    int m_replayInspectorPage = 0;
+    int m_replayInspectorPage = 0, m_replayPage = 0;
     bool m_replayInspectorDirty = true;
     ae::Timeline m_replayTimeline;
     std::string m_selectedReplayTrack;

@@ -2,6 +2,7 @@
 
 #include "posedrive_router_editor.h"
 
+#include "posedrive_compact_workbench.h"
 #include "posedrive_editor_io.h"
 #include "posedrive_pose_search_editor.h"
 
@@ -86,10 +87,11 @@ constexpr std::size_t kFillRowLimit = 256U;
     return ae::Slot::Aligned(AE_ALIGN_START, AE_ALIGN_CENTER);
 }
 
-[[nodiscard]] ae::Widget Row(const std::string& name, const ae::Widget& widget, const std::string& tooltip = {}) {
+[[nodiscard]] ae::Widget Row(const std::string& name, const ae::Widget& widget, const std::string& tooltip = {},
+                             const double labelWidth = 110.0) {
     ae::Widget row = ae::HBox(8.0);
     ae::Widget label = ae::Label(name);
-    label.FixedWidth(110.0).Color("dim");
+    label.FixedWidth(labelWidth).Color("dim");
     if (!tooltip.empty()) {
         label.Tooltip(tooltip);
     }
@@ -170,16 +172,25 @@ ae::Widget RouterEditor::Body(const bool toolbar) {
         bar.Add(BuildToolbar());
         window.Add(bar);
     }
-    ae::Widget top = ae::SplitH();
-    top.Add(ae::Panel().Add(BuildRoutesPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(1.0F));
-    top.Add(ae::Panel().Add(BuildInputsPane()), ae::Slot::Pane(380.0F, 260.0F));
-    ae::Widget bottom = ae::SplitH();
-    bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 300.0F).Stretch(1.0F));
-    bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 300.0F).Stretch(1.0F));
-    ae::Widget body = ae::SplitV();
-    body.Add(top, ae::Slot::Pane(0.0F, 220.0F).Stretch(1.0F));
-    body.Add(bottom, ae::Slot::Pane(250.0F, 140.0F));
-    window.Add(body, ae::Slot::Fill());
+    if constexpr (kCompactPoseWorkbench) {
+        window.Add(CompactPoseWorkbench({
+            {"Routes", BuildRoutesPane()},
+            {"Inputs", BuildInputsPane()},
+            {"Test", CompactPoseForm(BuildTestPane())},
+            {"Problems", BuildProblemsPane()},
+        }), ae::Slot::Fill());
+    } else {
+        ae::Widget top = ae::SplitH();
+        top.Add(ae::Panel().Add(BuildRoutesPane()), ae::Slot::Pane(0.0F, 420.0F).Stretch(1.0F));
+        top.Add(ae::Panel().Add(BuildInputsPane()), ae::Slot::Pane(380.0F, 260.0F));
+        ae::Widget bottom = ae::SplitH();
+        bottom.Add(ae::Panel().Add(ae::Scroll().Add(BuildTestPane())), ae::Slot::Pane(0.0F, 300.0F).Stretch(1.0F));
+        bottom.Add(ae::Panel().Add(BuildProblemsPane()), ae::Slot::Pane(0.0F, 300.0F).Stretch(1.0F));
+        ae::Widget body = ae::SplitV();
+        body.Add(top, ae::Slot::Pane(0.0F, 220.0F).Stretch(1.0F));
+        body.Add(bottom, ae::Slot::Pane(250.0F, 140.0F));
+        window.Add(body, ae::Slot::Fill());
+    }
 
     m_status = Dim("");
     ae::Widget footer = ae::HBox(8.0);
@@ -238,7 +249,9 @@ ae::Widget RouterEditor::BuildRoutesPane() {
     fill.OnClick(Guard(weak, [](RouterEditor& self) { self.FillDialog(); }));
     header.Add(fill, Centre());
     column.Add(header);
-    column.Add(Dim("Click a cell to choose what it needs. Rows are tried from the top: the first row that holds decides."));
+    column.Add(Dim(kCompactPoseWorkbench
+                       ? "Tap a cell to edit it. Swipe sideways for more columns. The first matching row wins."
+                       : "Click a cell to choose what it needs. Rows are tried from the top: the first row that holds decides."));
     m_routesHolder = ae::VBox();
     column.Add(m_routesHolder, ae::Slot::Fill());
     return column;
@@ -438,7 +451,7 @@ void RouterEditor::RebuildTestStrip() {
                 }
                 self.m_testStale = true;
             }));
-            m_testRows.Add(Row(name, field));
+            m_testRows.Add(Row(name, field, name, kCompactPoseWorkbench ? 192.0 : 110.0));
             continue;
         }
         std::vector<std::string> items{"(not set)"};
@@ -468,7 +481,7 @@ void RouterEditor::RebuildTestStrip() {
             }
             self.m_testStale = true;
         }));
-        m_testRows.Add(Row(name, combo));
+        m_testRows.Add(Row(name, combo, name, kCompactPoseWorkbench ? 192.0 : 110.0));
     }
 }
 
