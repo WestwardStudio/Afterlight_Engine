@@ -536,8 +536,8 @@ public:
     Timeline() : Widget(Supported() ? AE_WIDGET_TIMELINE : 0) {}
     [[nodiscard]] static bool Supported() noexcept {
         const auto* ui = Plugin::Ui();
-        return ui && ui->header.version >= 2U && ui->header.structSize >= sizeof(AeUiService) &&
-               ui->timelineSetTracks != nullptr;
+        return ui && ui->header.version >= 2U &&
+               ui->header.structSize >= offsetof(AeUiService, timelineSetHierarchy) && ui->timelineSetTracks != nullptr;
     }
     void Tracks(const double start, const double end, const std::vector<const char*>& names,
                 const std::vector<AeUiTimelineSpan>& spans) const {
@@ -545,6 +545,18 @@ public:
             Plugin::Ui()->timelineSetTracks(Plugin::Host(), Id(), start, end, names.data(),
                                           static_cast<std::uint32_t>(names.size()), spans.data(),
                                           static_cast<std::uint32_t>(spans.size()));
+        }
+    }
+    [[nodiscard]] static bool SupportsHierarchy() noexcept {
+        const auto* ui = Plugin::Ui();
+        return ui && ui->header.version >= 3U && ui->header.structSize >= sizeof(AeUiService) && ui->timelineSetHierarchy;
+    }
+    void Hierarchy(const double start, const double end, const std::vector<AeUiTimelineTrack>& tracks,
+                   const std::vector<AeUiTimelineSpan>& spans) const {
+        if (*this && SupportsHierarchy()) {
+            Plugin::Ui()->timelineSetHierarchy(Plugin::Host(), Id(), start, end, tracks.data(),
+                                              static_cast<std::uint32_t>(tracks.size()), spans.data(),
+                                              static_cast<std::uint32_t>(spans.size()));
         }
     }
 };

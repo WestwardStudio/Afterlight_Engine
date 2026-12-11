@@ -27,6 +27,16 @@ const std::vector<const char*>& ReplayTrackNames() {
     static const std::vector<const char*> names{"Character", "    Animation clip", "    Pose Search"};
     return names;
 }
+std::vector<AeUiTimelineTrack> ReplayTrackHierarchy() {
+    return {{sizeof(AeUiTimelineTrack), "character", "Character", -1, 1},
+            {sizeof(AeUiTimelineTrack), "anim_graph", "AnimGraph", 0, 1},
+            {sizeof(AeUiTimelineTrack), "search", "Pose Search", 1, 1},
+            {sizeof(AeUiTimelineTrack), "clips", "Animation clips", 2, 0}};
+}
+void ClearReplayTimeline(const ae::Timeline& timeline) {
+    if (ae::Timeline::SupportsHierarchy()) timeline.Hierarchy(0.0, 0.0, ReplayTrackHierarchy(), {});
+    else timeline.Tracks(0.0, 0.0, ReplayTrackNames(), {});
+}
 std::string TimeText(double value) { char b[40];std::snprintf(b,sizeof(b),"%.2f s",value);return b; }
 template<class F> auto Guard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
     return [weak,fn=std::move(fn)](auto&&... args) {
@@ -248,7 +258,9 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
                     if (self.m_replayView.SupportsReplay()) {
                         self.m_replayDecisions.clear();
                         self.m_timelineOldest = self.m_timelineNewest = 0U;
-                        self.m_replayTimeline.Tracks(0.0, 0.0, ReplayTrackNames(), {});
+                        self.m_selectedReplayTrack.clear();
+                        self.m_replayClipTracks.clear();
+                        ClearReplayTimeline(self.m_replayTimeline);
                         self.m_replayInfo = {};
                         self.m_replayUnavailable = !self.m_replayView.StartReplay(
                             source->owner.index, source->owner.generation,
@@ -433,6 +445,14 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         details.Add(m_replayMatchedClip);
         details.Add(m_replayContinuingClip);
         details.Add(m_replaySearchStats);
+        if (ae::Timeline::SupportsHierarchy()) {
+            m_replayTrackName = Heading("");
+            m_replayTrackReadout = Dim("");
+            m_replayTrackName.Visible(false);
+            m_replayTrackReadout.Visible(false);
+            details.Add(m_replayTrackName);
+            details.Add(m_replayTrackReadout);
+        }
         if (m_replayView.SupportsReplayTrajectories()) {
             details.Add(ae::Separator());
             details.Add(Heading("Trajectories"));
@@ -504,8 +524,14 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
             m_replayTimeline.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event& event) {
                 self.SeekReplayTimeline(event.value);
             }));
-            m_replayTimeline.Tooltip("Drag to scrub the recorded pose. Gold ticks mark Pose Search switches.");
-            m_replayTimeline.Tracks(0.0, 0.0, ReplayTrackNames(), {});
+            if (ae::Timeline::SupportsHierarchy()) {
+                m_replayTimeline.On(AE_EVENT_SELECT, Guard(weak, [](PoseSearchEditor& self, const ae::Event& event) {
+                    self.m_selectedReplayTrack = event.text;
+                    self.RefreshLiveTrace();
+                }));
+            }
+            m_replayTimeline.Tooltip("Expand groups on the left. Drag across time to scrub; gold markers are Pose Search switches.");
+            ClearReplayTimeline(m_replayTimeline);
             sequence.Add(m_replayTimeline);
         } else {
             sequence.Add(m_replaySlider);
@@ -514,7 +540,8 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         dock.Add(body, ae::Slot::Pane(0.0F, 176.0F).Stretch(1.0F));
         auto sequenceScroll = ae::Scroll().Add(sequence);
         auto sequencePanel = ae::Panel().Add(sequenceScroll);
-        dock.Add(sequencePanel, ae::Slot::Pane(m_replayTimeline ? 138.0F : 70.0F,
+        const bool tree = ae::Timeline::SupportsHierarchy();
+        dock.Add(sequencePanel, ae::Slot::Pane(tree ? 164.0F : m_replayTimeline ? 138.0F : 70.0F,
                                               m_replayTimeline ? 122.0F : 64.0F));
         m_replayPanel.Add(dock, ae::Slot::Fill());
         m_replayPanel.Visible(false);
@@ -621,7 +648,11 @@ void PoseSearchEditor::RefreshReplayTimeline() {
         m_timelineOldest = oldest;
         m_timelineNewest = newest;
         std::vector<AeUiTimelineSpan> spans;
+        auto hierarchy = ReplayTrackHierarchy();
+        const bool tree = ae::Timeline::SupportsHierarchy();
         std::map<ClipGuid, std::string> names;
+        m_replayClipTracks.clear();
+        std::map<ClipGuid, std::uint32_t> sourceRows;
         if (oldest && !m_replayDecisions.empty()) {
             spans.push_back({sizeof(AeUiTimelineSpan), 0U, begin, end, "Recorded final pose", 0});
             for (const auto& clip : m_document.Clips()) {
@@ -643,7 +674,20 @@ void PoseSearchEditor::RefreshReplayTimeline() {
             const auto closeClip = [&](const double time) {
                 if (!active) return;
                 const auto it = names.try_emplace(active, "Clip " + std::to_string(active)).first;
-                spans.push_back({sizeof(AeUiTimelineSpan), 1U, clipStart, time, it->second.c_str(), 1});
+                spans.push_back({sizeof(AeUiTimelineSpan), tree ? 3U : 1U, clipStart, time, it->second.c_str(), 1});
+                if (!tree) return;
+                auto sourceRow = sourceRows.find(active);
+                // The overview always contains every span, even if an unusually large recording hits the row cap.
+                if (sourceRow == sourceRows.end() && hierarchy.size() < 128U) {
+                    const auto row = static_cast<std::uint32_t>(hierarchy.size());
+                    const auto track = m_replayClipTracks.emplace("clip:" + std::to_string(active),
+                                                                  std::pair{active, it->second}).first;
+                    hierarchy.push_back({sizeof(AeUiTimelineTrack), track->first.c_str(), track->second.second.c_str(), 3, 0});
+                    sourceRow = sourceRows.emplace(active, row).first;
+                }
+                if (sourceRow != sourceRows.end()) {
+                    spans.push_back({sizeof(AeUiTimelineSpan), sourceRow->second, clipStart, time, nullptr, 1});
+                }
             };
             const PoseSearchTraceFrame* previous = nullptr;
             for (const auto& sample : m_replayDecisions) {
@@ -662,7 +706,14 @@ void PoseSearchEditor::RefreshReplayTimeline() {
             }
             closeClip(end);
         }
-        m_replayTimeline.Tracks(begin, end, ReplayTrackNames(), spans);
+        if (tree) {
+            if (m_selectedReplayTrack.starts_with("clip:") && !m_replayClipTracks.contains(m_selectedReplayTrack)) {
+                m_selectedReplayTrack.clear();
+            }
+            m_replayTimeline.Hierarchy(begin, end, hierarchy, spans);
+        } else {
+            m_replayTimeline.Tracks(begin, end, ReplayTrackNames(), spans);
+        }
     }
     m_replayTimeline.Enabled(hasRange && end > begin).Value(end > begin
         ? std::clamp((m_replayInfo.seconds - begin) / (end - begin), 0.0, 1.0) : 0.0);
@@ -771,6 +822,30 @@ void PoseSearchEditor::RefreshLiveTrace() {
         m_replayContinuingClip.Text(recorded ? "Continuing: " + nameOf(recorded->continuing) : "");
         m_replaySearchStats.Text(recorded ? std::to_string(recorded->candidatesConsidered) + " candidates · " +
             std::to_string(recorded->rowsEvaluated) + " rows evaluated" : "");
+        if (m_replayTrackName) {
+            std::string label;
+            std::string readout;
+            if (const auto clip = m_replayClipTracks.find(m_selectedReplayTrack); clip != m_replayClipTracks.end()) {
+                label = clip->second.second;
+                readout = recorded && recorded->playingClip == clip->second.first
+                    ? "Playing at " + TimeText(recorded->playingTimeSeconds) + " in clip"
+                    : "Not playing at this frame";
+            } else if (m_selectedReplayTrack == "character") {
+                label = "Character track";
+                readout = "Rendered pose at the playhead";
+            } else if (m_selectedReplayTrack == "anim_graph") {
+                label = "AnimGraph track";
+                readout = "Recorded PoseDrive node data";
+            } else if (m_selectedReplayTrack == "search") {
+                label = "Pose Search track";
+                readout = "Gold markers show recorded switches";
+            } else if (m_selectedReplayTrack == "clips") {
+                label = "Animation clips";
+                readout = "Expand to inspect each recorded clip";
+            }
+            m_replayTrackName.Text(label).Tooltip(label).Visible(!label.empty());
+            m_replayTrackReadout.Text(readout).Tooltip(readout).Visible(!label.empty());
+        }
     }
     if (!frameChanged) return;
     if (m_traceShowPaths) RefreshTracePaths();

@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -41,18 +42,45 @@ public:
         std::string label;
         int accent;
     };
+    struct Track {
+        std::string id;
+        std::string label;
+        int parent;
+        bool expanded;
+        std::vector<std::size_t> children;
+        unsigned depth = 0U;
+    };
     TrackTimeline() : Slider(0.0F, 1.0F, 0.0F) {}
-    void Tracks(double begin, double end, std::vector<std::string> names, std::vector<Span> spans) {
-        const bool resize = m_names.size() != names.size();
+    prism::Callback<int, const std::string&> onTrackSelected;
+    void Tracks(double begin, double end, std::vector<Track> tracks, std::vector<Span> spans) {
+        std::unordered_map<std::string, bool> previous;
+        for (const auto& track : m_tracks) {
+            if (!track.id.empty()) previous.emplace(track.id, track.expanded);
+        }
+        m_roots.clear();
+        for (std::size_t i = 0; i < tracks.size(); ++i) {
+            auto& track = tracks[i];
+            if (const auto old = previous.find(track.id); old != previous.end()) track.expanded = old->second;
+            if (track.parent < 0) {
+                m_roots.push_back(i);
+            } else {
+                auto& parent = tracks[static_cast<std::size_t>(track.parent)];
+                parent.children.push_back(i);
+                track.depth = parent.depth + 1U;
+            }
+        }
+        if (!m_selected.empty() && std::ranges::none_of(tracks, [&](const Track& track) {
+            return track.id == m_selected;
+        })) m_selected.clear();
+        m_hierarchy = !tracks.empty() && !tracks.front().id.empty();
         m_begin = begin;
         m_end = end;
-        m_names = std::move(names);
+        m_tracks = std::move(tracks);
         m_spans = std::move(spans);
-        if (resize) relayout();
-        invalidate();
+        RebuildRows();
     }
     prism::Vec2 measure(prism::Vec2) override {
-        return m_desired = constrain({240.0F, RowHeight() * static_cast<float>(1U + m_names.size())});
+        return m_desired = constrain({240.0F, RowHeight() * static_cast<float>(1U + m_visible.size())});
     }
     void paint(prism::Canvas& c) override {
         const auto& t = prism::theme();
@@ -65,14 +93,32 @@ public:
         };
         const prism::Color playhead = prism::Color(250, 117, 111);
         const float tracksBottom = std::min(m_rect.bottom(),
-            m_rect.y + rowHeight * static_cast<float>(1U + m_names.size()));
+            m_rect.y + rowHeight * static_cast<float>(1U + m_visible.size()));
         c.fillRect(m_rect, t.field);
-        for (std::size_t i = 0; i <= m_names.size(); ++i) {
+        for (std::size_t i = 0; i <= m_visible.size(); ++i) {
             const float y = m_rect.y + static_cast<float>(i) * rowHeight;
+            const auto* track = i > 0 ? &m_tracks[m_visible[i - 1U]] : nullptr;
+            const bool selected = track && !track->id.empty() && m_selected == track->id;
             c.fillRect({m_rect.x, y, m_rect.w, rowHeight}, i == 0 ? t.header : (i % 2 ? t.panel : t.window));
             c.fillRect({m_rect.x, y, left - m_rect.x, rowHeight}, t.header);
-            c.textIn(*t.small, {m_rect.x + 9.0F, y, left - m_rect.x - 12.0F, rowHeight},
-                     i == 0 ? "Time (s)" : m_names[i - 1U], i == 0 ? t.textDim : t.textBright);
+            if (selected) c.fillRect({m_rect.x, y, m_rect.w, rowHeight}, t.highlight.alpha(0.20F));
+            float textX = m_rect.x + 9.0F;
+            if (track && !track->id.empty()) {
+                const float iconX = BranchX(*track);
+                const float mid = y + rowHeight * 0.5F;
+                if (!track->children.empty() && iconX + 4.0F < left) {
+                    const prism::Vec2 closed[]{{iconX - 2.0F, mid - 4.0F}, {iconX + 3.0F, mid},
+                                                {iconX - 2.0F, mid + 4.0F}};
+                    const prism::Vec2 open[]{{iconX - 4.0F, mid - 2.0F}, {iconX + 4.0F, mid - 2.0F},
+                                              {iconX, mid + 3.0F}};
+                    c.fillPolygon(track->expanded ? std::span{open} : std::span{closed}, t.textDim);
+                }
+                textX = iconX + 11.0F;
+            }
+            if (textX < left - 2.0F) {
+                c.textIn(*t.small, {textX, y, left - textX - 3.0F, rowHeight},
+                         track ? track->label : "Time (s)", track ? t.textBright : t.textDim);
+            }
             c.hline(m_rect.x, m_rect.right(), y + rowHeight - 1.0F, t.border);
         }
         c.vline(left - 1.0F, m_rect.y, tracksBottom, t.border);
@@ -100,11 +146,11 @@ public:
                 c.textIn(*t.small, {at + 4.0F, m_rect.y, 72.0F, rowHeight}, label, t.textDim);
             }
         }
-        bool hasContent = false;
         for (const auto& span : m_spans) {
-            hasContent = true;
+            const int row = m_rowForTrack[span.track];
+            if (row < 0) continue;
             const float at = x(span.start);
-            const float y = m_rect.y + static_cast<float>(span.track + 1U) * rowHeight;
+            const float y = m_rect.y + static_cast<float>(row + 1) * rowHeight;
             const prism::Color ink = span.accent == 2 ? prism::Color(234, 180, 90) :
                                      span.accent == 1 ? prism::Color(99, 180, 191) : t.textDim;
             if (span.start == span.end && span.accent == 2) {
@@ -122,7 +168,7 @@ public:
                 }
             }
         }
-        if (hasContent) {
+        if (!m_spans.empty()) {
             const float head = std::round(left + value() * width);
             c.vline(head, m_rect.y + 2.0F, tracksBottom, playhead);
             // Clamp the timestamp pill to the ruler, never the time cursor itself.
@@ -141,12 +187,47 @@ public:
         if (focused()) c.strokeRect(m_rect, t.highlight);
     }
     bool onMouseDown(const prism::MouseEvent& e) override {
-        return e.pos.x >= Left() && Right() > Left() && Slider::onMouseDown(Translate(e));
+        if (e.pos.x >= Left()) return Right() > Left() && Slider::onMouseDown(Translate(e));
+        if (e.button != prism::MouseButton::Left || e.pos.y < m_rect.y + RowHeight()) return false;
+        const auto row = static_cast<std::size_t>((e.pos.y - m_rect.y) / RowHeight()) - 1U;
+        if (row >= m_visible.size()) return false;
+        const auto index = m_visible[row];
+        auto& track = m_tracks[index];
+        if (track.id.empty()) return false; // flat v2 gutter stays inert
+        if (!track.children.empty() && (e.pos.x <= BranchX(track) + 8.0F || e.clicks > 1)) {
+            track.expanded = !track.expanded;
+            RebuildRows();
+        }
+        m_selected = track.id;
+        invalidate();
+        if (onTrackSelected) {
+            const std::string stableId = track.id;
+            onTrackSelected(static_cast<int>(index), stableId);
+        }
+        return true;
     }
     bool onMouseMove(const prism::MouseEvent& e) override { return Slider::onMouseMove(Translate(e)); }
 
 private:
-    [[nodiscard]] float Left() const { return m_rect.x + std::min(156.0F, m_rect.w * 0.40F); }
+    void RebuildRows() {
+        const std::size_t oldSize = m_visible.size();
+        m_visible.clear();
+        m_rowForTrack.assign(m_tracks.size(), -1);
+        const auto add = [&](const auto& self, const std::size_t index) -> void {
+            m_rowForTrack[index] = static_cast<int>(m_visible.size());
+            m_visible.push_back(index);
+            if (m_tracks[index].expanded) {
+                for (const auto child : m_tracks[index].children) self(self, child);
+            }
+        };
+        for (const auto root : m_roots) add(add, root);
+        if (oldSize != m_visible.size()) relayout();
+        invalidate();
+    }
+    [[nodiscard]] float BranchX(const Track& track) const {
+        return m_rect.x + 12.0F + static_cast<float>(std::min(9U, track.depth)) * 12.0F;
+    }
+    [[nodiscard]] float Left() const { return m_rect.x + std::min(m_hierarchy ? 208.0F : 156.0F, m_rect.w * 0.40F); }
     [[nodiscard]] float Right() const { return m_rect.right() - 4.0F; }
     [[nodiscard]] static float RowHeight() { return std::max(24.0F, prism::theme().controlH); }
     [[nodiscard]] prism::MouseEvent Translate(prism::MouseEvent e) const {
@@ -155,8 +236,12 @@ private:
         return e;
     }
     double m_begin = 0.0, m_end = 0.0;
-    std::vector<std::string> m_names;
+    std::vector<Track> m_tracks;
+    std::vector<std::size_t> m_roots, m_visible;
+    std::vector<int> m_rowForTrack;
     std::vector<Span> m_spans;
+    std::string m_selected;
+    bool m_hierarchy = false;
 };
 
 /// What a widget answers to: the plugin's callbacks. The widget's own events hold it, so they keep firing after the
@@ -429,6 +514,14 @@ void WireEvents(const std::shared_ptr<Listeners>& listeners, prism::Widget& widg
             Fire(listeners, event);
         };
     } else if (auto* slider = dynamic_cast<prism::Slider*>(&widget)) {
+        if (auto* timeline = dynamic_cast<TrackTimeline*>(slider)) {
+            timeline->onTrackSelected = [listeners](const int row, const std::string& id) {
+                AeUiEvent event = Event(AE_EVENT_SELECT);
+                event.row = row;
+                event.text = id.c_str();
+                Fire(listeners, event);
+            };
+        }
         slider->onChange = [listeners](const float value) {
             AeUiEvent event = Event(AE_EVENT_CHANGED);
             event.value = value;
@@ -487,8 +580,9 @@ bool EventFits(const AeWidgetKind kind, const AeEventKind event) {
         return event == AE_EVENT_CLICK || event == AE_EVENT_CHANGED;
     case AE_WIDGET_TEXT_INPUT:
     case AE_WIDGET_SLIDER:
-    case AE_WIDGET_TIMELINE:
         return event == AE_EVENT_CHANGED || event == AE_EVENT_COMMIT;
+    case AE_WIDGET_TIMELINE:
+        return event == AE_EVENT_CHANGED || event == AE_EVENT_COMMIT || event == AE_EVENT_SELECT;
     case AE_WIDGET_CHECKBOX:
     case AE_WIDGET_COMBO:
     case AE_WIDGET_SEGMENTED:
@@ -1237,6 +1331,29 @@ AeResult ShowDialog(const AeHost* host, const char* title, const AeWidget conten
     return AE_OK;
 }
 
+bool ValidTimelineRange(const double begin, const double end, const AeUiTimelineSpan* spans,
+                        const std::uint32_t count) {
+    return std::isfinite(begin) && std::isfinite(end) && std::isfinite(end - begin) && end >= begin &&
+           count <= 8192U && (!count || spans);
+}
+
+AeResult ApplyTimelineTracks(TrackTimeline& timeline, const double begin, const double end,
+                             std::vector<TrackTimeline::Track> tracks, const AeUiTimelineSpan* spans,
+                             const std::uint32_t count) {
+    std::vector<TrackTimeline::Span> blocks;
+    blocks.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& span = spans[i];
+        if (span.structSize < sizeof(AeUiTimelineSpan) || span.track >= tracks.size() ||
+            !(span.startSeconds >= begin && span.endSeconds <= end && span.startSeconds <= span.endSeconds)) {
+            return AE_ERR_INVALID_ARGUMENT;
+        }
+        blocks.push_back({span.track, span.startSeconds, span.endSeconds, Safe(span.label), span.accent});
+    }
+    timeline.Tracks(begin, end, std::move(tracks), std::move(blocks));
+    return AE_OK;
+}
+
 AeResult TimelineSetTracks(const AeHost* host, const AeWidget handle, const double begin, const double end,
                            const char* const* names, const std::uint32_t tracks,
                            const AeUiTimelineSpan* spans, const std::uint32_t count) {
@@ -1244,29 +1361,39 @@ AeResult TimelineSetTracks(const AeHost* host, const AeWidget handle, const doub
     if (!ui || !OnUiThread()) return AE_ERR_DENIED;
     auto* timeline = As<TrackTimeline>(Find(*ui, handle));
     if (!timeline) return AE_ERR_NOT_FOUND;
-    if (!std::isfinite(begin) || !std::isfinite(end) || !std::isfinite(end - begin) || end < begin ||
-        tracks > 16U || count > 8192U || (tracks && !names) || (count && !spans)) {
+    if (!ValidTimelineRange(begin, end, spans, count) || tracks > 16U || (tracks && !names)) return AE_ERR_INVALID_ARGUMENT;
+    std::vector<TrackTimeline::Track> rows;
+    rows.reserve(tracks);
+    for (std::uint32_t i = 0; i < tracks; ++i) rows.push_back({{}, Safe(names[i]), -1, true, {}, 0U});
+    return ApplyTimelineTracks(*timeline, begin, end, std::move(rows), spans, count);
+}
+
+AeResult TimelineSetHierarchy(const AeHost* host, const AeWidget handle, const double begin, const double end,
+                              const AeUiTimelineTrack* tracks, const std::uint32_t trackCount,
+                              const AeUiTimelineSpan* spans, const std::uint32_t count) {
+    const auto ui = UiOf(host);
+    if (!ui || !OnUiThread()) return AE_ERR_DENIED;
+    auto* timeline = As<TrackTimeline>(Find(*ui, handle));
+    if (!timeline) return AE_ERR_NOT_FOUND;
+    if (!ValidTimelineRange(begin, end, spans, count) || trackCount > 128U || (trackCount && !tracks)) {
         return AE_ERR_INVALID_ARGUMENT;
     }
-    std::vector<std::string> trackNames;
-    trackNames.reserve(tracks);
-    for (std::uint32_t i = 0; i < tracks; ++i) trackNames.emplace_back(Safe(names[i]));
-    std::vector<TrackTimeline::Span> blocks;
-    blocks.reserve(count);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const auto& span = spans[i];
-        if (span.structSize < sizeof(AeUiTimelineSpan) || span.track >= tracks ||
-            !(span.startSeconds >= begin && span.endSeconds <= end && span.startSeconds <= span.endSeconds)) {
+    std::vector<TrackTimeline::Track> rows;
+    rows.reserve(trackCount);
+    std::unordered_set<std::string> ids;
+    for (std::uint32_t i = 0; i < trackCount; ++i) {
+        const auto& track = tracks[i];
+        if (track.structSize < sizeof(AeUiTimelineTrack) || !track.id || *track.id == '\0' ||
+            track.parent < -1 || track.parent >= static_cast<int>(i) || !ids.emplace(track.id).second) {
             return AE_ERR_INVALID_ARGUMENT;
         }
-        blocks.push_back({span.track, span.startSeconds, span.endSeconds, Safe(span.label), span.accent});
+        rows.push_back({track.id, Safe(track.label), track.parent, track.expandedByDefault != 0, {}, 0U});
     }
-    timeline->Tracks(begin, end, std::move(trackNames), std::move(blocks));
-    return AE_OK;
+    return ApplyTimelineTracks(*timeline, begin, end, std::move(rows), spans, count);
 }
 
 const AeUiService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeUiService)), 2U},
+    {static_cast<std::uint32_t>(sizeof(AeUiService)), 3U},
     &Create,
     &Release,
     &Add,
@@ -1285,6 +1412,7 @@ const AeUiService kTable{
     &ShowSearchMenu,
     &ShowDialog,
     &TimelineSetTracks,
+    &TimelineSetHierarchy,
 };
 
 } // namespace

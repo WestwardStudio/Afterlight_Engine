@@ -101,7 +101,7 @@ typedef int32_t AeEventKind;
 #define AE_EVENT_CLICK 1    /* button */
 #define AE_EVENT_CHANGED 2  /* input text edited (text), checkbox (value 0/1), combo / segmented (row = index), slider (value) */
 #define AE_EVENT_COMMIT 3   /* input: Enter or focus lost (text); slider: released (value) */
-#define AE_EVENT_SELECT 4   /* table: the selection changed */
+#define AE_EVENT_SELECT 4   /* table: selection changed; v3 timeline: track index and stable id in text */
 #define AE_EVENT_ACTIVATE 5 /* table: double click / Enter on a row (row; column when it was a click, else -1) */
 #define AE_EVENT_CONTEXT 6  /* table: right click (row, column, x, y) */
 #define AE_EVENT_CELL 7     /* table: left click on a cell (row, column, x, y) */
@@ -161,6 +161,14 @@ typedef struct AeUiTimelineSpan {
     int32_t accent; /* 0 neutral, 1 animation, 2 decision */
 } AeUiTimelineSpan;
 
+typedef struct AeUiTimelineTrack {
+    uint32_t structSize;
+    const char* id; /* unique stable key; expansion and selection survive updates with the same key */
+    const char* label;
+    int32_t parent; /* -1 for a root; otherwise an earlier track index */
+    int32_t expandedByDefault;
+} AeUiTimelineTrack;
+
 typedef struct AeUiService {
     AeServiceHeader header;
 
@@ -205,6 +213,10 @@ typedef struct AeUiService {
     AeResult (*timelineSetTracks)(const AeHost* host, AeWidget widget, double startSeconds, double endSeconds,
                                   const char* const* trackNames, uint32_t trackCount,
                                   const AeUiTimelineSpan* spans, uint32_t spanCount);
+    /* v3: build an expandable track tree. The span track indexes refer to the tracks array, not visible rows. */
+    AeResult (*timelineSetHierarchy)(const AeHost* host, AeWidget widget, double startSeconds, double endSeconds,
+                                     const AeUiTimelineTrack* tracks, uint32_t trackCount,
+                                     const AeUiTimelineSpan* spans, uint32_t spanCount);
 } AeUiService;
 
 #ifdef __cplusplus

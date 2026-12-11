@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <vector>
 #include <memory>
+#include <map>
 #include <string>
 
 namespace AE::PoseDrive {
@@ -115,8 +116,11 @@ private:
     ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
                m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack,
                m_replayTrajectories, m_replayDetails, m_replayDetailsToggle, m_replaySource,
-               m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop;
+               m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop,
+               m_replayTrackName, m_replayTrackReadout;
     ae::Timeline m_replayTimeline;
+    std::string m_selectedReplayTrack;
+    std::map<std::string, std::pair<ClipGuid, std::string>> m_replayClipTracks;
     std::uint64_t m_timelineOldest = 0U, m_timelineNewest = 0U;
     AeViewportReplayInfo m_replayInfo{};
     std::uint64_t m_replayOrdinal = 0U;
