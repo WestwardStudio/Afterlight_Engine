@@ -568,16 +568,7 @@ AnimationClipSummary InspectAnimationClipFileSummary(const std::filesystem::path
     std::filesystem::path model;
     std::string take;
     if (SplitEmbeddedClipPath(path, model, take)) {
-        std::vector<std::pair<std::string, AnimationClipSummary>> summaries;
-        if (!InspectModelAnimationsSummary(model, summaries)) {
-            return {};
-        }
-        for (const auto& [name, summary] : summaries) {
-            if (name == take) {
-                return summary;
-            }
-        }
-        return {};
+        return InspectModelAnimationSummary(model, take);
     }
     const std::optional<std::pair<AeFileHeader, std::vector<std::byte>>> file = ReadAeFile(path);
     if (!file.has_value() || file->first.assetType != AssetKind::Animation || file->second.empty() ||
@@ -608,8 +599,8 @@ bool ParseAnimationClipPayload(const std::vector<std::byte>& payload, AnimationC
         return false;
     }
     try {
-        const std::string serialized(reinterpret_cast<const char*>(payload.data()), payload.size());
-        const Json document = Json::parse(serialized);
+        const auto* first = reinterpret_cast<const char*>(payload.data());
+        const Json document = Json::parse(first, first + payload.size());
         const std::string schema = document.is_object() ? document.value("schema", std::string{}) : std::string{};
         if (!document.is_object() ||
             (schema != kAnimationSchemaV4 && schema != kAnimationSchemaV3 &&
