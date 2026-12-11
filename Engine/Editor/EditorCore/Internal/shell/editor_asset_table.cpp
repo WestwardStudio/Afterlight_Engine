@@ -2542,6 +2542,8 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
         animationClip ? m_editor.FindAnimationClipSource(entry.relativePath) : std::filesystem::path{};
     if (modelReady || aemodel || (info != nullptr && info->hasSkeleton) || !clipSource.empty()) {
         add(prism::MenuItem::Item("Place in Scene", [this, rel = entry.relativePath, clipSource, name] {
+            const auto root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
+            if (clipSource.empty() && m_editor.TryQueueHeavyMeshPlacement(root / rel, Scene::kInvalidEntity)) return;
             const Scene::Entity placed = clipSource.empty()
                                                 ? m_editor.PlaceModelSource(rel)
                                                 : m_editor.PlaceModelSource(clipSource, Scene::kInvalidEntity, rel);
@@ -2559,6 +2561,9 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
             if (!entities.HasComponent<Scene::MeshComponent>(m_editor.m_selectedEntity)) {
                 return;
             }
+            const auto path = modelReady ? importedModel :
+                m_editor.m_services->GetAssetDatabase().Resolve(*entry.registeredAssetGuid);
+            if (m_editor.TryQueueHeavyMeshAssignment(path)) return;
             const Asset::AssetGuid meshGuid =
                 modelReady ? m_editor.RegisterImportedModelArtifacts(importedModel) : *entry.registeredAssetGuid;
             static_cast<void>(m_editor.SetSelectedMeshSource(meshGuid, std::nullopt));

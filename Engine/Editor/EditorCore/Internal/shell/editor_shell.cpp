@@ -1121,7 +1121,8 @@ bool EditorShell::CanPlaceDroppedContent(const std::string& relativePath) const 
         return false;
     }
     const auto contentRoot = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
-    return (!contentRoot.empty() && Asset::IsEntityAssetPath(contentRoot / relative)) ||
+    const auto kind = contentRoot.empty() ? std::nullopt : Asset::ExpectedAssetKindForPath(contentRoot / relative);
+    return kind == Asset::AssetKind::Prefab || kind == Asset::AssetKind::Mesh ||
            extension == ".aemodel" || extension == ".amdl" || extension == ".aeanim" || extension == ".aanm" ||
            Editor::IsModelSourcePath(relative);
 }
@@ -1139,8 +1140,15 @@ bool EditorShell::PlaceDroppedContent(const std::string& relativePath, const Sce
     if (relative.empty() || relative.has_root_path() ||
         std::find(relative.begin(), relative.end(), std::filesystem::path("..")) != relative.end()) {
         m_editor.m_contentStatusMessage = "Only project content can be placed here.";
-    } else if (Asset::IsEntityAssetPath(snapshot.contentRoot / relative)) {
+    } else if (const auto kind = Asset::ExpectedAssetKindForPath(snapshot.contentRoot / relative);
+               kind == Asset::AssetKind::Prefab) {
         placed = m_editor.PlaceEntityAsset(snapshot.contentRoot / relative, parent);
+    } else if (kind == Asset::AssetKind::Mesh) {
+        if (m_editor.TryQueueHeavyMeshPlacement(snapshot.contentRoot / relative, parent)) {
+            m_editor.m_nextPlacementPoint.reset();
+            return true;
+        }
+        placed = m_editor.PlaceModelSource(relative, parent);
     } else if (Editor::IsModelSourcePath(relative) || extension == ".aemodel" || extension == ".amdl") {
         placed = m_editor.PlaceModelSource(relative, parent);
     } else if (!clipSource.empty()) {
@@ -1581,6 +1589,9 @@ void EditorShell::RefreshToolbar() {
         std::string text = m_editor.m_sceneDirty ? "unsaved" : "saved";
         text += " | " + std::to_string(m_editor.m_selectedEntities.size()) + " selected | ";
         text += state;
+        if (const auto loading = m_editor.GetHeavyMeshLoadingStatus(); !loading.empty()) {
+            text = std::string(loading) + " | " + text;
+        }
         const Core::Version version = Core::EngineCore::GetEngineVersion();
         const std::string versionTag = std::to_string(version.major) + "." + std::to_string(version.minor) + "." +
                                        std::to_string(version.patch) + "." + std::to_string(version.build);

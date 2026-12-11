@@ -3456,7 +3456,9 @@ void EditorEntityEditor::RefreshToolbar() {
     if (m_statusLabel) {
         std::string text = unsaved ? "unsaved" : "saved";
         text += " | " + std::to_string(m_editor.m_selectedEntities.size()) + " selected";
-        if (!m_editor.m_contentStatusMessage.empty()) {
+        if (const auto loading = m_editor.GetHeavyMeshLoadingStatus(); !loading.empty()) {
+            text = std::string(loading) + "    " + text;
+        } else if (!m_editor.m_contentStatusMessage.empty()) {
             text = m_editor.m_contentStatusMessage + "    " + text;
         }
         if (m_statusLabel->text() != text) {

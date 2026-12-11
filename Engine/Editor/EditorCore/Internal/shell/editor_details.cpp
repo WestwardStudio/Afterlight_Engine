@@ -1392,6 +1392,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
         std::function<void(const std::filesystem::path&)> useFile;
         if (meshSource) {
             useFile = [this](const std::filesystem::path& absolute) {
+                if (m_editor.TryQueueHeavyMeshAssignment(absolute)) return;
                 const Asset::AssetGuid guid = PublishPicked(absolute);
                 if (guid == Asset::AssetGuid{}) {
                     m_editor.m_contentStatusMessage = "Could not read " + absolute.filename().string() + " as a model.";

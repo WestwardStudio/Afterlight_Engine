@@ -268,6 +268,9 @@ bool Editor::SetSelectedMeshMaterial(const Asset::AssetGuid material) {
 
 bool Editor::SetSelectedMeshSource(const Asset::AssetGuid model,
                                          const std::optional<Scene::PrimitiveMeshKind> shape) {
+    if (m_heavyMeshRequest != 0U && m_heavyMeshAssign && m_heavyMeshEntityDocument == m_entityDocumentActive) {
+        CancelHeavyMeshOperation();
+    }
     if (!IsAuthoringCommandAllowed() || !HasSingleDocumentSelection()) {
         return false;
     }

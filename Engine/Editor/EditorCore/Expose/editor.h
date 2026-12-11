@@ -1570,6 +1570,11 @@ public:
     /// What the selected MeshInstance3D draws: a model (`model`), a built-in shape (`shape`, the
     /// model cleared) or nothing (neither). Undoable; a skinned mesh's bones follow a new model.
     [[nodiscard]] bool SetSelectedMeshSource(Asset::AssetGuid model, std::optional<Scene::PrimitiveMeshKind> shape);
+    /// The interactive paths keep large published mesh reads off the editor thread. False means
+    /// this is a small/non-native source and the caller should use its existing path.
+    [[nodiscard]] bool TryQueueHeavyMeshAssignment(const std::filesystem::path& path);
+    [[nodiscard]] bool TryQueueHeavyMeshPlacement(const std::filesystem::path& path, Scene::Entity parent);
+    [[nodiscard]] std::string_view GetHeavyMeshLoadingStatus() const noexcept;
 
     /// Moves the selected document entity by a finite world-space distance along one unit world
     /// axis. Parent world rotation and scale are converted back to a local position delta before
@@ -2290,6 +2295,11 @@ private:
         std::shared_ptr<const Asset::MeshAsset> meshAsset;
     };
     mutable std::optional<EntityEditorMeshCacheEntry> m_inspectorMeshAssetCache;
+    EditorLoadRequestId m_heavyMeshRequest = 0U;
+    EditorLoadSessionId m_heavyMeshSession = 0U;
+    bool m_heavyMeshEntityDocument = false;
+    bool m_heavyMeshAssign = false;
+    std::string m_heavyMeshLoadingStatus;
 
     struct PlayModeSession final {
         Scene::SceneSnapshot documentSnapshot;
@@ -2903,6 +2913,8 @@ private:
     // Inspector consumers share an immutable mesh. A held reference remains valid if another model
     // replaces the one-entry cache (for example while resolving the model's companion rig).
     [[nodiscard]] std::shared_ptr<const Asset::MeshAsset> LoadCachedInspectorMesh(const std::filesystem::path& path) const;
+    [[nodiscard]] bool TryQueueHeavyMeshOperation(const std::filesystem::path& path, Scene::Entity parent, bool assign);
+    void CancelHeavyMeshOperation();
     [[nodiscard]] std::shared_ptr<const Asset::MeshAsset> LoadEntityMeshAsset(Scene::Entity entity);
     /// The model mesh a collider on `entity` should match: the entity's own, or its parent's when
     /// the collider sits on a child. Empty for a primitive shape, a missing or unreadable mesh.

@@ -1601,6 +1601,9 @@ void Editor::DestroyDocumentSubtree(const Scene::Entity root) {
 }
 
 void Editor::ClearDocumentScene() {
+    if (m_heavyMeshRequest != 0U && m_heavyMeshEntityDocument == m_entityDocumentActive) {
+        CancelHeavyMeshOperation();
+    }
     const std::vector<Scene::Entity> roots = GetDocumentRoots();
     for (const Scene::Entity root : roots) {
         DestroyDocumentSubtree(root);

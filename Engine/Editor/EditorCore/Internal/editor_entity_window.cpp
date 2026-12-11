@@ -776,6 +776,9 @@ void Editor::FinishEntityEditorClose() {
     if (!m_entityEditSession.has_value() || m_entityDocumentActive) {
         return;
     }
+    if (m_heavyMeshRequest != 0U && m_heavyMeshEntityDocument) {
+        CancelHeavyMeshOperation();
+    }
     if (m_entityLoadSession != 0U) {
         GetLoadingManager().CancelSession(m_entityLoadSession);
         m_entityLoadSession = 0U;
