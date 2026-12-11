@@ -413,6 +413,7 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
         const float scale =
             std::isfinite(input.dpiScale) && input.dpiScale > 0.0F ? std::clamp(input.dpiScale, 0.25F, 8.0F) : 1.0F;
         Math::Vector2 used{0.0F, 0.0F};
+        view->session.overlay.studioInfiniteFloor = view->replay != nullptr;
         view->session.overlay.studioFollowOffset = view->replay ? view->replay->followOffset : std::array<float, 3>{};
         const std::uint64_t texture = editor.RenderStudioPreview(
             view->session, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},

@@ -801,6 +801,8 @@ public:
         // camera that faces the front and does not turn (the wheel still zooms). The camera is
         // placed on `studioTarget`, far enough to fit `studioRadius`, each time the serial changes.
         bool studioView = false;
+        // Opt in to the camera-relative ground for previews with recorded world movement.
+        bool studioInfiniteFloor = false;
 
         // The Entity Editor's viewport: one entity, authored in isolation. It is a 3D object view
         // with the level's camera controls, not a level, so level-only controls (such as the

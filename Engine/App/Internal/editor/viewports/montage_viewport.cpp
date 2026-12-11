@@ -9,6 +9,25 @@
 #include "engine_services.h"
 
 namespace AE::App::Viewports {
+namespace {
+
+// A quiet checker keeps foot placement readable. The tiles stay anchored in world space
+// while the existing prototype floor renderer recentres only its draw coverage.
+constexpr ae::render::PrototypeFloorSettings kReplayFloor{
+    .tileDark{0.30F, 0.33F, 0.37F},
+    .tileLight{0.34F, 0.37F, 0.41F},
+    .minorLine{0.39F, 0.42F, 0.46F},
+    .majorLine{0.45F, 0.49F, 0.53F},
+    .blockLine{0.51F, 0.55F, 0.60F},
+    .horizonColor{0.26F, 0.29F, 0.33F},
+};
+constexpr ae::render::StudioSettings kReplaySky{
+    .skyZenith{0.36F, 0.42F, 0.51F},
+    .skyHorizon = kReplayFloor.horizonColor,
+    .ground = kReplayFloor.horizonColor,
+};
+
+} // namespace
 
 MontageViewport::MontageViewport(Editor::Editor& editor, Core::EngineServices& services, const bool directOrbit)
     : m_editor(editor), m_surface(services), m_directOrbit(directOrbit) {
@@ -66,13 +85,17 @@ std::uint64_t MontageViewport::Render(const Math::Vector2& availableSize,
 
     const GLint previousFbo = m_surface.BeginPass(width, height);
     const ae::render::StudioBackdropRenderer* const studio = m_surface.StudioBackdrop();
-    if (studio != nullptr) {
+    if (studio != nullptr && overlayState.studioInfiniteFloor) {
+        studio->DrawBackdrop(m_studioCamera.Camera(), width, height, kReplaySky);
+    } else if (studio != nullptr) {
         studio->DrawBackdrop(m_studioCamera.Camera(), width, height);
     } else {
         renderPass.RenderBackground(false);
     }
     m_surface.BlitMeshLayer(meshResult, m_studioCamera.Camera(), width, height);
-    if (studio != nullptr) {
+    if (studio != nullptr && overlayState.studioInfiniteFloor) {
+        studio->DrawPrototypeFloor(m_studioCamera.Camera(), width, height, kReplayFloor);
+    } else if (studio != nullptr) {
         studio->DrawFloor(m_studioCamera.Camera(), width, height);
     }
     renderPass.RenderOverlay(m_studioCamera.Camera(), width, height);
