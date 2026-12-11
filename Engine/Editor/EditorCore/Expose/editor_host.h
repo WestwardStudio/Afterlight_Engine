@@ -8,7 +8,6 @@
 
 #include <array>
 #include <bitset>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -229,7 +228,6 @@ private:
     std::function<bool(int, int)> m_keyHook;
     /// The main window's UI was last painted at this paint generation and time (see Render).
     std::uint64_t m_mainPaintedGen = ~0ULL;
-    std::chrono::steady_clock::time_point m_mainPaintedAt{};
 };
 
 } // namespace AE::Editor
