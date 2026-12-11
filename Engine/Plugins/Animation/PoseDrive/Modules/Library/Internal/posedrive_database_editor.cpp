@@ -672,9 +672,14 @@ ae::Widget DatabaseEditor::BuildCenter() {
     overlays.Padding(6.0);
     overlays.Add(m_trajectoryBox, Centre());
     overlays.Add(m_bonesBox, Centre());
+#ifndef __ANDROID__
     overlays.Add(Dim("Dashed: history  |  Solid: future  |  Diamond: now"), Centre());
+#endif
     column.Add(transport);
     column.Add(overlays);
+#ifdef __ANDROID__
+    column.Add(Dim("Past: dashed   ·   Future: solid   ·   Now: diamond"));
+#endif
 
     // The panels under the preview: one at a time, chosen by the tabs.
     ae::Widget bottom = ae::VBox();

@@ -182,8 +182,13 @@ ae::Widget PoseSearchEditor::BuildPreview() {
     m_bonesBox = ae::CheckBox("Bones", true);
     overlays.Add(m_trajectoryBox, Center());
     overlays.Add(m_bonesBox, Center());
+#ifndef __ANDROID__
     overlays.Add(Dim("Dashed: history  |  Solid: future  |  Diamond: now"), Center());
+#endif
     col.Add(overlays);
+#ifdef __ANDROID__
+    col.Add(Dim("Past: dashed   ·   Future: solid   ·   Now: diamond"));
+#endif
     auto transport=ae::HBox(6.0);transport.Padding(6.0);
     const auto weak=weak_from_this();
     m_play=ae::ToolButton("pause","Play or pause animation preview");
