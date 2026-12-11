@@ -95,6 +95,8 @@ public:
     [[nodiscard]] const PoseSchema& Schema() const noexcept { return m_schema; }
     [[nodiscard]] const SchemaResult& Validation() const noexcept { return m_validation; }
     void Edit(const std::function<void(PoseSchema&)>& edit);
+    /// Add (-1) or replace an authored channel; keep local group links intact across an ID change.
+    [[nodiscard]] DocumentResult SetChannel(int row, const FeatureChannel& channel);
     [[nodiscard]] bool CanUndo() const noexcept { return !m_undo.empty(); }
     [[nodiscard]] bool CanRedo() const noexcept { return !m_redo.empty(); }
     bool Undo();

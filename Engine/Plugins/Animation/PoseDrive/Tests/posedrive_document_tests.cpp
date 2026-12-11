@@ -591,6 +591,42 @@ TEST(PoseSchemaDocument, StandaloneAssetPersistsValidEditsAndUndo) {
     EXPECT_EQ(reopened.Schema().sampleRate, 60.0F);
 }
 
+TEST(PoseSchemaDocument, RenamingAChannelPreservesGroupLinksAndCannotOverwriteASibling) {
+    std::string payload;
+    DocumentIo io;
+    io.write = [&](const std::string&, std::uint32_t kind, const std::string& text) {
+        if (kind != kPoseSchemaKind) return false;
+        payload = text; return true;
+    };
+    io.read = [&](const std::string&, std::uint32_t kind) -> std::optional<std::string> {
+        return kind == kPoseSchemaKind ? std::optional<std::string>(payload) : std::nullopt;
+    };
+    const std::filesystem::path path = "Grouped.asset";
+    ASSERT_TRUE(CreateStarterPoseSchema(io, path));
+    PoseSchemaDocument document(io);
+    ASSERT_TRUE(document.Open(path).IsOk());
+    ASSERT_GE(document.Schema().channels.size(), 2U);
+    const auto originalId = document.Schema().channels[0].id;
+    document.Edit([&](PoseSchema& s) { s.groups = {{"trajectory", 0.5F, {originalId}}}; });
+    ASSERT_TRUE(document.Save().IsOk());
+    auto channel = document.Schema().channels[0];
+    channel.id = document.Schema().channels[1].id;
+    EXPECT_FALSE(document.SetChannel(0, channel).IsOk());
+    EXPECT_FALSE(document.SetChannel(-1, channel).IsOk());
+    EXPECT_FALSE(document.IsDirty());
+    channel.id = "new_channel";
+    ASSERT_TRUE(document.SetChannel(0, channel).IsOk());
+    EXPECT_EQ(document.Schema().groups[0].channels[0], channel.id);
+    ASSERT_TRUE(document.Undo());
+    EXPECT_EQ(document.Schema().channels[0].id, originalId);
+    EXPECT_EQ(document.Schema().groups[0].channels[0], originalId);
+    ASSERT_TRUE(document.Redo());
+    ASSERT_TRUE(document.Save().IsOk());
+    PoseSchemaDocument reopened(io);
+    ASSERT_TRUE(reopened.Open(path).IsOk());
+    EXPECT_EQ(reopened.Schema(), document.Schema());
+}
+
 TEST(PoseSchemaDocument, InvalidSchemaCannotBeSavedAndCanBeUndone) {
     std::map<std::string, std::string> assets;
     DocumentIo io;

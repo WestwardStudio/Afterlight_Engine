@@ -904,6 +904,32 @@ void PoseSchemaDocument::Edit(const std::function<void(PoseSchema&)>& edit) {
     Revalidate();
 }
 
+DocumentResult PoseSchemaDocument::SetChannel(int row, const FeatureChannel& channel) {
+    if (!m_open || row < -1 || (row >= 0 && static_cast<std::size_t>(row) >= m_schema.channels.size())) {
+        return Fail(DocumentCode::InvalidSchema, "Select an existing channel.");
+    }
+    if (channel.id.empty()) return Fail(DocumentCode::InvalidSchema, "Give this channel an ID.");
+    for (std::size_t i = 0; i < m_schema.channels.size(); ++i) {
+        if (static_cast<int>(i) != row && m_schema.channels[i].id == channel.id) {
+            return Fail(DocumentCode::InvalidSchema, "A channel already uses this ID: " + channel.id);
+        }
+    }
+    Edit([&](PoseSchema& candidate) {
+        if (row < 0) {
+            candidate.channels.push_back(channel);
+            return;
+        }
+        auto& previous = candidate.channels[static_cast<std::size_t>(row)];
+        if (previous.id != channel.id) {
+            for (auto& group : candidate.groups) {
+                std::replace(group.channels.begin(), group.channels.end(), previous.id, channel.id);
+            }
+        }
+        previous = channel;
+    });
+    return {};
+}
+
 bool PoseSchemaDocument::Undo() {
     if (m_undo.empty()) {
         return false;

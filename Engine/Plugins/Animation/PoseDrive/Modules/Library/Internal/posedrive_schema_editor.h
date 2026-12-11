@@ -33,13 +33,16 @@ private:
     void EditGroup(int row);
     void RemoveGroup(int row);
     void Refresh();
+    void RefreshActions();
+    int SelectedRow(bool group) const;
     void Changed();
     void SetStatus(const std::string& text, bool error = false);
     std::string m_path, m_error;
     PoseSchemaDocument m_document;
     std::function<void(bool)> m_onDirty;
     bool m_shownDirty = false, m_closeAsked = false;
-    ae::Widget m_save, m_undo, m_redo, m_status, m_summary;
+    ae::Widget m_save, m_undo, m_redo, m_status, m_summary, m_pages;
+    ae::Widget m_channelEdit, m_channelRemove, m_groupEdit, m_groupRemove, m_groupEmpty, m_channelEmpty;
     ae::Table m_channels, m_groups;
     std::uint64_t m_revision = 1U, m_shownRevision = 0U;
 };
