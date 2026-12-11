@@ -15,7 +15,11 @@ struct EnvelopeExtensionEntry final {
     bool cookableContent;
 };
 
-constexpr std::array<EnvelopeExtensionEntry, 5> kEnvelopeExtensionTable{{
+constexpr std::array<EnvelopeExtensionEntry, 9> kEnvelopeExtensionTable{{
+    {"aentity", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
+    {"aeprefab", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
+    {"aent", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
+    {"apfb", AssetKind::Prefab, AssetImportSourceKind::PrefabEnvelope, true},
     {"arig", AssetKind::Skeleton, AssetImportSourceKind::SkeletonEnvelope, true},
     {"astd", AssetKind::Material, AssetImportSourceKind::MaterialEnvelope, true},
     {"aorm", AssetKind::Texture, AssetImportSourceKind::TextureEnvelope, true},
@@ -23,8 +27,8 @@ constexpr std::array<EnvelopeExtensionEntry, 5> kEnvelopeExtensionTable{{
     {"acpp", AssetKind::Blueprint, AssetImportSourceKind::BlueprintEnvelope, true},
 }};
 
-constexpr std::array<std::string_view, 7> kBuiltInGenericEnvelopeExtensions{{
-    "asset", "arig", "acast", "astd", "aorm", "ashd", "acpp",
+constexpr std::array<std::string_view, 11> kBuiltInGenericEnvelopeExtensions{{
+    "asset", "aentity", "aeprefab", "aent", "apfb", "arig", "acast", "astd", "aorm", "ashd", "acpp",
 }};
 
 constexpr std::array<std::string_view, 5> kCookableRuntimeTextExtensions{{
@@ -59,8 +63,8 @@ std::optional<std::string_view> CanonicalAssetExtensionForKind(const AssetKind k
         case AssetKind::Blueprint: return "acpp";
         case AssetKind::Bundle:
         case AssetKind::Save: return std::nullopt;
+        case AssetKind::Prefab: return kEntityAssetExtension.substr(1U);
         case AssetKind::Scene:
-        case AssetKind::Prefab:
         case AssetKind::Blob:
         case AssetKind::Mesh:
         case AssetKind::DataTable:
@@ -88,6 +92,9 @@ std::optional<std::string_view> CanonicalAssetExtensionForExtension(const std::s
     if (normalized == "aorm") return "asset";
     if (normalized == "ashd") return "ashd";
     if (normalized == "acpp") return "acpp";
+    if (const auto* entry = FindEnvelopeExtensionEntry(normalized); entry != nullptr && entry->assetKind == AssetKind::Prefab) {
+        return kEntityAssetExtension.substr(1U);
+    }
     return std::nullopt;
 }
 
@@ -119,6 +126,7 @@ std::optional<AssetKind> ExpectedAssetKindForExtension(const std::string_view ex
 std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path) {
     const std::string extension = NormalizeAssetPathExtension(path);
     const auto expectedKind = ExpectedAssetKindForExtension(extension);
+    if (extension != "asset" && extension != "acast" && !expectedKind.has_value()) return std::nullopt;
     const auto header = ReadAeFileHeader(path);
     if (!header.has_value()) return std::nullopt;
 
@@ -127,6 +135,8 @@ std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& p
         // Keep existing project library paths usable without renaming them or changing their GUIDs.
         // Only the AnimationLibrary kind has this read compatibility; new libraries use .asset.
         if (extension == "acast" && actualKind == AssetKind::AnimationLibrary) return actualKind;
+        // Older entity prefabs shared .asset; do not relabel other .asset payloads.
+        if (extension == "asset" && actualKind == AssetKind::Prefab) return actualKind;
         const auto canonicalExtension = CanonicalAssetExtensionForKind(actualKind);
         if (!canonicalExtension.has_value() || *canonicalExtension != extension) return std::nullopt;
         return actualKind;
@@ -135,6 +145,12 @@ std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& p
     // Specialized extensions (including legacy .aorm) must agree with the envelope header.
     if (!expectedKind.has_value() || *expectedKind != actualKind) return std::nullopt;
     return actualKind;
+}
+
+bool IsEntityAssetPath(const std::filesystem::path& path) {
+    const std::string extension = NormalizeAssetPathExtension(path);
+    if (extension != "asset" && ExpectedAssetKindForExtension(extension) != AssetKind::Prefab) return false;
+    return ExpectedAssetKindForPath(path) == AssetKind::Prefab;
 }
 
 bool IsCookableNativeEnvelopeExtension(const std::string_view extension) {

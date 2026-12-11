@@ -470,7 +470,7 @@ TEST_F(PrefabSystemTest, SaveThenInstantiate_ProducesEntityWithSameComponentValu
     const Entity source = entityManager.CreateEntity();
     entityManager.AddComponent<MeshComponent>(source, MeshComponent{Asset::AssetGuid{11}, Asset::AssetGuid{12}});
 
-    const std::filesystem::path prefabPath = "ae_prefab_tests_oak.aeprefab";
+    const std::filesystem::path prefabPath = "ae_prefab_tests_oak.aentity";
     std::filesystem::remove(prefabPath);
     const Asset::AssetGuid guid = prefabSystem.SavePrefab(entityManager, assetDatabase, source, prefabPath);
     ASSERT_NE(guid, Asset::kInvalidAssetGuid);
@@ -525,6 +525,14 @@ TEST_F(PrefabSystemTest, TypedAssetCanBeSavedAndReopenedWithoutClobberingOtherKi
         EXPECT_EQ(prefabSystem.SavePrefab(entityManager, assetDatabase, source, alias), Asset::kInvalidAssetGuid);
         EXPECT_TRUE(std::filesystem::is_symlink(alias));
     }
+    const auto disguised = root / "NotAnEntity.aentity";
+    const std::vector<std::byte> foreign{std::byte{0x41}};
+    ASSERT_TRUE(Asset::WriteAeFile(disguised, Asset::AssetKind::Mesh, foreign));
+    EXPECT_EQ(prefabSystem.SavePrefab(entityManager, assetDatabase, source, disguised), Asset::kInvalidAssetGuid);
+    const auto untouched = Asset::ReadAeFile(disguised);
+    ASSERT_TRUE(untouched.has_value());
+    EXPECT_EQ(untouched->first.assetType, Asset::AssetKind::Mesh);
+    EXPECT_EQ(untouched->second, foreign);
     std::filesystem::remove_all(root);
 }
 

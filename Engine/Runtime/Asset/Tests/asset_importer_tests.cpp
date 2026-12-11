@@ -407,6 +407,24 @@ TEST_F(AssetImporterTest, Import_TypedAEEnvelopeExtensions_CopyAndRegisterGuid) 
     }
 }
 
+TEST_F(AssetImporterTest, Import_EntityExtensionRequiresPrefabKindAndKeepsLegacyReadable) {
+    const auto root = std::filesystem::temp_directory_path() / "ae_entity_import";
+    std::filesystem::remove_all(root);
+    ASSERT_TRUE(std::filesystem::create_directories(root));
+    const auto prefab = root / "legacy.apfb";
+    const auto target = root / "hero.aentity";
+    ASSERT_TRUE(WriteAeFile(prefab, AssetKind::Prefab, {}));
+    AssetDatabase db;
+    AssetImporter importer;
+    EXPECT_NE(importer.Import(prefab, target, db, AssetImportSettings{}), kInvalidAssetGuid);
+    EXPECT_TRUE(IsEntityAssetPath(target));
+    const auto misleading = root / "foreign.aentity";
+    ASSERT_TRUE(WriteAeFile(misleading, AssetKind::Mesh, {}));
+    EXPECT_EQ(importer.Import(misleading, target, db, AssetImportSettings{}), kInvalidAssetGuid);
+    EXPECT_TRUE(IsEntityAssetPath(target)) << "failed import leaves the existing entity untouched";
+    std::filesystem::remove_all(root);
+}
+
 TEST_F(AssetImporterTest, Import_RawShaderSource_InfersStageAndPublishesTypedEnvelope) {
     struct ShaderCase {
         std::string_view extension;
@@ -642,6 +660,7 @@ TEST_F(AssetImporterTest, Import_ImporterReportsFailure_ReturnsInvalidAndLogsErr
 
  
 TEST_F(AssetImporterTest, CanonicalAssetExtensionsUseTypedEnvelopeKinds) {
+    EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Prefab), "aentity");
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Mesh), "asset");
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::Audio), "asset");
     EXPECT_EQ(CanonicalAssetExtensionForKind(AssetKind::ParticleSystem), "asset");
@@ -654,10 +673,17 @@ TEST_F(AssetImporterTest, CanonicalAssetExtensionsUseTypedEnvelopeKinds) {
 
     for (const std::string_view extension : {".asset", ".arig", ".acast", ".astd", ".aorm", ".ashd", ".acpp"}) {
         EXPECT_TRUE(IsCookableNativeEnvelopeExtension(extension));
-        EXPECT_EQ(CanonicalAssetExtensionForExtension(extension).value_or(""), NormalizeAssetExtension(extension));
+        EXPECT_EQ(CanonicalAssetExtensionForExtension(extension).value_or(""),
+                  extension == ".aorm" ? std::string("asset") : NormalizeAssetExtension(extension));
     }
-    constexpr std::array<std::string_view, 49> kRetiredExtensions{{
-        ".aescene", ".aeprefab", ".aentity", ".aent", ".aewbp", ".awbp",
+    for (const std::string_view ext : {".aentity", ".aent", ".apfb", ".aeprefab"}) {
+        EXPECT_TRUE(IsCookableNativeEnvelopeExtension(ext));
+        EXPECT_EQ(CanonicalAssetExtensionForExtension(ext), "aentity");
+        EXPECT_EQ(ExpectedAssetKindForExtension(ext), AssetKind::Prefab);
+        EXPECT_EQ(ClassifyImportSourceKindForExtension(ext), AssetImportSourceKind::PrefabEnvelope);
+    }
+    constexpr std::array<std::string_view, 46> kRetiredExtensions{{
+        ".aescene", ".aewbp", ".awbp",
         ".aemodel", ".amdl", ".aetex", ".atex", ".aemat", ".aematerial", ".amat",
         ".aeshader", ".aeanim", ".aanm", ".aeskel", ".askl", ".aeanimlib", ".aanl",
         ".aefont", ".afnt", ".aemontage", ".amnt", ".aemontagelib", ".aebp", ".abp",

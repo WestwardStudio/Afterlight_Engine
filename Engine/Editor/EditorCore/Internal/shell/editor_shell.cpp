@@ -1116,7 +1116,12 @@ namespace {
 bool EditorShell::CanPlaceDroppedContent(const std::string& relativePath) const {
     const std::filesystem::path relative(relativePath);
     const std::string extension = LowerExtension(relative);
-    return extension == ".aentity" || extension == ".aeprefab" || extension == ".aent" || extension == ".apfb" ||
+    if (relative.empty() || relative.has_root_path() ||
+        std::find(relative.begin(), relative.end(), std::filesystem::path("..")) != relative.end()) {
+        return false;
+    }
+    const auto contentRoot = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
+    return (!contentRoot.empty() && Asset::IsEntityAssetPath(contentRoot / relative)) ||
            extension == ".aemodel" || extension == ".amdl" || extension == ".aeanim" || extension == ".aanm" ||
            Editor::IsModelSourcePath(relative);
 }
@@ -1131,7 +1136,10 @@ bool EditorShell::PlaceDroppedContent(const std::string& relativePath, const Sce
         (extension == ".aeanim" || extension == ".aanm") ? m_editor.FindAnimationClipSource(relative) : std::filesystem::path{};
     m_editor.m_contentStatusMessage.clear();
     Scene::Entity placed = Scene::kInvalidEntity;
-    if (extension == ".aentity" || extension == ".aeprefab" || extension == ".aent" || extension == ".apfb") {
+    if (relative.empty() || relative.has_root_path() ||
+        std::find(relative.begin(), relative.end(), std::filesystem::path("..")) != relative.end()) {
+        m_editor.m_contentStatusMessage = "Only project content can be placed here.";
+    } else if (Asset::IsEntityAssetPath(snapshot.contentRoot / relative)) {
         placed = m_editor.PlaceEntityAsset(snapshot.contentRoot / relative, parent);
     } else if (Editor::IsModelSourcePath(relative) || extension == ".aemodel" || extension == ".amdl") {
         placed = m_editor.PlaceModelSource(relative, parent);
@@ -1366,7 +1374,7 @@ void EditorShell::ShowAddMenu(const Scene::Entity explicitParent) {
     {
         const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
         for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-            if (entry.kind != Asset::ProjectFileEntryKind::File || (entry.relativePath.extension() != ".aentity" && entry.relativePath.extension() != ".aent")) {
+            if (entry.kind != Asset::ProjectFileEntryKind::File || !entry.entityPrefab) {
                 continue;
             }
             const std::filesystem::path absolute = snapshot.contentRoot / entry.relativePath;

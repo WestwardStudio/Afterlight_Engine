@@ -253,7 +253,7 @@ TEST(AssetTypeRegistryTest, TextureAssetEnvelopeIsResolvedFromHeader) {
 
 TEST(AssetTypeRegistryTest, EveryCanonicalAssetKindResolvesFromItsEnvelope) {
     constexpr std::array<std::pair<AssetKind, std::string_view>, 24> kCases{{
-        {AssetKind::Scene, "asset"}, {AssetKind::Prefab, "asset"}, {AssetKind::Blob, "asset"},
+        {AssetKind::Scene, "asset"}, {AssetKind::Prefab, "aentity"}, {AssetKind::Blob, "asset"},
         {AssetKind::Mesh, "asset"}, {AssetKind::Texture, "asset"}, {AssetKind::Shader, "ashd"},
         {AssetKind::Material, "astd"}, {AssetKind::DataTable, "asset"}, {AssetKind::Audio, "asset"},
         {AssetKind::Animation, "acast"}, {AssetKind::Skeleton, "arig"},
@@ -290,18 +290,38 @@ TEST(AssetTypeRegistryTest, ExistingAnimationLibraryAcastRemainsReadableByKind) 
 }
 
 TEST(AssetTypeRegistryTest, RejectsEnvelopeKindThatDoesNotMatchItsExtension) {
-    const std::array<std::pair<std::filesystem::path, AssetKind>, 4> cases{{
+    const std::array<std::pair<std::filesystem::path, AssetKind>, 7> cases{{
         {"ae_file_envelope_wrong_generic.asset", AssetKind::Animation},
         {"ae_file_envelope_wrong_animation.acast", AssetKind::Mesh},
         {"ae_file_envelope_wrong_rig.arig", AssetKind::Texture},
         {"ae_file_envelope_wrong_legacy_texture.aorm", AssetKind::Mesh},
+        {"ae_file_envelope_wrong_entity.aentity", AssetKind::Scene},
+        {"ae_file_envelope_wrong_entity.aent", AssetKind::Texture},
+        {"ae_file_envelope_wrong_entity.aeprefab", AssetKind::Mesh},
     }};
     for (const auto& [path, kind] : cases) {
         std::filesystem::remove(path);
         ASSERT_TRUE(WriteAeFile(path, kind, MakePayload("wrong kind")));
         EXPECT_EQ(ExpectedAssetKindForPath(path), std::nullopt) << path.string();
+        EXPECT_FALSE(IsEntityAssetPath(path)) << path.string();
         std::filesystem::remove(path);
     }
+}
+
+TEST(AssetTypeRegistryTest, ExistingEntityPrefabExtensionsAndGenericPrefabRemainReadable) {
+    for (const std::string_view ext : {".aentity", ".aeprefab", ".aent", ".apfb", ".asset", ".AENTITY"}) {
+        const std::filesystem::path path = "ae_legacy_prefab_registry" + std::string(ext);
+        ASSERT_TRUE(WriteAeFile(path, AssetKind::Prefab, MakePayload("legacy prefab")));
+        EXPECT_TRUE(IsEntityAssetPath(path)) << ext;
+        EXPECT_EQ(ExpectedAssetKindForPath(path), AssetKind::Prefab) << ext;
+        EXPECT_TRUE(IsCookableNativeEnvelopeExtension(ext)) << ext;
+        std::filesystem::remove(path);
+    }
+    const std::filesystem::path unrelated = "ae_entity_filter_texture.asset";
+    ASSERT_TRUE(WriteAeFile(unrelated, AssetKind::Texture, MakePayload("texture")));
+    EXPECT_EQ(ExpectedAssetKindForPath(unrelated), AssetKind::Texture);
+    EXPECT_FALSE(IsEntityAssetPath(unrelated));
+    std::filesystem::remove(unrelated);
 }
 
 TEST(AssetTypeRegistryTest, LegacyAormTextureEnvelopeRemainsReadable) {

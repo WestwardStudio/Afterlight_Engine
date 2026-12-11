@@ -13,6 +13,9 @@
 
 namespace AE::Asset {
 
+/// Dot-prefixed canonical extension for a saved, instantiable Entity prefab.
+inline constexpr std::string_view kEntityAssetExtension = ".aentity";
+
 /// Returns the canonical extension for a recognized native asset format; unknown or retired extensions return nullopt.
 [[nodiscard]] std::optional<std::string_view> CanonicalAssetExtensionForExtension(std::string_view extension);
 
@@ -31,6 +34,9 @@ namespace AE::Asset {
 
 /// Resolves the concrete kind from the path; generic `.asset` and `.acast` read the envelope header.
 [[nodiscard]] std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path);
+
+/// True for a valid Prefab envelope at .aentity or a compatible older entity path.
+[[nodiscard]] bool IsEntityAssetPath(const std::filesystem::path& path);
 
 /// True when `extension` (with or without leading '.', case-insensitive) names a native
 /// envelope asset that ships in cooked project content (excludes internal save and bundle containers).

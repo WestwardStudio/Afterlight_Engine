@@ -228,28 +228,36 @@ TEST_F(AssetCookerTest, ParticleSystemAssetsAndDependenciesAreValidatedDuringCoo
 TEST_F(AssetCookerTest, CooksAuthoredMaterialsEntitiesAndHonorsConfiguredMaxTextureSize) {
     const std::string entityJson = "{\"entities\":[]}";
     const auto* entityBytes = reinterpret_cast<const std::byte*>(entityJson.data());
-    ASSERT_TRUE(Asset::WriteAeFile(root/"content/hero.asset", Asset::AssetKind::Prefab,
-                                       {entityBytes, entityBytes + entityJson.size()}));
+    for (const std::string_view file : {"hero.aentity", "legacy.asset", "legacy.aent", "legacy.apfb", "legacy.aeprefab"}) {
+        ASSERT_TRUE(Asset::WriteAeFile(root/"content"/file, Asset::AssetKind::Prefab,
+                                      {entityBytes, entityBytes + entityJson.size()}));
+    }
     Asset::TextureAsset largeTex;
     largeTex.width = 4096U;
     largeTex.height = 4U;
     largeTex.pixels.resize(4096U * 4U * 4U, std::byte{255});
-    ASSERT_TRUE(Asset::SaveTextureAsset(largeTex, root/"content/hero.asset"));
+    ASSERT_TRUE(Asset::SaveTextureAsset(largeTex, root/"content/albedo.asset"));
     std::ofstream(root/"project.aesettings") << "{\"rendering\":{\"textures\":{\"maxSizePerTier\":4096}}}\n";
 
     Asset::AssetDatabase db;
     ASSERT_TRUE(db.Load(root/".aeassetdb"));
-    const auto entityGuid = db.Register("content/hero.asset");
+    const auto entityGuid = db.Register("content/hero.aentity");
+    const auto legacyGuid = db.Register("content/legacy.asset");
     ASSERT_TRUE(db.Save());
 
     const auto cooked = CookProjectAssets(root/"game.aeproject", output, CookTarget::Windows);
     ASSERT_TRUE(cooked.success) << cooked.message;
-    EXPECT_TRUE(std::filesystem::exists(output/"content/hero.asset"));
+    for (const std::string_view file : {"hero.aentity", "legacy.asset", "legacy.aent", "legacy.apfb", "legacy.aeprefab"}) {
+        const auto prefab = Asset::ReadAeFile(output/"content"/file);
+        ASSERT_TRUE(prefab.has_value()) << file;
+        EXPECT_EQ(prefab->first.assetType, Asset::AssetKind::Prefab);
+    }
     Asset::AssetDatabase shipped;
     ASSERT_TRUE(shipped.Load(output/".aeassetdb"));
     EXPECT_TRUE(shipped.HasGuid(entityGuid));
+    EXPECT_TRUE(shipped.HasGuid(legacyGuid));
     Asset::TextureAsset cookedTex;
-    ASSERT_TRUE(Asset::LoadTextureAsset(output/"content/hero.asset", cookedTex));
+    ASSERT_TRUE(Asset::LoadTextureAsset(output/"content/albedo.asset", cookedTex));
     EXPECT_EQ(cookedTex.width, 4096U);
 }
 

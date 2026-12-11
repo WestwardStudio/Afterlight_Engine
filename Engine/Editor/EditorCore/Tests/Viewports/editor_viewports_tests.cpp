@@ -55,6 +55,39 @@ TEST(EditorViewportsTest, DefaultEditorStartsWithAllSevenViewportSlotsUnbound) {
     engine.Shutdown();
 }
 
+TEST(EditorViewportsTest, SavedEntityUsesAentityAndOlderPrefabPathsStillPlace) {
+    const auto root = ::AE::Tests::MakeTestCaseDirectory("editor_entity_asset_paths");
+    const auto content = root / "Content";
+    ASSERT_TRUE(std::filesystem::create_directories(content));
+    Core::EngineCore engine(MakeViewportTestConfig());
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    {
+        Editor editor(engine.GetServices(), root / "level.aescene", 100U, &engine);
+        editor.Init();
+        const auto entity = editor.CreateContentCatalogueItem("character", content);
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(*entity, content / "Character.aentity");
+
+        FilePickerRequest picker;
+        picker.requiredAssetKind = Asset::AssetKind::Prefab;
+        EXPECT_TRUE(picker.MatchesRequiredAssetKind(*entity));
+        EXPECT_NE(editor.PlaceEntityAsset(*entity), Scene::kInvalidEntity);
+        for (const std::string_view ext : {".aent", ".aeprefab", ".apfb", ".asset"}) {
+            const auto legacy = content / ("OldCharacter" + std::string{ext});
+            ASSERT_TRUE(std::filesystem::copy_file(*entity, legacy));
+            EXPECT_TRUE(picker.MatchesRequiredAssetKind(legacy));
+            EXPECT_NE(editor.PlaceEntityAsset(legacy), Scene::kInvalidEntity) << ext;
+        }
+        const auto unrelated = content / "Foreign.asset";
+        ASSERT_TRUE(Asset::WriteAeFile(unrelated, Asset::AssetKind::Mesh, {}));
+        EXPECT_FALSE(picker.MatchesRequiredAssetKind(unrelated));
+        EXPECT_EQ(editor.PlaceEntityAsset(unrelated), Scene::kInvalidEntity);
+        editor.Shutdown();
+    }
+    engine.Shutdown();
+}
+
 TEST(EditorViewportsTest, IndividualViewportSettersIsolateEachWindowSlot) {
     Core::EngineCore engine(MakeViewportTestConfig());
     engine.Init();

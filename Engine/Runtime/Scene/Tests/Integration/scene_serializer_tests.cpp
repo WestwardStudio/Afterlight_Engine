@@ -4195,11 +4195,19 @@ TEST_F(SceneSerializerTest, UpgradeSceneContent_RenamesRetiredKeysAndLegacyPaths
     ASSERT_TRUE(Asset::WriteAeFile(current, SceneAssetType::Prefab,
                                     std::vector<std::byte>{currentRaw, currentRaw + currentPayload.size()}));
 
+    const auto legacy = content / "Props" / "Crate-old.asset";
+    ASSERT_TRUE(Asset::WriteAeFile(legacy, SceneAssetType::Prefab, {raw, raw + payload.size()}));
+    const auto unrelated = content / "Props" / "Material.asset";
+    ASSERT_TRUE(Asset::WriteAeFile(unrelated, Asset::AssetKind::Material, {raw, raw + payload.size()}));
+
     const SceneContentUpgradeReport report = UpgradeSceneContent(content, backup);
-    EXPECT_EQ(report.scanned, 2U);
-    EXPECT_EQ(report.upgraded, 1U);
+    EXPECT_EQ(report.scanned, 3U);
+    EXPECT_EQ(report.upgraded, 2U);
     EXPECT_EQ(report.failed, 0U);
     EXPECT_TRUE(std::filesystem::is_regular_file(backup / "Props" / "Crate.aentity"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(backup / "Props" / "Crate-old.asset"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(legacy)) << "legacy paths remain valid";
+    EXPECT_FALSE(std::filesystem::exists(backup / "Props" / "Material.asset"));
     EXPECT_FALSE(std::filesystem::exists(backup / "Props" / "Fresh.aentity")) << "unchanged files are not touched";
 
     const auto decoded = Asset::ReadAeFile(file);

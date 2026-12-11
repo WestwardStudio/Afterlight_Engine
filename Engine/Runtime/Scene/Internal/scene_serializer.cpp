@@ -39,6 +39,7 @@
 
 #include "asset_guid.h"
 #include "ae_file_envelope.h"
+#include "asset_type_registry.h"
 #include "scene_content_upgrade.h"
 #include "logging_macros.h"
 #include "unresolved_components_component.h"
@@ -4866,7 +4867,8 @@ bool CanonicalizeComponentKeys(nlohmann::json& components) {
                            [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension == ".aescene" || extension == ".ascn" || extension == ".aeprefab" ||
            extension == ".apfb" || extension == ".aentity" || extension == ".aent" ||
-           extension == ".aewbp" || extension == ".awbp";
+           extension == ".aewbp" || extension == ".awbp" ||
+           (extension == ".asset" && Asset::IsEntityAssetPath(path));
 }
 
 } // namespace

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ae_file_envelope.h"
+#include "asset_type_registry.h"
 #include "asset_content_fingerprint.h"
 
 #include "logging_macros.h"
@@ -50,15 +51,15 @@ std::optional<std::uint64_t> ComputePrefabSourceRevision(const std::filesystem::
 Asset::AssetGuid PrefabSystem::SavePrefab(IEntityManager& entityManager,
                                                     Asset::IAssetDatabase& assetDatabase,
                                                     Entity rootEntity, const std::filesystem::path& path) {
-    // New entity assets share .asset with other native types; the envelope, not the extension, distinguishes them.
-    const auto extension = path.extension();
+    // New authoring uses .aentity; existing prefab paths can still be saved without breaking references.
+    const auto extension = Asset::NormalizeAssetPathExtension(path);
     if (path.empty() ||
-        (extension != ".asset" && extension != ".aeprefab" && extension != ".aentity" && extension != ".aewbp" &&
-         extension != ".apfb" && extension != ".aent" && extension != ".awbp")) {
+        (extension != "asset" && extension != "aewbp" && extension != "awbp" &&
+         Asset::ExpectedAssetKindForExtension(extension) != Asset::AssetKind::Prefab)) {
         AE_ERROR("PrefabSystem: prefab path must use a supported Afterlight prefab/entity extension");
         return Asset::kInvalidAssetGuid;
     }
-    if (extension == ".asset") {
+    {
         std::error_code error;
         const auto status = std::filesystem::symlink_status(path, error);
         if (error && error != std::errc::no_such_file_or_directory) {
@@ -68,7 +69,7 @@ Asset::AssetGuid PrefabSystem::SavePrefab(IEntityManager& entityManager,
         if (std::filesystem::exists(status)) {
             const auto header = std::filesystem::is_regular_file(status) ? Asset::ReadAeFileHeader(path) : std::nullopt;
             if (!header || header->assetType != Asset::AssetKind::Prefab) {
-                AE_ERROR("PrefabSystem: refusing to replace a non-prefab .asset at {}", path.string());
+                AE_ERROR("PrefabSystem: refusing to replace a non-prefab file at {}", path.string());
                 return Asset::kInvalidAssetGuid;
             }
         }

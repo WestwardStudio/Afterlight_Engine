@@ -126,7 +126,7 @@ inline constexpr GUID kIidIFileOpenDialog{
     if (!pickFolders) {
         static constexpr COMDLG_FILTERSPEC kFilters[] = {
             {L"All Supported Assets",
-             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.asset;*.arig;*.acast;*.astd;*.aorm;*.ashd;*.acpp;*.glsl;*.vert;*.frag;*.comp"},
+             L"*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.asset;*.aentity;*.aent;*.apfb;*.aeprefab;*.arig;*.acast;*.astd;*.aorm;*.ashd;*.acpp;*.glsl;*.vert;*.frag;*.comp"},
             {L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.asset;*.arig;*.acast)", L"*.fbx;*.gltf;*.glb;*.obj;*.asset;*.arig;*.acast"},
             {L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.asset;*.aorm)", L"*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.asset;*.aorm"},
             {L"Audio (*.wav;*.ogg;*.mp3;*.asset)", L"*.wav;*.ogg;*.mp3;*.asset"},
@@ -316,9 +316,10 @@ std::optional<std::filesystem::path> Editor::DuplicateContentFile(const std::fil
         return std::nullopt;
     }
     const bool directory = std::filesystem::is_directory(file, error);
+    const std::string extension = directory ? std::string{} :
+        Asset::IsEntityAssetPath(file) ? std::string{Asset::kEntityAssetExtension} : file.extension().string();
     const std::filesystem::path target =
-        MakeUniqueContentPath(file.parent_path(), (directory ? file.filename() : file.stem()).string(),
-                                 directory ? std::string_view{} : std::string_view{file.extension().string()});
+        MakeUniqueContentPath(file.parent_path(), (directory ? file.filename() : file.stem()).string(), extension);
     std::filesystem::copy(file, target, std::filesystem::copy_options::recursive, error);
     if (error) {
         return std::nullopt;
@@ -438,7 +439,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
             ofn.nMaxFile = static_cast<DWORD>(buffer.size());
             ofn.lpstrTitle = L"Select Assets to Import";
             ofn.lpstrFilter =
-                L"All Supported Assets\0*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.asset;*.arig;*.acast;*.astd;*.aorm;*.ashd;*.acpp;*.glsl;*.vert;*.frag;*.comp\0"
+                L"All Supported Assets\0*.fbx;*.gltf;*.glb;*.obj;*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.wav;*.ogg;*.mp3;*.asset;*.aentity;*.aent;*.apfb;*.aeprefab;*.arig;*.acast;*.astd;*.aorm;*.ashd;*.acpp;*.glsl;*.vert;*.frag;*.comp\0"
                 L"3D Models & Animations (*.fbx;*.gltf;*.glb;*.obj;*.asset;*.arig;*.acast)\0*.fbx;*.gltf;*.glb;*.obj;*.asset;*.arig;*.acast\0"
                 L"Images & Textures (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.asset;*.aorm)\0*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.hdr;*.asset;*.aorm\0"
                 L"Audio (*.wav;*.ogg;*.mp3;*.asset)\0*.wav;*.ogg;*.mp3;*.asset\0"
@@ -493,7 +494,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
     request.mode = FilePickerMode::Open;
     request.allowMultiSelect = true;
     request.title = "Import Assets";
-    request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".asset", ".arig", ".acast", ".astd", ".aorm", ".ashd", ".acpp", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".glsl", ".vert", ".frag", ".comp"};
+    request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".asset", ".aentity", ".aent", ".apfb", ".aeprefab", ".arig", ".acast", ".astd", ".aorm", ".ashd", ".acpp", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".glsl", ".vert", ".frag", ".comp"};
     request.onPick = [this, destDir](const std::filesystem::path& chosen) {
         static_cast<void>(ImportExternalFiles({chosen}, destDir));
     };

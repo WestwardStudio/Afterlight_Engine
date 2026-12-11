@@ -9,8 +9,7 @@ New Afterlight-authored assets use these short extensions:
 | Asset | Extension |
 |---|---|
 | Scene | `.ascn` |
-| Entity | `.aent` |
-| Prefab | `.apfb` |
+| Saved Entity / prefab | `.aentity` |
 | Widget Blueprint | `.awbp` |
 | Model | `.amdl` |
 | Texture | `.atex` |
@@ -36,7 +35,7 @@ The existing `.aemontagelib`, `.aebundle`, and `.aesave` formats remain unchange
 
 ### Compatibility
 
-The runtime registry accepts both the short extensions above and the previous long extensions. Both resolve to the same existing `AssetKind` and universal AE envelope; this change does not alter the binary envelope version or payload schema. Existing project files are not renamed automatically. `CanonicalAssetExtensionForExtension()` provides the short extension for known legacy/canonical pairs.
+The runtime registry accepts both the short extensions above and the previous long extensions. Both resolve to the same existing `AssetKind` and universal AE envelope; this change does not alter the binary envelope version or payload schema. Existing project files are not renamed automatically. Older entity prefab paths (`.aent`, `.apfb`, `.aeprefab`, and Prefab-typed `.asset`) stay readable. `CanonicalAssetExtensionForExtension()` provides the short extension for known legacy/canonical pairs.
 
 ## Humanoid bone names
 

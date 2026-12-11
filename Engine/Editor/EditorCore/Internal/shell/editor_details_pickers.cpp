@@ -106,7 +106,7 @@ EditorDetails::PickerSpec EditorDetails::PickerSpecFor(const std::vector<std::st
         spec.assetKinds = {Asset::AssetKind::Audio};
     } else if (has(".entity")) {
         spec.title = "Entity / Prefab";
-        spec.listed = {".asset"};
+        spec.listed = {".aentity", ".asset", ".aent", ".apfb", ".aeprefab"};
         spec.loadable = spec.listed;
         spec.assetKinds = {Asset::AssetKind::Prefab};
     } else if (has(".blueprint")) {

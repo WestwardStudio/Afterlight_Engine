@@ -3272,7 +3272,7 @@ void EditorEntityEditor::ShowClassSettings(const prism::Rect anchor) {
     grid->addRow(entity, "Objects", text(std::to_string(m_editor.CollectEntityEditorObjects().size())));
 
     const int project = grid->addCategory("Project", true);
-    if (!error && (m_openPath.extension() == ".aentity" || m_openPath.extension() == ".aent")) {
+    if (!error && Asset::IsEntityAssetPath(m_openPath)) {
         const bool isDefault = m_editor.GetDefaultPlayerEntity() == relative.generic_string();
         auto player = prism::make<prism::CheckBox>("", isDefault);
         player->setTooltip("Play spawns this entity as the player");
