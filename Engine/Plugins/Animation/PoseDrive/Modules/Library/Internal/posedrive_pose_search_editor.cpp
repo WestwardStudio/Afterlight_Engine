@@ -129,7 +129,7 @@ ae::Widget PoseSearchEditor::BuildPreview() {
     m_bonesBox = ae::CheckBox("Bones", true);
     overlays.Add(m_trajectoryBox, Center());
     overlays.Add(m_bonesBox, Center());
-    overlays.Add(Dim("Blue: past  |  Orange: future"), Center());
+    overlays.Add(Dim("Dashed: history  |  Solid: future  |  Diamond: now"), Center());
     col.Add(overlays);
     auto transport=ae::HBox(6.0);transport.Padding(6.0);
     const auto weak=weak_from_this();
@@ -431,8 +431,7 @@ void PoseSearchEditor::RefreshTracePaths(const bool frameCamera) {
     const auto& trace = *m_traceView.frame;
     std::vector<AeViewLine> lines;
     float extent = 0.0F;
-    const auto draw = [&](const std::vector<PoseSearchTracePathPoint>& path, const std::array<float, 3>& colour,
-                          const float widthScale) {
+    const auto draw = [&](const std::vector<PoseSearchTracePathPoint>& path, const TrajectoryInk ink) {
         if (path.empty()) return;
         std::vector<PreviewTrajectorySample> samples;
         samples.reserve(path.size() + 1U);
@@ -444,20 +443,19 @@ void PoseSearchEditor::RefreshTracePaths(const bool frameCamera) {
             extent = std::max(extent, std::hypot(point.position[0], point.position[1]));
         }
         std::ranges::sort(samples, {}, &PreviewTrajectorySample::offset);
-        auto part = DrawPreviewTrajectory(samples, 0.0F, colour);
-        for (auto& line : part) line.width *= widthScale;
+        const auto part = DrawPreviewTrajectory(samples, 0.0F, ink);
         lines.insert(lines.end(), part.begin(), part.end());
     };
     // Draw broad paths first, so coincident samples still show each colour.
     const bool kept = trace.selected.row >= 0 && trace.selected.row == trace.continuing.row;
-    draw(trace.continuingPath, {1.0F, 0.55F, 0.20F}, 2.2F);
-    if (!kept) draw(trace.selectedPath, {0.18F, 0.87F, 0.42F}, 1.65F);
-    draw(trace.queryPath, {0.12F, 0.72F, 1.0F}, 1.0F);
+    draw(trace.continuingPath, TrajectoryInk::Continuing);
+    if (!kept) draw(trace.selectedPath, TrajectoryInk::Selected);
+    draw(trace.queryPath, TrajectoryInk::Query);
     m_tracePathView.SetLines(lines);
-    std::string legend = "Blue: query";
-    if (!trace.continuingPath.empty()) legend += "  |  Orange: continuing";
+    std::string legend = "Cyan: query";
+    if (!trace.continuingPath.empty()) legend += "  |  Dashed copper: continuing";
     if (kept) legend += " (kept)";
-    else if (!trace.selectedPath.empty()) legend += "  |  Green: selected";
+    else if (!trace.selectedPath.empty()) legend += "  |  Jade: selected";
     m_tracePathLegend.Text(legend);
     if (frameCamera || m_tracePathRadius == 0.0F) {
         m_tracePathRadius = std::clamp(extent * 1.3F, 1.0F, 18.0F);

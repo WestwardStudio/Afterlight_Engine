@@ -44,21 +44,23 @@ TEST(PreviewTrajectoryTest, PathMarkersAndFacingAreIndependentLineGeometry) {
         {0.0, 0.0F, 0.0F, true, std::nullopt},
         {0.5, 0.0F, 1.0F, false, std::array{0.0F, 1.0F}},
     });
-    ASSERT_EQ(lines.size(), 24U);
-    EXPECT_FLOAT_EQ(lines[10].width, 3.0F);
-    EXPECT_FLOAT_EQ(lines[10].color[2], 1.0F);
-    EXPECT_FLOAT_EQ(lines[21].to[2], 1.26F);
-    EXPECT_FLOAT_EQ(lines[21].color[0], 1.0F);
+    const auto dashCount = std::count_if(lines.begin(), lines.end(), [](const AeViewLine& line) {
+        return line.width == 1.5F && line.from[2] < 0.0F;
+    });
+    EXPECT_GE(dashCount, 4);
+    EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const AeViewLine& line) {
+        return line.width == 1.6F && std::fabs(line.to[2] - 1.16F) < 0.001F;
+    }));
 }
 
 TEST(PreviewTrajectoryTest, UsesSchemaRootAndCarriesAForwardSampleAcrossALoop) {
     const MovingClip clip;
     const auto schema = SchemaOf(ChannelKind::TrajectoryPosition, {0.25F, 0.25F, std::numeric_limits<float>::quiet_NaN()});
     const auto lines = PreviewTrajectory(clip, schema, 1.9, true);
-    ASSERT_EQ(lines.size(), 21U);
-    EXPECT_NEAR(lines[10].from[2], 0.5F, 0.001F);
-    EXPECT_NEAR(lines[10].to[2], 1.0F, 0.001F);
-    EXPECT_FLOAT_EQ(lines[10].color[0], 1.0F);
+    ASSERT_EQ(lines.size(), 6U);
+    EXPECT_NEAR(lines.front().from[2], 0.5F, 0.001F);
+    EXPECT_NEAR(lines.front().to[2], 1.0F, 0.001F);
+    EXPECT_FLOAT_EQ(lines.front().width, 2.1F);
 }
 
 TEST(PreviewTrajectoryTest, FacingOnlyHasNoExtraPathAndMirrorsWithPreview) {
@@ -68,7 +70,29 @@ TEST(PreviewTrajectoryTest, FacingOnlyHasNoExtraPathAndMirrorsWithPreview) {
     ASSERT_EQ(lines.size(), 3U);
     EXPECT_FLOAT_EQ(lines[0].from[0], 2.0F);
     EXPECT_NEAR(lines[0].from[2], -1.0F, 0.001F);
-    EXPECT_NEAR(lines[0].to[2], -1.26F, 0.001F);
+    EXPECT_NEAR(lines[0].to[2], -1.16F, 0.001F);
+}
+
+TEST(PreviewTrajectoryTest, ComparisonRailsUseDifferentWidthsAndPatternsWithoutMovingTheCorner) {
+    const std::vector<PreviewTrajectorySample> turn{
+        {0.0, 0.0F, 0.0F, true, {}},
+        {0.5, 0.0F, 1.0F, true, {}},
+        {1.0, 1.0F, 1.0F, true, {}},
+    };
+    const auto query = DrawPreviewTrajectory(turn, 0.0F, TrajectoryInk::Query);
+    const auto continuing = DrawPreviewTrajectory(turn, 0.0F, TrajectoryInk::Continuing);
+    const auto selected = DrawPreviewTrajectory(turn, 0.0F, TrajectoryInk::Selected);
+    ASSERT_GE(query.size(), 2U);
+    ASSERT_GE(selected.size(), 2U);
+    ASSERT_GE(continuing.size(), 3U);
+    EXPECT_LT(query[0].width, selected[0].width);
+    EXPECT_LT(selected[0].width, continuing[0].width);
+    EXPECT_FLOAT_EQ(query[0].to[0], 0.0F);
+    EXPECT_FLOAT_EQ(query[0].to[2], 1.0F);
+    EXPECT_FLOAT_EQ(query[1].from[0], 0.0F);
+    EXPECT_FLOAT_EQ(query[1].from[2], 1.0F);
+    EXPECT_FLOAT_EQ(selected[1].from[2], query[1].from[2]);
+    EXPECT_GT(continuing[1].from[2], continuing[0].to[2]);
 }
 
 TEST(PreviewTrajectoryTest, MissingRootOrTrajectoryChannelsDrawNothing) {

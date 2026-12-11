@@ -22,51 +22,111 @@ struct PreviewTrajectorySample final {
     std::optional<std::array<float, 2>> facing;
 };
 
+enum class TrajectoryInk { Clip, Query, Continuing, Selected };
+
 [[nodiscard]] inline std::vector<AeViewLine> DrawPreviewTrajectory(
     const std::vector<PreviewTrajectorySample>& samples, const float columnX = 0.0F,
-    const std::optional<std::array<float, 3>> overrideColour = std::nullopt) {
-    constexpr float kHeight = 0.045F;
-    constexpr int kMarkerSides = 10;
-    constexpr std::size_t kMaxLines = 16384U;
-    constexpr float kRadius = 0.055F;
+    const TrajectoryInk ink = TrajectoryInk::Clip) {
     using Colour = std::array<float, 3>;
-    constexpr Colour kPast{0.25F, 0.73F, 1.0F};
-    constexpr Colour kFuture{1.0F, 0.55F, 0.15F};
-    constexpr Colour kPresent{0.95F, 0.95F, 1.0F};
+    constexpr Colour kSlate{0.34F, 0.40F, 0.47F};
+    constexpr Colour kTeal{0.08F, 0.43F, 0.52F};
+    constexpr Colour kCyan{0.08F, 0.53F, 0.69F};
+    constexpr Colour kCopper{0.69F, 0.36F, 0.14F};
+    constexpr Colour kJade{0.17F, 0.52F, 0.38F};
+    constexpr Colour kAnchor{0.19F, 0.25F, 0.31F};
+    constexpr float kHeight = 0.045F;
+    constexpr std::size_t kMaxLines = 16384U;
+    const auto colour = [&](const double time) {
+        switch (ink) {
+        case TrajectoryInk::Query: return kCyan;
+        case TrajectoryInk::Continuing: return kCopper;
+        case TrajectoryInk::Selected: return kJade;
+        case TrajectoryInk::Clip: return time < 0.0 ? kSlate : kTeal;
+        }
+        return kTeal;
+    };
     std::vector<AeViewLine> lines;
     const auto line = [&](const float ax, const float az, const float bx, const float bz, const Colour& c, const float px) {
-        const auto& tint = overrideColour ? *overrideColour : c;
-        if (lines.size() < kMaxLines && std::hypot(ax - bx, az - bz) > 1.0e-5F) {
-            lines.push_back({{ax + columnX, kHeight, az}, {bx + columnX, kHeight, bz}, {tint[0], tint[1], tint[2]}, px});
+        const float length = std::hypot(ax - bx, az - bz);
+        if (lines.size() < kMaxLines && std::isfinite(length) && length > 1.0e-5F) {
+            lines.push_back({{ax + columnX, kHeight, az}, {bx + columnX, kHeight, bz}, {c[0], c[1], c[2]}, px});
         }
     };
+
+    // Ink is also encoded by shape: a dashed history/continuation, a fine query,
+    // and a broad selected path that stays visible underneath a coincident query.
+    float phase = 0.0F;
+    const auto rail = [&](const float x0, const float z0, const float x1, const float z1, const double endTime) {
+        const auto c = colour(endTime);
+        const float width = ink == TrajectoryInk::Selected ? 3.7F : ink == TrajectoryInk::Continuing ? 5.2F :
+                            ink == TrajectoryInk::Query ? 1.8F : endTime <= 0.0 ? 1.5F : 2.1F;
+        const bool dashed = ink == TrajectoryInk::Continuing || (ink == TrajectoryInk::Clip && endTime <= 0.0);
+        if (!dashed) {
+            line(x0, z0, x1, z1, c, width);
+            phase = 0.0F;
+            return;
+        }
+        const float length = std::hypot(x1 - x0, z1 - z0);
+        if (!std::isfinite(length) || length <= 1.0e-5F) return;
+        // Use metric dashes but coarsen very long spans to bound work.
+        const float period = std::max(0.18F, length / 128.0F);
+        phase = std::fmod(phase, period);
+        const float dash = period * 0.56F;
+        for (float p = -phase; p < length && lines.size() < kMaxLines; p += period) {
+            const float start = std::clamp(p / length, 0.0F, 1.0F);
+            const float end = std::clamp((p + dash) / length, 0.0F, 1.0F);
+            if (end <= start) continue;
+            line(std::lerp(x0, x1, start), std::lerp(z0, z1, start),
+                 std::lerp(x0, x1, end), std::lerp(z0, z1, end), c, width);
+        }
+        phase = std::fmod(phase + length, period);
+    };
+
     const PreviewTrajectorySample* previous = nullptr;
     for (const auto& point : samples) {
         const auto [time, x, z, position, facing] = point;
-        const Colour& colour = time < 0.0 ? kPast : time > 0.0 ? kFuture : kPresent;
-        if (position) {
-            if (previous) {
-                line(previous->x, previous->z, x, z, time <= 0.0 ? kPast : kFuture, 3.0F);
+        if (!position || !std::isfinite(x) || !std::isfinite(z) || !std::isfinite(time)) continue;
+        if (previous != nullptr) {
+            if (previous->offset < 0.0 && time > 0.0 && ink == TrajectoryInk::Clip) {
+                const float at = static_cast<float>(-previous->offset / (time - previous->offset));
+                const float midX = std::lerp(previous->x, x, at), midZ = std::lerp(previous->z, z, at);
+                rail(previous->x, previous->z, midX, midZ, 0.0);
+                rail(midX, midZ, x, z, time);
+            } else {
+                rail(previous->x, previous->z, x, z, time);
             }
-            for (int i = 0; i < kMarkerSides; ++i) {
-                constexpr float kStep = 2.0F * std::numbers::pi_v<float> / kMarkerSides;
-                const float a = kStep * i;
-                const float b = kStep * (i + 1);
-                line(x + kRadius * std::cos(a), z + kRadius * std::sin(a),
-                     x + kRadius * std::cos(b), z + kRadius * std::sin(b), colour, 2.5F);
+        }
+        previous = &point;
+    }
+
+    // Keep time samples quieter than the rail. Only the shared origin gets the diamond;
+    // the small forward chevrons remain real facing data, not arrows inferred from path direction.
+    for (const auto& point : samples) {
+        const auto [time, x, z, position, facing] = point;
+        if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(time)) continue;
+        const auto c = colour(time);
+        if (position && std::fabs(time) < 1.0e-5) {
+            const float r = ink == TrajectoryInk::Query || ink == TrajectoryInk::Clip ? 0.085F : 0.0F;
+            if (r > 0.0F) {
+                line(x-r,z,x,z+r,kAnchor,1.9F); line(x,z+r,x+r,z,kAnchor,1.9F);
+                line(x+r,z,x,z-r,kAnchor,1.9F); line(x,z-r,x-r,z,kAnchor,1.9F);
             }
-            previous = &point;
+        } else if (position) {
+            const float half = ink == TrajectoryInk::Selected ? 0.06F : 0.04F;
+            const float dx = facing ? -(*facing)[1] : 1.0F;
+            const float dz = facing ? (*facing)[0] : 0.0F;
+            line(x-dx*half,z-dz*half,x+dx*half,z+dz*half,c,2.1F);
         }
         if (facing) {
             const auto [dx, dz] = *facing;
-            constexpr float reach = 0.26F;
-            constexpr float head = 0.08F;
-            constexpr float wing = 0.045F;
-            const float tx = x + reach * dx;
-            const float tz = z + reach * dz;
-            line(x, z, tx, tz, colour, 2.5F);
-            line(tx, tz, tx - head * dx - wing * dz, tz - head * dz + wing * dx, colour, 2.5F);
-            line(tx, tz, tx - head * dx + wing * dz, tz - head * dz - wing * dx, colour, 2.5F);
+            const float len = std::hypot(dx, dz);
+            if (!(len > 1.0e-5F) || !std::isfinite(len)) continue;
+            const float u = dx / len, v = dz / len;
+            constexpr float r = 0.16F, head = 0.07F, wing = 0.038F;
+            const float tx = x + r*u, tz = z + r*v;
+            if (!position) line(x,z,tx,tz,c,1.6F);
+            line(tx,tz,tx-head*u-wing*v,tz-head*v+wing*u,c,1.6F);
+            line(tx,tz,tx-head*u+wing*v,tz-head*v-wing*u,c,1.6F);
         }
     }
     return lines;

@@ -663,14 +663,14 @@ ae::Widget DatabaseEditor::BuildCenter() {
     m_clock = Dim("0.00 / 0.00 s", "regular");
     transport.Add(m_clock, Centre());
     m_trajectoryBox = ae::CheckBox("Trajectory", true);
-    m_trajectoryBox.Tooltip("Show where the root is at the offsets of the schema's trajectory channels: blue before the pose, orange after");
+    m_trajectoryBox.Tooltip("Show the root at the Schema offsets: dashed before now, solid after now");
     m_trajectoryBox.Enabled(m_view.SupportsLines());
     m_bonesBox = ae::CheckBox("Bones", true);
     auto overlays = ae::HBox(10.0);
     overlays.Padding(6.0);
     overlays.Add(m_trajectoryBox, Centre());
     overlays.Add(m_bonesBox, Centre());
-    overlays.Add(Dim("Blue: past  |  Orange: future"), Centre());
+    overlays.Add(Dim("Dashed: history  |  Solid: future  |  Diamond: now"), Centre());
     column.Add(transport);
     column.Add(overlays);
 
