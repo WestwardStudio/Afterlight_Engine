@@ -471,9 +471,8 @@ void CapturePluginReplayFrame(Editor::Editor& editor, const std::uint64_t render
     }
 }
 
-void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const int window, const prism::Widget* root,
-                        std::vector<Editor::EditorHost::ViewImage>& views) {
-    // Views whose widget is gone, or whose plugin unloaded, close their world first.
+void PrunePluginViews(Editor::Editor& editor) {
+    // View lifetimes are independent of whether a secondary window can be presented.
     std::erase_if(Views(), [&editor](const std::shared_ptr<ViewRec>& view) {
         if (view->widget.expired() || !view->alive->load()) {
             editor.EndStudioPreview(view->session);
@@ -481,9 +480,13 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
         }
         return false;
     });
+}
+
+void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const int window, const prism::Widget* root,
+                        std::vector<Editor::EditorHost::ViewImage>& views) {
     for (const auto& view : Views()) {
         const auto widget = view->widget.lock();
-        if (!widget || !IsPluginViewVisible(*widget, root)) {
+        if (!widget || !view->alive->load() || !IsPluginViewVisible(*widget, root)) {
             continue;
         }
         const prism::Rect rect = widget->rect();

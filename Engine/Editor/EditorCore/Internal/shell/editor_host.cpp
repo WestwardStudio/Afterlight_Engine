@@ -1769,11 +1769,32 @@ float EditorHost::GpuFrameMs() const noexcept {
 }
 
 void EditorHost::RenderWindow(const int id, const std::span<const ViewImage> views) {
+    RenderWindowImpl(id, views, nullptr);
+}
+
+void EditorHost::RenderWindowWithViews(const int id, const CollectWindowViews& collect) {
+    RenderWindowImpl(id, {}, &collect);
+}
+
+void EditorHost::RenderWindowImpl(const int id, std::span<const ViewImage> views,
+                                  const CollectWindowViews* const collect) {
     Window* found = id != kMainWindow ? Find(id) : nullptr;
     if (!m_ready || found == nullptr) {
         return;
     }
     Window& w = *found;
+    // Test visibility before building studio images, not just before compositing the result.
+    const bool presentable = w.page ? VisiblePage() == &w
+                                    : w.window != nullptr && glfwGetWindowAttrib(w.window, GLFW_ICONIFIED) == 0;
+    if (!presentable) {
+        EndInputFrame(w);
+        return;
+    }
+    std::vector<ViewImage> collected;
+    if (collect != nullptr && *collect) {
+        (*collect)(collected);
+        views = collected;
+    }
     const auto now = std::chrono::steady_clock::now();
     const auto paintIfNeeded = [&] {
         if (m_app->windowNeedsRender(id) || m_app->paintGeneration() != w.paintedGen ||
@@ -1784,19 +1805,12 @@ void EditorHost::RenderWindow(const int id, const std::span<const ViewImage> vie
         }
     };
     if (w.page) {
-        // Only the top visible page is drawn over the shared surface.
-        if (VisiblePage() == &w) {
-            paintIfNeeded();
-            if (w.pageFloating) {
-                CompositePageOverlay(w, w.backend->colorTexture(), views);
-            } else {
-                Composite(w, w.backend->colorTexture(), m_compositor->vao, views);
-            }
+        paintIfNeeded();
+        if (w.pageFloating) {
+            CompositePageOverlay(w, w.backend->colorTexture(), views);
+        } else {
+            Composite(w, w.backend->colorTexture(), m_compositor->vao, views);
         }
-        EndInputFrame(w);
-        return;
-    }
-    if (glfwGetWindowAttrib(w.window, GLFW_ICONIFIED) != 0) {
         EndInputFrame(w);
         return;
     }
