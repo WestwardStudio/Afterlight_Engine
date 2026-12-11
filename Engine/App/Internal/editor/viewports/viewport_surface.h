@@ -100,7 +100,7 @@ void main() {
     [[nodiscard]] GLuint MsaaFbo() const noexcept { return ActiveDrawFbo(); }
     [[nodiscard]] GLuint ResolveFbo() const noexcept { return m_resolveFbo; }
     [[nodiscard]] GLuint OutputFbo() const noexcept {
-        return (m_msaaFbo == 0U && m_fxaaQuality == 0 && m_casSharpen <= 0.001F) ? m_sceneFbo : m_resolveFbo;
+        return (m_fxaaQuality == 0 && m_casSharpen <= 0.001F) ? m_sceneFbo : m_resolveFbo;
     }
     [[nodiscard]] GLuint ResolveColorTexture() const noexcept { return m_resolveColorTexture; }
     [[nodiscard]] GLuint FullscreenVao();
@@ -135,7 +135,8 @@ void main() {
 
     /// Resolves the scene framebuffer (directly returning `m_sceneColorTexture` when MSAA/FXAA/CAS
     /// are disabled in Compatibility mode), restores `previousFbo`, and returns the native GL texture id.
-    [[nodiscard]] std::uint64_t EndPassAndResolve(int width, int height, GLint previousFbo);
+    [[nodiscard]] std::uint64_t EndPassAndResolve(int width, int height, GLint previousFbo,
+                                                  bool skipPostAa = false);
 
 private:
     [[nodiscard]] bool EnsureGlewInitialized();

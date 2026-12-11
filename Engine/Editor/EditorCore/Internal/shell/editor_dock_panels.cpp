@@ -18,6 +18,7 @@
 #include "prism/Views.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -526,14 +527,16 @@ void EditorDockPanels::FeedTimeline(const bool shown, const float gpuMs) {
     const bool first = m_lastFrame == std::chrono::steady_clock::time_point{};
     const float frameMs = first ? 0.0F : std::chrono::duration<float, std::milli>(now - m_lastFrame).count();
     m_lastFrame = now;
-    if (first) {
+    if (first || m_timeline->paused()) {
         return;
     }
     const Render::Renderer3DFrameDiagnostics diagnostics =
         m_editor.m_services->GetRenderer3D().GetLastFrameDiagnostics();
     prism::ProfileFrame frame;
     frame.cpuMs = frameMs;
-    frame.gpuMs = gpuMs > 0.0F ? gpuMs : diagnostics.lastGpuFrameMs;
+    // Only the host timer describes this editor shell frame. A renderer's
+    // last pass/surface timing is not interchangeable with its total.
+    frame.gpuMs = std::isfinite(gpuMs) && gpuMs > 0.0F && gpuMs <= 1000.0F ? gpuMs : -1.0F;
     frame.drawCalls = static_cast<int>(diagnostics.meshDrawCallsRecorded + diagnostics.decalDrawCallsRecorded +
                                        diagnostics.primitiveItemsExtracted);
     frame.triangles = static_cast<int>(diagnostics.meshTrianglesRecorded +

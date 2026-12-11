@@ -837,6 +837,8 @@ public:
 
         /// Viewport render quality preset: 0=Auto, 1=Low, 2=Medium, 3=High, 4=Ultra.
         int qualityPreset = 0;
+        /// Session-only A/B switch; only the authoring Level viewport consumes it.
+        bool skipPreviewPostAa = false;
         /// Output: effective 3D render resolution scale (0.5..1.0; 0.0 until first resolved).
         mutable float resolvedRenderScale = 0.0F;
 

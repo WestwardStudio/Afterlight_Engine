@@ -16,6 +16,7 @@
 #include "i_entity_manager.h"
 #include "logging_macros.h"
 #include "player_3d.h"
+#include "profiler_diagnostics.h"
 #include "ui_draw_batch.h"
 #include "ui_font_atlas.h"
 #include "vector3.h"
@@ -134,40 +135,55 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
 
     m_surface.ApplyPreviewLighting(overlayState, !gameWorkspaceActive);
 
-    const ae::integration::EditorMeshLayerResult meshResult =
-        m_surface.RenderSceneMeshLayer(m_interaction.Camera(), width, height, lookThroughCamera);
+    auto* const capture = m_engine.GetProfilerCapture();
+    const auto frame = m_engine.GetFrameStats().frameNumber;
+    const ae::integration::EditorMeshLayerResult meshResult = [&] {
+        const Core::ScopedDiagnosticSpan scene(capture, Core::DiagnosticCategory::Render,
+                                              "Level viewport: scene submission", 0U, frame);
+        return m_surface.RenderSceneMeshLayer(m_interaction.Camera(), width, height, lookThroughCamera);
+    }();
 
     const bool wantOverlay = !gameWorkspaceActive && !m_interaction.IsPreviewingCamera();
     m_interaction.UpdateObjectGizmoOverlay(m_surface, overlayState, width, height, lookThroughCamera, wantOverlay);
     m_interaction.ExportViewForHost(overlayState, width, height, wantOverlay);
     outUsedSize = Math::Vector2{static_cast<float>(width), static_cast<float>(height)};
 
-    const GLint previousFbo = m_surface.BeginPass(width, height);
-    const bool neutralMainFallback = !m_surface.HasActiveWorldEnvironment();
-    m_surface.RenderPass().RenderBackground(neutralMainFallback);
-    m_surface.BlitMeshLayer(meshResult, m_interaction.Camera(), width, height);
+    const GLint previousFbo = [&] {
+        const Core::ScopedDiagnosticSpan overlays(capture, Core::DiagnosticCategory::Render,
+                                                 "Level viewport: composite and overlays", 0U, frame);
+        const GLint previousFbo = m_surface.BeginPass(width, height);
+        const bool neutralMainFallback = !m_surface.HasActiveWorldEnvironment();
+        m_surface.RenderPass().RenderBackground(neutralMainFallback);
+        m_surface.BlitMeshLayer(meshResult, m_interaction.Camera(), width, height);
 
-    overlayState.selectionMask.clear();
-    overlayState.selectionMaskWidth = overlayState.selectionMaskHeight = 0;
-    overlayState.hoverMask.clear();
-    overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
-    m_interaction.ExportGridForHost(m_surface, overlayState, false);
-    if (overlayState.hostDrawsGizmos && !lookThroughCamera.has_value()) {
-        m_interaction.ExportSceneDepthForHost(m_surface, overlayState, width, height);
-    } else {
-        overlayState.sceneDepth.reset();
-        overlayState.sceneDepthWidth = overlayState.sceneDepthHeight = 0;
-    }
+        overlayState.selectionMask.clear();
+        overlayState.selectionMaskWidth = overlayState.selectionMaskHeight = 0;
+        overlayState.hoverMask.clear();
+        overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
+        m_interaction.ExportGridForHost(m_surface, overlayState, false);
+        if (overlayState.hostDrawsGizmos && !lookThroughCamera.has_value()) {
+            m_interaction.ExportSceneDepthForHost(m_surface, overlayState, width, height);
+        } else {
+            overlayState.sceneDepth.reset();
+            overlayState.sceneDepthWidth = overlayState.sceneDepthHeight = 0;
+        }
 
-    if (!m_interaction.IsPreviewingCamera()) {
-        m_surface.RenderPass().RenderGrid(m_interaction.Camera(), width, height);
-    }
-    if (wantOverlay) {
-        m_interaction.RenderSelectionOutlineOrMask(m_surface, overlayState, width, height);
-    }
-    m_surface.RenderPass().RenderOverlay(m_interaction.Camera(), width, height);
+        if (!m_interaction.IsPreviewingCamera()) {
+            m_surface.RenderPass().RenderGrid(m_interaction.Camera(), width, height);
+        }
+        if (wantOverlay) {
+            m_interaction.RenderSelectionOutlineOrMask(m_surface, overlayState, width, height);
+        }
+        m_surface.RenderPass().RenderOverlay(m_interaction.Camera(), width, height);
 
-    const std::uint64_t resolvedTexture = m_surface.EndPassAndResolve(width, height, previousFbo);
+        return previousFbo;
+    }();
+    const std::uint64_t resolvedTexture = [&] {
+        const Core::ScopedDiagnosticSpan resolve(capture, Core::DiagnosticCategory::Render,
+                                                "Level viewport: resolve and post-AA", 0U, frame);
+        return m_surface.EndPassAndResolve(width, height, previousFbo,
+                                           !gameWorkspaceActive && overlayState.skipPreviewPostAa);
+    }();
     if (gameWorkspaceActive) {
         DrawUIOverlay(width, height, appliedScale);
     }

@@ -155,8 +155,8 @@ public:
     using CollectWindowViews = std::function<void(std::vector<ViewImage>&)>;
     void RenderWindowWithViews(int id, const CollectWindowViews& collect);
     /// Times the GPU work the main context gets between these two calls; the result is read a few
-    /// frames later, never waited for. GpuFrameMs: the latest one, 0 where the GL cannot time.
-    void BeginGpuTimer();
+    /// frames later, never waited for. GpuFrameMs: the latest one, negative when unavailable.
+    void BeginGpuTimer(bool requested);
     void EndGpuTimer();
     [[nodiscard]] float GpuFrameMs() const noexcept;
 

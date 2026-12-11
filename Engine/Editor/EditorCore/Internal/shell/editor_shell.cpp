@@ -1677,7 +1677,10 @@ void EditorShell::Frame() {
     if (!m_host.IsReady()) {
         return;
     }
-    m_host.BeginGpuTimer();
+    const int activeDockPage = m_dockPages ? m_dockPages->activeIndex() : 0;
+    const bool profilerShown = m_dockVisible && activeDockPage == 3 &&
+                               !m_host.HasOpaqueFullPage() && !m_startupCovered;
+    m_host.BeginGpuTimer(profilerShown);
     if (m_safeFrame) {
         const std::array<float, 4> area = m_editor.SafeAreaInsets();
         if (area != m_safeArea) {

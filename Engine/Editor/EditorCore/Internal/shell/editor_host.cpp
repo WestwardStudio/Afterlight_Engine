@@ -1747,8 +1747,21 @@ void EditorHost::Render(const std::span<const ViewImage> views) {
     EndInputFrame(*m_main);
 }
 
-void EditorHost::BeginGpuTimer() {
+void EditorHost::BeginGpuTimer(const bool requested) {
+#if defined(__ANDROID__)
+    // Some Android GLES stacks report implausible elapsed-query values despite
+    // advertising the extension. Until device validation, don't issue queries
+    // or expose them as GPU frame duration on this platform.
+    static_cast<void>(requested);
+#else
     if (!m_ready) {
+        return;
+    }
+    if (!requested) {
+        if (m_gpuTimer != nullptr) {
+            m_gpuTimer->Shutdown();
+            m_gpuTimer.reset();
+        }
         return;
     }
     if (m_gpuTimer == nullptr) {
@@ -1756,6 +1769,7 @@ void EditorHost::BeginGpuTimer() {
         m_gpuTimer->Initialize();
     }
     m_gpuTimer->Begin();
+#endif
 }
 
 void EditorHost::EndGpuTimer() {
@@ -1765,7 +1779,7 @@ void EditorHost::EndGpuTimer() {
 }
 
 float EditorHost::GpuFrameMs() const noexcept {
-    return m_gpuTimer != nullptr ? m_gpuTimer->lastMs : 0.0F;
+    return m_gpuTimer != nullptr ? m_gpuTimer->lastMs : -1.0F;
 }
 
 void EditorHost::RenderWindow(const int id, const std::span<const ViewImage> views) {

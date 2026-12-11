@@ -36,3 +36,34 @@ python3 Engine/Tools/performance/frame_report.py --runs 1 --output /tmp/after.js
 describe steady state. Compare reports from the same build configuration, machine and workload;
 the null render device measures CPU frame cost only and software GL measures neither GPU nor
 device behaviour.
+
+## Comparing the Level viewport on Mobile and Forward+
+
+Use the same empty level and small built-in primitive scene (plane, box, one directional light
+with shadows, and a camera), one saved camera/viewpoint, the same viewport dimensions, and a fixed
+display/power mode. Record the **effective** renderer profile and the graphics backend separately.
+For a synthetic desktop test, the editor's `--prism-demo-object` adds a box and directional light;
+`--prism-demo-grid 16` adds an overlapping-geometry stress case. Do not compare either synthetic
+case with an empty scene and attribute the whole difference to shadows.
+
+1. Record frame intervals with the Profiler dock closed. For timing comparisons, warm shaders first
+   and alternate control/treatment/control rather than comparing the first run to the last.
+2. Use the Sun inspector's shadow setting for one variable. For another, keep shadows unchanged and
+   use **Preview > Render profiling > Skip FXAA / sharpening**. This session-only switch does not
+   change render size, shadow quality, MSAA, other previews, Play-in-Editor, or project files.
+3. In a separate diagnostic run, click the Profiler's **Begin capture**, not the Timeline's
+   Recording toggle. Compare the `Level viewport: scene submission`,
+   `Level viewport: composite and overlays`, `Level viewport: resolve and post-AA`,
+   `Editor shell (CPU)`, and `EngineCore::Present (CPU wait)` scopes. The shell includes the
+   viewport scopes, so do not add them to its total. These scopes measure CPU wall time, not GPU
+   execution or when the frame was displayed; the graphics driver can defer work to Present.
+4. The Android editor shell's GPU field is intentionally unavailable until it has a validated
+   device-side measurement. The desktop shell only issues timer queries while the Profiler is
+   visible. Use platform-level actual presentation timings for release checks and keep Android
+   Adreno, Android Mali, and desktop Forward+ results separate. Record p50/p95/p99 separately for
+   each warmed workload and repeat a sustained run before interpreting peak FPS.
+
+Verify with the same manipulation sequence on both profiles: orbit; show grid and selection;
+toggle the comparison switch on and off; move a dock divider; return to Play-in-Editor and check
+that the HUD still overlays the resolved view. Check Android on physical devices; software GL and
+headless tests do not predict mobile GPU frame rates.

@@ -510,19 +510,23 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
     glDepthFunc(GL_LESS);
 }
 
-std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height, const GLint previousFbo) {
-    if (m_msaaFbo == 0U && m_fxaaQuality == 0 && m_casSharpen <= 0.001F) {
-        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
-        return static_cast<std::uint64_t>(m_sceneColorTexture);
-    }
-
+std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height, const GLint previousFbo,
+                                                const bool skipPostAa) {
+    const bool postAa = !skipPostAa && (m_fxaaQuality > 0 || m_casSharpen > 0.001F);
     if (m_msaaFbo != 0U) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, m_msaaFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_sceneFbo);
         glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
-    if ((m_fxaaQuality > 0 || m_casSharpen > 0.001F) && EnsurePostAaResources()) {
+    if (!postAa) {
+        // MSAA has already resolved into the scene texture. Do not copy it to
+        // another texture when no filter will consume it.
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+        return static_cast<std::uint64_t>(m_sceneColorTexture);
+    }
+
+    if (EnsurePostAaResources()) {
         std::array<GLint, 4> previousViewport{};
         glGetIntegerv(GL_VIEWPORT, previousViewport.data());
         const GLboolean depthTest = glIsEnabled(GL_DEPTH_TEST);
