@@ -341,6 +341,7 @@ const AeViewportService* ViewportServiceTable() noexcept {
 void CapturePluginReplayFrame(Editor::Editor& editor, const std::uint64_t renderedFrame, const double timeSeconds) {
     auto& live = editor.GetActiveServices();
     auto& em = live.GetEntityManager();
+    bool resolvedLateTransforms = false;
     for (const auto& view : Views()) {
         auto* replay = view->replay.get();
         if (!replay || !replay->recording) continue;
@@ -356,6 +357,19 @@ void CapturePluginReplayFrame(Editor::Editor& editor, const std::uint64_t render
         if (!rig.enabled || rig.bones != replay->rig.bones) {
             Stop(*replay);
             continue;
+        }
+        // Gameplay scripts run after EngineCore's normal transform update. The native
+        // viewport can resolve these changes when it draws, but the recorder samples just
+        // before that. Resolve dirty world caches once, rather than dropping moving frames.
+        const auto dirtyWorld = [&em](const Scene::Entity entity) {
+            return em.IsAlive(entity) && em.HasComponent<Scene::WorldTransformComponent>(entity) &&
+                   em.GetComponent<Scene::WorldTransformComponent>(entity).dirty;
+        };
+        if (!resolvedLateTransforms &&
+            (dirtyWorld(replay->skeleton) || std::any_of(replay->meshes.begin(), replay->meshes.end(),
+                [&dirtyWorld](const ReplayMesh& mesh) { return dirtyWorld(mesh.source); }))) {
+            live.GetSceneGraph().Update(em);
+            resolvedLateTransforms = true;
         }
         RecordedPose pose{};
         pose.renderedFrame = renderedFrame;
