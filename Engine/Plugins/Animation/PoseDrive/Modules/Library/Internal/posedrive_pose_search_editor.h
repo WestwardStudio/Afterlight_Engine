@@ -6,6 +6,7 @@
 #include "posedrive_api.h"
 #include "posedrive_document.h"
 #include "posedrive_live_trace.h"
+#include "posedrive_trace_review.h"
 #include "posedrive_movement_pane.h"
 
 #include <chrono>
@@ -56,6 +57,9 @@ private:
     void RefreshLiveTrace();
     void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
+    void RequestTraceCapture();
+    void BeginTraceCapture(std::uint64_t sourceToken);
+    void UpdateTraceReviewLayout(bool hasDecision, bool hasPose);
     void RefreshReplay();
     [[nodiscard]] ae::Widget BuildReplayInspector(const ae::Widget& overview);
     void ShowReplayInspectorPage(int page);
@@ -111,6 +115,8 @@ private:
     std::uint64_t m_traceSource = 0U;
     std::uint64_t m_traceOrdinal = 0U;
     bool m_traceStartRejected = false;
+    ae::Widget m_traceNavigation, m_traceReviewActions, m_traceReadouts, m_traceReplayHint, m_traceGuide;
+    std::optional<TraceReviewLayout> m_traceReviewLayout;
     std::optional<LivePoseTraceSource> m_recordedSource;
     std::shared_ptr<LivePoseTraceCapture> m_traceCapture;
     LivePoseTraceCapture::View m_traceView;
@@ -121,7 +127,7 @@ private:
     ae::View m_replayView;
     ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
                m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack,
-               m_replayTrajectories, m_replayDetails, m_replayDetailsToggle, m_replaySource,
+               m_replayTrajectories, m_replayViewportPanel, m_replayDetails, m_replayDetailsToggle, m_replaySource,
                m_replayMatchedClip, m_replayContinuingClip, m_replaySearchStats, m_replayStop,
                m_replayTrackName, m_replayTrackReadout;
     ae::Widget m_inspectorTabs, m_inspectorPages, m_inspectorScoreFrame, m_inspectorScoreSummary,

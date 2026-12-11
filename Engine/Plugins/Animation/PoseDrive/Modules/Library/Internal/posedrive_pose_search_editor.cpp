@@ -287,7 +287,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     m_liveTraceWorkspace = panel;
     workspace.Add(panel, ae::Slot::Fill());
     panel.Add(Heading("Live Pose Search Trace"));
-    panel.Add(Dim("Records decisions from one running graph node. Database preview is not a live source."));
+
 
     auto controls = ae::HBox(8.0);
     m_traceSelector = ae::Combo({"Choose a live source"},0);
@@ -302,43 +302,11 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
             self.RefreshLiveTrace();
         }
     }));
+    m_traceSelector.Tooltip("Play a scene with an active Pose Search node. Database preview is not a live source.");
     controls.Add(m_traceSelector,ae::Slot::Fill().Stretch(1.0F));
     m_traceToggle = ae::Button("Start capture","play");
-    m_traceToggle.OnClick(Guard(weak,[](PoseSearchEditor& self){
-        if (self.m_traceCapture && self.m_traceCapture->Recording()) {
-            self.StopLiveTrace();
-        } else {
-            const auto source = std::ranges::find(self.m_traceSources,self.m_traceSource,&LivePoseTraceSource::token);
-            if (source != self.m_traceSources.end()) {
-                auto capture = LivePoseTraces()->Start(source->token);
-                self.m_traceStartRejected = !capture;
-                if (capture) {
-                    self.m_traceCapture = std::move(capture);
-                    self.m_recordedSource = *source;
-                    self.m_traceOrdinal = 0U;
-                    self.m_replayOrdinal = 0U;
-                    self.m_replayUnavailable = false;
-                    if (self.m_replayView.SupportsReplay()) {
-                        self.m_replayDecisions.clear();
-                        self.m_timelineOldest = self.m_timelineNewest = 0U;
-                        self.m_selectedReplayTrack.clear();
-                        self.m_replayClipTracks.clear();
-                        ClearReplayTimeline(self.m_replayTimeline);
-                        self.m_replayInfo = {};
-                        self.m_replayUnavailable = !self.m_replayView.StartReplay(
-                            source->owner.index, source->owner.generation,
-                            [](void* editor, std::uint64_t ordinal, double seconds) {
-                                static_cast<PoseSearchEditor*>(editor)->RememberReplayDecision(ordinal, seconds);
-                            }, &self);
-                        if (!self.m_replayUnavailable) {
-                            self.m_replayView.Frame(0.0F, 0.85F, 0.0F, 1.75F);
-                        }
-                    }
-                }
-            }
-        }
-        self.RefreshLiveTrace();
-    }));
+    m_traceToggle.Tooltip("Record this node's decisions and, on supported rigs, its poses for Full Replay.");
+    m_traceToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) { self.RequestTraceCapture(); }));
     controls.Add(m_traceToggle,Center());
     panel.Add(controls);
 
@@ -346,6 +314,19 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     m_traceSourceLabel = Dim("");
     panel.Add(m_traceStatus);
     panel.Add(m_traceSourceLabel);
+    m_traceReplayHint = Dim("Pose replay unavailable for this rig. Decisions can still be inspected.");
+    panel.Add(m_traceReplayHint);
+    auto guide = ae::VBox(5.0);
+    guide.Padding(10.0);
+    guide.Add(Heading("Record a gameplay decision"));
+    guide.Add(Dim("1. Press Play in the Level Editor."));
+    guide.Add(Dim("2. Choose a running Pose Search node and start capture."));
+    guide.Add(Dim("3. Stop capture to scrub its decision history."));
+    if (m_replayView.SupportsReplay()) {
+        guide.Add(Dim("Full Replay opens once a pose has been recorded."));
+    }
+    m_traceGuide = ae::Panel().Add(guide);
+    panel.Add(m_traceGuide);
     auto timeline = ae::HBox(6.0);
     m_traceBack = ae::Button("Previous");
     m_traceForward = ae::Button("Next");
@@ -370,38 +351,41 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     timeline.Add(m_traceForward,Center());
     timeline.Add(m_traceLatest,Center());
     m_traceSequence = Dim("");
-    timeline.Add(m_traceSequence,Center());
+    m_traceNavigation = timeline;
+    panel.Add(timeline);
+    auto actions = ae::HBox(6.0);
     if (m_tracePathView.SupportsLines()) {
         m_tracePathToggle = ae::Button("Compare paths");
         m_tracePathToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) {
             if (self.m_replayVisible) self.ShowReplayPanel(false);
             self.m_traceShowPaths = !self.m_traceShowPaths;
-            self.m_tracePathPanel.Visible(self.m_traceShowPaths);
-            self.m_traceRows.Visible(!self.m_traceShowPaths);
-            self.m_traceCostsHeading.Visible(!self.m_traceShowPaths);
-            self.m_traceChannels.Visible(!self.m_traceShowPaths);
+            self.UpdateTraceReviewLayout(self.m_traceView.frame.has_value(), !self.m_replayDecisions.empty());
             self.m_tracePathToggle.Text(self.m_traceShowPaths ? "Show costs" : "Compare paths");
             self.RefreshTracePaths(self.m_traceShowPaths);
         }));
-        timeline.Add(m_tracePathToggle, Center());
+        actions.Add(m_tracePathToggle, Center());
     }
     if (m_replayView.SupportsReplay()) {
         m_replayToggle = ae::Button("Full Replay");
         m_replayToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) {
             self.ShowReplayPanel(!self.m_replayVisible);
         }));
-        timeline.Add(m_replayToggle, Center());
+        actions.Add(m_replayToggle, Center());
     }
-    panel.Add(timeline);
-
+    m_traceReviewActions = actions;
+    panel.Add(actions);
+    auto readouts = ae::VBox(3.0);
+    m_traceReadouts = readouts;
+    readouts.Add(m_traceSequence);
     m_traceDecision = Heading("");
     m_traceRoute = Dim("");
     m_traceDatabase = Dim("");
     m_tracePlaying = Dim("");
-    panel.Add(m_traceDecision);
-    panel.Add(m_traceRoute);
-    panel.Add(m_traceDatabase);
-    panel.Add(m_tracePlaying);
+    readouts.Add(m_traceDecision);
+    readouts.Add(m_traceRoute);
+    readouts.Add(m_traceDatabase);
+    readouts.Add(m_tracePlaying);
+    panel.Add(readouts);
     m_traceRows.Columns({{"kind","Decision row",145.0F,100.0F,AE_ALIGN_START},
                          {"name","Animation",195.0F,110.0F,AE_ALIGN_START},
                          {"row","Row",66.0F,52.0F,AE_ALIGN_START},
@@ -474,15 +458,29 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
             }));
             bar.Add(m_replayTrajectories, Center());
         }
-        m_replayDetailsToggle = ae::CheckBox("Details", true);
+        // On phone the viewport and timeline get the first view; the same inspector
+        // remains one tap away. Desktop keeps its established split layout.
+#if defined(__ANDROID__)
+        constexpr bool openInspector = false;
+#else
+        constexpr bool openInspector = true;
+#endif
+        m_replayDetailsToggle = ae::CheckBox("Details", openInspector);
         m_replayDetailsToggle.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event&) {
-            self.m_replayDetails.Visible(self.m_replayDetailsToggle.IsChecked());
+            const bool inspect = self.m_replayDetailsToggle.IsChecked();
+            self.m_replayDetails.Visible(inspect);
+#if defined(__ANDROID__)
+            // Avoid forcing two minimum-width panes side by side on a phone.
+            // The playhead, hierarchy, and playback controls stay in place.
+            self.m_replayViewportPanel.Visible(!inspect);
+#endif
         }));
         bar.Add(m_replayDetailsToggle, Center());
         m_replayPanel.Add(ae::Panel().Add(bar));
 
         auto body = ae::SplitH();
         auto viewport = ae::Panel();
+        m_replayViewportPanel = viewport;
         auto view = m_replayView.GetWidget();
         view.Visible(false);
         viewport.Add(view, ae::Slot::Fill());
@@ -523,6 +521,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         details.Add(ae::Separator());
         details.Add(Dim("Drag to orbit · Scroll or pinch to zoom"));
         m_replayDetails = ae::Panel().Add(BuildReplayInspector(details));
+        m_replayDetails.Visible(openInspector);
         body.Add(m_replayDetails, ae::Slot::Pane(294.0F, 220.0F));
 
         auto transport = ae::HBox(5.0);
@@ -770,9 +769,7 @@ void PoseSearchEditor::ShowReplayPanel(const bool show) {
         m_tracePathPanel.Visible(false);
         m_tracePathToggle.Text("Compare paths");
     }
-    m_traceRows.Visible(!show);
-    m_traceChannels.Visible(!show);
-    m_traceCostsHeading.Visible(!show);
+    m_traceReviewLayout.reset();
     RefreshLiveTrace();
 }
 
@@ -914,6 +911,81 @@ void PoseSearchEditor::RefreshReplayTimeline() {
 
 PoseSearchEditor::~PoseSearchEditor() { StopLiveTrace(); }
 
+// Controls belong to the data they inspect. In particular, a recorded pose without a
+// decision is still replayable; a decision captured on an unsupported rig is not a pose.
+void PoseSearchEditor::UpdateTraceReviewLayout(bool hasDecision, bool hasPose) {
+    if (m_replayVisible) return;
+    const auto layout = TraceReviewLayout::For(hasDecision, hasPose, bool(m_tracePathToggle), m_traceShowPaths);
+    if (layout == m_traceReviewLayout) return;
+    m_traceReviewLayout = layout;
+    m_traceGuide.Visible(!layout.HasHistory());
+    m_traceNavigation.Visible(hasDecision);
+    m_traceReadouts.Visible(hasDecision);
+    m_tracePathToggle.Visible(hasDecision);
+    m_replayToggle.Visible(hasPose);
+    m_traceReviewActions.Visible((hasDecision && m_tracePathToggle) || (hasPose && m_replayToggle));
+    m_tracePathPanel.Visible(layout.paths);
+    m_traceRows.Visible(layout.CostsVisible());
+    m_traceCostsHeading.Visible(layout.CostsVisible());
+    m_traceChannels.Visible(layout.CostsVisible());
+}
+
+void PoseSearchEditor::RequestTraceCapture() {
+    if (m_traceCapture && m_traceCapture->Recording()) {
+        StopLiveTrace();
+        RefreshLiveTrace();
+        return;
+    }
+    if (m_traceSource == 0U) return;
+    const auto token = m_traceSource;
+    const auto retained = TraceReviewLayout::For(m_traceView.newest != 0U, !m_replayDecisions.empty(), false, false);
+    if (retained.HasHistory()) {
+        const auto weak = weak_from_this();
+        ae::ShowDialog("Replace recorded capture?", Dim("Starting a new capture replaces the recorded decisions and replay."),
+            {{"Keep capture", true, {}},
+             {"Replace capture", false, Guard(weak, [token](PoseSearchEditor& self) {
+                self.BeginTraceCapture(token);
+             })}});
+        return;
+    }
+    BeginTraceCapture(token);
+}
+
+void PoseSearchEditor::BeginTraceCapture(const std::uint64_t sourceToken) {
+    // The graph may have stopped while the replacement confirmation was open.
+    // Never clear the frozen take before successfully arming this exact node.
+    if (!m_showLiveTrace || sourceToken == 0U || sourceToken != m_traceSource ||
+        (m_traceCapture && m_traceCapture->Recording())) return;
+    const auto source = std::ranges::find(m_traceSources, sourceToken, &LivePoseTraceSource::token);
+    if (source == m_traceSources.end()) return;
+    auto capture = LivePoseTraces()->Start(sourceToken);
+    m_traceStartRejected = !capture;
+    if (capture) {
+        m_traceCapture = std::move(capture);
+        m_recordedSource = *source;
+        m_traceOrdinal = 0U;
+        m_replayOrdinal = 0U;
+        m_replayUnavailable = false;
+        if (m_replayView.SupportsReplay()) {
+            m_replayDecisions.clear();
+            m_timelineOldest = m_timelineNewest = 0U;
+            m_selectedReplayTrack.clear();
+            m_replayClipTracks.clear();
+            ClearReplayTimeline(m_replayTimeline);
+            m_replayInfo = {};
+            m_replayUnavailable = !m_replayView.StartReplay(
+                source->owner.index, source->owner.generation,
+                [](void* editor, std::uint64_t ordinal, double seconds) {
+                    static_cast<PoseSearchEditor*>(editor)->RememberReplayDecision(ordinal, seconds);
+                }, this);
+            if (!m_replayUnavailable) {
+                m_replayView.Frame(0.0F, 0.85F, 0.0F, 1.75F);
+            }
+        }
+    }
+    RefreshLiveTrace();
+}
+
 void PoseSearchEditor::StopLiveTrace() {
     m_replayPlaying = false;
     m_replayView.StopReplay();
@@ -949,7 +1021,8 @@ void PoseSearchEditor::RefreshLiveTrace() {
             choices.push_back(LiveSourceName(source));
             if (source.token == m_traceSource) index = static_cast<int>(choices.size() - 1U);
         }
-        if (index == 0) m_traceSource = 0U;
+        index = TraceSourceSelection(index, m_traceSources.size(), bool(m_traceCapture));
+        m_traceSource = index == 0 ? 0U : m_traceSources[static_cast<std::size_t>(index - 1)].token;
         m_traceSelector.Items(choices).Selected(index);
     }
     auto nextView = m_traceCapture ? m_traceCapture->Read(m_traceOrdinal) : LivePoseTraceCapture::View{};
@@ -963,6 +1036,7 @@ void PoseSearchEditor::RefreshLiveTrace() {
     const bool frameChanged = nextView.frame != m_traceView.frame;
     m_traceView = std::move(nextView);
     if (m_traceOrdinal != 0U && m_traceView.displayed != 0U) m_traceOrdinal = m_traceView.displayed;
+    UpdateTraceReviewLayout(m_traceView.frame.has_value(), !m_replayDecisions.empty());
     m_replayStop.Visible(m_traceView.recording);
     m_traceSelector.Enabled(!m_traceSources.empty() && !m_traceView.recording);
     m_traceToggle.Enabled(m_traceSource != 0U || m_traceView.recording)
@@ -971,11 +1045,18 @@ void PoseSearchEditor::RefreshLiveTrace() {
     m_traceStatus.Text(m_traceView.recording
         ? (m_traceView.frame ? "Recording a running graph." : "Armed. Waiting for the next graph decision.")
         : m_traceStartRejected ? "Source is no longer available or another window is capturing it."
-        : m_traceCapture ? (m_traceView.connected ? "Capture stopped. History is frozen."
-                                                 : "Source disconnected. History is frozen; resume Play and select a live source to record again.")
-        : m_traceSources.empty() ? "No live Pose Search node. Start Play on a scene with an active Pose Search graph."
-                                 : "Choose a running graph node and start capture.");
-    m_traceSourceLabel.Text(m_recordedSource ? LiveSourceName(*m_recordedSource) : "No capture");
+        : m_traceCapture ? (m_traceView.newest == 0U && m_replayDecisions.empty()
+            ? "Capture ended before any frames were recorded."
+            : !m_traceView.connected ? "Source disconnected. The capture is still available."
+            : "Capture stopped. Review the recorded frames.")
+        : m_traceSources.empty() ? "No live source. Play a scene with an active Pose Search node."
+                                 : m_traceSource == 0U ? "Select a running node, then start capture." : "Ready. Start capture to record this node.");
+    m_traceSourceLabel.Visible(m_recordedSource.has_value());
+    if (m_recordedSource) {
+        const std::string source = "Recorded source: " + LiveSourceName(*m_recordedSource);
+        m_traceSourceLabel.Text(source).Tooltip(source);
+    }
+    m_traceReplayHint.Visible(m_replayUnavailable);
     m_traceBack.Enabled(!m_replayVisible && m_traceView.displayed > m_traceView.oldest);
     m_traceForward.Enabled(!m_replayVisible && m_traceView.displayed < m_traceView.newest);
     m_traceLatest.Enabled(!m_replayVisible && m_traceOrdinal != 0U && m_traceView.frame.has_value());
