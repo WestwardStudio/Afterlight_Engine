@@ -49,7 +49,7 @@ constexpr float kNavClickSlopPixels = 4.0F;
 #if defined(AE_GL_ES)
 constexpr float kHostDepthMaxRangeMeters = 10000.0F;
 constexpr std::string_view kHostDepthFragmentShader = R"(#version 330 core
-uniform sampler2D uDepth;
+uniform highp sampler2D uDepth;
 uniform mat4 uInvViewProj;
 uniform vec3 uEye;
 uniform vec3 uForward;
@@ -89,7 +89,7 @@ void main() {
 )";
 #else
 constexpr std::string_view kHostDepthFragmentShader = R"(#version 330 core
-uniform sampler2D uDepth;
+uniform highp sampler2D uDepth;
 uniform mat4 uInvViewProj;
 uniform vec3 uEye;
 uniform vec3 uForward;
@@ -597,6 +597,12 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
     glViewport(0, 0, m_hostDepthWidth, m_hostDepthHeight);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
+#if defined(AE_GL_ES)
+    // This RGBA8 target encodes a 24-bit integer, not a display color; spatial dithering
+    // could change an upper byte and produce false occlusion on a different driver.
+    const GLboolean dither = glIsEnabled(GL_DITHER);
+    glDisable(GL_DITHER);
+#endif
     m_hostDepthProgram->Use();
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, depthTexture);
@@ -617,6 +623,11 @@ void ViewportSceneInteraction::ExportSceneDepthForHost(
                 static_cast<float>(m_hostDepthHeight));
     glBindVertexArray(fullscreenVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+#if defined(AE_GL_ES)
+    if (dither == GL_TRUE) {
+        glEnable(GL_DITHER);
+    }
+#endif
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -1497,6 +1508,8 @@ bool ViewportSceneInteraction::EnsureHostDepth(ViewportSurface& surface,
     if (m_hostDepthFbo == 0U) {
         glGenFramebuffers(1, &m_hostDepthFbo);
     }
+    GLint previousTexture = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
     glBindTexture(GL_TEXTURE_2D, m_hostDepthTexture);
 #if defined(AE_GL_ES)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -1505,14 +1518,15 @@ bool ViewportSceneInteraction::EnsureHostDepth(ViewportSurface& surface,
 #endif
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
 
-    GLint previousFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_hostDepthFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_hostDepthTexture, 0);
-    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+    // Configure only the draw target. The surrounding viewport may use a different read FBO.
+    GLint previousDrawFbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_hostDepthFbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_hostDepthTexture, 0);
+    const bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFbo));
     m_hostDepthWidth = complete ? w : 0;
     m_hostDepthHeight = complete ? h : 0;
     return complete;
