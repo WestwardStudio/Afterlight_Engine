@@ -38,7 +38,6 @@ namespace ae::integration {
 /// tone-mapping pass clears it and never writes it, so it currently reports nothing useful.
 struct EditorMeshLayerResult final {
     std::uint32_t colorTextureId = 0U;
-    std::uint32_t depthTextureId = 0U;
 };
 
 /// True when the document lights something by itself: at least one light the light system would
@@ -115,7 +114,6 @@ private:
     AE::Scene::Entity cameraEntity_ = AE::Scene::kInvalidEntity;
     AE::Scene::Entity headlightEntity_ = AE::Scene::kInvalidEntity;
     AE::Render::TextureHandle colorTarget_ = AE::Render::kInvalidTextureHandle;
-    AE::Render::TextureHandle depthTarget_ = AE::Render::kInvalidTextureHandle;
     std::uint32_t targetWidth_ = 0U;
     std::uint32_t targetHeight_ = 0U;
     AE::Scene::PreviewLightingFrame previewLighting_{};

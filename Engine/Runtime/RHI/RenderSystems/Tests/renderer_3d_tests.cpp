@@ -4229,25 +4229,39 @@ TEST_F(Renderer3DTest, RenderFrameToTarget_UIOverlayPassTargetsTheSameDestinatio
     }
     ASSERT_EQ(shaderManager.GetPendingJobCount(), 0U);
 
-    renderer3D->RenderFrameToTarget(entityManager, cameraEntity, colorTarget, depthTarget, kTargetWidth,
-                                        kTargetHeight);
-
-    const std::vector<RecordedCommand>& commands = renderDevice.GetLastSubmittedCommands();
-    std::vector<RenderPassDesc> beginRenderPassDescs;
-    for (const RecordedCommand& command : commands) {
-        if (std::holds_alternative<BeginRenderPassCommand>(command)) {
-            beginRenderPassDescs.push_back(std::get<BeginRenderPassCommand>(command).desc);
+    for (TextureHandle suppliedDepth : {depthTarget, kInvalidTextureHandle}) {
+        renderer3D->RenderFrameToTarget(entityManager, cameraEntity, colorTarget, suppliedDepth,
+                                        kTargetWidth, kTargetHeight);
+        const std::vector<RecordedCommand>& commands = renderDevice.GetLastSubmittedCommands();
+        std::vector<RenderPassDesc> beginRenderPassDescs;
+        for (const RecordedCommand& command : commands) {
+            if (std::holds_alternative<BeginRenderPassCommand>(command)) {
+                beginRenderPassDescs.push_back(std::get<BeginRenderPassCommand>(command).desc);
+            }
+        }
+        // Both final passes must target the same caller-owned offscreen texture, with or without
+        // external depth. The main scene's internal depth remains available to the viewport.
+        ASSERT_GE(beginRenderPassDescs.size(), 2U);
+        const RenderPassDesc& toneMappingDesc = beginRenderPassDescs[beginRenderPassDescs.size() - 2U];
+        const RenderPassDesc& uiOverlayDesc = beginRenderPassDescs.back();
+        EXPECT_EQ(toneMappingDesc.colorAttachment, colorTarget);
+        EXPECT_EQ(toneMappingDesc.depthAttachment, suppliedDepth);
+        EXPECT_EQ(uiOverlayDesc.colorAttachment, colorTarget);
+        EXPECT_EQ(uiOverlayDesc.depthAttachment, suppliedDepth);
+        EXPECT_EQ(uiOverlayDesc.colorLoadOp, LoadOp::Load);
+        if (suppliedDepth == kInvalidTextureHandle) {
+            EXPECT_EQ(toneMappingDesc.depthLoadOp, LoadOp::DontCare);
+            EXPECT_EQ(toneMappingDesc.depthStoreOp, StoreOp::DontCare);
+            EXPECT_EQ(uiOverlayDesc.depthLoadOp, LoadOp::DontCare);
+            EXPECT_EQ(uiOverlayDesc.depthStoreOp, StoreOp::DontCare);
+            const SceneDepthExport depth = renderer3D->GetLastSceneDepth();
+            ASSERT_TRUE(depth.valid);
+            EXPECT_NE(depth.depthTexture, kInvalidTextureHandle);
+        } else {
+            EXPECT_EQ(toneMappingDesc.depthLoadOp, LoadOp::Clear);
+            EXPECT_EQ(uiOverlayDesc.depthLoadOp, LoadOp::Load);
         }
     }
-    // ToneMapping and UIOverlay are the frame's final two passes (in that order); both must target
-    // the same caller-supplied destination texture pair.
-    ASSERT_GE(beginRenderPassDescs.size(), 2U);
-    const RenderPassDesc& toneMappingDesc = beginRenderPassDescs[beginRenderPassDescs.size() - 2U];
-    const RenderPassDesc& uiOverlayDesc = beginRenderPassDescs.back();
-    EXPECT_EQ(toneMappingDesc.colorAttachment, colorTarget);
-    EXPECT_EQ(toneMappingDesc.depthAttachment, depthTarget);
-    EXPECT_EQ(uiOverlayDesc.colorAttachment, colorTarget);
-    EXPECT_EQ(uiOverlayDesc.depthAttachment, depthTarget);
 
     renderer3D->SetUIRuntime(nullptr);
 }

@@ -2721,6 +2721,13 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             passDesc.depthAttachment = m_impl->destinationTextureOverride.has_value()
                                            ? m_impl->destinationTextureOverride->second
                                            : kInvalidTextureHandle;
+            if (m_impl->destinationTextureOverride.has_value() &&
+                passDesc.depthAttachment == kInvalidTextureHandle) {
+                // Color-only offscreen output has no depth attachment; internal scene depth
+                // remains a sampled input. Keep the presentation surface's clear policy intact.
+                passDesc.depthLoadOp = LoadOp::DontCare;
+                passDesc.depthStoreOp = StoreOp::DontCare;
+            }
             // Tier 2.3: the override target's rendered layers (explicit zeros when unset, so a
             // full-frame call keeps targeting layer 0 even if this desc object is ever reused).
             passDesc.colorLayer = m_impl->destinationTextureOverride.has_value()
@@ -3075,13 +3082,15 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                                                   ? m_impl->destinationDepthLayerOverride
                                                   : 0U;
                     passDesc.colorLoadOp = LoadOp::Load;
-                    // Must preserve MainColor's real depth values (RenderPassDesc's own default
-                    // is Clear->1.0) - this pass now writes its own 0.0 depth for visible UI pixels
-                    // (see uiOverlayProgramDesc's own comment), and clearing first would wipe every
-                    // 3D mesh's real depth back to "nothing drawn here" for any host compositing
-                    // against this depth buffer, exactly as colorLoadOp = Load already preserves the
-                    // color buffer's own prior content.
-                    passDesc.depthLoadOp = LoadOp::Load;
+                    // A color-only offscreen output has no depth to load/store. The UI
+                    // pipeline has depth test/writes disabled; the caller's color is preserved.
+                    if (m_impl->destinationTextureOverride.has_value() &&
+                        passDesc.depthAttachment == kInvalidTextureHandle) {
+                        passDesc.depthLoadOp = LoadOp::DontCare;
+                        passDesc.depthStoreOp = StoreOp::DontCare;
+                    } else {
+                        passDesc.depthLoadOp = LoadOp::Load;
+                    }
                     passDesc.viewportOverride = m_impl->destinationViewportOverride;
                     commandBuffer.BeginRenderPass(passDesc);
 
