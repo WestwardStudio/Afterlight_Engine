@@ -17,6 +17,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "AEBT"))
 import aebt  # noqa: E402
 
 
+class BuildCacheTest(unittest.TestCase):
+    def test_object_requires_matching_command_and_dependency_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, obj, deps = (root / name for name in ("mesh.cpp", "mesh.o", "mesh.d"))
+            source.touch()
+            obj.touch()
+            deps.write_text(f"{obj}: {source}\n")
+            cache = aebt.BuildCache(root / "cache.json")
+            self.assertFalse(cache.is_action_up_to_date(obj, source, deps, "compile"))
+            cache.record_action(obj, source, "compile")
+            self.assertTrue(cache.is_action_up_to_date(obj, source, deps, "compile"))
+            deps.unlink()
+            self.assertFalse(cache.is_action_up_to_date(obj, source, deps, "compile"))
+
+
 class SelectForPlatformTest(unittest.TestCase):
     ENTRIES = ["z", "linux:X11", "win:ole32", "android:log", "desktop:AE_HAS_DESKTOP_GL=1", "Internal/a:b.cpp"]
 

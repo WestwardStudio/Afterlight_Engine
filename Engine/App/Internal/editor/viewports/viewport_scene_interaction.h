@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #pragma once
 
+#include <memory>
+
 #include "ae/render/gl_api.h"
 
 #include <array>
@@ -232,6 +234,7 @@ private:
 
     std::vector<Scene::Entity> m_lastSelectedEntities;
     Scene::Entity m_lastSelectedEntity = Scene::kInvalidEntity;
+    std::uint64_t m_selectionGeometryRevision = 0;
     std::vector<ae::render::SelectionOutlineVertex> m_cachedSelectionTriangles;
     std::vector<std::uint8_t> m_lastMask;
     Scene::Entity m_hoverEntity = Scene::kInvalidEntity;
@@ -256,7 +259,8 @@ private:
     std::size_t m_hostDepthPboNext = 0U;
     int m_hostDepthWidth = 0;
     int m_hostDepthHeight = 0;
-    std::vector<float> m_cachedHostDepth;
+    std::shared_ptr<const std::vector<float>> m_cachedHostDepth;
+    std::array<std::uint64_t, 2> m_hostDepthPboKey{};
     int m_cachedHostDepthWidth = 0;
     int m_cachedHostDepthHeight = 0;
     std::uint64_t m_cachedHostDepthKey = 0U;

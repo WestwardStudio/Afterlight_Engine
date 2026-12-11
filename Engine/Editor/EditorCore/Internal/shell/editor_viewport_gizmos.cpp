@@ -399,12 +399,10 @@ void EditorViewportGizmos::Sync() {
     m_gameWorkspace = state.gameWorkspaceActive;
     // Occlusion: the renderer's scene depth over the whole view.
     m_depth = prism::GizmoDepth{};
-    if (!state.sceneDepth.empty() && state.sceneDepthWidth > 0 && state.sceneDepthHeight > 0 &&
-        state.sceneDepth.size() >= static_cast<std::size_t>(state.sceneDepthWidth) * static_cast<std::size_t>(state.sceneDepthHeight)) {
-        // A copy of its own: the level's and the Entity Editor's views render into the same overlay
-        // state, so by paint time the shared buffer holds the other view's depth.
-        m_depthCopy.assign(state.sceneDepth.begin(), state.sceneDepth.end());
-        m_depth.data = m_depthCopy.data();
+    m_depthSnapshot = state.sceneDepth;
+    if (m_depthSnapshot && state.sceneDepthWidth > 0 && state.sceneDepthHeight > 0 &&
+        m_depthSnapshot->size() >= static_cast<std::size_t>(state.sceneDepthWidth) * static_cast<std::size_t>(state.sceneDepthHeight)) {
+        m_depth.data = m_depthSnapshot->data();
         m_depth.width = state.sceneDepthWidth;
         m_depth.height = state.sceneDepthHeight;
         m_depth.area = prism::Rect{r.x, r.y, r.w, r.h};

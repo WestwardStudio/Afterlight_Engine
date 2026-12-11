@@ -4239,6 +4239,7 @@ struct Renderer3D::Impl {
     /// hierarchy-visibility and partition verdicts are separate systems and keep running.
     void ExtractUnmaterialedMeshItems(Scene::IEntityManager& entityManager, const Math::Frustum& frustum,
                                           const Math::Vector3& viewPosition, bool frustumCullingFrozen,
+                                          const std::vector<Scene::Occluder3DSnapshot>& occluders,
                                           std::vector<PrimitiveRenderItem>& outItems) {
         static constexpr Math::Vector3 kUnmaterialedColor{0.72F, 0.72F, 0.74F};
         std::unordered_map<Asset::AssetGuid, bool> named;
@@ -4267,8 +4268,6 @@ struct Renderer3D::Impl {
                         : Scene::kInvalidEntity;
                 frameSkeletons.push_back(ActiveSkeletonEntry{skelEntity, parent, &skelComp});
             });
-        std::vector<Scene::Occluder3DSnapshot> occluders;
-        Scene::CollectOccluder3DSnapshots(entityManager, occluders);
         entityManager.ForEach<Scene::WorldTransformComponent, Scene::MeshComponent>(
             [&](Scene::Entity entity, const Scene::WorldTransformComponent& worldTransform,
                 const Scene::MeshComponent& meshComponent) {
@@ -4475,14 +4474,13 @@ struct Renderer3D::Impl {
     /// the per-item frustum test below; see ExtractUnmaterialedMeshItems for what stays enabled.
     void ExtractPrimitiveItems(Scene::IEntityManager& entityManager, const Math::Frustum& frustum,
                                    const Math::Vector3& viewPosition, bool frustumCullingFrozen,
+                                   const std::vector<Scene::Occluder3DSnapshot>& occluders,
                                    std::vector<PrimitiveRenderItem>& outItems) {
         outItems.clear();
         namedPrimitiveMaterials.clear();
         pendingPrimitiveMaterials = 0U;
         failedPrimitiveMaterials = 0U;
         ++primitiveFrameIndex;
-        std::vector<Scene::Occluder3DSnapshot> occluders;
-        Scene::CollectOccluder3DSnapshots(entityManager, occluders);
         entityManager.ForEach<Scene::WorldTransformComponent, Scene::PrimitiveMeshComponent>(
             [&](Scene::Entity entity, const Scene::WorldTransformComponent& worldTransform,
                 const Scene::PrimitiveMeshComponent& primitive) {
