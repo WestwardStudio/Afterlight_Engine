@@ -29,8 +29,8 @@ PoseDrive talks to the engine only through the plugin SDK (`Engine/PluginSDK`).
 ## Choose clips, assign tags, and build
 
 1. Open a **Pose Database** asset and choose its animation library under **Clips**.
-2. Tap a clip, check the selection readout, then choose **Edit tags…**. If there are no tag names yet, the editor takes you to **Details → Tags** to define them.
-3. To tag a group on touch, filter the library, then choose **Clip actions… → Edit tags on all shown clips (N)…**. Each tag shows its current count; **Keep** preserves differences, **Add to all** and **Remove from all** change only that tag. **Cancel** leaves the document unchanged.
+2. Check the animation’s **Select** column, then choose **Edit tags…**. A tap on the clip name can still select a single animation. If there are no tag names yet, the editor takes you to **Details → Tags** to define them.
+3. To tag a group on touch, check individual animations or filter the list and use **Select all → Edit tags…**. Select all affects only visible animations and does not change build inclusion. Each tag shows its current count; **Keep** preserves differences, **Add to all** and **Remove from all** change only that tag. **Cancel** leaves the document unchanged.
 4. **Apply** updates the document. **Save** writes the editable asset; **Save + Build** also rebuilds the searchable database. A run-only database does not require a "run" tag unless a search filter expects one.
 
 **Pose Search** is for previewing and inspecting rather than assigning tags. **Clips** picks an animation, **Inspect** compares tags and similar poses, and **Movement** edits classification rules. On Android the clip list and preview have separate pages so movement controls do not cover the viewport. **Live Trace** is for a running graph, not the clip preview.

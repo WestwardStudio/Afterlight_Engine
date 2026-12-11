@@ -4,6 +4,7 @@
 
 #include "ae_plugin.hpp"
 #include "posedrive_api.h"
+#include "posedrive_clip_checks.h"
 #include "posedrive_database.h"
 #include "posedrive_document.h"
 
@@ -145,6 +146,7 @@ private:
     std::string m_shownFilter;
     std::vector<int> m_visible;
     std::vector<AssetId> m_visibleIds;
+    ClipChecks m_clipChecks;
 
     // The preview: the picked clip's skeleton, played in a view of its own.
     ae::View m_view;
@@ -167,7 +169,7 @@ private:
     ae::Widget m_progressText;
     ae::Widget m_libraryButton;
     ae::Widget m_clipTableHost;
-    ae::Widget m_clipSummary, m_clipActions, m_editTags, m_selectionLabel;
+    ae::Widget m_clipSummary, m_clipActions, m_editTags, m_selectionLabel, m_selectAll;
     ae::Widget m_workspaceTabs, m_workspacePages;
     int m_workspacePage = 0;
     ae::Table m_clips;

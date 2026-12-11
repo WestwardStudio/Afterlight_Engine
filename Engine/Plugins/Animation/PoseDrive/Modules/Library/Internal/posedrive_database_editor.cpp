@@ -503,6 +503,14 @@ ae::Widget DatabaseEditor::BuildLeft() {
     column.Add(tools);
 #endif
     auto picks = ae::HBox(5.0);
+    m_selectAll = ae::CheckBox("Select all");
+    m_selectAll.MinHeight(38).Tooltip("Check all visible animations. Does not change which clips are built.");
+    m_selectAll.OnChanged(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
+        self.m_clipChecks.SetVisible(self.m_visibleIds, event.value != 0.0F);
+        self.m_clips.Refresh();
+        self.RefreshSelection();
+    }));
+    picks.Add(m_selectAll, Centre());
     m_editTags = ae::Button("Edit tags…");
     m_editTags.MinHeight(38).Tooltip("Assign tags to the selected clips");
     m_editTags.OnClick(Guard(weak, [](DatabaseEditor& self) { self.EditTags(self.SelectedClips()); }));
@@ -511,7 +519,7 @@ ae::Widget DatabaseEditor::BuildLeft() {
     m_clipActions.MinHeight(38).Tooltip("Include, skip, loop, mirror, or edit clips");
     m_clipActions.OnClick(Guard(weak, [](DatabaseEditor& self) { self.ShowClipMenu(0, 0, true); }));
     picks.Add(m_clipActions, Centre());
-    m_selectionLabel = Dim("Tap a clip to select it.");
+    m_selectionLabel = Dim("Check clips to tag them.");
 #ifdef __ANDROID__
     picks.Add(m_selectionLabel, ae::Slot::Aligned(AE_ALIGN_FILL, AE_ALIGN_CENTER).Stretch(1.0F));
     column.Add(picks);
@@ -536,17 +544,18 @@ void DatabaseEditor::RecreateClipTable() {
     m_clipTableHost.Clear();
     m_clips = ae::Table();
 #ifdef __ANDROID__
-    // Touch tables scroll vertically. Size these fields so no last column
-    // needs a keyboard modifier to reach at our narrow landscape width.
-    m_clips.Columns({{"on", "On", 38.0F, 36.0F, AE_ALIGN_CENTER},
-                     {"clip", "Clip", 160.0F, 80.0F, AE_ALIGN_START},
-                     {"tags", "Tags", 100.0F, 60.0F, AE_ALIGN_START},
+    // Fit all columns at the narrow landscape size, including the touch check target.
+    m_clips.Columns({{"select", "Select", 52.0F, 48.0F, AE_ALIGN_CENTER},
+                     {"on", "On", 38.0F, 36.0F, AE_ALIGN_CENTER},
+                     {"clip", "Clip", 144.0F, 80.0F, AE_ALIGN_START},
+                     {"tags", "Tags", 88.0F, 60.0F, AE_ALIGN_START},
                      {"loop", "Loop", 52.0F, 40.0F, AE_ALIGN_CENTER},
                      {"copies", "Copies", 80.0F, 60.0F, AE_ALIGN_START},
-                     {"needs", "Needs", 100.0F, 60.0F, AE_ALIGN_START},
-                     {"motion", "Motion", 142.0F, 80.0F, AE_ALIGN_START}});
+                     {"needs", "Needs", 88.0F, 60.0F, AE_ALIGN_START},
+                     {"motion", "Motion", 130.0F, 80.0F, AE_ALIGN_START}});
 #else
-    m_clips.Columns({{"on", "On", 44.0F, 36.0F, AE_ALIGN_CENTER},
+    m_clips.Columns({{"select", "Select", 58.0F, 48.0F, AE_ALIGN_CENTER},
+                     {"on", "On", 44.0F, 36.0F, AE_ALIGN_CENTER},
                      {"clip", "Clip", 240.0F, 80.0F, AE_ALIGN_START},
                      {"tags", "Tags", 140.0F, 60.0F, AE_ALIGN_START},
                      {"loop", "Loop", 52.0F, 40.0F, AE_ALIGN_CENTER},
@@ -560,17 +569,30 @@ void DatabaseEditor::RecreateClipTable() {
         }
         const DocumentClip& clip = self.m_document.Clips()[static_cast<std::size_t>(self.m_visible[static_cast<std::size_t>(row)])];
         switch (col) {
-        case 0: return clip.enabled ? "on" : "off";
-        case 1: return clip.missing ? clip.name + "  (missing)" : clip.name;
-        case 2: return JoinStrings(clip.tags);
-        case 3: return clip.looping ? "loop" : "";
-        case 4: return CopiesText(clip);
-        case 5: return JoinStrings(clip.requirements);
+        case 0: return self.m_clipChecks.Contains(clip.clip) ? "✓" : "□";
+        case 1: return clip.enabled ? "on" : "off";
+        case 2: return clip.missing ? clip.name + "  (missing)" : clip.name;
+        case 3: return JoinStrings(clip.tags);
+        case 4: return clip.looping ? "loop" : "";
+        case 5: return CopiesText(clip);
+        case 6: return JoinStrings(clip.requirements);
         default: return MotionText(clip);
         }
     }));
     m_clips.OnSelect(Guard(weak, [](DatabaseEditor& self) { self.RefreshSelection(); }));
-    m_clips.OnActivate(Guard(weak, [](DatabaseEditor& self, const ae::Event&) { self.EditTags(self.SelectedClips()); }));
+    m_clips.OnCellClick(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
+        if (event.row < 0 || static_cast<std::size_t>(event.row) >= self.m_visibleIds.size()) return;
+        if (event.column == 0) {
+            self.m_clipChecks.Toggle(self.m_visibleIds[static_cast<std::size_t>(event.row)]);
+            self.m_clips.Refresh();
+        } else {
+            self.m_clipChecks.UseFocusIfEmpty();
+        }
+        self.RefreshSelection();
+    }));
+    m_clips.OnActivate(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) {
+        if (event.column != 0) self.EditTags(self.SelectedClips());
+    }));
     m_clips.OnContext(Guard(weak, [](DatabaseEditor& self, const ae::Event& event) { self.ShowClipMenu(event.x, event.y); }));
     m_clipTableHost.Add(m_clips);
 }
@@ -956,6 +978,7 @@ void DatabaseEditor::RefreshClips() {
         }
     }
     if (ids != m_visibleIds) {
+        m_clipChecks.RetainVisible(ids);
         m_visibleIds = std::move(ids);
         RecreateClipTable();
     }
@@ -1454,6 +1477,14 @@ void DatabaseEditor::ShowLibraryMenu() {
 
 std::vector<std::size_t> DatabaseEditor::SelectedClips() const {
     std::vector<std::size_t> out;
+    if (m_clipChecks.IsActive()) {
+        for (std::size_t row = 0; row < m_visibleIds.size(); ++row) {
+            if (m_clipChecks.Contains(m_visibleIds[row])) {
+                out.push_back(static_cast<std::size_t>(m_visible[row]));
+            }
+        }
+        return out;
+    }
     for (const int row : m_clips.Selection()) {
         if (row >= 0 && row < static_cast<int>(m_visible.size())) {
             out.push_back(static_cast<std::size_t>(m_visible[static_cast<std::size_t>(row)]));
@@ -1464,15 +1495,16 @@ std::vector<std::size_t> DatabaseEditor::SelectedClips() const {
 
 void DatabaseEditor::RefreshSelection() {
     const auto selection = SelectedClips();
+    m_selectAll.Enabled(!m_visibleIds.empty()).Checked(m_clipChecks.All(m_visibleIds));
     m_editTags.Enabled(!selection.empty());
     m_clipActions.Enabled(!m_visible.empty() || !m_document.Clips().empty());
     if (selection.empty()) {
-        m_selectionLabel.Text("Tap a clip to select it.");
+        m_selectionLabel.Text("Check clips to tag them.");
     } else if (selection.size() == 1) {
         const auto& clip = m_document.Clips()[selection.front()];
         m_selectionLabel.Text(clip.name + "  ·  " + (clip.tags.empty() ? "No tags" : JoinStrings(clip.tags)));
     } else {
-        m_selectionLabel.Text(std::to_string(selection.size()) + " clips selected");
+        m_selectionLabel.Text(std::to_string(selection.size()) + (m_clipChecks.IsActive() ? " clips checked" : " clips selected"));
     }
 }
 
@@ -1643,10 +1675,6 @@ void DatabaseEditor::ShowClipMenu(const float x, const float y, const bool ancho
     }
     if (anchored) {
         if (!items.empty()) items.push_back(ae::MenuItem::Sep());
-        if (!m_visible.empty()) {
-            items.push_back(ae::MenuItem::Item("Edit tags on all shown clips (" + std::to_string(m_visible.size()) + ")…",
-                Guard(weak, [](DatabaseEditor& self) { self.EditTags({self.m_visible.begin(), self.m_visible.end()}); })));
-        }
         items.push_back(ae::MenuItem::Item("Include entire library in build", Guard(weak, [](DatabaseEditor& self) {
             if (self.m_document.SetAllClipsEnabled(true)) self.Changed();
         })));
