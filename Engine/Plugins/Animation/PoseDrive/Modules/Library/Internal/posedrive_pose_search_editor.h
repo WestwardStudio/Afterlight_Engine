@@ -111,7 +111,8 @@ private:
     ae::Table m_traceRows, m_traceChannels;
     ae::View m_replayView;
     ae::Widget m_replayPanel, m_replayToggle, m_replaySlider, m_replayClock, m_replayBack, m_replayNext,
-               m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack;
+               m_replayFollow, m_replayStatus, m_replayPlay, m_replayPoseTrack, m_replayDecisionTrack,
+               m_replayTrajectories;
     AeViewportReplayInfo m_replayInfo{};
     std::uint64_t m_replayOrdinal = 0U;
     struct ReplayDecision final {

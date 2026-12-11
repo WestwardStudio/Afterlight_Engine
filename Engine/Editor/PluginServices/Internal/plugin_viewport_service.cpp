@@ -55,7 +55,7 @@ struct ReplayRec final {
     std::array<float, 3> followOffset{};
     double originTime = 0.0;
     Math::Vector3 origin{};
-    bool recording = true;
+    bool recording = true, showRecordedTravel = false;
 };
 
 /// One view a plugin made: the widget, its studio world and what to draw in it.
@@ -259,6 +259,15 @@ AeResult ShowReplay(const AeHost* host, const AeWidget handle, const std::uint64
     return AE_OK;
 }
 
+AeResult SetReplayTrajectories(const AeHost* host, const AeWidget handle, const AeViewLine* prediction,
+                               const std::uint32_t count, const std::int32_t showRecordedTravel) {
+    const auto view = ViewOf(host, handle);
+    if (!view || !view->replay || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
+    if (const auto result = SetLines(host, handle, prediction, count); result != AE_OK) return result;
+    view->replay->showRecordedTravel = showRecordedTravel != 0;
+    return AE_OK;
+}
+
 Scene::TransformComponent PreviewTransform(const Scene::WorldTransformComponent& world, const Math::Vector3& origin) {
     Scene::TransformComponent pose;
     pose.localPosition = {world.worldPosition.x - origin.x, world.worldPosition.y - origin.y, world.worldPosition.z - origin.z};
@@ -277,18 +286,22 @@ void ApplyReplay(ReplayRec& replay, Core::EngineServices& services) {
     if (replay.replica == Scene::kInvalidEntity) {
         replay.replica = em.CreateEntity();
         graph.AttachTransform(em, replay.replica, {});
-        em.AddComponent<Scene::Skeleton3DComponent>(replay.replica, replay.rig);
-        for (auto& mesh : replay.meshes) {
+        auto initialRig = replay.rig;
+        initialRig.pose = pose->bones;
+        em.AddComponent<Scene::Skeleton3DComponent>(replay.replica, std::move(initialRig));
+        for (std::size_t i = 0U; i < replay.meshes.size(); ++i) {
+            auto& mesh = replay.meshes[i];
             mesh.replica = em.CreateEntity();
-            graph.AttachTransform(em, mesh.replica, {});
+            graph.AttachTransform(em, mesh.replica, PreviewTransform(pose->meshes[i], replay.origin));
             graph.SetParent(em, mesh.replica, replay.replica);
             em.AddComponent<Scene::MeshComponent>(mesh.replica, mesh.mesh);
             if (mesh.surfaces) em.AddComponent<Scene::SurfaceInstanceComponent>(mesh.replica, *mesh.surfaces);
         }
-    }
-    em.GetComponent<Scene::Skeleton3DComponent>(replay.replica).pose = pose->bones;
-    for (std::size_t i = 0U; i < replay.meshes.size(); ++i) {
-        graph.SetLocalTransform(em, replay.meshes[i].replica, PreviewTransform(pose->meshes[i], replay.origin));
+    } else {
+        em.GetComponent<Scene::Skeleton3DComponent>(replay.replica).pose = pose->bones;
+        for (std::size_t i = 0U; i < replay.meshes.size(); ++i) {
+            graph.SetLocalTransform(em, replay.meshes[i].replica, PreviewTransform(pose->meshes[i], replay.origin));
+        }
     }
     graph.Update(em);
     replay.applied = replay.displayed;
@@ -321,8 +334,60 @@ std::vector<Editor::Editor::ViewportBone> ReplayBones(ReplayRec& replay) {
     return lines;
 }
 
+std::vector<Editor::Editor::ViewportPreviewLine> ReplayTrajectories(
+    const ReplayRec& replay, const std::vector<Editor::Editor::ViewportPreviewLine>& prediction) {
+    std::uint64_t displayed{};
+    const auto* frame = replay.displayed != 0U ? replay.buffer.Find(replay.displayed, displayed) : nullptr;
+    if (!frame) return {};
+    std::vector<Editor::Editor::ViewportPreviewLine> lines;
+    lines.reserve(prediction.size() + 32U);
+    using Point = std::array<float, 3>;
+    const auto worldPoint = [&](const RecordedPose& sample) -> Point {
+        const auto pos = PreviewTransform(sample.world, replay.origin).localPosition;
+        return {pos.x, pos.y + 0.06F, pos.z};
+    };
+    if (replay.showRecordedTravel) {
+        constexpr double kPast = 0.65, kFuture = 1.25, kStep = 0.065;
+        std::uint64_t first = displayed, last = displayed, found{};
+        for (; first > replay.buffer.Oldest(); --first) {
+            if (frame->seconds - replay.buffer.Find(first - 1U, found)->seconds > kPast) break;
+        }
+        for (; last < replay.buffer.Newest(); ++last) {
+            if (replay.buffer.Find(last + 1U, found)->seconds - frame->seconds > kFuture) break;
+        }
+        const auto* start = replay.buffer.Find(first, found);
+        Point previous = worldPoint(*start);
+        double lastTime = start->seconds;
+        for (auto ordinal = first + 1U; ordinal <= last; ++ordinal) {
+            const auto* sample = replay.buffer.Find(ordinal, found);
+            if (ordinal != displayed && ordinal != last && sample->seconds - lastTime < kStep) continue;
+            const auto point = worldPoint(*sample);
+            const float travelled = std::hypot(point[0] - previous[0], point[2] - previous[2]);
+            if (travelled > 0.001F) lines.push_back({previous, point, {0.90F, 0.52F, 0.19F}, 3.0F});
+            previous = point;
+            lastTime = sample->seconds;
+        }
+    }
+
+    // The scored query is rig-local and planar. Apply only the rig's horizontal heading,
+    // not its bone lean or scale. Recorded travel above stays world-aligned.
+    const auto forward = Scene::ResolveWorldForward(frame->world);
+    const float horizontal = std::hypot(forward.x, forward.z);
+    const float rightX = horizontal > 1.0e-4F ? -forward.z / horizontal : 1.0F;
+    const float rightZ = horizontal > 1.0e-4F ? forward.x / horizontal : 0.0F;
+    const auto centre = worldPoint(*frame);
+    const auto place = [&](const Point& point) -> Point {
+        return {centre[0] + rightX * point[0] - rightZ * point[2],
+                centre[1] + point[1], centre[2] + rightZ * point[0] + rightX * point[2]};
+    };
+    for (const auto& line : prediction) {
+        lines.push_back({place(line.from), place(line.to), line.colour, line.widthPixels});
+    }
+    return lines;
+}
+
 const AeViewportService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 3U},
+    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 4U},
     &CreateView,
     &SetBones,
     &Frame,
@@ -330,6 +395,7 @@ const AeViewportService kTable{
     &StartReplay,
     &StopReplay,
     &ShowReplay,
+    &SetReplayTrajectories,
 };
 
 } // namespace
@@ -431,7 +497,9 @@ void CollectPluginViews(Editor::Editor& editor, Editor::EditorHost& host, const 
         view->session.overlay.studioFollowOffset = view->replay ? view->replay->followOffset : std::array<float, 3>{};
         const std::uint64_t texture = editor.RenderStudioPreview(
             view->session, Math::Vector2{std::max(1.0F, std::floor(rect.w * scale)), std::max(1.0F, std::floor(rect.h * scale))},
-            used, input, view->replay ? ReplayBones(*view->replay) : view->bones, view->lines, [view](Core::EngineServices& services) {
+            used, input, view->replay ? ReplayBones(*view->replay) : view->bones,
+            view->replay ? ReplayTrajectories(*view->replay, view->lines) : view->lines,
+            [view](Core::EngineServices& services) {
                 if (view->replay) ApplyReplay(*view->replay, services);
             });
         host.ApplyViewCursor(window, input);

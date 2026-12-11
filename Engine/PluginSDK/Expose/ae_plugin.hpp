@@ -1158,8 +1158,19 @@ public:
     [[nodiscard]] bool SupportsReplay() const noexcept {
         const auto* service = Plugin::Viewport();
         return m_widget && service != nullptr && service->header.version >= 3U &&
-               service->header.structSize >= sizeof(AeViewportService) &&
+               service->header.structSize >= offsetof(AeViewportService, setReplayTrajectories) &&
                service->startReplay && service->stopReplay && service->showReplay;
+    }
+    [[nodiscard]] bool SupportsReplayTrajectories() const noexcept {
+        const auto* service = Plugin::Viewport();
+        return SupportsReplay() && service->header.version >= 4U &&
+               service->header.structSize >= sizeof(AeViewportService) && service->setReplayTrajectories;
+    }
+    void SetReplayTrajectories(const std::vector<AeViewLine>& prediction, bool showRecordedTravel) {
+        if (SupportsReplayTrajectories()) {
+            Plugin::Viewport()->setReplayTrajectories(Plugin::Host(), m_widget.Id(), prediction.data(),
+                static_cast<std::uint32_t>(prediction.size()), showRecordedTravel ? 1 : 0);
+        }
     }
     [[nodiscard]] bool StartReplay(std::uint32_t index, std::uint32_t generation,
                                    AeViewportReplayRecorded callback, void* user) {

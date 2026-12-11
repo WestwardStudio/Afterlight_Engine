@@ -65,6 +65,10 @@ typedef struct AeViewportService {
                             AeViewportReplayRecorded recorded, void* user);
     AeResult (*stopReplay)(const AeHost* host, AeWidget view);
     AeResult (*showReplay)(const AeHost* host, AeWidget view, uint64_t ordinal, AeViewportReplayInfo* out);
+    /* Since table version 4. The predicted lines are in metres relative to the shown
+     * rig, on its XZ plane. The host draws actual travel from saved world poses only. */
+    AeResult (*setReplayTrajectories)(const AeHost* host, AeWidget view, const AeViewLine* prediction,
+                                      uint32_t count, int32_t showRecordedTravel);
 } AeViewportService;
 
 #ifdef __cplusplus

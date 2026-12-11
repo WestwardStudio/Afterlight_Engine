@@ -427,7 +427,19 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         transport.Add(m_replaySlider,ae::Slot::Fill().Stretch(1.0F));
         transport.Add(m_replayClock,Center());
         m_replayPanel.Add(transport);
-        m_replayPanel.Add(m_replayView.GetWidget(),ae::Slot::Fill());
+        if (m_replayView.SupportsReplayTrajectories()) {
+            auto overlay = ae::HBox(8.0);
+            m_replayTrajectories = ae::CheckBox("Trajectories", true);
+            m_replayTrajectories.OnChanged(Guard(weak, [](PoseSearchEditor& self, const ae::Event&) {
+                self.RefreshLiveTrace();
+            }));
+            overlay.Add(m_replayTrajectories, Center());
+            overlay.Add(Dim("Cyan: predicted query   |   Amber: actual recorded travel"), Center());
+            m_replayPanel.Add(overlay);
+        }
+        auto view = m_replayView.GetWidget();
+        view.Visible(false);
+        m_replayPanel.Add(view,ae::Slot::Fill());
         m_replayPanel.Visible(false);
         panel.Add(m_replayPanel,ae::Slot::Fill().Stretch(3.0F));
     }
@@ -453,6 +465,8 @@ void PoseSearchEditor::ShowReplayPanel(const bool show) {
     m_replayVisible = show;
     if (!show) m_replayPlaying = false;
     m_replayPanel.Visible(show);
+    auto view = m_replayView.GetWidget();
+    view.Visible(show);
     if (show) {
         m_traceShowPaths = false;
         m_tracePathPanel.Visible(false);
@@ -514,6 +528,10 @@ void PoseSearchEditor::ShowLiveTrace(bool show) {
     m_showLiveTrace = show;
     m_livePane.Visible(show);
     m_authoring.Visible(!show);
+    if (m_replayView.SupportsReplay()) {
+        auto view = m_replayView.GetWidget();
+        view.Visible(show && m_replayVisible);
+    }
     m_liveToggle.Text(show ? "Database Preview" : "Live Trace");
     if (show) {
         RefreshLiveTrace();
@@ -574,6 +592,21 @@ void PoseSearchEditor::RefreshLiveTrace() {
             ? "Character / Final pose  ·  " + std::to_string(m_replayInfo.boneCount) + " bones"
             : "Character / Final pose");
         const auto& recorded = m_traceView.frame;
+        if (m_replayView.SupportsReplayTrajectories()) {
+            const bool enabled = m_replayTrajectories.IsChecked();
+            std::vector<PreviewTrajectorySample> samples;
+            if (enabled && recorded && !recorded->queryPath.empty()) {
+                samples.push_back({0.0, 0.0F, 0.0F, true, std::nullopt});
+                for (const auto& point : recorded->queryPath) {
+                    if (point.seconds > 1.0e-5F) {
+                        samples.push_back({point.seconds, point.position[0], point.position[1], true, point.facing});
+                    }
+                }
+            }
+            m_replayView.SetReplayTrajectories(samples.size() > 1U
+                ? DrawPreviewTrajectory(samples, 0.0F, TrajectoryInk::Query) : std::vector<AeViewLine>{},
+                enabled);
+        }
         const auto nameOf = [](const PoseSearchTraceRow& row) {
             if (row.clipId.empty()) return std::string{"—"};
             return ParseBuiltClipId(row.clipId) ? row.clipId.substr(0U, row.clipId.rfind('@')) : row.clipId;
