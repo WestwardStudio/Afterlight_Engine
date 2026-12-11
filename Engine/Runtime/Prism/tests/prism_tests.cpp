@@ -3484,10 +3484,18 @@ static void testProfiler(Application& app) {
   CHECK(pf->frameCount() == 0 && pf->shownFrame() == nullptr);
   app.tick(); app.render();
   const auto gen = app.paintGeneration();
-  pf->pushFrame({}, false);
-  CHECK(pf->frameCount() == 1 && app.paintGeneration() == gen);  // recorded without a repaint (hidden panel)
+  for (int i = 0; i < 16; ++i) {
+    ProfileFrame sample; sample.cpuMs = 8.f + float(i); sample.drawCalls = 2;
+    pf->pushFrame(std::move(sample), false);
+  }
+  CHECK(pf->frameCount() == 16 && app.paintGeneration() == gen);
+  CHECK(pf->shownFrame()->cpuMs == 23.f && pf->shownFrame()->drawCalls == 2);
+  pf->selectFrame(3);  // scrubbing stored samples must repaint immediately, between refresh ticks
+  CHECK(pf->shownFrame()->cpuMs == 11.f && app.paintGeneration() != gen);
+  app.tick(); app.render();
+  const auto afterSelect = app.paintGeneration();
   pf->pushFrame({});
-  CHECK(pf->frameCount() == 2 && app.paintGeneration() != gen);
+  CHECK(pf->frameCount() == 17 && app.paintGeneration() != afterSelect);
   app.tick(); app.render();
 }
 

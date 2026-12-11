@@ -566,8 +566,11 @@ void EditorDockPanels::FeedTimeline(const bool shown, const float gpuMs) {
             frame.scopes.push_back(std::move(scope));
         }
     }
-    // Recorded always, repainted only on screen: a hidden Timeline otherwise redraws the whole UI every frame.
-    m_timeline->pushFrame(std::move(frame), shown);
+    // Keep every sample (also while hidden), but let the visible chart follow the existing
+    // profiler refresh cadence. Invalidating it for each sample rebuilds the entire PRISM shell,
+    // including on an otherwise idle level. Clicks, scrub and pause invalidate independently.
+    const bool refreshChart = shown && now - m_lastProfilerRefresh >= kProfilerRefresh;
+    m_timeline->pushFrame(std::move(frame), refreshChart);
 }
 
 void EditorDockPanels::Refresh(const bool consoleShown, const bool profilerShown, const float gpuMs) {
