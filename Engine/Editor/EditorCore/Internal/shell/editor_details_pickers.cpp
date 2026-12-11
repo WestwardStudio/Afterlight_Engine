@@ -252,30 +252,43 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         }
     }
 
-    // The project's files of this kind. A source image already published beside itself is listed once,
-    // as its typed .asset Texture.
+    // Only pickers that list raw images need to find the published texture that replaces one.
+    // In particular, opening the Mesh picker must not open every file in Content to look for textures.
+    const bool listsImages = std::any_of(spec.listed.begin(), spec.listed.end(), [](const std::string& extension) {
+        return std::find(kImageSources.begin(), kImageSources.end(), Lower(extension)) != kImageSources.end();
+    });
     std::set<std::string> published;
-    for (const Asset::ProjectFileEntry& file : snapshot.entries) {
-        if (Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath) == Asset::AssetKind::Texture) {
-            published.insert((file.relativePath.parent_path() / file.relativePath.stem()).generic_string());
+    if (listsImages) {
+        for (const Asset::ProjectFileEntry& file : snapshot.entries) {
+            if (file.kind != Asset::ProjectFileEntryKind::File) {
+                continue;
+            }
+            const std::string extension = Asset::NormalizeAssetPathExtension(file.relativePath);
+            if ((extension == "asset" || Asset::ExpectedAssetKindForExtension(extension) == Asset::AssetKind::Texture) &&
+                Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath) == Asset::AssetKind::Texture) {
+                published.insert(Utf8Generic(file.relativePath.parent_path() / file.relativePath.stem()));
+            }
         }
     }
     std::vector<prism::MenuItem> project;
     for (const Asset::ProjectFileEntry& file : snapshot.entries) {
-        if (file.kind == Asset::ProjectFileEntryKind::Directory || !HasExtension(spec.listed, file.relativePath)) {
+        if (file.kind != Asset::ProjectFileEntryKind::File || !HasExtension(spec.listed, file.relativePath)) {
             continue;
         }
-        if (Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath) != Asset::AssetKind::Texture && HasExtension({".png", ".jpg", ".jpeg", ".bmp", ".tga"}, file.relativePath) &&
-            published.contains(Utf8Generic(file.relativePath.parent_path() / file.relativePath.stem()))) {
+        const bool imageSource = listsImages && HasExtension(kImageSources, file.relativePath);
+        if (imageSource && published.contains(Utf8Generic(file.relativePath.parent_path() / file.relativePath.stem()))) {
             continue;
         }
         const std::filesystem::path absolute = snapshot.contentRoot / file.relativePath;
-        if (const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(absolute);
-            kind.has_value() && !spec.assetKinds.empty() &&
-            std::find(spec.assetKinds.begin(), spec.assetKinds.end(), *kind) == spec.assetKinds.end()) {
-            continue;
-        }
         const bool modelSource = Editor::IsModelSourcePath(file.relativePath);
+        // Raw image and model extensions cannot carry a recognized Afterlight envelope.
+        // A remaining typed candidate needs at most one header probe to find its kind.
+        if (!imageSource && !modelSource && !spec.assetKinds.empty()) {
+            const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(absolute);
+            if (kind.has_value() && std::find(spec.assetKinds.begin(), spec.assetKinds.end(), *kind) == spec.assetKinds.end()) {
+                continue;
+            }
+        }
         if (modelSource && spec.title == "Mesh") {
             // An animation-only file has no mesh to show.
             if (const EditorModelSourceInfo* info = m_editor.FindModelSourceInfo(file.relativePath); info != nullptr && info->animationOnly) {
