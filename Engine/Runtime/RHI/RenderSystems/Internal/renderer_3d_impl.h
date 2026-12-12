@@ -1110,16 +1110,8 @@ struct Renderer3D::Impl {
     std::uint32_t targetWidth;
     std::uint32_t targetHeight;
 
-    /// One complete set of size-dependent offscreen targets, kept so a renderer that alternates
-    /// between a few sizes can switch between them instead of reallocating. Each set has six base
-    /// targets; optional extra bloom scales are allocated lazily only for sizes that request them.
-    ///
-    /// This exists because of ViewportManager::RenderAllPanes(): it drives ONE shared
-    /// renderer across every pane, resizing it to each pane's pixel size in turn. Without a cache,
-    /// a split view of differently-sized panes destroyed and recreated all SIX base textures per
-    /// pane per frame, forever - not a warm-up cost, a permanent one. That churn is what the
-    /// ViewportManager header documents as "a per-pane cached target pool would avoid".
-    ///
+    /// ViewportManager shares a renderer across panes. Cache the target set for each size so
+    /// alternating between panes does not create and destroy textures on every frame.
     /// Keyed by size rather than by pane, deliberately: the renderer has no pane concept and
     /// should not acquire one, and two panes that happen to share a size should share a set.
     struct BloomMipTargets final {
@@ -1138,6 +1130,7 @@ struct Renderer3D::Impl {
         TextureHandle contactShadowTarget = kInvalidTextureHandle;
         TextureHandle ssrTarget = kInvalidTextureHandle;
         std::array<TextureHandle, 2> taaHistoryTargets{kInvalidTextureHandle, kInvalidTextureHandle};
+        bool postProcessTargetsPending = true;
         bool taaHistoryValid = false;
         std::uint32_t taaHistoryWriteIndex = 0U;
         TextureHandle wboitAccumTarget = kInvalidTextureHandle;
@@ -2182,9 +2175,8 @@ struct Renderer3D::Impl {
           computeSystem(renderDeviceIn),
           indirectCull(renderDeviceIn, computeSystem) {}
 
-    /// Creates the base target set for `width`x`height`, or returns nullopt having destroyed any
-    /// partial allocation. The six base targets are created together because a half-built set is
-    /// not usable; higher bloom scales are added later, only when requested.
+    /// Scene color and depth are required. Compatibility and Mobile disable bloom, SSAO,
+    /// contact shadows and SSR by default, so defer that group until a pass requests it.
     [[nodiscard]] std::optional<SizedTargetSet> CreateTargetSet(const std::uint32_t width,
                                                                       const std::uint32_t height) {
         const TextureFormat sceneColorFormat =
@@ -2192,8 +2184,25 @@ struct Renderer3D::Impl {
         SizedTargetSet set;
         set.colorTarget =
             renderDevice.CreateTexture(TextureDesc{width, height, sceneColorFormat, 1});
+        if (set.colorTarget == kInvalidTextureHandle) {
+            return std::nullopt;
+        }
         set.depthTarget =
             renderDevice.CreateTexture(TextureDesc{width, height, TextureFormat::Depth32Float, 1});
+        if (set.depthTarget == kInvalidTextureHandle) {
+            DestroyTargetSet(set);
+            return std::nullopt;
+        }
+        if (rendererProfileResolution.effective == Platform::RendererProfile::ForwardPlus) {
+            CreatePostProcessTargets(set, width, height, sceneColorFormat);
+        }
+        return set;
+    }
+
+    void CreatePostProcessTargets(SizedTargetSet& set, const std::uint32_t width,
+                                  const std::uint32_t height, const TextureFormat sceneColorFormat) {
+        // Preserve the existing one-attempt policy if an optional allocation fails.
+        set.postProcessTargetsPending = false;
         const std::uint32_t halfWidth = HalfExtent(width);
         const std::uint32_t halfHeight = HalfExtent(height);
         BloomMipTargets& baseBloomTargets = set.bloomMipTargets[0U];
@@ -2221,14 +2230,6 @@ struct Renderer3D::Impl {
                 renderDevice.CreateTexture(TextureDesc{halfWidth, halfHeight, TextureFormat::RGBA8Unorm, 1});
         }
 
-        // Color and depth are load-bearing: without them there is no frame at all. The
-        // post-process targets are not - RenderFrame() guards on their validity and skips those
-        // passes - so a set missing only those is still returned and still usable, preserving the
-        // pre-cache behavior exactly.
-        if (set.colorTarget == kInvalidTextureHandle || set.depthTarget == kInvalidTextureHandle) {
-            DestroyTargetSet(set);
-            return std::nullopt;
-        }
         if (baseBloomTargets.bright == kInvalidTextureHandle ||
             baseBloomTargets.blurA == kInvalidTextureHandle ||
             baseBloomTargets.blurB == kInvalidTextureHandle || set.ssaoTarget == kInvalidTextureHandle ||
@@ -2254,10 +2255,28 @@ struct Renderer3D::Impl {
         } else {
             set.bloomMipTargetCount = 1U;
         }
-        return set;
+    }
+
+    void EnsurePostProcessTargets() {
+        // The settings can change without a resize. In particular, Mobile and Forward+
+        // share the same color format, so their cached targets survive a profile change.
+        if (bloomMipTargetCount > 0U ||
+            (!postProcessSettings.bloomEnabled && !postProcessSettings.ssaoEnabled &&
+             !postProcessSettings.contactShadowsEnabled && !postProcessSettings.ssrEnabled)) {
+            return;
+        }
+        SizedTargetSet* const set = ActiveTargetSetMutable();
+        if (set != nullptr && set->postProcessTargetsPending) {
+            CreatePostProcessTargets(*set, targetWidth, targetHeight,
+                                     SceneColorTargetFormat(renderDevice, rendererProfileResolution.effective));
+            ActivateTargetSet(*set, targetWidth, targetHeight);
+        }
     }
 
     void DestroyTargetSet(const SizedTargetSet& set) {
+        if (lastSceneDepth.depthTexture == set.depthTarget) {
+            lastSceneDepth = {};
+        }
         DestroyTextureIfValid(renderDevice, set.colorTarget);
         DestroyTextureIfValid(renderDevice, set.depthTarget);
         for (const BloomMipTargets& bloomTargets : set.bloomMipTargets) {

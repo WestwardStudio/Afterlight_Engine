@@ -1857,6 +1857,9 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     const float invProjX = fastDepthReconstruct ? (1.0F / p00) : 1.0F;
     const float invProjY = fastDepthReconstruct ? (1.0F / p11) : 1.0F;
 
+    if (!capturingProbe) {
+        m_impl->EnsurePostProcessTargets();
+    }
     const auto& baseBloomTargets = m_impl->bloomMipTargets[0U];
     const bool bloomTargetsValid = m_impl->bloomMipTargetCount > 0U &&
                                    baseBloomTargets.bright != kInvalidTextureHandle &&
