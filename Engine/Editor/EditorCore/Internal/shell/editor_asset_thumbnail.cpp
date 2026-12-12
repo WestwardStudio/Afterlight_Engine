@@ -117,15 +117,27 @@ bool ReadTexturePixels(const std::uintptr_t texture, const bool bottomUp, int& w
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
 #if defined(__ANDROID__)
     // OpenGL ES has no glGetTexImage: read the level through a temporary framebuffer instead.
-    GLint previousFramebuffer = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+    GLint previousReadFramebuffer = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
     GLuint framebuffer = 0U;
     glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, static_cast<GLuint>(texture), 0);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
-    glDeleteFramebuffers(1, &framebuffer);
+    bool complete = false;
+    if (framebuffer != 0U) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               static_cast<GLuint>(texture), 0);
+        complete = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (complete) {
+            glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+        glDeleteFramebuffers(1, &framebuffer);
+    }
+    if (!complete) {
+        glPixelStorei(GL_PACK_ALIGNMENT, previousPack);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+        return false;
+    }
 #else
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
 #endif
