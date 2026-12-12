@@ -95,7 +95,7 @@ std::uint64_t MontageViewport::Render(const Math::Vector2& availableSize,
     m_studioCamera.ExportCameraForHost(overlayState, width, height);
     outUsedSize = Math::Vector2{static_cast<float>(width), static_cast<float>(height)};
 
-    const GLint previousFbo = m_surface.BeginPass(width, height);
+    const auto previousFbos = m_surface.BeginPass(width, height);
     if (studio != nullptr && overlayState.studioInfiniteFloor) {
         studio->DrawBackdrop(m_studioCamera.Camera(), width, height, kReplaySky);
     } else if (studio != nullptr) {
@@ -118,7 +118,7 @@ std::uint64_t MontageViewport::Render(const Math::Vector2& availableSize,
     m_surface.BlitMeshLayer(meshResult, m_studioCamera.Camera(), width, height);
     if (!hasParticlePass) drawFloor();
     renderPass.RenderOverlay(m_studioCamera.Camera(), width, height);
-    return m_surface.EndPassAndResolve(width, height, previousFbo);
+    return m_surface.EndPassAndResolve(width, height, previousFbos);
 }
 
 } // namespace AE::App::Viewports
