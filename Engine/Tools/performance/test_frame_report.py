@@ -63,7 +63,7 @@ class CliChecks(unittest.TestCase):
             'import os\n'
             "path = os.environ['AE_FRAME_TRACE']\n"
             f'lines = [{",".join(frame_report.LEGACY_COLUMNS if legacy else frame_report.COLUMNS)!r}]\n'
-            + ('for index in range(120):\n'
+            + ('for index in range(min(120, int(os.environ["AE_FRAME_TRACE_MAX"]))):\n'
                '    milliseconds = 8.0 if index % 40 else 40.0\n'
                f'    interval = {interval!r} if {interval is not None} else milliseconds\n'
                '    row = f"{index + 1},{milliseconds},{milliseconds},{1000.0 / milliseconds},1,1,1"\n'
@@ -119,7 +119,7 @@ class CliChecks(unittest.TestCase):
             self.assertIsNone(report['fps'])
             result, report = self._run(temporary, self._child(True, legacy=True), ['--min-fps', '60'])
             self.assertEqual(result.returncode, 1)
-            self.assertIn('raw frame intervals', report['error'])
+            self.assertIn('raw frame intervals', report['runs'][0]['gate_error'])
 
     def test_baseline_regression_and_workload_mismatch_fail(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -144,11 +144,46 @@ class CliChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             baseline = Path(temporary) / 'baseline.json'
             opts = ['--workload', 'fixture', '--baseline', str(baseline)]
-            for invalid in ('{}', '{"interval_ms": {"p95": NaN, "p99": Infinity}}'):
+            for invalid in ('null', '{}', '{"interval_ms": {"p95": NaN, "p99": Infinity}}'):
                 baseline.write_text(invalid)
                 result, report = self._run(temporary, self._child(True), opts)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertFalse(report['baseline']['passed'])
+
+    def test_pooled_percentile_cannot_hide_a_bad_repetition(self):
+        child = '''
+import os
+from pathlib import Path
+p = Path(os.environ['AE_FRAME_TRACE'])
+slow = p.stem == 'run-2'
+with p.open('w') as stream:
+    print('frame,frame_ms,delta_ms,fps,update_ms,lateupdate_ms,render_ms,interval_ms', file=stream)
+    for index in range(1201):
+        interval = 120 if slow and 1 <= index <= 24 else 16
+        print(f'{index + 1},4,10,100,1,1,1,{interval if index else 0}', file=stream)
+'''
+        with tempfile.TemporaryDirectory() as temporary:
+            result, report = self._run(temporary, child, ['--runs', '3', '--min-fps', '60'])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(report['interval_ms']['p99'], 16.0)
+            self.assertEqual([r['min_fps_passed'] for r in report['runs']], [True, True, False])
+            self.assertEqual(report['runs'][2]['interval_ms']['p99'], 120.0)
+
+    def test_short_and_capped_samples_cannot_pass_sustained_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, report = self._run(temporary, self._child(True, interval=100.0),
+                                       ['--min-sample-seconds', '20'])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('less than 20 seconds', report['runs'][0]['gate_error'])
+            result, report = self._run(temporary, self._child(True, interval=100.0),
+                                       ['--maximum-frames', '110', '--min-sample-seconds', '10'])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertTrue(report['runs'][0]['trace_at_cap'])
+            self.assertIn('reached its frame cap', report['runs'][0]['gate_error'])
+            result, report = self._run(temporary, self._child(True, interval=8.0),
+                                       ['--warmup-frames', '21', '--min-fps', '60'])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('fewer than 100', report['runs'][0]['gate_error'])
 
 
 if __name__ == '__main__':

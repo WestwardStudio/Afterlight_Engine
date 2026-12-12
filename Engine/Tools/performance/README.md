@@ -26,7 +26,9 @@ reports p50/p95/p99, 1% low FPS and hitches over 2x the median. The FPS and hitc
 use raw monotonic intervals between frame starts, including pacing and waits; the first frame
 has no interval. The separate `frame_ms` and update/late update/render data measure CPU-side
 work. Neither is a hardware GPU or display-present timestamp. Older traces still report work
-times but cannot pass interval gates.
+times but cannot pass interval gates. Pooled percentiles are descriptive; each repetition
+must pass any requested budget independently and have at least 100 measured intervals
+(configurable with `--min-interval-samples`).
 
 ```sh
 python3 Engine/Tools/performance/frame_report.py --runs 3 --warmup-frames 60 --min-fps 60 \
@@ -39,16 +41,33 @@ python3 Engine/Tools/performance/frame_report.py --runs 1 --output /tmp/after.js
 describe steady state. Before comparing, first generate a passing reference with the same
 `--workload` and no `--baseline`. Use a workload name including the scene, verified effective
 profile, backend and viewport dimensions. A different name, platform, invalid baseline or a
-legacy report cannot pass the regression gate. The name is supplied by the test runner, not
+legacy report cannot pass the regression gate. Each new run is checked against the
+slowest matching baseline p95 and p99 across its runs, not a pooled percentile. The name is supplied by the test runner, not
 auto-detected. Compare reports from the same build configuration and machine;
 the null render device measures CPU frame cost only and software GL measures neither GPU nor
 device behaviour.
 
+For a sustained run, set `--min-sample-seconds` to require measured coverage after warmup.
+This gate fails if the trace reaches the capture cap, since it may have missed the end of
+the run. At 60 intervals per second, 15 minutes is about 54,000 rows plus warmup and
+headroom; increase `--maximum-frames` accordingly. Use actual presentation timestamps
+and device thermal information for an on-phone sustained release claim.
+
 ## Comparing the Level viewport on Compatibility, Mobile, and Forward+
 
-Use the same empty level and small built-in primitive scene (plane, box, one directional light
-with shadows, and a camera), one saved camera/viewpoint, the same viewport dimensions, and a fixed
-display/power mode. Record the requested profile, the **effective** profile and the graphics
+Generate the same small, asset-free Level fixture for each renderer. The two-mesh case
+uses the same floor, cube, and default Level camera and preview lighting across profiles.
+The empty control uses the same project settings without either mesh:
+
+```sh
+python3 Engine/Tools/performance/prepare_viewport_fixture.py \
+  --engine-manifest /path/to/staged/engine.json --profile mobile --scene floor-cube \
+  --output /tmp/viewport-mobile
+# Starts the matching editor with /tmp/viewport-mobile/viewport.aeproject.
+```
+
+Generate fresh fixtures for `compatibility`, `mobile`, and `forward_plus`. Use a fixed
+camera/viewpoint, viewport dimensions, and display/power mode. Record the requested profile, the **effective** profile and the graphics
 backend separately. A fallback run belongs to its effective profile. It is not a pass on the
 requested profile. Track the sustained runs for each device and profile independently.
 For a synthetic desktop test, the editor's `--prism-demo-object` adds a box and directional light;
