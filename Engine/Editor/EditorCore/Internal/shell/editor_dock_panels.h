@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -50,14 +51,14 @@ public:
     [[nodiscard]] prism::Ref<prism::Widget> BuildProfiler();
     [[nodiscard]] prism::Ref<prism::Widget> BuildSearch();
 
-    /// Pulls new log lines (always, so nothing is missed while the page is hidden), and refreshes
-    /// the console and profiler while their page is the one showing. `gpuMs`: the GPU time of the
-    /// latest frame measured (0 when unknown), for the Timeline.
-    void Refresh(bool consoleShown, bool profilerShown, float gpuMs = 0.0F);
+    /// Flushes the bounded log buffer and refreshes console/profiler widgets only when shown.
+    /// The log sink and the profiler's sample history keep running while their panel is hidden.
+    void Refresh(bool logShown, bool consoleShown, bool profilerShown, float gpuMs = 0.0F);
 
     /// A message as the sink received it (any thread), waiting for the next refresh.
     struct LogLine final {
         Debug::LogLevel level = Debug::LogLevel::Info;
+        std::time_t timestamp{};
         std::string category;
         std::string text;
     };

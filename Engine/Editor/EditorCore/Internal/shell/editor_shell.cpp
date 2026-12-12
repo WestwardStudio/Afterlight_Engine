@@ -1731,7 +1731,8 @@ void EditorShell::Frame() {
         if (m_dockVisible && page == 0) {
             m_assetTable.Refresh();
         }
-        m_dockPanels.Refresh(m_dockVisible && page == 2, m_dockVisible && page == 3, m_host.GpuFrameMs());
+        m_dockPanels.Refresh(m_dockVisible && page == 1, m_dockVisible && page == 2,
+                             m_dockVisible && page == 3, m_host.GpuFrameMs());
     }
     // The Entity Editor's window follows the entity session; its panels read the entity's document.
     m_entityEditor.Sync();

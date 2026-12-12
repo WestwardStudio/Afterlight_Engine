@@ -2652,6 +2652,13 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             });
     }
 
+    // Use the same variant for pass dependencies and recording. The lean, fog-free shader
+    // has no cascade samplers; MainColor still keeps the normal scene shadow dependencies.
+    const bool leanToneMapping =
+        m_impl->toneMappingLeanProgram != nullptr && m_impl->toneMappingLeanProgram->IsValid() &&
+        m_impl->toneMappingLeanAllowed && !m_impl->environmentFrame.fogEnabled &&
+        m_impl->fogVolumeCount == 0U;
+    const bool toneMappingReadsShadows = shadowsReady && !leanToneMapping;
     // The default framebuffer is an external presentation surface, not a TextureHandle; the
     // scene color, depth, shadow cascades, and active post-process targets are declared explicitly
     // as Read dependencies while this unified pass writes that external output.
@@ -2661,7 +2668,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         RenderGraphResourceUse{toneMappingColorResource, RenderGraphResourceAccess::Read};
     toneMappingResources[toneMappingResourceCount++] =
         RenderGraphResourceUse{depthResource, RenderGraphResourceAccess::Read};
-    if (shadowsReady) {
+    if (toneMappingReadsShadows) {
         for (const RenderGraphResourceHandle shadowResource : shadowResources) {
             toneMappingResources[toneMappingResourceCount++] =
                 RenderGraphResourceUse{shadowResource, RenderGraphResourceAccess::Read};
@@ -2694,7 +2701,8 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         "ToneMapping",
         std::span<const RenderGraphResourceUse>{toneMappingResources.data(), toneMappingResourceCount},
         [this, toneMappingColorTexture, inverseProjection, previousMotionBlurViewProjection, motionBlurHistoryReady,
-         shadowsReady, isOrthographic, orthoHalfHeight, sunDiscActive, capturingProbe, hasPostOverride,
+         shadowsReady, leanToneMapping, toneMappingReadsShadows, isOrthographic, orthoHalfHeight,
+         sunDiscActive, capturingProbe, hasPostOverride,
          ssaoActive, contactShadowActive, ssrActive, bloomActive, froxelFogActive,
          depthNdcScale, depthNdcBias, projA, projB, invProjX, invProjY, fastDepthReconstruct,
          &lightSpaceMatrices, &cascadeSplits](
@@ -2702,12 +2710,6 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             if (!m_impl->toneMappingProgram->IsValid()) {
                 return;
             }
-            // Fog is the only block the lean variant compiles out, so a fog-free frame gets the
-            // same math with far fewer registers; an unusable lean program falls back to full.
-            const bool leanToneMapping =
-                m_impl->toneMappingLeanProgram != nullptr && m_impl->toneMappingLeanProgram->IsValid() &&
-                m_impl->toneMappingLeanAllowed && !m_impl->environmentFrame.fogEnabled &&
-                m_impl->fogVolumeCount == 0U;
             const auto& toneMappingProgram =
                 leanToneMapping ? m_impl->toneMappingLeanProgram : m_impl->toneMappingProgram;
             m_impl->lastFrameDiagnostics.toneMappingPassRecorded = true;
@@ -2968,7 +2970,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             if (m_impl->shadowPointSampler != kInvalidSamplerHandle) {
                 commandBuffer.BindSampler(m_impl->shadowPointSampler, 1U);
             }
-            if (shadowsReady) {
+            if (toneMappingReadsShadows) {
                 for (std::size_t cascadeIndex = 0; cascadeIndex < kShadowCascadeCount; ++cascadeIndex) {
                     const std::uint32_t slot =
                         kShadowCascadeFirstTextureSlot + static_cast<std::uint32_t>(cascadeIndex);

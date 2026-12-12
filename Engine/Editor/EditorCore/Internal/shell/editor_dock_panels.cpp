@@ -57,6 +57,7 @@ public:
     void Write(const Debug::LogMessage& message) override {
         EditorDockPanels::LogLine line;
         line.level = message.level;
+        line.timestamp = std::chrono::system_clock::to_time_t(message.timestamp);
         line.category = message.category;
         line.text = message.message;
         if (message.sourceFile != nullptr && message.sourceLine > 0) {
@@ -206,7 +207,6 @@ prism::Ref<prism::Widget> EditorDockPanels::BuildOutputLog() {
     auto page = prism::vbox();
     page->add(Bar(row));
     page->add(m_log, prism::Slot{1.0F});
-    PullLog();
     return page;
 }
 
@@ -230,6 +230,7 @@ void EditorDockPanels::UpdateLogCounts() {
 }
 
 void EditorDockPanels::PullLog() {
+    if (!m_log) return;
     std::deque<LogLine> lines;
     std::uint64_t dropped = 0U;
     {
@@ -237,28 +238,19 @@ void EditorDockPanels::PullLog() {
         lines.swap(m_logBuffer->pending);
         dropped = m_logBuffer->dropped;
     }
-    if (!m_log) {
-        // Not built yet: keep them for when it is.
-        if (!lines.empty()) {
-            const std::lock_guard<std::mutex> lock(m_logBuffer->mutex);
-            for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
-                m_logBuffer->pending.push_front(std::move(*it));
-            }
-        }
-        return;
-    }
-    if (lines.empty() && dropped == m_logDroppedShown) {
-        return;
-    }
-    const bool follow = m_log->atBottom();
-    for (LogLine& line : lines) {
-        m_log->add(ToPrismLevel(line.level), std::move(line.text), std::move(line.category));
-    }
+    if (lines.empty() && dropped == m_logDroppedShown) return;
     m_logDroppedShown = dropped;
-    if (follow) {
-        m_log->scrollToEnd();
+    if (lines.empty()) {
+        UpdateLogCounts();
+        return;
     }
-    UpdateLogCounts();
+    std::vector<prism::LogView::Message> messages;
+    messages.reserve(lines.size());
+    for (LogLine& line : lines) {
+        messages.push_back({ToPrismLevel(line.level), std::move(line.text),
+                            std::move(line.category), line.timestamp});
+    }
+    m_log->addBatch(messages);
 }
 
 // --------------------------------------------------------------------------------------- console
@@ -592,8 +584,11 @@ void EditorDockPanels::FeedTimeline(const bool shown, const float gpuMs) {
     m_timeline->pushFrame(std::move(frame), refreshChart);
 }
 
-void EditorDockPanels::Refresh(const bool consoleShown, const bool profilerShown, const float gpuMs) {
-    PullLog();
+void EditorDockPanels::Refresh(const bool logShown, const bool consoleShown, const bool profilerShown,
+                               const float gpuMs) {
+    if (logShown) {
+        PullLog();
+    }
     FeedTimeline(profilerShown, gpuMs);
     if (consoleShown) {
         RefreshConsole();

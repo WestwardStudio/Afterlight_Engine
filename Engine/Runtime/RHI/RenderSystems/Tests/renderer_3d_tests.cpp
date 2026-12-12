@@ -929,6 +929,55 @@ TEST_F(Renderer3DTest, ScreenSpaceReflectionsDisabledRecordsNoPass) {
     EXPECT_FALSE(renderer3D->GetLastFrameDiagnostics().ssrPassRecorded);
 }
 
+TEST_F(Renderer3DTest, FogFreeToneMappingDoesNotBindDirectionalShadowSamplers) {
+    const Scene::Entity cameraEntity = MakeCameraEntity();
+    const auto mesh = assetDatabase.Register("lean_tone_mesh.asset");
+    const auto material = assetDatabase.Register("lean_tone_material.astd");
+    MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, mesh, material);
+    const Scene::Entity sun = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, sun, Scene::TransformComponent{});
+    Scene::DirectionalLight3DObjectDefinition definition{};
+    definition.emitter.shadowEnabled = true;
+    Scene::ApplyDirectionalLight3DObjectDefinition(entityManager, sun, definition);
+    sceneGraph.Update(entityManager);
+    WaitUntilAssetsReady(mesh, material);
+    WaitUntilShadowProgramReady();
+
+    const TextureHandle output = renderDevice.CreateTexture(
+        TextureDesc{kTargetWidth, kTargetHeight, TextureFormat::RGBA8Unorm, 1});
+    ASSERT_NE(output, kInvalidTextureHandle);
+    const auto capture = [&] {
+        renderer3D->RenderFrameToTarget(entityManager, cameraEntity, output, kInvalidTextureHandle,
+                                        kTargetWidth, kTargetHeight);
+        std::array<std::size_t, 2> samplerCounts{}; // scene passes, then final composite
+        bool presenting = false;
+        for (const RecordedCommand& command : renderDevice.GetLastSubmittedCommands()) {
+            if (const auto* begin = std::get_if<BeginRenderPassCommand>(&command)) {
+                presenting = begin->desc.colorAttachment == output;
+            } else if (std::holds_alternative<EndRenderPassCommand>(command)) {
+                presenting = false;
+            } else if (const auto* sampler = std::get_if<BindSamplerCommand>(&command);
+                       sampler != nullptr && sampler->slot >= 3U && sampler->slot < 6U) {
+                ++samplerCounts[presenting ? 1U : 0U];
+            }
+        }
+        return samplerCounts;
+    };
+
+    const auto lean = capture();
+    ASSERT_TRUE(renderer3D->GetLastFrameDiagnostics().toneMappingPassRecorded);
+    EXPECT_GT(lean[0], 0U);
+    EXPECT_EQ(lean[1], 0U);
+
+    Scene::WorldEnvironment3DComponent fog{};
+    fog.fogEnabled = true;
+    entityManager.AddComponent<Scene::WorldEnvironment3DComponent>(entityManager.CreateEntity(), fog);
+    const auto full = capture();
+    ASSERT_TRUE(renderer3D->GetLastFrameDiagnostics().toneMappingPassRecorded);
+    EXPECT_GT(full[0], 0U);
+    EXPECT_EQ(full[1], 3U);
+}
+
 TEST_F(Renderer3DTest, VolumetricFogUniformsReachToneMappingPass) {
     const Scene::Entity cameraEntity = MakeCameraEntity();
     const Scene::Entity environmentEntity = entityManager.CreateEntity();
