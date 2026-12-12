@@ -22,26 +22,35 @@ completion or timeout. Do not use this tool for workloads that deliberately daem
 `frame_report.py` measures frame time rather than process runtime. The engine writes one CSV
 row per frame when `AE_FRAME_TRACE` names a path (bounded by `AE_FRAME_TRACE_MAX`, default
 20000 rows, written once at shutdown); the tool runs the command, collects those rows and
-reports p50/p95/p99, 1% low FPS and hitches over 2x the median, split by update, late update
-and render.
+reports p50/p95/p99, 1% low FPS and hitches over 2x the median. The FPS and hitch gates
+use raw monotonic intervals between frame starts, including pacing and waits; the first frame
+has no interval. The separate `frame_ms` and update/late update/render data measure CPU-side
+work. Neither is a hardware GPU or display-present timestamp. Older traces still report work
+times but cannot pass interval gates.
 
 ```sh
 python3 Engine/Tools/performance/frame_report.py --runs 3 --warmup-frames 60 --min-fps 60 \
   --output /tmp/frame-time.json -- build/Engine/App/ae_runtime --headless --frames 1200
 python3 Engine/Tools/performance/frame_report.py --runs 1 --output /tmp/after.json \
-  --baseline /tmp/before.json --max-regression-percent 10 -- <command>
+  --workload floor-cube-mobile-gl-957x288 --baseline /tmp/before.json --max-regression-percent 10 -- <command>
 ```
 
 `--warmup-frames` drops startup frames (shader compilation, asset streaming) so the percentiles
-describe steady state. Compare reports from the same build configuration, machine and workload;
+describe steady state. Before comparing, first generate a passing reference with the same
+`--workload` and no `--baseline`. Use a workload name including the scene, verified effective
+profile, backend and viewport dimensions. A different name, platform, invalid baseline or a
+legacy report cannot pass the regression gate. The name is supplied by the test runner, not
+auto-detected. Compare reports from the same build configuration and machine;
 the null render device measures CPU frame cost only and software GL measures neither GPU nor
 device behaviour.
 
-## Comparing the Level viewport on Mobile and Forward+
+## Comparing the Level viewport on Compatibility, Mobile, and Forward+
 
 Use the same empty level and small built-in primitive scene (plane, box, one directional light
 with shadows, and a camera), one saved camera/viewpoint, the same viewport dimensions, and a fixed
-display/power mode. Record the **effective** renderer profile and the graphics backend separately.
+display/power mode. Record the requested profile, the **effective** profile and the graphics
+backend separately. A fallback run belongs to its effective profile. It is not a pass on the
+requested profile. Track the sustained runs for each device and profile independently.
 For a synthetic desktop test, the editor's `--prism-demo-object` adds a box and directional light;
 `--prism-demo-grid 16` adds an overlapping-geometry stress case. Do not compare either synthetic
 case with an empty scene and attribute the whole difference to shadows.
@@ -63,7 +72,7 @@ case with an empty scene and attribute the whole difference to shadows.
    Adreno, Android Mali, and desktop Forward+ results separate. Record p50/p95/p99 separately for
    each warmed workload and repeat a sustained run before interpreting peak FPS.
 
-Verify with the same manipulation sequence on both profiles: orbit; show grid and selection;
+Verify with the same manipulation sequence on all three profiles: orbit; show grid and selection;
 toggle the comparison switch on and off; move a dock divider; return to Play-in-Editor and check
 that the HUD still overlays the resolved view. Check Android on physical devices; software GL and
 headless tests do not predict mobile GPU frame rates.
