@@ -531,6 +531,16 @@ constexpr std::array<float, 4> kDefaultSceneClearColor{0.050F, 0.050F, 0.050F, 1
                : TextureFormat::RGBA8Unorm;
 }
 constexpr std::size_t kShadowCascadeCount = 3;
+constexpr std::uint32_t kMobileShadowMapResolution = 512U;
+
+[[nodiscard]] constexpr std::size_t ShadowCascadeBudget(Platform::RendererProfile profile) noexcept {
+    switch (profile) {
+    case Platform::RendererProfile::Compatibility: return 0U;
+    case Platform::RendererProfile::Mobile: return 2U;
+    case Platform::RendererProfile::ForwardPlus: return kShadowCascadeCount;
+    }
+    return 0U;
+}
 constexpr std::uint32_t kShadowCascadeFirstTextureSlot = kShadowMapTextureSlot;
 constexpr std::uint32_t kReflectionProbeFirstTextureSlot = 6U;
 constexpr std::uint32_t kReflectionProbeSecondaryTextureSlot = 7U;
@@ -964,8 +974,9 @@ constexpr std::array<std::uint8_t, 4> kFlatNormalPixel{0x80, 0x80, 0xFF, 0xFF};
 }
 
 [[nodiscard]] inline bool AreShadowMapTargetsValid(
-    const std::array<TextureHandle, kShadowCascadeCount>& shadowMapTargets) noexcept {
-    return std::all_of(shadowMapTargets.cbegin(), shadowMapTargets.cend(),
+    const std::array<TextureHandle, kShadowCascadeCount>& shadowMapTargets,
+    const std::size_t cascadeCount) noexcept {
+    return std::all_of(shadowMapTargets.cbegin(), shadowMapTargets.cbegin() + cascadeCount,
                        [](const TextureHandle target) { return target != kInvalidTextureHandle; });
 }
 
@@ -2324,17 +2335,19 @@ struct Renderer3D::Impl {
         }
     }
 
-    void EnsureShadowMapResolution(const std::uint32_t requestedResolution) {
-        const std::uint32_t clamped = std::clamp(requestedResolution, 256U, 4096U);
-        if (clamped == shadowMapResolution && AreShadowMapTargetsValid(shadowMapTargets)) {
-            return;
+    void ConfigureShadowMapTargets(const std::uint32_t resolution, const std::size_t cascadeCount) {
+        for (std::size_t index = 0; index < shadowMapTargets.size(); ++index) {
+            TextureHandle& target = shadowMapTargets[index];
+            if (index >= cascadeCount || resolution != shadowMapResolution) {
+                DestroyTextureIfValid(renderDevice, target);
+                target = kInvalidTextureHandle;
+            }
+            if (index < cascadeCount && target == kInvalidTextureHandle) {
+                target = renderDevice.CreateTexture(
+                    TextureDesc{resolution, resolution, TextureFormat::Depth32Float, 1});
+            }
         }
-        for (TextureHandle& target : shadowMapTargets) {
-            DestroyTextureIfValid(renderDevice, target);
-            target = renderDevice.CreateTexture(
-                TextureDesc{clamped, clamped, TextureFormat::Depth32Float, 1});
-        }
-        shadowMapResolution = clamped;
+        shadowMapResolution = resolution;
     }
 
     [[nodiscard]] Shader::ShaderProgramStagesDesc MakeLitStagesDescForProfile(
@@ -5212,7 +5225,11 @@ struct Renderer3D::Impl {
             }
             frameUniformUploadedPrograms.push_back(&program);
         }
-        program.SetInt("uDisableReceiveShadows", material.receiveShadows ? 0 : 1);
+        const bool shadowsDisabled =
+            rendererProfileResolution.effective == Platform::RendererProfile::Compatibility ||
+            (rendererProfileResolution.effective == Platform::RendererProfile::Mobile &&
+             frameUniforms.cascadeCount == 0 && frameUniforms.shadowAtlasTexture == kInvalidTextureHandle);
+        program.SetInt("uDisableReceiveShadows", material.receiveShadows && !shadowsDisabled ? 0 : 1);
         program.SetVector3("uAlbedoColor", Math::ToVector3(material.albedoColor));
         program.SetFloat("uMetallic", material.metallic);
         program.SetFloat("uRoughness", material.roughness);
@@ -5295,9 +5312,8 @@ struct Renderer3D::Impl {
                                  const FrameUniforms& frameUniforms,
                                  ICommandBuffer& commandBuffer) {
         if (frameUniforms.cascadeCount > 0) {
-            // kShadowMapTextureSlot aliases cascade 0 (slot 3), so binding the 3 cascade slots
-            // covers both legacy single-map and three-cascade lookups without duplicate binds.
-            for (std::size_t cascadeIndex = 0; cascadeIndex < kShadowCascadeCount; ++cascadeIndex) {
+            // kShadowMapTextureSlot aliases cascade 0 (slot 3); bind only the active maps.
+            for (std::int32_t cascadeIndex = 0; cascadeIndex < frameUniforms.cascadeCount; ++cascadeIndex) {
                 const std::uint32_t slot =
                     kShadowCascadeFirstTextureSlot + static_cast<std::uint32_t>(cascadeIndex);
                 commandBuffer.BindTexture(shadowMapTargets[cascadeIndex], slot);

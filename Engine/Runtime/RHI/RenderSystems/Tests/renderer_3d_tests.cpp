@@ -5659,6 +5659,74 @@ TEST_F(Renderer3DTest, SetRendererProfile_MobilePostOverrideWorksWithoutResizing
     EXPECT_FALSE(renderer3D->GetLastFrameDiagnostics().ssaoPassRecorded);
 }
 
+TEST_F(Renderer3DTest, SetRendererProfile_ShadowBudgetFollowsEffectiveProfile) {
+    using Profile = Platform::RendererProfile;
+    const Scene::Entity camera = MakeCameraEntity();
+    const auto meshGuid = assetDatabase.Register("profile_shadow_mesh.aemodel");
+    const auto materialGuid = assetDatabase.Register("profile_shadow_material.aemat");
+    MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, meshGuid, materialGuid);
+    Scene::LightComponent sun{Math::Color{1.0F, 1.0F, 1.0F}, 3.0F};
+    MakeLightEntity(sun);
+    WaitUntilAssetsReady(meshGuid, materialGuid);
+    WaitUntilShadowProgramReady();
+
+    std::vector<TextureHandle> previousMaps;
+    const auto checkProfile = [&](const Profile profile, const std::int32_t count,
+                                  const std::uint32_t resolution, const std::int32_t filter) {
+        SCOPED_TRACE(static_cast<int>(profile));
+        renderer3D->SetRendererProfile(profile);
+        ASSERT_EQ(renderer3D->GetRendererProfileResolution().effective, profile);
+        if (profile == Profile::Compatibility) {
+            for (const auto map : previousMaps) {
+                TextureDesc retired{};
+                EXPECT_NE(renderDevice.GetTextureDesc(map, retired), RenderOperationResult::Success);
+            }
+            PostProcessSettings settings;
+            settings.contactShadowsEnabled = true;
+            renderer3D->SetPostProcessSettings(settings);
+        }
+        PrimeMaterialProgram(*renderer3D, camera);
+        renderer3D->RenderFrame(entityManager, camera);
+        const auto& commands = renderDevice.GetLastSubmittedCommands();
+        previousMaps.clear();
+        for (const auto& command : commands) {
+            const auto* pass = std::get_if<BeginRenderPassCommand>(&command);
+            if (pass == nullptr || pass->desc.colorAttachment != kInvalidTextureHandle ||
+                pass->desc.depthAttachment == kInvalidTextureHandle) {
+                continue;
+            }
+            TextureDesc desc{};
+            ASSERT_EQ(renderDevice.GetTextureDesc(pass->desc.depthAttachment, desc),
+                      RenderOperationResult::Success);
+            EXPECT_EQ(desc.width, resolution);
+            EXPECT_EQ(desc.height, resolution);
+            previousMaps.push_back(pass->desc.depthAttachment);
+        }
+        EXPECT_EQ(previousMaps.size(), static_cast<std::size_t>(count));
+        const auto intUniform = [&](std::string_view name) -> std::optional<std::int32_t> {
+            for (const auto& command : commands) {
+                const auto* uniform = std::get_if<SetUniformIntCommand>(&command);
+                if (uniform != nullptr && uniform->name == name) {
+                    return uniform->value;
+                }
+            }
+            return std::nullopt;
+        };
+        EXPECT_EQ(intUniform("uShadowCascadeCount"), count);
+        EXPECT_EQ(intUniform("uShadowPcfKernelRadius"), filter);
+        EXPECT_EQ(intUniform("uDisableReceiveShadows"), count == 0 ? 1 : 0);
+        if (profile == Profile::Compatibility) {
+            EXPECT_FALSE(renderer3D->GetLastFrameDiagnostics().contactShadowPassRecorded);
+        }
+    };
+
+    checkProfile(Profile::ForwardPlus, 3, 2048U, 2);
+    checkProfile(Profile::Compatibility, 0, 0U, 0);
+    checkProfile(Profile::Mobile, 2, 512U, 0);
+    checkProfile(Profile::Compatibility, 0, 0U, 0);
+    checkProfile(Profile::ForwardPlus, 3, 2048U, 2);
+}
+
 TEST_F(Renderer3DTest, SetRendererProfile_SwitchesProfilesAndDisablesHeavyPassesInCompatibility) {
     const Scene::Entity cameraEntity = MakeCameraEntity();
     WaitUntilShadowProgramReady();
