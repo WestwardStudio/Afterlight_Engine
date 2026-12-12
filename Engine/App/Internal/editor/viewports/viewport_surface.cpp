@@ -663,6 +663,22 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         return true;
     }
 
+    // Check errors only on the allocation path, never in the steady viewport loop. GLES
+    // can leave an FBO complete with its previous image after a storage call fails.
+    const auto storageSucceeded = [](const char* const label) {
+        bool ok = true;
+        for (int index = 0; index < 8; ++index) {
+            const GLenum error = glGetError();
+            if (error == GL_NO_ERROR) {
+                break;
+            }
+            ok = false;
+            AE_ERROR("ae_editor_app: {} (GL error 0x{:04X})", label, static_cast<unsigned>(error));
+        }
+        return ok;
+    };
+    static_cast<void>(storageSucceeded("pending GL error before viewport allocation"));
+
     // A splitter drag can change the viewport dimensions every frame. Keep the framebuffer,
     // texture and renderbuffer objects alive when the attachment layout is unchanged; resize
     // their storage in place instead of deleting and recreating every GL object on each pixel
@@ -728,10 +744,11 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
             msaaComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
 
+        const bool storageOk = storageSucceeded("viewport storage reallocation failed");
         restoreBindings();
-        if (!sceneComplete || !resolveComplete || !msaaComplete) {
-            AE_ERROR("ae_editor_app: resized viewport framebuffer incomplete (scene={}, resolve={}, msaa={})",
-                     sceneComplete, resolveComplete, msaaComplete);
+        if (!storageOk || !sceneComplete || !resolveComplete || !msaaComplete) {
+            AE_ERROR("ae_editor_app: viewport resize rejected (storage={}, scene={}, resolve={}, msaa={})",
+                     storageOk, sceneComplete, resolveComplete, msaaComplete);
             DestroyFramebuffers();
             return false;
         }
@@ -740,9 +757,11 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         return true;
     }
 
-    m_framebufferWidth = width;
-    m_framebufferHeight = height;
-    m_allocatedMsaaSamples = targetSamples;
+    const auto publishDimensions = [&] {
+        m_framebufferWidth = width;
+        m_framebufferHeight = height;
+        m_allocatedMsaaSamples = targetSamples;
+    };
 
     if (targetSamples > 1) {
         glGenFramebuffers(1, &m_msaaFbo);
@@ -756,8 +775,9 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         glRenderbufferStorageMultisample(GL_RENDERBUFFER, static_cast<GLsizei>(targetSamples), GL_DEPTH24_STENCIL8,
                                          width, height);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_msaaDepthRb);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            AE_ERROR("ae_editor_app: viewport MSAA framebuffer incomplete");
+        const bool msaaComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (!storageSucceeded("viewport MSAA storage allocation failed") || !msaaComplete) {
+            AE_ERROR("ae_editor_app: viewport MSAA allocation rejected");
             restoreBindings();
             DestroyFramebuffers();
             return false;
@@ -780,8 +800,9 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_sceneDepthRb);
     }
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        AE_ERROR("ae_editor_app: viewport scene framebuffer incomplete");
+    const bool sceneComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (!storageSucceeded("viewport scene storage allocation failed") || !sceneComplete) {
+        AE_ERROR("ae_editor_app: viewport scene target allocation rejected");
         restoreBindings();
         DestroyFramebuffers();
         return false;
@@ -789,6 +810,7 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
 
     if (!wantResolve) {
         restoreBindings();
+        publishDimensions();
         return true;
     }
 
@@ -803,12 +825,15 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_resolveColorTexture, 0);
     const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    const bool resolveStorageOk = storageSucceeded("viewport post-AA storage allocation failed");
     restoreBindings();
-    if (!complete) {
-        AE_ERROR("ae_editor_app: viewport resolve framebuffer incomplete");
+    if (!resolveStorageOk || !complete) {
+        AE_ERROR("ae_editor_app: viewport resolve allocation rejected");
         DestroyFramebuffers();
+        return false;
     }
-    return complete;
+    publishDimensions();
+    return true;
 }
 
 void ViewportSurface::DestroyFramebuffers() {

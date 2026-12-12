@@ -1898,6 +1898,10 @@ void EditorShell::Frame() {
                 view.textureHeight = used.y;
                 views.push_back(view);
                 m_lastView = view;
+            } else {
+                // Failed resize/render can retire the old texture. Do not replay its GL
+                // name on the next warm-up frame or while another editor has focus.
+                m_lastView = {};
             }
         }
     }
