@@ -616,8 +616,12 @@ std::uintptr_t MeshThumbnailRenderer::RenderThumbnail(const Asset::MeshAsset& me
     while (glGetError() != GL_NO_ERROR) {
     }
 
-    GLint previousFramebuffer = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+    // The preview may bind both targets for scratch rendering and resolve. The caller's
+    // read source can differ from its draw target, so save and restore them independently.
+    GLint previousReadFramebuffer = 0;
+    GLint previousDrawFramebuffer = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
     GLint previousRenderbuffer = 0;
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
     GLint previousViewport[4] = {0, 0, 0, 0};
@@ -914,7 +918,8 @@ std::uintptr_t MeshThumbnailRenderer::RenderThumbnail(const Asset::MeshAsset& me
         gl.table.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
     }
 
-    gl.table.glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFramebuffer));
+    gl.table.glBindFramebuffer(kReadFramebuffer, static_cast<GLuint>(previousReadFramebuffer));
+    gl.table.glBindFramebuffer(kDrawFramebuffer, static_cast<GLuint>(previousDrawFramebuffer));
     gl.table.glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
     glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
     gl.table.glUseProgram(static_cast<GLuint>(previousProgram));
