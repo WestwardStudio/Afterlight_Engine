@@ -1725,8 +1725,12 @@ void EditorShell::Frame() {
         RefreshOutliner();
         RefreshDetails();
         RefreshToolbar();
-        m_assetTable.Refresh();
         const int page = m_dockPages ? m_dockPages->activeIndex() : 0;
+        // Rebuilding hidden asset tiles can read GPU thumbnail textures back to the UI thread.
+        // Keep file watching/imports independent; the visible browser catches up on reveal.
+        if (m_dockVisible && page == 0) {
+            m_assetTable.Refresh();
+        }
         m_dockPanels.Refresh(m_dockVisible && page == 2, m_dockVisible && page == 3, m_host.GpuFrameMs());
     }
     // The Entity Editor's window follows the entity session; its panels read the entity's document.

@@ -3024,6 +3024,8 @@ private:
     /// loaded as a mesh asset or has no vertices/indices - callers should fall back to the
     /// generic per-type icon in that case.
     [[nodiscard]] std::uintptr_t GetMeshThumbnail(const std::filesystem::path& relativePath);
+    /// Version of this image, independent of other meshes (GL texture names can be reused).
+    [[nodiscard]] std::uint64_t GetMeshThumbnailRevision(const std::filesystem::path& relativePath) const;
     void ClearMeshThumbnailCache() noexcept;
     /// Returns a GL texture id previewing relativePath's material: its albedo, normal,
     /// metallic-roughness, occlusion and emissive inputs shaded with a physically based model on a
@@ -3360,6 +3362,7 @@ private:
     /// picture that could not be drawn yet (an import still running) is tried again.
     struct MeshThumbnailEntry final {
         std::uintptr_t texture = 0U;
+        std::uint64_t revision = 0U;
         /// The files the picture was drawn from, and when each was last written then.
         std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> sources;
         std::chrono::steady_clock::time_point checkedAt{};
@@ -3369,8 +3372,7 @@ private:
     /// The last animation pose shown on a model in the Entity Editor, by bone name, keyed by the
     /// model's file name. Entity and character thumbnails stand in it instead of the rest pose.
     std::map<std::string, std::unordered_map<std::string, Scene::SkeletonBonePose>> m_thumbnailPoses;
-    /// Bumped whenever a mesh picture is drawn again or the pictures are dropped: views that copy
-    /// pictures by texture id copy again (an id can be reused for a new picture).
+    /// Bumped when mesh pictures change so the listing refreshes; each cache entry versions its own pixels.
     std::uint64_t m_meshThumbnailGeneration = 0U;
     /// Content-derived thumbnail textures for Asset Table material entries, rendered on demand
     /// by m_materialThumbnailRenderer. Same caching contract as m_textureThumbnailCache, plus

@@ -1049,10 +1049,10 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
                 }
                 MeshThumbnailEntry ready;
                 ready.texture = texture;
+                ready.revision = ++m_meshThumbnailGeneration;
                 ready.sources = std::move(payload->sources);
                 ready.checkedAt = std::chrono::steady_clock::now();
                 m_meshThumbnailCache.insert_or_assign(cacheKey, std::move(ready));
-                ++m_meshThumbnailGeneration;
                 EditorUiAssets::DeleteDynamicTexture(oldTexture);
             });
         });
@@ -1071,6 +1071,11 @@ std::uintptr_t Editor::GetMeshThumbnail(const std::filesystem::path& relativePat
     m_meshThumbnailRequests.insert_or_assign(cacheKey, request);
     const auto current = m_meshThumbnailCache.find(cacheKey);
     return current != m_meshThumbnailCache.end() ? current->second.texture : 0U;
+}
+
+std::uint64_t Editor::GetMeshThumbnailRevision(const std::filesystem::path& relativePath) const {
+    const auto cached = m_meshThumbnailCache.find(relativePath.generic_string());
+    return cached == m_meshThumbnailCache.end() ? 0U : cached->second.revision;
 }
 
 void Editor::ClearMeshThumbnailCache() noexcept {
