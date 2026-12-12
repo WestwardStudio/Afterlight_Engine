@@ -2808,7 +2808,7 @@ void EditorAssetTable::BeginDrag(const std::size_t entryIndex) {
 
 const EditorAssetTable::Preview* EditorAssetTable::PreviewFor(
     const Asset::ProjectFileEntry& entry, const ItemType type) {
-    std::uintptr_t texture = 0U;
+    ThumbnailTexture texture;
     std::uint64_t generation = m_editor.m_meshThumbnailGeneration;
     bool renderTarget = false;
     switch (type) {
@@ -2855,18 +2855,20 @@ const EditorAssetTable::Preview* EditorAssetTable::PreviewFor(
             break;
         default: return nullptr;
     }
-    if (texture == 0U) {
+    if (texture.id == 0U) {
         return nullptr;
     }
     Preview& preview = m_previews[entry.relativePath.generic_string()];
-    if (preview.texture == texture && preview.generation == generation && !preview.pixels.empty()) {
+    if (preview.texture == texture.id && preview.generation == generation && !preview.pixels.empty()) {
         return &preview;
     }
     // Read the engine's GL texture back once; PRISM draws CPU-side pixels.
-    if (!ReadTexturePixels(texture, renderTarget, preview.width, preview.height, preview.pixels)) {
+    if (!ReadTexturePixels(texture.id, texture.width, texture.height, renderTarget, preview.pixels)) {
         return nullptr;
     }
-    preview.texture = texture;
+    preview.texture = texture.id;
+    preview.width = texture.width;
+    preview.height = texture.height;
     preview.generation = generation;
     return &preview;
 }
