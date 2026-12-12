@@ -2,6 +2,7 @@
 
 
 #include "material_thumbnail_renderer.h"
+#include "thumbnail_scratch_target.h"
 
 #include <algorithm>
 #include <array>
@@ -711,6 +712,8 @@ struct MaterialThumbnailRenderer::GlState {
     GLuint resolveFramebuffer = 0U;
     int scratchWidth = 0;
     int scratchHeight = 0;
+    int scratchColorWidth = 0;
+    int scratchColorHeight = 0;
 };
 
 namespace {
@@ -729,46 +732,6 @@ void SetBlendFactors(const MaterialThumbnailRenderer::GlState& gl, const GLenum 
     }
 }
 
-/// Creates (once) and resizes (as needed) the scratch framebuffer + depth-renderbuffer (+ optional
-/// supersampled color texture & resolve framebuffer) reused by every RenderThumbnail() call.
-[[nodiscard]] bool EnsureScratchTarget(MaterialThumbnailRenderer::GlState& gl, const int width,
-                                          const int height, const bool supersample) noexcept {
-    const bool firstTime = gl.scratchFramebuffer == 0U;
-    if (firstTime) {
-        gl.table.glGenFramebuffers(1, &gl.scratchFramebuffer);
-        gl.table.glGenRenderbuffers(1, &gl.scratchDepthRenderbuffer);
-        if (gl.scratchFramebuffer == 0U || gl.scratchDepthRenderbuffer == 0U) {
-            return false;
-        }
-    }
-    if (supersample && gl.resolveFramebuffer == 0U) {
-        gl.table.glGenFramebuffers(1, &gl.resolveFramebuffer);
-        glGenTextures(1, &gl.scratchColorTexture);
-        if (gl.resolveFramebuffer == 0U || gl.scratchColorTexture == 0U) {
-            return false;
-        }
-    }
-    if (firstTime || gl.scratchWidth != width || gl.scratchHeight != height) {
-        gl.table.glBindRenderbuffer(GL_RENDERBUFFER, gl.scratchDepthRenderbuffer);
-        gl.table.glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
-        if (supersample && gl.scratchColorTexture != 0U) {
-            glBindTexture(GL_TEXTURE_2D, gl.scratchColorTexture);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        }
-        gl.scratchWidth = width;
-        gl.scratchHeight = height;
-    }
-    if (firstTime) {
-        gl.table.glBindFramebuffer(GL_FRAMEBUFFER, gl.scratchFramebuffer);
-        gl.table.glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
-                                           gl.scratchDepthRenderbuffer);
-    }
-    return true;
-}
 
 /// Box-filters `source` down to `targetWidth` x `targetHeight` into `outPixels`. Every source
 /// pixel contributes to exactly the target pixel it covers (integer area ranges), which keeps a
@@ -1242,7 +1205,7 @@ std::uintptr_t MaterialThumbnailRenderer::RenderThumbnail(const Asset::MaterialA
     const bool supersample = gl.table.glBlitFramebuffer != nullptr && width <= 1024 && height <= 1024;
     const int renderWidth = supersample ? width * 2 : width;
     const int renderHeight = supersample ? height * 2 : height;
-    bool succeeded = EnsureScratchTarget(gl, renderWidth, renderHeight, supersample);
+    bool succeeded = Detail::EnsureThumbnailScratchTarget(gl, renderWidth, renderHeight, supersample);
 
     GLuint colorTexture = 0U;
     if (succeeded) {
