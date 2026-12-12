@@ -10,6 +10,7 @@
 #include "scalar.h"
 #include "vector3.h"
 #include "gl_render_device.h"
+#include "renderer_3d.h"
 #include "i_renderer_3d.h"
 #include "render_resource_descs.h"
 #include "camera_component.h"
@@ -245,7 +246,8 @@ void EditorMeshLayer::DestroyTargets() {
 
 EditorMeshLayerResult EditorMeshLayer::Render(const ae::camera::OrbitCamera& camera,
                                                        const std::uint32_t width, const std::uint32_t height,
-                                                       const std::optional<AE::Scene::Entity> gameCameraOverride) {
+                                                       const std::optional<AE::Scene::Entity> gameCameraOverride,
+                                                       const std::optional<AE::Math::Vector2> screenUiExtent) {
     if (width == 0U || height == 0U || !EnsureTargets(width, height)) {
         return {};
     }
@@ -289,8 +291,14 @@ EditorMeshLayerResult EditorMeshLayer::Render(const ae::camera::OrbitCamera& cam
     }
     // Resolve color only. The surrounding viewport samples the renderer's actual scene depth
     // through GetLastSceneDepth(); tone mapping does not write that depth to its output.
-    renderer.RenderFrameToTarget(entityManager, renderCameraEntity, colorTarget_,
-                                 AE::Render::kInvalidTextureHandle, width, height);
+    auto* const sceneRenderer = dynamic_cast<AE::Render::Renderer3D*>(&renderer);
+    if (screenUiExtent.has_value() && sceneRenderer != nullptr) {
+        sceneRenderer->RenderFrameToTargetWithUiExtent(entityManager, renderCameraEntity, colorTarget_,
+                                                        width, height, *screenUiExtent);
+    } else {
+        renderer.RenderFrameToTarget(entityManager, renderCameraEntity, colorTarget_,
+                                     AE::Render::kInvalidTextureHandle, width, height);
+    }
     resetHeadlight();
 
     auto* const glRenderDevice = dynamic_cast<AE::Render::GlRenderDevice*>(&services_.GetRenderDevice());

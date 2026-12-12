@@ -3047,11 +3047,13 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                                                   m_impl->destinationViewportOverride->size.y)
                                             : m_impl->targetHeight;
         if (uiWidth > 0U && uiHeight > 0U) {
+            const Math::Vector2 uiExtent = m_impl->screenUiExtentOverride.value_or(
+                Math::Vector2{static_cast<float>(uiWidth), static_cast<float>(uiHeight)});
             const std::array<RenderGraphResourceUse, 1U> uiOverlayResources{
                 RenderGraphResourceUse{colorResource, RenderGraphResourceAccess::Read}};
             renderGraph.AddPass(
                 "UIOverlay", uiOverlayResources,
-                [this, &entityManager, uiWidth, uiHeight, worldCanvasesCount, &viewProjection, viewPosition](ICommandBuffer& commandBuffer) {
+                [this, &entityManager, uiExtent, worldCanvasesCount, &viewProjection, viewPosition](ICommandBuffer& commandBuffer) {
                     const UI::UIFontAtlas& fontAtlas = m_impl->uiRuntimeForFrame->GetFontAtlas();
                     if (m_impl->uiFontAtlasTexture == kInvalidTextureHandle && fontAtlas.IsValid()) {
                         m_impl->uiFontAtlasTexture = m_impl->renderDevice.CreateTexture(
@@ -3114,7 +3116,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     }
 
                     Math::Matrix4x4 uiProjection = Math::Matrix4x4::Orthographic(
-                        0.0F, static_cast<float>(uiWidth), static_cast<float>(uiHeight), 0.0F, -1.0F, 1.0F);
+                        0.0F, uiExtent.x, uiExtent.y, 0.0F, -1.0F, 1.0F);
                     if (m_impl->ClipSpaceYDown()) {
                         uiProjection = FlipProjectionClipY(uiProjection);
                     }

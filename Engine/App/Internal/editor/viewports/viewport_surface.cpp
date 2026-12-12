@@ -416,11 +416,12 @@ ae::integration::EditorMeshLayerResult ViewportSurface::RenderSceneMeshLayer(
     const ae::camera::OrbitCamera& camera,
     const int width,
     const int height,
-    const std::optional<Scene::Entity> lookThroughCamera) {
+    const std::optional<Scene::Entity> lookThroughCamera,
+    const std::optional<Math::Vector2> screenUiExtent) {
     m_lastRenderUsedLookThroughCamera =
         lookThroughCamera.has_value() && *lookThroughCamera != Scene::kInvalidEntity;
     return m_meshLayer.Render(camera, static_cast<std::uint32_t>(width),
-                                 static_cast<std::uint32_t>(height), lookThroughCamera);
+                                 static_cast<std::uint32_t>(height), lookThroughCamera, screenUiExtent);
 }
 
 ViewportSurface::FramebufferBindings ViewportSurface::BeginPass(const int width, const int height) {

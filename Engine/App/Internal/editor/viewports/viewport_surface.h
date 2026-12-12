@@ -15,6 +15,7 @@
 #include "ae/render/infinite_grid_renderer.h"
 #include "ae/render/shader_program.h"
 #include "ae/render/studio_backdrop_renderer.h"
+#include "vector2.h"
 #include "viewport_render_pass.h"
 
 namespace AE::Core {
@@ -99,9 +100,6 @@ void main() {
     [[nodiscard]] GLuint ActiveDrawFbo() const noexcept { return m_msaaFbo != 0U ? m_msaaFbo : m_sceneFbo; }
     [[nodiscard]] GLuint MsaaFbo() const noexcept { return ActiveDrawFbo(); }
     [[nodiscard]] GLuint ResolveFbo() const noexcept { return m_resolveFbo; }
-    [[nodiscard]] GLuint OutputFbo() const noexcept {
-        return WantsPostAa() ? m_resolveFbo : m_sceneFbo;
-    }
     [[nodiscard]] GLuint ResolveColorTexture() const noexcept { return m_resolveColorTexture; }
     [[nodiscard]] GLuint FullscreenVao();
 
@@ -122,7 +120,8 @@ void main() {
         const ae::camera::OrbitCamera& camera,
         int width,
         int height,
-        std::optional<Scene::Entity> lookThroughCamera = std::nullopt);
+        std::optional<Scene::Entity> lookThroughCamera = std::nullopt,
+        std::optional<Math::Vector2> screenUiExtent = std::nullopt);
 
     struct FramebufferBindings final {
         GLint draw = 0;

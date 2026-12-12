@@ -4263,6 +4263,33 @@ TEST_F(Renderer3DTest, RenderFrameToTarget_UIOverlayPassTargetsTheSameDestinatio
         }
     }
 
+    const auto expectScreenProjection = [&](const Math::Vector2& extent) {
+        std::vector<Math::Matrix4x4> projections;
+        for (const RecordedCommand& command : renderDevice.GetLastSubmittedCommands()) {
+            if (std::holds_alternative<BeginRenderPassCommand>(command)) {
+                projections.clear();
+            }
+            if (const auto* uniform = std::get_if<SetUniformMatrix4x4Command>(&command);
+                uniform != nullptr && uniform->name == "uProjection") {
+                projections.push_back(uniform->value);
+            }
+        }
+        ASSERT_EQ(projections.size(), 1U);
+        EXPECT_EQ(projections.front(), Math::Matrix4x4::Orthographic(
+            0.0F, extent.x, extent.y, 0.0F, -1.0F, 1.0F));
+    };
+    const Math::Vector2 logicalExtent{2.0F * kTargetWidth, 2.0F * kTargetHeight};
+    const Math::Vector2 physicalExtent{static_cast<float>(kTargetWidth), static_cast<float>(kTargetHeight)};
+    renderer3D->RenderFrameToTargetWithUiExtent(entityManager, cameraEntity, colorTarget,
+                                                kTargetWidth, kTargetHeight, logicalExtent);
+    expectScreenProjection(logicalExtent);
+    renderer3D->RenderFrameToTargetWithUiExtent(entityManager, cameraEntity, colorTarget,
+                                                kTargetWidth, kTargetHeight, Math::Vector2{-1.0F, 0.0F});
+    expectScreenProjection(physicalExtent);
+    renderer3D->RenderFrameToTarget(entityManager, cameraEntity, colorTarget, kInvalidTextureHandle,
+                                    kTargetWidth, kTargetHeight);
+    expectScreenProjection(physicalExtent);
+
     renderer3D->SetUIRuntime(nullptr);
 }
 
