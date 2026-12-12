@@ -148,10 +148,10 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
     m_interaction.ExportViewForHost(overlayState, width, height, wantOverlay);
     outUsedSize = Math::Vector2{static_cast<float>(width), static_cast<float>(height)};
 
-    const GLint previousFbo = [&] {
+    const auto previousFbos = [&] {
         const Core::ScopedDiagnosticSpan overlays(capture, Core::DiagnosticCategory::Render,
                                                  "Level viewport: composite and overlays", 0U, frame);
-        const GLint previousFbo = m_surface.BeginPass(width, height);
+        const auto previousFbos = m_surface.BeginPass(width, height);
         const bool neutralMainFallback = !m_surface.HasActiveWorldEnvironment();
         m_surface.RenderPass().RenderBackground(neutralMainFallback);
         m_surface.BlitMeshLayer(meshResult, m_interaction.Camera(), width, height);
@@ -176,12 +176,12 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         }
         m_surface.RenderPass().RenderOverlay(m_interaction.Camera(), width, height);
 
-        return previousFbo;
+        return previousFbos;
     }();
     const std::uint64_t resolvedTexture = [&] {
         const Core::ScopedDiagnosticSpan resolve(capture, Core::DiagnosticCategory::Render,
                                                 "Level viewport: resolve and post-AA", 0U, frame);
-        return m_surface.EndPassAndResolve(width, height, previousFbo,
+        return m_surface.EndPassAndResolve(width, height, previousFbos,
                                            !gameWorkspaceActive && overlayState.skipPreviewPostAa);
     }();
     if (gameWorkspaceActive) {
@@ -367,10 +367,10 @@ void LevelViewport::DrawUIOverlay(const int width, const int height, const float
     }
 
     GLint previousFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFbo);
     GLint previousViewport[4] = {0, 0, 0, 0};
     glGetIntegerv(GL_VIEWPORT, previousViewport);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_surface.OutputFbo());
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_surface.OutputFbo());
     glViewport(0, 0, width, height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -392,7 +392,7 @@ void LevelViewport::DrawUIOverlay(const int width, const int height, const float
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glDisable(GL_BLEND);
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
     glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
 }
 

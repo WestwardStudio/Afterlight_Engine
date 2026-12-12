@@ -100,7 +100,7 @@ void main() {
     [[nodiscard]] GLuint MsaaFbo() const noexcept { return ActiveDrawFbo(); }
     [[nodiscard]] GLuint ResolveFbo() const noexcept { return m_resolveFbo; }
     [[nodiscard]] GLuint OutputFbo() const noexcept {
-        return (m_fxaaQuality == 0 && m_casSharpen <= 0.001F) ? m_sceneFbo : m_resolveFbo;
+        return WantsPostAa() ? m_resolveFbo : m_sceneFbo;
     }
     [[nodiscard]] GLuint ResolveColorTexture() const noexcept { return m_resolveColorTexture; }
     [[nodiscard]] GLuint FullscreenVao();
@@ -124,8 +124,13 @@ void main() {
         int height,
         std::optional<Scene::Entity> lookThroughCamera = std::nullopt);
 
-    /// Binds the active draw framebuffer, configures multisampling, clears it, and returns the previous FBO.
-    [[nodiscard]] GLint BeginPass(int width, int height);
+    struct FramebufferBindings final {
+        GLint draw = 0;
+        GLint read = 0;
+    };
+
+    /// Binds and clears the active draw framebuffer; preserve split read/draw bindings for the caller.
+    [[nodiscard]] FramebufferBindings BeginPass(int width, int height);
 
     /// Writes `EditorMeshLayer` colour and real scene depth into the currently bound framebuffer.
     void BlitMeshLayer(const ae::integration::EditorMeshLayerResult& meshResult,
@@ -133,12 +138,13 @@ void main() {
                           int width,
                           int height);
 
-    /// Resolves the scene framebuffer (directly returning `m_sceneColorTexture` when MSAA/FXAA/CAS
-    /// are disabled in Compatibility mode), restores `previousFbo`, and returns the native GL texture id.
-    [[nodiscard]] std::uint64_t EndPassAndResolve(int width, int height, GLint previousFbo,
+    /// Resolves MSAA if needed; returns the scene texture directly when post processing is off.
+    /// Restores both caller framebuffer bindings, even when they refer to different targets.
+    [[nodiscard]] std::uint64_t EndPassAndResolve(int width, int height, FramebufferBindings previousFbos,
                                                   bool skipPostAa = false);
 
 private:
+    [[nodiscard]] bool WantsPostAa() const noexcept { return m_fxaaQuality > 0 || m_casSharpen > 0.001F; }
     [[nodiscard]] bool EnsureGlewInitialized();
     [[nodiscard]] bool EnsureRenderPass();
     [[nodiscard]] bool EnsureFramebuffers(int width, int height);

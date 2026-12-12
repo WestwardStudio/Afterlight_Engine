@@ -423,9 +423,10 @@ ae::integration::EditorMeshLayerResult ViewportSurface::RenderSceneMeshLayer(
                                  static_cast<std::uint32_t>(height), lookThroughCamera);
 }
 
-GLint ViewportSurface::BeginPass(const int width, const int height) {
-    GLint previousFbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
+ViewportSurface::FramebufferBindings ViewportSurface::BeginPass(const int width, const int height) {
+    FramebufferBindings previousFbos;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFbos.draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousFbos.read);
     glBindFramebuffer(GL_FRAMEBUFFER, ActiveDrawFbo());
     // Renderer3D may leave GL_SCISSOR_TEST or GL_CULL_FACE enabled at pass end; clear them so
     // the full viewport clears and fullscreen backdrop/mesh-blit/grid triangles are never clipped.
@@ -440,7 +441,7 @@ GLint ViewportSurface::BeginPass(const int width, const int height) {
     }
 #endif
     m_renderPass->Clear(width, height);
-    return previousFbo;
+    return previousFbos;
 }
 
 void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult& meshResult,
@@ -510,9 +511,17 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
     glDepthFunc(GL_LESS);
 }
 
-std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height, const GLint previousFbo,
-                                                const bool skipPostAa) {
-    const bool postAa = !skipPostAa && (m_fxaaQuality > 0 || m_casSharpen > 0.001F);
+std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height,
+                                                const FramebufferBindings previousFbos, const bool skipPostAa) {
+    const bool postAa = !skipPostAa && WantsPostAa();
+    const auto restoreFramebuffers = [&] {
+        if (previousFbos.draw == previousFbos.read) {
+            glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbos.draw));
+        } else {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousFbos.draw));
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousFbos.read));
+        }
+    };
     if (m_msaaFbo != 0U) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, m_msaaFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_sceneFbo);
@@ -522,7 +531,7 @@ std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int heig
     if (!postAa) {
         // MSAA has already resolved into the scene texture. Do not copy it to
         // another texture when no filter will consume it.
-        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+        restoreFramebuffers();
         return static_cast<std::uint64_t>(m_sceneColorTexture);
     }
 
@@ -577,14 +586,14 @@ std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int heig
         if (scissorTest == GL_TRUE) {
             glEnable(GL_SCISSOR_TEST);
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+        restoreFramebuffers();
         return static_cast<std::uint64_t>(m_resolveColorTexture);
     }
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_resolveFbo);
     glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(previousFbo));
+    restoreFramebuffers();
     return static_cast<std::uint64_t>(m_resolveColorTexture);
 }
 
@@ -643,8 +652,13 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
     const int targetSamples =
         m_desiredMsaaSamples > 1 ? std::min(m_maxSamplesCache, m_desiredMsaaSamples) : 0;
 
-    if (width == m_framebufferWidth && height == m_framebufferHeight && m_resolveFbo != 0U && m_sceneFbo != 0U &&
-        targetSamples == m_allocatedMsaaSamples) {
+    // The unfiltered viewport and its HUD use the scene texture directly. There is no consumer
+    // for a second RGBA8 texture unless the profile enables post-AA or sharpening.
+    const bool wantResolve = WantsPostAa();
+    const bool haveResolve = m_resolveFbo != 0U && m_resolveColorTexture != 0U;
+    const bool sameResolveLayout = wantResolve == haveResolve;
+    if (width == m_framebufferWidth && height == m_framebufferHeight && m_sceneFbo != 0U &&
+        sameResolveLayout && targetSamples == m_allocatedMsaaSamples) {
         return true;
     }
 
@@ -653,10 +667,10 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
     // their storage in place instead of deleting and recreating every GL object on each pixel
     // change. This avoids repeated driver object allocation/destruction on tile-based mobile GPUs.
     const bool reusableSingleSample =
-        targetSamples <= 1 && m_sceneFbo != 0U && m_resolveFbo != 0U &&
+        targetSamples <= 1 && m_sceneFbo != 0U && sameResolveLayout &&
         m_sceneColorTexture != 0U && m_sceneDepthRb != 0U && m_msaaFbo == 0U;
     const bool reusableMsaa =
-        targetSamples > 1 && m_sceneFbo != 0U && m_resolveFbo != 0U &&
+        targetSamples > 1 && m_sceneFbo != 0U && sameResolveLayout &&
         m_sceneColorTexture != 0U && m_msaaFbo != 0U &&
         m_msaaColorRb != 0U && m_msaaDepthRb != 0U && m_sceneDepthRb == 0U;
     const bool reuse = targetSamples == m_allocatedMsaaSamples && (reusableSingleSample || reusableMsaa);
@@ -691,10 +705,13 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         }
         const bool sceneComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 
-        glBindFramebuffer(GL_FRAMEBUFFER, m_resolveFbo);
-        glBindTexture(GL_TEXTURE_2D, m_resolveColorTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        const bool resolveComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        bool resolveComplete = true;
+        if (wantResolve) {
+            glBindFramebuffer(GL_FRAMEBUFFER, m_resolveFbo);
+            glBindTexture(GL_TEXTURE_2D, m_resolveColorTexture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            resolveComplete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        }
 
         bool msaaComplete = true;
         if (reusableMsaa) {
@@ -767,6 +784,11 @@ bool ViewportSurface::EnsureFramebuffers(const int width, const int height) {
         restoreBindings();
         DestroyFramebuffers();
         return false;
+    }
+
+    if (!wantResolve) {
+        restoreBindings();
+        return true;
     }
 
     glGenFramebuffers(1, &m_resolveFbo);
