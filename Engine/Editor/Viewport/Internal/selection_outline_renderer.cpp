@@ -107,12 +107,27 @@ std::optional<SelectionOutlineRenderer> SelectionOutlineRenderer::CreateWithBuil
 }
 
 bool SelectionOutlineRenderer::EnsureMask(const int width, const int height) {
-    if (maskFbo_ != 0 && maskWidth_ == width && maskHeight_ == height) {
+    if (width <= 0 || height <= 0) {
+        return false;
+    }
+    if (maskFbo_ != 0 && maskTexture_ != 0 && maskWidth_ == width && maskHeight_ == height) {
         return true;
     }
+    GLint maxExtent = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxExtent);
+    if (width > maxExtent || height > maxExtent) {
+        return false; // Keep the existing mask usable after an unsupported resize.
+    }
+
     cachedMaskTriangles_.clear();
     if (maskTexture_ == 0) glGenTextures(1, &maskTexture_);
     if (maskFbo_ == 0) glGenFramebuffers(1, &maskFbo_);
+    if (maskTexture_ == 0 || maskFbo_ == 0) {
+        return false;
+    }
+
+    GLint previousTexture = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
     glBindTexture(GL_TEXTURE_2D, maskTexture_);
 #if defined(AE_GL_ES)
     // OpenGL ES 3.0 guarantees glReadPixels for GL_RGBA/GL_UNSIGNED_BYTE (not GL_RED).
@@ -124,7 +139,14 @@ bool SelectionOutlineRenderer::EnsureMask(const int width, const int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    const GLenum storageError = glGetError();
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    if (storageError != GL_NO_ERROR) {
+        // Framebuffer completeness can still describe the PREVIOUS allocation. Do not
+        // publish the requested extent unless storage succeeded, so it can be retried.
+        maskWidth_ = maskHeight_ = 0;
+        return false;
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, maskFbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, maskTexture_, 0);
     const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
