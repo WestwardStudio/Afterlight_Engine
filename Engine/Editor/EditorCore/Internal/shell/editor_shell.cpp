@@ -1143,13 +1143,13 @@ bool EditorShell::PlaceDroppedContent(const std::string& relativePath, const Sce
     } else if (const auto kind = Asset::ExpectedAssetKindForPath(snapshot.contentRoot / relative);
                kind == Asset::AssetKind::Prefab) {
         placed = m_editor.PlaceEntityAsset(snapshot.contentRoot / relative, parent);
-    } else if (kind == Asset::AssetKind::Mesh) {
+    } else if (kind == Asset::AssetKind::Mesh || Editor::IsModelSourcePath(relative)) {
         if (m_editor.TryQueueHeavyMeshPlacement(snapshot.contentRoot / relative, parent)) {
             m_editor.m_nextPlacementPoint.reset();
             return true;
         }
         placed = m_editor.PlaceModelSource(relative, parent);
-    } else if (Editor::IsModelSourcePath(relative) || extension == ".aemodel" || extension == ".amdl") {
+    } else if (extension == ".aemodel" || extension == ".amdl") {
         placed = m_editor.PlaceModelSource(relative, parent);
     } else if (!clipSource.empty()) {
         // The Asset Table lists an animation-only file as its clips: one places the file, playing it.
