@@ -1138,12 +1138,45 @@ struct ProjectFile final {
     return payload;
 }
 
+/// Scoped, caller-buffered read on new hosts; does not fall back to unscoped legacy I/O.
+[[nodiscard]] inline AeResult ReadProjectAssetRange(const std::string& absolutePath, const std::uint32_t kind,
+                                                     const std::uint64_t offset, std::uint8_t* data,
+                                                     const std::uint32_t capacity, AeProjectAssetRead& out) {
+    out = {sizeof(AeProjectAssetRead), 0U, 0U};
+    const auto* project = Plugin::Project();
+    constexpr auto end = offsetof(AeProjectService, readProjectAssetRange) +
+                         sizeof(AeProjectService::readProjectAssetRange);
+    if (project == nullptr || project->header.version < 3U || project->header.structSize < end ||
+        project->readProjectAssetRange == nullptr) {
+        return AE_ERR_UNSUPPORTED;
+    }
+    return project->readProjectAssetRange(Plugin::Host(), absolutePath.c_str(), kind, offset, data, capacity, &out);
+}
+
 /// Indexes an already-written native asset and assigns it a project GUID. Not available on v1 service hosts.
 [[nodiscard]] inline bool RegisterWrittenProjectAsset(const std::string& absolutePath, const std::uint32_t kind) {
     const AeAssetsService* const assets = Plugin::Assets();
     return assets != nullptr && assets->header.version >= 2U && assets->header.structSize >= sizeof(AeAssetsService) &&
            assets->registerProjectAsset != nullptr &&
            assets->registerProjectAsset(Plugin::Host(), absolutePath.c_str(), kind) == AE_OK;
+}
+
+/// Publishes and registers a new typed asset. Absence of this service is never a reason to bypass the host.
+[[nodiscard]] inline AeResult CreateProjectAssetExclusive(const std::string& absolutePath, const std::uint32_t kind,
+                                                           const std::string& payload) {
+    const AeAssetsService* const assets = Plugin::Assets();
+    constexpr auto end = offsetof(AeAssetsService, createProjectAssetExclusive) +
+                         sizeof(AeAssetsService::createProjectAssetExclusive);
+    if (assets == nullptr || assets->header.version < 3U || assets->header.structSize < end ||
+        assets->createProjectAssetExclusive == nullptr) {
+        return AE_ERR_UNSUPPORTED;
+    }
+    if (payload.size() > UINT32_MAX) {
+        return AE_ERR_INVALID_ARGUMENT;
+    }
+    return assets->createProjectAssetExclusive(Plugin::Host(), absolutePath.c_str(), kind,
+                                               reinterpret_cast<const std::uint8_t*>(payload.data()),
+                                               static_cast<std::uint32_t>(payload.size()));
 }
 
 /// Writes `payload` as an asset file of `kind`. Only the extensions the plugin registered as its own asset types.
