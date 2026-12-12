@@ -192,7 +192,8 @@ void AssetThumbnail::refresh() {
             break;
         case Kind::Mesh:
             texture = m_editor.GetMeshThumbnail(m_relative);
-            generation = m_editor.m_meshThumbnailGeneration;
+            // Other meshes becoming ready must not invalidate this slot's pixels.
+            generation = m_editor.GetMeshThumbnailRevision(m_relative);
             break;
         case Kind::Texture:
             texture = m_editor.GetTextureThumbnail(m_relative);
