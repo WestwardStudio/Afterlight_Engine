@@ -1123,8 +1123,8 @@ bool EditorShell::CanPlaceDroppedContent(const std::string& relativePath) const 
     const auto contentRoot = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
     const auto kind = contentRoot.empty() ? std::nullopt : Asset::ExpectedAssetKindForPath(contentRoot / relative);
     return kind == Asset::AssetKind::Prefab || kind == Asset::AssetKind::Mesh ||
-           extension == ".aemodel" || extension == ".amdl" || extension == ".aeanim" || extension == ".aanm" ||
-           Editor::IsModelSourcePath(relative);
+           (kind == Asset::AssetKind::Animation && !m_editor.FindAnimationClipSource(relative).empty()) ||
+           extension == ".aemodel" || extension == ".amdl" || Editor::IsModelSourcePath(relative);
 }
 
 bool EditorShell::PlaceDroppedContent(const std::string& relativePath, const Scene::Entity parent,
@@ -1133,8 +1133,6 @@ bool EditorShell::PlaceDroppedContent(const std::string& relativePath, const Sce
     const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
     const std::filesystem::path relative(relativePath);
     const std::string extension = LowerExtension(relative);
-    const std::filesystem::path clipSource =
-        (extension == ".aeanim" || extension == ".aanm") ? m_editor.FindAnimationClipSource(relative) : std::filesystem::path{};
     m_editor.m_contentStatusMessage.clear();
     Scene::Entity placed = Scene::kInvalidEntity;
     if (relative.empty() || relative.has_root_path() ||
@@ -1151,8 +1149,11 @@ bool EditorShell::PlaceDroppedContent(const std::string& relativePath, const Sce
         placed = m_editor.PlaceModelSource(relative, parent);
     } else if (extension == ".aemodel" || extension == ".amdl") {
         placed = m_editor.PlaceModelSource(relative, parent);
-    } else if (!clipSource.empty()) {
-        // The Asset Table lists an animation-only file as its clips: one places the file, playing it.
+    } else if (const auto clipSource = kind == Asset::AssetKind::Animation
+                                           ? m_editor.FindAnimationClipSource(relative)
+                                           : std::filesystem::path{};
+               !clipSource.empty()) {
+        // The Asset Table lists an animation-only file as its clips: preserve the dropped take.
         placed = m_editor.PlaceModelSource(clipSource, parent, relative);
     } else {
         m_editor.m_contentStatusMessage =
