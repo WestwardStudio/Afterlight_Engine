@@ -29,6 +29,12 @@ A plugin includes `ae_plugin_abi.h` and the service headers it uses. It never in
 1. **Core** (done): `AeHost` with log, memory, time, `getService`, `onUnload`; descriptor ABI 3; per-plugin context with capability checks and cleanups; the engine's service registry.
 2. **ae.assets.v1** (done, editor): register an asset type (extension, label, Add-menu group, create, open) and write the files of the plugin's own types (`writeAssetFile`; a write to any other extension is `AE_ERR_DENIED`).
    **ae.project.v1** (done, runtime: editor and game): the project's content root, its files with their GUIDs, an asset's file from its GUID, and the payload of an `.ae*` file by kind (`copyContentRoot`, `listFiles`, `resolveGuid`, `readAssetFile`). Capability `ae.project.read`; the engine binds it to its file index and asset database before plugins load.
+   Revision 3 adds `readProjectAssetRange`: caller-buffered reads of typed assets under the active
+   Content root. A zero-capacity call inspects the size without reading the payload. Consecutive
+   reads do not lock the asset against changes. The legacy reader retains loose-file support.
+   **ae.assets.v1 revision 3** adds `createProjectAssetExclusive`: publish a complete owned asset
+   without replacing an existing path, then index it. If indexing fails after publication,
+   `AE_ERR_ASSET_NOT_INDEXED` reports the difference without deleting the completed file.
    **ae.character.v1** (done, runtime): act on a character by its entity id: `isCharacter`, `pose` / `setPose` (position and yaw; unparented characters only), `playClip` / `releaseClip` / `clipState` (the host plays a clip on the character over its graph, even a bare one, with fade in and out). Capability `ae.character.control`.
 
    **ae.ragdoll.v1** (done, runtime): `hasRagdoll`, `activate` (limp or powered, with an extra velocity), `recover`, `release`, `state` for a character's ragdoll (the Ragdoll3D on it or below it). Capability `ae.ragdoll.control`.
