@@ -488,9 +488,9 @@ void EngineCore::Init() {
     case ToneMappingMethod::SoftFilmic:
         break;
     default:
-        AE_WARNING("EngineCore: invalid tone-mapping method {}; using SoftFilmic",
+        AE_WARNING("EngineCore: invalid tone-mapping method {}; using ACES",
                     static_cast<std::uint32_t>(m_config.toneMappingMethod));
-        m_config.toneMappingMethod = ToneMappingMethod::SoftFilmic;
+        m_config.toneMappingMethod = EngineConfig{}.toneMappingMethod;
         break;
     }
     switch (m_config.postProcessAAMethod) {

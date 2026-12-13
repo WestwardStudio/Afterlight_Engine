@@ -282,8 +282,7 @@ void ViewportSurface::ApplyQualityPreset(const int qualityPreset,
     // Post-composite FXAA + CAS runs once in EndPassAndResolve (or is skipped in Compatibility).
     post.fastApproximateAAEnabled = false;
     post.sharpeningAmount = 0.0F;
-    post.acesToneMappingEnabled = true;
-    post.toneMappingMethod = 2U;
+    // Keep the project tone mapper when changing viewport quality or renderer profile.
     post.ditheringEnabled = effective != Platform::RendererProfile::Compatibility;
     renderer.SetPostProcessSettings(post);
     renderer.SetShadowAtlasTileResolution(cfg.shadowAtlasResolution);

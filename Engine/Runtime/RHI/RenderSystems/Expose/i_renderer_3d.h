@@ -113,9 +113,9 @@ struct PostProcessSettings final {
     bool clusteredLightingEnabled = false;
     bool nearestUpscalingEnabled = false;
     bool acesToneMappingEnabled = true;
-    /// 0 = Linear clamp, 1 = ACES filmic, 2 = Soft filmic (default). Setting
+    /// 0 = Linear clamp, 1 = ACES filmic (default), 2 = Soft filmic. Setting
     /// `acesToneMappingEnabled = false` forces mode 0 for backwards compatibility.
-    std::uint32_t toneMappingMethod = 2U;
+    std::uint32_t toneMappingMethod = 1U;
     float sharpeningAmount = 0.0F;
     bool ditheringEnabled = true;
     bool froxelFogEnabled = true;

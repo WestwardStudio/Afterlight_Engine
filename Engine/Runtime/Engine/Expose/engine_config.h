@@ -483,7 +483,7 @@ struct EngineConfig {
     /// Spatial resampling used to fit the scene render target to the presentation size.
     SpatialUpscalingMethod spatialUpscalingMethod = SpatialUpscalingMethod::Bilinear;
     /// Operator used to map the HDR scene color into display range in the final full-screen pass.
-    ToneMappingMethod toneMappingMethod = ToneMappingMethod::SoftFilmic;
+    ToneMappingMethod toneMappingMethod = ToneMappingMethod::Aces;
     /// Unsharp-mask strength applied to the final scene reconstruction before exposure/tone mapping; 0 disables it.
     float sharpeningAmount = 0.0F;
     /// Add sub-LSB screen-space noise before output quantization to reduce visible banding.

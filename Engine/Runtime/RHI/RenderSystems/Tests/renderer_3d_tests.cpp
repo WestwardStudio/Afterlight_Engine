@@ -5498,30 +5498,34 @@ TEST_F(Renderer3DTest, RenderFrame_AMeshWhoseOwnMaterialCannotBeResolved_IsStill
         << "the built-in path must draw the mesh untextured rather than drop it entirely";
 }
 
-TEST_F(Renderer3DTest, SoftFilmicToneMappingAndSrgbOutputEncodingAreDefaultInFinalComposite) {
+TEST_F(Renderer3DTest, AcesToneMappingAndSrgbOutputEncodingAreDefaultInFinalComposite) {
     const Scene::Entity cameraEntity = MakeCameraEntity();
     WaitUntilShadowProgramReady();
 
-    renderer3D->RenderFrame(entityManager, cameraEntity);
-    const std::vector<RecordedCommand>& commands = renderDevice.GetLastSubmittedCommands();
-    const auto findIntUniform = [&commands](const std::string_view name) -> std::optional<std::int32_t> {
-        for (const RecordedCommand& cmd : commands) {
-            if (const auto* const u = std::get_if<SetUniformIntCommand>(&cmd)) {
-                if (u->name == name) {
-                    return u->value;
+    using Profile = Platform::RendererProfile;
+    for (const auto profile : {Profile::ForwardPlus, Profile::Mobile, Profile::Compatibility}) {
+        SCOPED_TRACE(static_cast<int>(profile));
+        renderer3D->SetRendererProfile(profile);
+        ASSERT_EQ(renderer3D->GetRendererProfileResolution().effective, profile);
+        renderer3D->RenderFrame(entityManager, cameraEntity);
+        const std::vector<RecordedCommand>& commands = renderDevice.GetLastSubmittedCommands();
+        const auto findIntUniform = [&commands](const std::string_view name) -> std::optional<std::int32_t> {
+            for (const RecordedCommand& cmd : commands) {
+                if (const auto* const u = std::get_if<SetUniformIntCommand>(&cmd)) {
+                    if (u->name == name) {
+                        return u->value;
+                    }
                 }
             }
+            return std::nullopt;
+        };
+        EXPECT_EQ(findIntUniform("uToneMappingMethod"), 1);
+        EXPECT_EQ(findIntUniform("uEncodeSrgbOutput"), 1);
+        if (profile == Profile::ForwardPlus) {
+            EXPECT_EQ(findIntUniform("uSsaoCompositeEnabled"), 1);
+            EXPECT_EQ(findIntUniform("uBloomCompositeEnabled"), 1);
         }
-        return std::nullopt;
-    };
-    ASSERT_TRUE(findIntUniform("uToneMappingMethod").has_value());
-    EXPECT_EQ(*findIntUniform("uToneMappingMethod"), 2);
-    ASSERT_TRUE(findIntUniform("uEncodeSrgbOutput").has_value());
-    EXPECT_EQ(*findIntUniform("uEncodeSrgbOutput"), 1);
-    ASSERT_TRUE(findIntUniform("uSsaoCompositeEnabled").has_value());
-    EXPECT_EQ(*findIntUniform("uSsaoCompositeEnabled"), 1);
-    ASSERT_TRUE(findIntUniform("uBloomCompositeEnabled").has_value());
-    EXPECT_EQ(*findIntUniform("uBloomCompositeEnabled"), 1);
+    }
 }
 
 TEST_F(Renderer3DTest, StandaloneSky3DPreservesDefaultPostProcessingPasses) {
