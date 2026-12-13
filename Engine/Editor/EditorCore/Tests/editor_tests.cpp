@@ -6830,6 +6830,8 @@ TEST(EditorTest, GraphParameterSaveNotifiesSceneWithoutInvalidatingStaticThumbna
         EXPECT_GT(targetAfter, targetBefore);
         EXPECT_EQ(EditorAccess::MaterialThumbnailRevision(editor, unrelated.filename()), otherBefore);
 
+        // Drain the earlier external-write scenario before counting this edit's reload.
+        services.GetEventSystem().DispatchQueued();
         announcements.clear();
         ASSERT_TRUE(EditorAccess::SetInspectorRoughness(editor, path, 0.3475F));
         services.GetEventSystem().DispatchQueued();
