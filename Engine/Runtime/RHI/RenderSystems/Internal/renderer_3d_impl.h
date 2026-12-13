@@ -1264,6 +1264,8 @@ struct Renderer3D::Impl {
     std::shared_ptr<Shader::ShaderProgram> toneMappingProgram;
     /// Fog-free variant of the tone mapper (ShaderProgramDesc::extraDefines AE_TM_LEAN).
     std::shared_ptr<Shader::ShaderProgram> toneMappingLeanProgram;
+    /// Mobile GL tone mapping without fog or auxiliary composite textures.
+    std::shared_ptr<Shader::ShaderProgram> toneMappingMobileProgram;
     /// AE_TONE_MAPPING_LEAN=0 forces the full tone mapper, so the lean variant can be A/B'd
     /// on target hardware without rebuilding.
     bool toneMappingLeanAllowed = true;
@@ -2363,7 +2365,27 @@ struct Renderer3D::Impl {
         return desc;
     }
 
-    void EnsureDefaultLitProgramsForProfile(const Platform::RendererProfile profile) {
+    [[nodiscard]] static Shader::ShaderProgramDesc ToneMappingDesc() {
+        Shader::ShaderProgramDesc toneMappingProgramDesc;
+        toneMappingProgramDesc.virtualFilePath = std::string(Shader::BuiltIn::kFullscreenQuadVirtualPath);
+        toneMappingProgramDesc.embeddedFallbackSourceCode = std::string(Shader::BuiltIn::kFullscreenQuadSource);
+        toneMappingProgramDesc.depthTestEnabled = false;
+        toneMappingProgramDesc.depthWriteEnabled = false;
+        toneMappingProgramDesc.debugName = "ToneMapping";
+        return toneMappingProgramDesc;
+    }
+
+    void EnsureProgramsForProfile(const Platform::RendererProfile profile) {
+        // Only the GL backend has this specialization. Do not compile it on startup
+        // for other profiles or request it again when switching back to Mobile.
+        if (profile == Platform::RendererProfile::Mobile && toneMappingLeanAllowed &&
+            !toneMappingMobileProgram && renderDevice.GetBackendName() == "OpenGL") {
+            auto desc = ToneMappingDesc();
+            desc.debugName = "ToneMappingMobile";
+            desc.extraDefines.emplace_back("AE_TM_LEAN", "1");
+            desc.extraDefines.emplace_back("AE_TM_SIMPLE", "1");
+            toneMappingMobileProgram = shaderManager.CreateProgram(desc);
+        }
         if (defaultLitStagesDesc.vertexLayout.empty()) {
             return;
         }

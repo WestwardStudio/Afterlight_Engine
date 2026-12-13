@@ -182,11 +182,14 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
             data = (c.c_ubyte * 4)(*rgba)
             gl.glTexImage2D(0x0DE1, 0, 0x8058, 1, 1, 0, 0x1908, 0x1401, data)
 
+        lean_pixels = []
         for profile in ("AE_COMPATIBILITY", "AE_MOBILE_PROFILE", ""):
-            for lean in (False, True):
-                with self.subTest(profile=profile or "Forward+", lean=lean):
+            variants = ("full", "lean", "simple") if profile == "AE_MOBILE_PROFILE" else ("full", "lean")
+            for variant in variants:
+                with self.subTest(profile=profile or "Forward+", variant=variant):
                     defs = {"AE_MOBILE": 1, **({profile: 1} if profile else {}),
-                            **({"AE_TM_LEAN": 1} if lean else {})}
+                            **({"AE_TM_LEAN": 1} if variant != "full" else {}),
+                            **({"AE_TM_SIMPLE": 1} if variant == "simple" else {})}
                     program = self.compile_program(rewrite_for_dialect(source, "vert", "gles3", defs),
                                                    rewrite_for_dialect(source, "frag", "gles3", defs))
                     gl.glUseProgram(program)
@@ -194,6 +197,10 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
                     gl.glUniform1i(uniform("uSourceTexture"), 0)
                     gl.glUniform1i(uniform("uSceneDepthTexture"), 1)
                     gl.glUniform1i(uniform("uWriteCoverageAlpha"), 1)
+                    if variant == "simple":
+                        for name in ("uSsrTexture", "uBloomTexture", "uSsaoTexture", "uContactShadowTexture"):
+                            self.assertEqual(uniform(name), -1, name)
+                    results = []
 
                     def alpha(vfx, coverage, depth):
                         upload(0, (245, 12, 190, coverage))
@@ -203,12 +210,29 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
                         pixels = (c.c_ubyte * 4)()
                         gl.glReadPixels(0, 0, 1, 1, 0x1908, 0x1401, pixels)
                         self.assertEqual(gl.glGetError(), 0)
+                        results.append(bytes(pixels))
                         return pixels[3]
 
                     self.assertEqual(alpha(0, 128, 255), 0)  # No accidental background coverage.
                     self.assertEqual(alpha(1, 0, 255), 0)    # Empty viewport still transparent.
                     self.assertAlmostEqual(alpha(1, 128, 255), 128, delta=1)
                     self.assertEqual(alpha(1, 0, 128), 255)  # Opaque mesh still fully covered.
+                    if profile == "AE_MOBILE_PROFILE":
+                        gl.glUniform1i(uniform("uToneMappingMethod"), 2)
+                        gl.glUniform1i(uniform("uEncodeSrgbOutput"), 1)
+                        gl.glUniform1i(uniform("uDitheringEnabled"), 1)
+                        gl.glUniform1f(uniform("uExposure"), FLOAT(1.4))
+                        self.assertEqual(alpha(0, 255, 128), 255)
+                        gl.glUniform1i(uniform("uFastApproximateAA"), 1)
+                        gl.glUniform1i(uniform("uScreenSpaceAAQuality"), 1)
+                        gl.glUniform1f(uniform("uFxaaTexelX"), FLOAT(1.0))
+                        gl.glUniform1f(uniform("uFxaaTexelY"), FLOAT(1.0))
+                        gl.glUniform1f(uniform("uSharpeningAmount"), FLOAT(0.25))
+                        self.assertEqual(alpha(1, 128, 128), 255)
+                        if variant == "lean":
+                            lean_pixels = results
+                        if variant == "simple":
+                            self.assertEqual(results, lean_pixels)
                     gl.glDeleteProgram(program)
 
     def test_distant_geometry_remains_distinct_from_neighbors_and_clear(self):

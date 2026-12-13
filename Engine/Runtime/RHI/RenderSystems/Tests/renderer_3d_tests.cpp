@@ -5663,6 +5663,35 @@ TEST_F(Renderer3DTest, SetRendererProfile_MobilePostOverrideWorksWithoutResizing
     EXPECT_FALSE(renderer3D->GetLastFrameDiagnostics().ssaoPassRecorded);
 }
 
+TEST_F(Renderer3DTest, MobileSkipsEmptySunPassesAndRestoresBothCascadesForPrimitives) {
+    renderer3D->SetRendererProfile(Platform::RendererProfile::Mobile);
+    const Scene::Entity camera = MakeCameraEntity();
+    MakeLightEntity(Scene::LightComponent{Math::Color{1.0F, 1.0F, 1.0F}, 3.0F});
+    WaitUntilShadowProgramReady();
+
+    const auto checkFrame = [&](int expectedPasses, std::size_t expectedPrimitives) {
+        renderer3D->RenderFrame(entityManager, camera);
+        const auto& commands = renderDevice.GetLastSubmittedCommands();
+        const auto passes = std::count_if(commands.begin(), commands.end(), [](const RecordedCommand& cmd) {
+            const auto* pass = std::get_if<BeginRenderPassCommand>(&cmd);
+            return pass != nullptr && pass->desc.colorAttachment == kInvalidTextureHandle &&
+                   pass->desc.depthAttachment != kInvalidTextureHandle;
+        });
+        EXPECT_EQ(passes, expectedPasses);
+        const auto& diagnostics = renderer3D->GetLastFrameDiagnostics();
+        EXPECT_TRUE(diagnostics.mainPassRecorded);
+        EXPECT_TRUE(diagnostics.toneMappingPassRecorded);
+        EXPECT_EQ(diagnostics.primitiveItemsExtracted, expectedPrimitives);
+    };
+    checkFrame(0, 0U);
+    const auto left = MakePrimitiveEntity(Math::Vector3{-1.0F, 0.0F, -8.0F}, Scene::PrimitiveMeshComponent{});
+    const auto right = MakePrimitiveEntity(Math::Vector3{1.0F, 0.0F, -8.0F}, Scene::PrimitiveMeshComponent{});
+    checkFrame(2, 2U);
+    entityManager.DestroyEntity(left);
+    entityManager.DestroyEntity(right);
+    checkFrame(0, 0U);
+}
+
 TEST_F(Renderer3DTest, SetRendererProfile_ShadowBudgetFollowsEffectiveProfile) {
     using Profile = Platform::RendererProfile;
     const Scene::Entity camera = MakeCameraEntity();
