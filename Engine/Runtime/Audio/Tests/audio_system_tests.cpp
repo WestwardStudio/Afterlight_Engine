@@ -4,6 +4,9 @@
 #include "audio_system.h"
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -120,6 +123,85 @@ TEST(AudioClipResolutionTest, AcceptedResolverPathReachesDeviceAndCopiesIntoSour
     EXPECT_EQ(resolver.resolveCount, 1);
     EXPECT_EQ(device.createCount, 1);
     EXPECT_EQ(device.lastDescription.audioAssetPath, resolver.resolvedPath);
+}
+
+class ProjectAudioClipTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() / ("afterlight-audio-project-" + std::to_string(id));
+        content = root / "game" / "my-assets";
+        ASSERT_TRUE(std::filesystem::create_directories(content / "music"));
+        ASSERT_TRUE(std::filesystem::create_directories(root / "outside"));
+        ASSERT_TRUE(std::ofstream(content / "music" / "loop.asset").put('a').good());
+        ASSERT_TRUE(std::ofstream(root / "outside" / "old.asset").put('b').good());
+    }
+
+    void TearDown() override {
+        if (!root.empty()) {
+            std::error_code error;
+            std::filesystem::remove_all(root, error);
+        }
+    }
+
+    RecordingAudioDevice device;
+    std::filesystem::path root;
+    std::filesystem::path content;
+};
+
+TEST_F(ProjectAudioClipTest, ResolvesPickerPathAndLegacyProjectPrefixedPathToSameClip) {
+    const auto expected = std::filesystem::canonical(content / "music" / "loop.asset");
+    for (const auto* path : {"music/loop.asset", "my-assets/music/loop.asset"}) {
+        AudioSystem audioSystem{device, root / "game", content};
+        AudioSourceDesc source;
+        source.audioAssetPath = path;
+        ASSERT_NE(audioSystem.CreateSource(source), kInvalidVoiceHandle);
+        EXPECT_EQ(std::filesystem::path{device.lastDescription.audioAssetPath}, expected);
+    }
+}
+
+TEST_F(ProjectAudioClipTest, PickerPathWinsWhenBothSpellingsExist) {
+    const auto nested = content / "my-assets" / "music";
+    ASSERT_TRUE(std::filesystem::create_directories(nested));
+    ASSERT_TRUE(std::ofstream(nested / "loop.asset").put('c').good());
+    AudioSystem audioSystem{device, root / "game", content};
+    AudioSourceDesc source;
+    source.audioAssetPath = "my-assets/music/loop.asset";
+    ASSERT_NE(audioSystem.CreateSource(source), kInvalidVoiceHandle);
+    EXPECT_EQ(std::filesystem::path{device.lastDescription.audioAssetPath},
+              std::filesystem::canonical(nested / "loop.asset"));
+}
+
+TEST_F(ProjectAudioClipTest, RelativePathsNeverLoadOutsideTheContentRoot) {
+    ASSERT_TRUE(std::ofstream(root / "game" / "not-content.asset").put('d').good());
+    AudioSystem audioSystem{device, root / "game", content};
+    AudioSourceDesc source;
+    for (const auto* path : {"not-content.asset", "music/missing.asset", "music", "../not-content.asset"}) {
+        source.audioAssetPath = path;
+        EXPECT_EQ(audioSystem.CreateSource(source), kInvalidVoiceHandle) << path;
+    }
+    EXPECT_EQ(device.createCount, 0);
+}
+
+TEST_F(ProjectAudioClipTest, ExplicitAbsoluteEditorPathsRemainCompatible) {
+    AudioSystem audioSystem{device, root / "game", content};
+    AudioSourceDesc source;
+    source.audioAssetPath = (root / "outside" / "old.asset").string();
+    ASSERT_NE(audioSystem.CreateSource(source), kInvalidVoiceHandle);
+    EXPECT_EQ(device.lastDescription.audioAssetPath, source.audioAssetPath);
+}
+
+TEST_F(ProjectAudioClipTest, RelativeSymlinkCannotEscapeContent) {
+    std::error_code error;
+    std::filesystem::create_symlink(root / "outside" / "old.asset", content / "link.asset", error);
+    if (error) {
+        GTEST_SKIP() << "Cannot create a symlink on this runner: " << error.message();
+    }
+    AudioSystem audioSystem{device, root / "game", content};
+    AudioSourceDesc source;
+    source.audioAssetPath = "link.asset";
+    EXPECT_EQ(audioSystem.CreateSource(source), kInvalidVoiceHandle);
+    EXPECT_EQ(device.createCount, 0);
 }
 
 TEST(AudioSystemDeviceFailureTest, InvalidDeviceVoiceHandleFailsBeforeSourcePublication) {

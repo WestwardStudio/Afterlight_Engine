@@ -1059,7 +1059,8 @@ void EngineCore::Init() {
     }
 
     // AudioSystem thirtieth: needs AudioDevice (it pushes computed gain/position through it).
-    m_audioSystem = std::make_unique<Audio::AudioSystem>(*m_audioDevice);
+    m_audioSystem = std::make_unique<Audio::AudioSystem>(
+        *m_audioDevice, m_config.projectRootDirectory, m_config.projectContentRoot);
     // Bus filters and reverb delays are built for the project's rate; without this they would assume
     // the 48 kHz default and every cutoff would be off by the ratio between the two.
     static_cast<void>(m_audioSystem->SetMixerSampleRate(

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -16,6 +17,76 @@
 namespace AE::Audio {
 
 namespace {
+
+[[nodiscard]] std::filesystem::path CanonicalPath(const std::filesystem::path& path) {
+    if (path.empty()) {
+        return {};
+    }
+    std::error_code error;
+    auto resolved = std::filesystem::canonical(path, error);
+    return error ? std::filesystem::path{} : resolved;
+}
+
+[[nodiscard]] bool IsContainedChild(const std::filesystem::path& path,
+                                     const std::filesystem::path& root) {
+    const auto relative = path.lexically_relative(root);
+    return !relative.empty() && relative != "." && !relative.is_absolute() &&
+           *relative.begin() != "..";
+}
+
+class ProjectAudioClipResolver final : public IAudioClipResolver {
+public:
+    ProjectAudioClipResolver(const std::filesystem::path& projectRoot,
+                             const std::filesystem::path& contentRoot)
+        : m_projectRoot(CanonicalPath(projectRoot)), m_contentRoot(CanonicalPath(contentRoot)) {}
+
+    [[nodiscard]] AudioClipResolution ResolveAudioClip(std::string_view authoredPath) const override {
+        const std::filesystem::path clip{authoredPath};
+        if (clip.empty()) {
+            return {false, {}, "no clip path"};
+        }
+        // The Inspector has historically stored absolute paths for files outside Content.
+        if (clip.is_absolute()) {
+            return {true, std::string{authoredPath}, {}};
+        }
+        if (m_contentRoot.empty() || clip.has_root_path() || clip.filename().empty()) {
+            return {false, {}, "no usable content root or relative clip path"};
+        }
+        for (const auto& part : clip) {
+            if (part == "..") {
+                return {false, {}, "relative clip path contains a parent traversal"};
+            }
+        }
+        // The Inspector saves Content-relative names. Allow the older project-relative spelling
+        // only if it names the configured Content directory, never a file from the process cwd.
+        if (auto resolved = ResolveContentFile(m_contentRoot / clip); !resolved.empty()) {
+            return {true, resolved.string(), {}};
+        }
+        if (!m_projectRoot.empty()) {
+            const auto prefixed = (m_projectRoot / clip).lexically_normal();
+            if (IsContainedChild(prefixed, m_contentRoot)) {
+                if (auto resolved = ResolveContentFile(prefixed); !resolved.empty()) {
+                    return {true, resolved.string(), {}};
+                }
+            }
+        }
+        return {false, {}, "clip not found inside project content"};
+    }
+
+private:
+    [[nodiscard]] std::filesystem::path ResolveContentFile(const std::filesystem::path& candidate) const {
+        const auto resolved = CanonicalPath(candidate);
+        std::error_code error;
+        if (resolved.empty() || !IsContainedChild(resolved, m_contentRoot) ||
+            !std::filesystem::is_regular_file(resolved, error) || error) {
+            return {};
+        }
+        return resolved;
+    }
+
+    std::filesystem::path m_projectRoot;
+    std::filesystem::path m_contentRoot;
+};
 
 struct SourceState {
     AudioSourceDesc desc;
@@ -70,6 +141,7 @@ std::size_t PumpStreamingSourceState(IAudioDevice& device, SourceState& state,
 
 struct AudioSystem::Impl {
     IAudioDevice& audioDevice;
+    std::optional<ProjectAudioClipResolver> projectClipResolver;
     IAudioClipResolver* clipResolver = nullptr;
     Math::Vector3 listenerPosition{};
     Math::Vector3 previousListenerPosition{};
@@ -85,10 +157,19 @@ struct AudioSystem::Impl {
 
     explicit Impl(IAudioDevice& device, IAudioClipResolver* resolver)
         : audioDevice(device), clipResolver(resolver) {}
+
+    Impl(IAudioDevice& device, const std::filesystem::path& projectRoot,
+         const std::filesystem::path& contentRoot)
+        : audioDevice(device), projectClipResolver(std::in_place, projectRoot, contentRoot),
+          clipResolver(&*projectClipResolver) {}
 };
 
 AudioSystem::AudioSystem(IAudioDevice& audioDevice, IAudioClipResolver* clipResolver)
     : m_impl(std::make_unique<Impl>(audioDevice, clipResolver)) {}
+
+AudioSystem::AudioSystem(IAudioDevice& audioDevice, const std::filesystem::path& projectRoot,
+                         const std::filesystem::path& contentRoot)
+    : m_impl(std::make_unique<Impl>(audioDevice, projectRoot, contentRoot)) {}
 
 AudioSystem::~AudioSystem() = default;
 
