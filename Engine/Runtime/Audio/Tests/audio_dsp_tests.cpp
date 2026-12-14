@@ -82,6 +82,57 @@ TEST(StereoOutputPeakGuardTest, BadSamplesDoNotPoisonTheOtherChannelOrFutureFram
     EXPECT_EQ(mix, (std::array<float, 4>{0.0F, 0.4F, 0.3F, 0.0F}));
 }
 
+TEST(MasterOutputMeterTest, ReportsTheActualSumAndGain) {
+    StereoOutputPeakGuard guard;
+    guard.Configure(48000.0F);
+    std::array<float, 2> mix{0.60F + 0.60F, -0.3F};
+    const auto reading = guard.Process(mix.data(), 1U);
+    EXPECT_FLOAT_EQ(reading.inputPeak, 1.20F);
+    EXPECT_FLOAT_EQ(reading.outputPeak, 0.98F);
+    EXPECT_FLOAT_EQ(reading.minimumGain, 0.98F / 1.20F);
+    EXPECT_FLOAT_EQ(mix[1], -0.3F * reading.minimumGain);
+}
+
+TEST(MasterOutputMeterTest, DistinguishesCancellationNormalMixAndProtectionBelowFullScale) {
+    StereoOutputPeakGuard guard;
+    guard.Configure(48000.0F);
+    std::array<float, 2> mix{0.60F - 0.60F, -0.60F + 0.60F};
+    EXPECT_EQ(guard.Process(mix.data(), 1U), MasterOutputMeterReading{});
+
+    mix = {0.60F, -0.12F};
+    const auto normal = guard.Process(mix.data(), 1U);
+    EXPECT_EQ(normal, (MasterOutputMeterReading{0.60F, 0.60F, 1.0F}));
+    EXPECT_EQ(mix, (std::array<float, 2>{0.60F, -0.12F}));
+
+    mix = {0.99F, -0.4F};
+    const auto protectedMix = guard.Process(mix.data(), 1U);
+    EXPECT_LT(protectedMix.inputPeak, 1.0F);
+    EXPECT_FLOAT_EQ(protectedMix.outputPeak, 0.98F);
+    EXPECT_LT(protectedMix.minimumGain, 1.0F);
+
+    mix = {};
+    EXPECT_EQ(guard.Process(mix.data(), 1U), MasterOutputMeterReading{});
+}
+
+TEST(MasterOutputMeterTest, KeepsAnOverloadVisibleAfterAQuietCallbackThenClearsIt) {
+    MasterOutputMeterHold hold;
+    const MasterOutputMeterReading overload{1.2F, 0.98F, 0.98F / 1.20F};
+    EXPECT_EQ(hold.Advance(overload, 0.010F), overload);
+    EXPECT_EQ(hold.Advance({}, 0.010F), overload);
+    EXPECT_EQ(hold.Advance({}, 0.350F), MasterOutputMeterReading{});
+}
+
+TEST(MasterOutputMeterTest, MailboxReportsUnavailableUntilPublishedAndReadsAreNonDestructive) {
+    MasterOutputMeterMailbox mailbox;
+    EXPECT_FALSE(mailbox.Read());
+    const MasterOutputMeterReading overload{1.2F, 0.98F, 0.98F / 1.20F};
+    mailbox.Publish(overload);
+    EXPECT_EQ(mailbox.Read(), overload);
+    EXPECT_EQ(mailbox.Read(), overload);
+    mailbox.Publish({});
+    EXPECT_EQ(mailbox.Read(), MasterOutputMeterReading{});
+}
+
 // The engine's PCM path is normalized float; every measurement below is RMS over a settled window
 // so the filter transient cannot flatter or ruin the comparison.
 [[nodiscard]] std::vector<float> MakeSineSamples(const float amplitude, const float frequencyHz,

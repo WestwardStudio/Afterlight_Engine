@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "audio_meter.h"
+
 namespace AE::Audio {
 
 /// Fixed insert-slot count per mixer bus. Slots run in ascending index order, which is the order the
@@ -25,7 +27,7 @@ public:
 
     /// Call before starting the audio thread. No allocation or lock is needed by Process().
     void Configure(float sampleRateHz) noexcept;
-    void Process(float* interleavedStereo, std::size_t frameCount) noexcept;
+    MasterOutputMeterReading Process(float* interleavedStereo, std::size_t frameCount) noexcept;
 
 private:
     float m_gain = 1.0F;

@@ -69,6 +69,8 @@ public:
     /// reads silence.
     [[nodiscard]] AudioMeterReading ReadVoiceMeter(VoiceHandle voice) const override;
 
+    [[nodiscard]] std::optional<MasterOutputMeterReading> ReadMasterOutputMeter() const noexcept override;
+
     [[nodiscard]] std::string_view GetBackendName() const noexcept override;
 
     // Streaming: the ring is consumed by miniaudio's callback and filled from the engine thread,

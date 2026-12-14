@@ -63,7 +63,9 @@ void StereoOutputPeakGuard::Configure(float sampleRateHz) noexcept {
     m_gain = 1.0F;
 }
 
-void StereoOutputPeakGuard::Process(float* interleavedStereo, const std::size_t frameCount) noexcept {
+MasterOutputMeterReading StereoOutputPeakGuard::Process(float* interleavedStereo,
+                                                         const std::size_t frameCount) noexcept {
+    MasterOutputMeterReading reading;
     for (std::size_t frame = 0; frame < frameCount; ++frame) {
         float& left = interleavedStereo[frame * 2U];
         float& right = interleavedStereo[frame * 2U + 1U];
@@ -78,11 +80,19 @@ void StereoOutputPeakGuard::Process(float* interleavedStereo, const std::size_t 
         }
         // Instant attack bounds this sample as well as the rest of the block.
         m_gain = std::min(m_gain, allowedGain);
+        reading.inputPeak = std::max(reading.inputPeak, peak);
+        float outputPeak = peak;
         if (m_gain < 1.0F) {
             left *= m_gain;
             right *= m_gain;
+            outputPeak = std::max(std::abs(left), std::abs(right));
+            if (peak > 0.0F) {
+                reading.minimumGain = std::min(reading.minimumGain, m_gain);
+            }
         }
+        reading.outputPeak = std::max(reading.outputPeak, outputPeak);
     }
+    return reading;
 }
 
 bool IsAudioInsertDescValid(const AudioInsertDesc& desc) noexcept {

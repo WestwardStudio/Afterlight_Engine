@@ -569,6 +569,10 @@ AudioMeterReading AudioSystem::GetSourceMeter(const VoiceHandle source) const {
                                                   : kSilentAudioMeter;
 }
 
+std::optional<MasterOutputMeterReading> AudioSystem::GetMasterOutputMeter() const noexcept {
+    return m_impl->audioDevice.ReadMasterOutputMeter();
+}
+
 AudioMeterReading AudioSystem::GetMixerGroupMeter(const std::string_view name) const {
     const AudioMixerGroup& mixer = m_impl->mixerGroups;
     if (!mixer.HasGroup(name)) {

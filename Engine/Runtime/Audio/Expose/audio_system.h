@@ -85,6 +85,8 @@ public:
     [[nodiscard]] AudioMeterReading GetSourceMeter(VoiceHandle source) const override;
     [[nodiscard]] AudioMeterReading GetMixerGroupMeter(std::string_view name) const override;
 
+    [[nodiscard]] std::optional<MasterOutputMeterReading> GetMasterOutputMeter() const noexcept override;
+
 
     void SetOcclusionProvider(const IAudioOcclusionProvider* provider) override;
 
