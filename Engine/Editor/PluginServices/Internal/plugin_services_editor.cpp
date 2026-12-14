@@ -3,6 +3,7 @@
 #include "plugin_services_editor.h"
 
 #include "ae_asset_doctor.h"
+#include "ae_level_assets.h"
 #include "ae_level_diff.h"
 #include "ae_outliner_search.h"
 #include "editor_outliner_search.h"
@@ -17,6 +18,7 @@
 namespace AE::PluginServices {
 
 const AeAssetDoctorService* AssetDoctorServiceTable() noexcept;
+const AeLevelAssetsService* LevelAssetsServiceTable() noexcept;
 void ResetAssetDoctorScan() noexcept;
 const AeLevelDiffService* LevelDiffServiceTable() noexcept;
 void ResetLevelDiff() noexcept;
@@ -187,6 +189,18 @@ bool RegisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
         registry.Unregister(AE_SERVICE_ASSETS);
         return false;
     }
+    if (!registry.Register(AE_SERVICE_LEVEL_ASSETS, LevelAssetsServiceTable(), AE_CAPABILITY_EDITOR_LEVEL_ASSETS)) {
+        registry.Unregister(AE_SERVICE_OUTLINER_SEARCH);
+        registry.Unregister(AE_SERVICE_LEVEL_CAMERA);
+        registry.Unregister(AE_SERVICE_LEVEL_DIFF);
+        registry.Unregister(AE_SERVICE_ASSET_DOCTOR);
+        registry.Unregister(AE_SERVICE_RENDER_DIAGNOSTICS);
+        registry.Unregister(AE_SERVICE_VIEWPORT);
+        registry.Unregister(AE_SERVICE_WINDOWS);
+        registry.Unregister(AE_SERVICE_UI);
+        registry.Unregister(AE_SERVICE_ASSETS);
+        return false;
+    }
     g_registrationThread = std::this_thread::get_id();
     RegisterPluginWindowHost();
     return true;
@@ -197,6 +211,7 @@ void UnregisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
     g_registrationThread = {};
     Editor::OutlinerSearch() = {};
     registry.Unregister(AE_SERVICE_OUTLINER_SEARCH);
+    registry.Unregister(AE_SERVICE_LEVEL_ASSETS);
     BindLevelCamera(nullptr, nullptr);
     registry.Unregister(AE_SERVICE_LEVEL_CAMERA);
     registry.Unregister(AE_SERVICE_LEVEL_DIFF);
