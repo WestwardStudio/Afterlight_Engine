@@ -92,7 +92,7 @@ private:
     void UpdatePick(const Asset::ProjectFileSnapshot& snapshot);
     void ApplySplitMode();
     void ShowViewMenu();
-    void ShowSplitMenu();
+    void CycleSplitMode(bool forward);
     void ShowFilterMenu();
     void ShowItemMenu(std::size_t entryIndex, prism::Vec2 at);
     void ShowEmptyMenu(prism::Vec2 at);
@@ -150,7 +150,6 @@ private:
     // Items.
     std::shared_ptr<prism::Widget> m_items;
     std::shared_ptr<prism::Button> m_viewButton;
-    std::shared_ptr<prism::Button> m_splitButton;
     std::shared_ptr<prism::Button> m_filterButton;
     std::shared_ptr<prism::TextInput> m_itemSearch;
     std::shared_ptr<prism::Label> m_path;
@@ -159,7 +158,7 @@ private:
     std::shared_ptr<prism::Label> m_status;
 
     // The Asset Table's own split.
-    std::shared_ptr<prism::Border> m_root;
+    std::shared_ptr<prism::Border> m_splitBody;
     std::shared_ptr<prism::Splitter> m_split;
     SplitMode m_splitMode = SplitMode::SideBySide;
 

@@ -807,10 +807,14 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
     m_viewButton = prism::make<prism::Button>("View", prism::Icon::Settings, prism::ButtonStyle::Toolbar);
     m_viewButton->setTooltip("How items are shown: Tiles, Columns, Details, Recent, Board; size and sort");
     m_viewButton->onClick = [this] { ShowViewMenu(); };
-    m_splitButton = prism::make<prism::Button>("", prism::Icon::SplitView, prism::ButtonStyle::Toolbar);
-    m_splitButton->setAccessName("Asset Table layout");
-    m_splitButton->setTooltip("Asset Table layout: side by side, stacked, items only, or sidebar only");
-    m_splitButton->onClick = [this] { ShowSplitMenu(); };
+    auto previousLayout = prism::make<prism::Button>("", prism::Icon::ChevronLeft, prism::ButtonStyle::Toolbar);
+    previousLayout->setAccessName("Previous Asset Table layout");
+    previousLayout->setTooltip("Previous layout");
+    previousLayout->onClick = [this] { CycleSplitMode(false); };
+    auto nextLayout = prism::make<prism::Button>("", prism::Icon::ChevronRight, prism::ButtonStyle::Toolbar);
+    nextLayout->setAccessName("Next Asset Table layout");
+    nextLayout->setTooltip("Next layout");
+    nextLayout->onClick = [this] { CycleSplitMode(true); };
     m_filterButton = prism::make<prism::Button>("Filter", prism::Icon::Filter, prism::ButtonStyle::Toolbar);
     m_filterButton->onClick = [this] { ShowFilterMenu(); };
     m_itemSearch = prism::makeSearchField("Search items");
@@ -820,10 +824,10 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
         Changed();
     };
     bar->add(m_viewButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
-    bar->add(m_splitButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
+    bar->add(previousLayout, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
+    bar->add(nextLayout, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     bar->add(m_filterButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     bar->add(m_itemSearch, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
-    right->add(bar);
     m_path = prism::make<prism::Label>("Content", prism::FontRole::Small);
     m_path->setColor(prism::ThemeColor(&prism::Theme::textDim));
     right->add(m_path);
@@ -834,14 +838,19 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
     right->add(m_status);
     m_items = right;
 
-    m_root = prism::make<prism::Border>();
+    // The layout arrows must remain reachable even in Sidebar Only.
+    bar->setPadding(prism::Margin(4.0F, 4.0F, 4.0F, 0.0F));
+    auto root = prism::vbox();
+    root->add(bar);
+    m_splitBody = prism::make<prism::Border>();
+    root->add(m_splitBody, prism::Slot{1.0F});
     m_splitMode = m_editor.m_assetTableSplitMode ? SplitMode::SideBySide : SplitMode::ItemsOnly;
     ApplySplitMode();
-    return m_root;
+    return root;
 }
 
 void EditorAssetTable::ApplySplitMode() {
-    if (!m_root || !m_sidebar || !m_items) {
+    if (!m_splitBody || !m_sidebar || !m_items) {
         return;
     }
     // Take both panes out of whatever holds them now, then lay them out for the mode.
@@ -850,7 +859,7 @@ void EditorAssetTable::ApplySplitMode() {
         m_split->removeChild(m_items.get());
         m_split.reset();
     }
-    m_root->clearChildren();
+    m_splitBody->clearChildren();
     m_sidebar->setVisible(true);
     m_items->setVisible(true);
     const float ratio = std::clamp(m_editor.m_assetTableSplitRatio, 0.12F, 0.7F);
@@ -865,11 +874,11 @@ void EditorAssetTable::ApplySplitMode() {
             m_split->add(m_items, prism::Splitter::Pane{600.0F, 160.0F, 1e9F, true});
             m_split->setGrip(true);
             EditorLayoutStore::Instance().BindSplitter(stacked ? "assetTable.splitV" : "assetTable.splitH", *m_split);
-            m_root->setChild(m_split);
+            m_splitBody->setChild(m_split);
             break;
         }
-        case SplitMode::ItemsOnly: m_root->setChild(m_items); break;
-        case SplitMode::SidebarOnly: m_root->setChild(m_sidebar); break;
+        case SplitMode::ItemsOnly: m_splitBody->setChild(m_items); break;
+        case SplitMode::SidebarOnly: m_splitBody->setChild(m_sidebar); break;
     }
     m_editor.m_assetTableSplitMode = m_splitMode != SplitMode::ItemsOnly;
     if (prism::Application::exists()) {
@@ -1773,22 +1782,15 @@ void EditorAssetTable::ShowViewMenu() {
     prism::showMenu(std::move(items), m_viewButton ? m_viewButton->rect() : prism::Rect{}, prism::PopupPlacement::Below);
 }
 
-void EditorAssetTable::ShowSplitMenu() {
-    // The split mode: how the Asset Table's own sidebar and items share its space.
-    std::vector<prism::MenuItem> items;
-    static constexpr std::array<std::pair<SplitMode, const char*>, 4> kSplits{{
-        {SplitMode::SideBySide, "Side by Side"},
-        {SplitMode::Stacked, "Stacked (sidebar above)"},
-        {SplitMode::ItemsOnly, "Items Only"},
-        {SplitMode::SidebarOnly, "Sidebar Only"},
-    }};
-    for (const auto& [mode, label] : kSplits) {
-        items.push_back(prism::MenuItem::Check(label, m_splitMode == mode, [this, m = mode] {
-            m_splitMode = m;
-            ApplySplitMode();
-        }));
-    }
-    prism::showMenu(std::move(items), m_splitButton ? m_splitButton->rect() : prism::Rect{}, prism::PopupPlacement::Below);
+void EditorAssetTable::CycleSplitMode(const bool forward) {
+    static constexpr std::array kLayouts{
+        SplitMode::SideBySide, SplitMode::Stacked, SplitMode::ItemsOnly, SplitMode::SidebarOnly,
+    };
+    const auto current = std::find(kLayouts.begin(), kLayouts.end(), m_splitMode);
+    const auto index = static_cast<std::size_t>(current - kLayouts.begin());
+    const auto step = forward ? std::size_t{1} : kLayouts.size() - 1U;
+    m_splitMode = kLayouts[(index + step) % kLayouts.size()];
+    ApplySplitMode();
 }
 
 std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
