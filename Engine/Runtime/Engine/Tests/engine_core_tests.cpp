@@ -51,6 +51,7 @@
 #include "data_table_importer.h"
 #include "data_table.h"
 #include "i_audio_system.h"
+#include "i_audio_source_system.h"
 #include "log_sink.h"
 #include "logger.h"
 #include "i_input_system.h"
@@ -3715,6 +3716,42 @@ TEST(EngineCoreTest, CheckpointManager_AutoSavesAfterConfiguredInterval_TickFram
 
     engine.Shutdown();
     std::filesystem::remove_all(config.saveDirectoryPath);
+}
+
+TEST(EngineCoreTest, EditorSceneAudioStartsOnPlayStopsAndRestartsOnReplay) {
+    EngineConfig config = MakeTestConfig();
+    config.sceneAudioRequiresPlaySession = true;
+    EngineCore engine(config);
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    EngineServices& services = engine.GetServices();
+    auto& entities = services.GetEntityManager();
+    const Scene::Entity emitter = entities.CreateEntity();
+    services.GetSceneGraph().AttachTransform(entities, emitter, Scene::TransformComponent{});
+    Scene::AudioSourceComponent source{};
+    source.playOnAwake = true;
+    entities.AddComponent<Scene::AudioSourceComponent>(emitter, source);
+    const auto playing = [&] {
+        return services.GetAudioSourceSystem().IsEntityPlaying(emitter, services.GetAudioSystem());
+    };
+
+    ASSERT_TRUE(engine.SetSimulationExecutionMode(SimulationExecutionMode::Paused));
+    engine.TickFrame();
+    EXPECT_FALSE(playing());
+
+    for (int session = 0; session < 2; ++session) {
+        ASSERT_TRUE(engine.SetTransientSimulationSessionActive(true));
+        ASSERT_TRUE(engine.SetSimulationExecutionMode(SimulationExecutionMode::Running));
+        engine.TickFrame();
+        EXPECT_TRUE(playing());
+        ASSERT_TRUE(engine.SetSimulationExecutionMode(SimulationExecutionMode::Paused));
+        engine.TickFrame();
+        EXPECT_TRUE(playing()) << "Pausing an active session must not destroy its scene audio";
+        ASSERT_TRUE(engine.SetTransientSimulationSessionActive(false));
+        engine.TickFrame();
+        EXPECT_FALSE(playing());
+    }
+    engine.Shutdown();
 }
 
 TEST(EngineCoreTest, SimulationControl_PausesStepsQueuesOneStepAndSuppressesTransientCheckpoints) {

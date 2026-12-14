@@ -400,6 +400,9 @@ struct EngineConfig {
     bool cursorConfinedToWindow = false;
     bool appendSceneNameInEditorPlayMode = false;
     bool editorPlayMode = false;
+    /// The editor keeps authored scene audio stopped until a transient Play session starts.
+    /// Runtime audio and independently owned preview voices are not gated by this setting.
+    bool sceneAudioRequiresPlaySession = false;
 
     /// Requested OpenGL context version, forwarded to Window::WindowDesc::glVersionMajor/Minor.
     /// The production default is OpenGL 4.6 Core, per the approved architecture decision.

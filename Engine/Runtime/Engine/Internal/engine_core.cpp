@@ -1597,7 +1597,11 @@ void EngineCore::LateUpdate() {
             m_audioSystem->SetListenerPosition(listenerPose.position);
             m_audioSystem->SetListenerOrientation(listenerPose.forward, listenerPose.up);
         }
-        m_audioSourceSystem->Sync(*m_entityManager, *m_audioSystem);
+        if (!m_config.sceneAudioRequiresPlaySession || m_transientSimulationSessionActive) {
+            m_audioSourceSystem->Sync(*m_entityManager, *m_audioSystem);
+        } else {
+            m_audioSourceSystem->Clear(*m_audioSystem);
+        }
         m_audioSystem->Update(static_cast<float>(m_frameStats.deltaTimeSeconds));
     }
 
