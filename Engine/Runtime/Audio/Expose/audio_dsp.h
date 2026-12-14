@@ -17,6 +17,22 @@ inline constexpr float kDefaultAudioSampleRate = 48000.0F;
 inline constexpr float kMinimumAudioSampleRate = 8000.0F;
 inline constexpr float kMaximumAudioSampleRate = 384000.0F;
 
+/// Final sample-peak protection after all voices are summed. Applies one gain to both
+/// stereo channels; adds no lookahead latency and leaves a normal mix unchanged.
+class StereoOutputPeakGuard final {
+public:
+    static constexpr float kCeiling = 0.98F;
+
+    /// Call before starting the audio thread. No allocation or lock is needed by Process().
+    void Configure(float sampleRateHz) noexcept;
+    void Process(float* interleavedStereo, std::size_t frameCount) noexcept;
+
+private:
+    float m_gain = 1.0F;
+    float m_releaseStep = 0.0F;
+};
+
+
 inline constexpr float kMinimumAudioFilterFrequencyHz = 10.0F;
 /// Biquads are only well behaved strictly below Nyquist, and every design formula stays accurate at
 /// 0.45 of it - so a cutoff is clamped here instead of being allowed to blow the filter up.

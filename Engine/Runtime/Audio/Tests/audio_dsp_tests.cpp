@@ -13,6 +13,75 @@
 namespace AE::Audio::Tests {
 namespace {
 
+TEST(StereoOutputPeakGuardTest, BelowCeilingAndOppositePolarityAreUnchanged) {
+    StereoOutputPeakGuard guard;
+    guard.Configure(48000.0F);
+    std::vector<float> mix{0.6F, 0.17F, -0.93F, 0.12F, 0.6F - 0.6F, -0.6F + 0.6F};
+    const auto expected = mix;
+    guard.Process(mix.data(), mix.size() / 2U);
+    EXPECT_EQ(mix, expected);
+}
+
+TEST(StereoOutputPeakGuardTest, AlignedVoicesLimitBeforeFullScaleAndPreserveChannelRatio) {
+    StereoOutputPeakGuard guard;
+    guard.Configure(48000.0F);
+    std::array<float, 4> mix{0.60F + 0.60F, -0.30F - 0.30F, -4.0F, 2.0F};
+    ASSERT_GT(mix[0], 1.0F);
+    guard.Process(mix.data(), mix.size() / 2U);
+    EXPECT_FLOAT_EQ(mix[0], StereoOutputPeakGuard::kCeiling);
+    EXPECT_FLOAT_EQ(mix[1], -StereoOutputPeakGuard::kCeiling * 0.5F);
+    EXPECT_FLOAT_EQ(mix[2], -StereoOutputPeakGuard::kCeiling);
+    EXPECT_FLOAT_EQ(mix[3], StereoOutputPeakGuard::kCeiling * 0.5F);
+}
+
+TEST(StereoOutputPeakGuardTest, RecoveryDoesNotDependOnCallbackBlockSize) {
+    std::vector<float> original(48000U * 2U, 0.375F);
+    original[0] = 1.6F;
+    original[1] = 0.8F;
+    auto continuous = original;
+    auto partitioned = original;
+    StereoOutputPeakGuard first;
+    StereoOutputPeakGuard second;
+    first.Configure(48000.0F);
+    second.Configure(48000.0F);
+    first.Process(continuous.data(), continuous.size() / 2U);
+    for (std::size_t i = 0; i < original.size() / 2U; i += 127U) {
+        second.Process(partitioned.data() + i * 2U,
+                       std::min<std::size_t>(127U, original.size() / 2U - i));
+    }
+    EXPECT_EQ(continuous, partitioned);
+    EXPECT_LT(continuous[2], original[2]);
+    for (std::size_t i = 4; i < continuous.size(); i += 2U) {
+        ASSERT_GE(continuous[i], continuous[i - 2U]);
+        ASSERT_LE(continuous[i], original[i]);
+    }
+    EXPECT_EQ(continuous.back(), original.back());
+}
+
+TEST(StereoOutputPeakGuardTest, SettlesOnTheSameTimeScaleAtDifferentDeviceRates) {
+    const auto after80ms = [](const std::size_t sampleRate) {
+        StereoOutputPeakGuard guard;
+        guard.Configure(static_cast<float>(sampleRate));
+        std::vector<float> mix((sampleRate * 8U / 100U + 1U) * 2U, 0.25F);
+        mix.front() = 1.96F;
+        guard.Process(mix.data(), mix.size() / 2U);
+        return mix.back();
+    };
+    EXPECT_NEAR(after80ms(44100U), after80ms(48000U), 0.0001F);
+    EXPECT_NEAR(after80ms(48000U), after80ms(96000U), 0.0001F);
+    EXPECT_GT(after80ms(48000U), 0.19F);
+    EXPECT_LT(after80ms(48000U), 0.24F);
+}
+
+TEST(StereoOutputPeakGuardTest, BadSamplesDoNotPoisonTheOtherChannelOrFutureFrames) {
+    StereoOutputPeakGuard guard;
+    guard.Configure(48000.0F);
+    std::array<float, 4> mix{std::numeric_limits<float>::quiet_NaN(), 0.4F,
+                            0.3F, std::numeric_limits<float>::infinity()};
+    guard.Process(mix.data(), mix.size() / 2U);
+    EXPECT_EQ(mix, (std::array<float, 4>{0.0F, 0.4F, 0.3F, 0.0F}));
+}
+
 // The engine's PCM path is normalized float; every measurement below is RMS over a settled window
 // so the filter transient cannot flatter or ruin the comparison.
 [[nodiscard]] std::vector<float> MakeSineSamples(const float amplitude, const float frequencyHz,
