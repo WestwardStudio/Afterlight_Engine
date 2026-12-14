@@ -3725,6 +3725,52 @@ static void testMenuExtensions(Application& app) {
   (void)app;
 }
 
+static void testNarrowProfilerBudgetControls(Application& app) {
+  SECTION("narrow_profiler_budget_controls");
+  const Vec2 previous = app.windowSize();
+  const auto click = [&](Vec2 pos) {
+    app.hostMouseMove(pos);
+    app.hostMouseButton(pos, MouseButton::Left, true);
+    app.hostMouseButton(pos, MouseButton::Left, false);
+    app.tick();
+  };
+  const PointerKind previousPointer = app.pointerKind();
+  for (const PointerKind pointer : {PointerKind::Mouse, PointerKind::Touch}) {
+    app.setPointerKind(pointer);
+    const float stride = std::max(22.0f, theme().density == Density::Touch ? theme().minTarget : 22.0f) + 8.0f;
+    for (const auto& [w, h] : {std::pair{140, 120}, {205, 216}, {220, 245}, {260, 180}, {300, 180}, {366, 160}, {900, 500}}) {
+      app.hostResize(w, h);
+      auto profiler = make<Profiler>();
+      app.setRoot(profiler);
+      app.tick();
+      for (int i = 0; i < 8; ++i) {
+        ProfileFrame frame;
+        frame.cpuMs = 17.0f;
+        frame.gpuMs = 3.5f;
+        frame.scopes.push_back({"Frame", 0, 0, 0, 17.0f});
+        profiler->pushFrame(std::move(frame));
+      }
+      const float y = stride * (w < 380 ? 1.5f : 0.5f);
+      profiler->setTargetMs(33.333f);
+      app.tick(); app.render();
+      click({float(w) - 98.0f, y});
+      CHECK(std::fabs(profiler->targetMs() - 16.667f) < .01f);
+      CHECK(profiler->frameCount() == 8 && !profiler->paused());
+      click({float(w) - 36.0f, y});
+      CHECK(std::fabs(profiler->targetMs() - 33.333f) < .01f);
+      CHECK(profiler->frameCount() == 8 && !profiler->paused());
+      click({30.0f, stride * 0.5f});
+      CHECK(profiler->frameCount() == 8 && profiler->paused());
+      click({std::min(float(w) - 22.0f, 140.0f), stride * 0.5f});
+      CHECK(profiler->frameCount() == 0 && profiler->paused());
+      CHECK(std::fabs(profiler->targetMs() - 33.333f) < .01f);
+    }
+  }
+  app.setPointerKind(previousPointer);
+  app.setRoot(make<Spacer>());
+  app.hostResize(static_cast<int>(previous.x), static_cast<int>(previous.y));
+}
+
 static void testProfiler(Application& app) {
   SECTION("profiler");
   app.hostResize(900, 500);
@@ -4921,6 +4967,7 @@ int main(int argc, char** argv) {
   testTableView(app);
   testTableTouchScroll(app);
   testMenuExtensions(app);
+  testNarrowProfilerBudgetControls(app);
   testProfiler(app);
   testComplexText(app);
   testMultiWindow(app);
