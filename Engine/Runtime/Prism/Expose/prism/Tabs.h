@@ -19,6 +19,7 @@ public:
   Page takeTab(int i);                           // removes tab i and returns it (page stays alive)
   int insertTab(int index, Page p);              // inserts and selects; returns the final index
   int indexOf(const std::string& title) const;   // -1 if absent
+  int indexOf(const Widget* page) const;         // identity survives docking and tab reorder
   std::string titleAt(int i) const { return m_tabs[size_t(i)].title; }
   Rect tabRect(int i) const { return m_tabs[size_t(i)].rect; }
   void setCurrent(int i);

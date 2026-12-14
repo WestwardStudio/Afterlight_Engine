@@ -35,6 +35,11 @@ int TabView::indexOf(const std::string& title) const {
   return -1;
 }
 
+int TabView::indexOf(const Widget* page) const {
+  for (int i = 0; i < count(); ++i) if (m_tabs[size_t(i)].page.get() == page) return i;
+  return -1;
+}
+
 void TabView::setStripExtras(Ref<Widget> w) {
   if (m_extras) removeChild(m_extras.get());
   m_extras = w;

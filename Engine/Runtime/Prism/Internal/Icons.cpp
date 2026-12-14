@@ -150,6 +150,7 @@ void drawIcon(Canvas& c, Icon icon, Rect box, Color color, float stroke) {
   case Icon::File:
     p.poly({{3.8f, 2}, {9.6f, 2}, {12.4f, 4.8f}, {12.4f, 14}, {3.8f, 14}}, true);
     p.poly({{9.6f, 2}, {9.6f, 4.8f}, {12.4f, 4.8f}}); break;
+  case Icon::SplitView:
   case Icon::Script:
     p.poly({{6, 4.5f}, {2.5f, 8}, {6, 11.5f}}); p.poly({{10, 4.5f}, {13.5f, 8}, {10, 11.5f}}); break;
   case Icon::Material:

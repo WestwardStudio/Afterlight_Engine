@@ -66,6 +66,27 @@ namespace {
 
 using SceneObjectKind = Scene::Objects::SceneObjectKind;
 
+struct UtilityPanel { const char* label; prism::Icon icon; };
+constexpr std::array<UtilityPanel, 5> kUtilityPanels{{
+    {"Asset Table", prism::Icon::AssetBrowser},
+    {"Output Log", prism::Icon::OutputLog},
+    {"Console", prism::Icon::Terminal},
+    {"Profiler", prism::Icon::Profiler},
+    {"Search", prism::Icon::Search},
+}};
+
+[[nodiscard]] bool IsUnder(const prism::Widget* widget, const prism::Widget* ancestor) {
+    for (; widget != nullptr; widget = widget->parent()) {
+        if (widget == ancestor) return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool HasDockPages(const prism::Widget& root) {
+    if (const auto* tabs = dynamic_cast<const prism::TabView*>(&root)) return tabs->count() > 0;
+    return std::any_of(root.children().begin(), root.children().end(),
+                       [](const auto& child) { return HasDockPages(*child); });
+}
 
 void Hash(std::uint64_t& h, const std::uint64_t v) {
     h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
@@ -259,13 +280,10 @@ prism::Ref<prism::Widget> EditorShell::BuildLayout() {
     m_dockArea = BuildDock();
     centre->add(m_dockArea, prism::Splitter::Pane{singleSurface ? 170.0F : 290.0F, 90.0F, 900.0F, false});
     layoutStore.BindSplitter("level.centre", *centre);
-    if (m_dockPages) {
-        const int savedTab = std::clamp(layoutStore.GetInt("level.dockTab", 0), 0, std::max(0, m_dockPages->count() - 1));
-        m_dockPages->setActiveIndex(savedTab);
-    }
-    if (m_dockArea) {
-        m_dockArea->setVisible(m_dockVisible);
-    }
+    m_lastBottomPanel = std::clamp(layoutStore.GetInt("level.dockTab", 0), 0,
+                                  static_cast<int>(kUtilityPanels.size()) - 1);
+    m_bottomTabs->setCurrent(m_lastBottomPanel);
+    SetBottomDockVisible(m_dockVisible);
 
     auto columns = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
     m_outlinerColumn = BuildOutliner();
@@ -280,9 +298,15 @@ prism::Ref<prism::Widget> EditorShell::BuildLayout() {
     // or beside the Outliner, say), onto its tab strip to share the area, or anywhere else to float
     // it in a window of its own. Every divider resizes.
     m_dockSpace = std::make_unique<prism::DockSpace>("level-editor");
+    // The utility tabs use the same DockSpace as Outliner and Inspector.
+    m_dockSpace->attach(*m_bottomTabs);
     m_dockSpace->attach(*m_outlinerTabs);
     m_dockSpace->attach(*m_detailsTabs);
-    m_dockSpace->onChanged = [this] { UpdateDockColumns(); };
+    m_dockSpace->onActiveTabChanged = [this] { UpdateDockBar(); };
+    m_dockSpace->onChanged = [this] {
+        m_bottomTabs->setVisible(m_bottomTabs->count() > 0);
+        UpdateDockColumns();
+    };
     if (m_outlinerColumn && m_outlinerTabs) {
         m_outlinerColumn->setVisible(m_editor.m_scenePanelVisible && m_outlinerTabs->count() > 0);
     }
@@ -635,8 +659,21 @@ prism::Ref<prism::Widget> EditorShell::BuildTitleBar() {
             }
         }));
         items.push_back(prism::MenuItem::Check("Bottom Dock", m_dockVisible, [this] {
-            ShowDockPanel(m_dockPages ? m_dockPages->activeIndex() : 0, false);
+            SetBottomDockVisible(!m_dockVisible);
         }));
+        std::vector<prism::MenuItem> utilityMenus;
+        for (std::size_t i = 0; i < kUtilityPanels.size(); ++i) {
+            const int index = static_cast<int>(i);
+            utilityMenus.push_back(prism::MenuItem::Sub(kUtilityPanels[i].label, {
+                prism::MenuItem::Item("Bottom Dock", [this, index] { MoveDockPanel(index, m_bottomTabs.get(), PanelPlacement::Tab); }),
+                prism::MenuItem::Item("Below Outliner", [this, index] { MoveDockPanel(index, PanelHostFor(m_outlinerPage.get()), PanelPlacement::Below); }),
+                prism::MenuItem::Item("Beside Outliner", [this, index] { MoveDockPanel(index, PanelHostFor(m_outlinerPage.get()), PanelPlacement::Beside); }),
+                prism::MenuItem::Item("Below Inspector", [this, index] { MoveDockPanel(index, PanelHostFor(m_inspectorDockPage.get()), PanelPlacement::Below); }),
+                prism::MenuItem::Item("Beside Inspector", [this, index] { MoveDockPanel(index, PanelHostFor(m_inspectorDockPage.get()), PanelPlacement::Beside); }),
+                prism::MenuItem::Item("Float Panel", [this, index] { MoveDockPanel(index, nullptr, PanelPlacement::Floating); }),
+            }, kUtilityPanels[i].icon));
+        }
+        items.push_back(prism::MenuItem::Sub("Dock Panels", std::move(utilityMenus), prism::Icon::Frame));
         items.push_back(prism::MenuItem::Sep());
         items.push_back(prism::MenuItem::Item("Plugins...", [this] { ShowPluginsWindow(m_editor); }));
         return items;
@@ -1072,48 +1109,43 @@ prism::Ref<prism::Widget> EditorShell::BuildDetails() {
     // engine's component metadata (EditorDetails).
     m_detailsTabs = prism::make<prism::TabView>();
     m_detailsTabs->setFramed(true);
-    m_detailsTabs->addTab("Inspector", prism::Icon::Properties, Panel(m_details2.Build()));
+    m_inspectorDockPage = Panel(m_details2.Build());
+    m_detailsTabs->addTab("Inspector", prism::Icon::Properties, m_inspectorDockPage);
     return m_detailsTabs;
 }
 
 prism::Ref<prism::Widget> EditorShell::BuildDock() {
-    // The dock panel (above the #16 dock bar): one page per dock tab.
-    m_dockPages = prism::make<prism::StackSwitcher>();
-    m_dockPages->addPage(Panel(m_assetTable.Build()));
-    m_dockPages->addPage(Panel(m_dockPanels.BuildOutputLog()));
-    m_dockPages->addPage(Panel(m_dockPanels.BuildConsole()));
-    m_dockPages->addPage(Panel(m_dockPanels.BuildProfiler()));
-    m_dockPages->addPage(Panel(m_dockPanels.BuildSearch()));
-    auto frame = prism::make<prism::PanelFrame>();
-    frame->setChild(m_dockPages);
-    return frame;
+    m_bottomTabs = prism::make<prism::TabView>();
+    m_bottomTabs->setFramed(true);
+    m_dockPanelsByIndex = {Panel(m_assetTable.Build()), Panel(m_dockPanels.BuildOutputLog()),
+                           Panel(m_dockPanels.BuildConsole()), Panel(m_dockPanels.BuildProfiler()),
+                           Panel(m_dockPanels.BuildSearch())};
+    for (std::size_t i = 0; i < kUtilityPanels.size(); ++i) {
+        m_bottomTabs->addTab(kUtilityPanels[i].label, kUtilityPanels[i].icon, m_dockPanelsByIndex[i]);
+    }
+    // Keep this splitter inside a stable frame. A dynamic split can collapse,
+    // but it must not replace the whole bottom dock with the remaining tab group.
+    auto groups = prism::make<prism::Splitter>(prism::Orientation::Horizontal);
+    groups->add(m_bottomTabs, prism::Splitter::Pane{400.0F, 90.0F, 1e9F, true});
+    auto area = prism::make<prism::Border>();
+    area->setChild(groups);
+    return area;
 }
 
 prism::Ref<prism::Widget> EditorShell::BuildDockBar() {
-    // #16: the dock bar along the bottom; each tab shows its panel, the active one hides it.
-    const bool singleSurface = m_host.App().platform().singleSurface();
     auto bar = prism::hbox(2.0F);
     bar->setPadding(prism::Margin(4.0F, 0.0F, 6.0F, 0.0F));
-    struct DockTab { const char* label; prism::Icon icon; };
-    static constexpr std::array<DockTab, 5> kTabs{{
-        {"Asset Table", prism::Icon::AssetBrowser},
-        {"Output Log", prism::Icon::OutputLog},
-        {"Console", prism::Icon::Terminal},
-        {"Profiler", prism::Icon::Profiler},
-        {"Search", prism::Icon::Search},
-    }};
-    for (std::size_t i = 0; i < kTabs.size(); ++i) {
-        auto tab = prism::make<prism::Button>(kTabs[i].label, kTabs[i].icon, prism::ButtonStyle::Toolbar);
+    m_dockTabs.clear();
+    for (std::size_t i = 0; i < kUtilityPanels.size(); ++i) {
+        auto tab = prism::make<prism::Button>(kUtilityPanels[i].label, kUtilityPanels[i].icon, prism::ButtonStyle::Toolbar);
         tab->setCheckable(true);
-        const int activeDockTab = m_dockPages ? m_dockPages->activeIndex() : 0;
-        tab->setChecked(m_dockVisible && static_cast<int>(i) == activeDockTab);
+        tab->setChecked(IsDockPanelShown(static_cast<int>(i)));
         tab->onClick = [this, index = static_cast<int>(i)] { ShowDockPanel(index, false); };
         m_dockTabs.push_back(tab);
         bar->add(tab, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     }
     bar->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
     auto sized = prism::make<prism::SizeBox>();
-    (void)singleSurface;
     sized->setHeightOverride(prism::theme().tabH);
     sized->setContent(bar);
     auto border = prism::make<prism::Border>();
@@ -1234,12 +1266,12 @@ void EditorShell::ApplyLayoutPreset(const int preset) {
             m_editor.m_scenePanelVisible = false;
             m_editor.m_inspectorPanelVisible = false;
             if (m_dockVisible) {
-                ShowDockPanel(m_dockPages ? m_dockPages->activeIndex() : 0, false);
+                SetBottomDockVisible(false);
             }
             break;
         default:
             if (!m_dockVisible) {
-                ShowDockPanel(m_dockPages ? m_dockPages->activeIndex() : 0, true);
+                SetBottomDockVisible(true);
             }
             break;
     }
@@ -1255,6 +1287,7 @@ void EditorShell::UpdateDockColumns() {
     if (m_detailsColumn && m_detailsTabs) {
         m_detailsColumn->setVisible(m_editor.m_inspectorPanelVisible && m_detailsTabs->count() > 0);
     }
+    UpdateDockBar();
     if (prism::Application::exists()) {
         prism::Application::get().invalidateLayout();
     }
@@ -1275,6 +1308,14 @@ void EditorShell::ResetPanelLayout() {
     };
     moveTo(*m_detailsTabs, *m_outlinerTabs, "Outliner");
     moveTo(*m_outlinerTabs, *m_detailsTabs, "Inspector");
+    for (const auto& panel : m_dockPanelsByIndex) {
+        auto* const src = dynamic_cast<prism::TabView*>(panel->parent());
+        if (src != nullptr && src != m_bottomTabs.get()) {
+            m_bottomTabs->insertTab(m_bottomTabs->count(), src->takeTab(src->indexOf(panel.get())));
+        }
+    }
+    m_bottomTabs->setVisible(true);
+    m_bottomTabs->setCurrent(m_bottomTabs->indexOf(m_dockPanelsByIndex[0].get()));
     m_outlinerTabs->setCurrent(0);
     m_detailsTabs->setCurrent(0);
     m_editor.m_scenePanelVisible = true;
@@ -1282,25 +1323,93 @@ void EditorShell::ResetPanelLayout() {
     UpdateDockColumns();
 }
 
+prism::TabView* EditorShell::PanelHostFor(prism::Widget* page) {
+    for (auto* widget = page ? page->parent() : nullptr; widget != nullptr; widget = widget->parent()) {
+        if (auto* tabs = dynamic_cast<prism::TabView*>(widget)) return tabs;
+    }
+    return nullptr;
+}
+
+prism::TabView* EditorShell::DockPanelHost(const int index) const {
+    if (index < 0 || static_cast<std::size_t>(index) >= m_dockPanelsByIndex.size()) return nullptr;
+    const auto& panel = m_dockPanelsByIndex[static_cast<std::size_t>(index)];
+    return PanelHostFor(panel.get());
+}
+
+bool EditorShell::IsDockPanelShown(const int index) const {
+    const auto* const host = DockPanelHost(index);
+    if (host == nullptr || host->indexOf(m_dockPanelsByIndex[static_cast<std::size_t>(index)].get()) != host->current()) {
+        return false;
+    }
+    for (const prism::Widget* widget = host; widget != nullptr; widget = widget->parent()) {
+        if (!widget->visible()) return false;
+    }
+    return true;
+}
+
+void EditorShell::UpdateDockBar() {
+    if (m_dockArea) m_dockArea->setVisible(m_dockVisible && HasDockPages(*m_dockArea));
+    for (std::size_t i = 0; i < m_dockPanelsByIndex.size(); ++i) {
+        if (i < m_dockTabs.size()) m_dockTabs[i]->setChecked(IsDockPanelShown(static_cast<int>(i)));
+        if (m_bottomTabs && DockPanelHost(static_cast<int>(i)) == m_bottomTabs.get() &&
+            m_bottomTabs->indexOf(m_dockPanelsByIndex[i].get()) == m_bottomTabs->current()) {
+            m_lastBottomPanel = static_cast<int>(i);
+        }
+    }
+    EditorLayoutStore::Instance().SetInt("level.dockTab", m_lastBottomPanel);
+}
+
+void EditorShell::SetBottomDockVisible(const bool visible) {
+    m_dockVisible = visible;
+    EditorLayoutStore::Instance().SetBool("level.dockVisible", visible);
+    UpdateDockBar();
+}
+
 void EditorShell::ShowDockPanel(const int index, const bool forceVisible) {
-    if (!m_dockPages) {
+    auto* const host = DockPanelHost(index);
+    if (host == nullptr) return;
+    const bool inBottomDock = IsUnder(host, m_dockArea.get());
+    if (inBottomDock && IsDockPanelShown(index) && !forceVisible) {
+        SetBottomDockVisible(false);
         return;
     }
-    const bool sameTab = m_dockPages->activeIndex() == index;
-    if (sameTab && m_dockVisible && !forceVisible) {
-        m_dockVisible = false;
+    host->setCurrent(host->indexOf(m_dockPanelsByIndex[static_cast<std::size_t>(index)].get()));
+    if (inBottomDock) {
+        SetBottomDockVisible(true);
     } else {
-        m_dockVisible = true;
-        m_dockPages->setActiveIndex(index);
+        if (host == m_outlinerTabs.get()) m_editor.m_scenePanelVisible = true;
+        if (host == m_detailsTabs.get()) m_editor.m_inspectorPanelVisible = true;
+        UpdateDockColumns();
     }
-    if (m_dockArea) {
-        m_dockArea->setVisible(m_dockVisible);
+}
+
+void EditorShell::MoveDockPanel(const int index, prism::TabView* const target, const PanelPlacement placement) {
+    auto* const source = DockPanelHost(index);
+    if (source == nullptr || !m_dockSpace || (target == nullptr && placement != PanelPlacement::Floating)) return;
+    if (source == target && (placement == PanelPlacement::Tab || source->count() == 1)) {
+        ShowDockPanel(index, true);
+        return;
     }
-    for (std::size_t i = 0; i < m_dockTabs.size(); ++i) {
-        m_dockTabs[i]->setChecked(m_dockVisible && static_cast<int>(i) == m_dockPages->activeIndex());
+    const int tab = source->indexOf(m_dockPanelsByIndex[static_cast<std::size_t>(index)].get());
+    auto page = source->takeTab(tab);
+    switch (placement) {
+    case PanelPlacement::Tab:
+        target->insertTab(target->count(), std::move(page));
+        break;
+    case PanelPlacement::Below:
+        static_cast<void>(m_dockSpace->split(target, prism::TabView::DockZone::Bottom, std::move(page)));
+        break;
+    case PanelPlacement::Beside:
+        static_cast<void>(m_dockSpace->split(target,
+            target == PanelHostFor(m_inspectorDockPage.get()) ? prism::TabView::DockZone::Left : prism::TabView::DockZone::Right,
+            std::move(page)));
+        break;
+    case PanelPlacement::Floating:
+        static_cast<void>(m_dockSpace->floatPage(std::move(page), m_host.App().windowSize() * 0.25F, m_bottomTabs.get()));
+        break;
     }
-    EditorLayoutStore::Instance().SetBool("level.dockVisible", m_dockVisible);
-    EditorLayoutStore::Instance().SetInt("level.dockTab", m_dockPages->activeIndex());
+    if (source->onTabsChanged) source->onTabsChanged();
+    ShowDockPanel(index, true);
 }
 
 // ---------------------------------------------------------------------------------- add / filter
@@ -1775,8 +1884,7 @@ void EditorShell::Frame() {
     if (!m_host.IsReady()) {
         return;
     }
-    const int activeDockPage = m_dockPages ? m_dockPages->activeIndex() : 0;
-    const bool profilerShown = m_dockVisible && activeDockPage == 3 &&
+    const bool profilerShown = IsDockPanelShown(3) &&
                                !m_host.HasOpaqueFullPage() && !m_startupCovered;
     m_host.BeginGpuTimer(profilerShown);
     if (m_safeFrame) {
@@ -1822,14 +1930,12 @@ void EditorShell::Frame() {
         RefreshOutliner();
         RefreshDetails();
         RefreshToolbar();
-        const int page = m_dockPages ? m_dockPages->activeIndex() : 0;
         // Rebuilding hidden asset tiles can read GPU thumbnail textures back to the UI thread.
         // Keep file watching/imports independent; the visible browser catches up on reveal.
-        if (m_dockVisible && page == 0) {
+        if (IsDockPanelShown(0)) {
             m_assetTable.Refresh();
         }
-        m_dockPanels.Refresh(m_dockVisible && page == 1, m_dockVisible && page == 2,
-                             m_dockVisible && page == 3, m_host.GpuFrameMs());
+        m_dockPanels.Refresh(IsDockPanelShown(1), IsDockPanelShown(2), IsDockPanelShown(3), m_host.GpuFrameMs());
     }
     // The Entity Editor's window follows the entity session; its panels read the entity's document.
     m_entityEditor.Sync();

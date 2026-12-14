@@ -800,15 +800,16 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
     sidebar->setChild(left);
     m_sidebar = sidebar;
 
-    // ---- items: View | Split | Filter | search, path, the mode's view, status.
+    // ---- items: View | layout | Filter | search, path, the mode's view, status.
     auto right = prism::vbox(4.0F);
     right->setPadding(prism::Margin(4.0F));
     auto bar = prism::hbox(4.0F);
     m_viewButton = prism::make<prism::Button>("View", prism::Icon::Settings, prism::ButtonStyle::Toolbar);
     m_viewButton->setTooltip("How items are shown: Tiles, Columns, Details, Recent, Board; size and sort");
     m_viewButton->onClick = [this] { ShowViewMenu(); };
-    m_splitButton = prism::make<prism::Button>("Split", prism::Icon::Frame, prism::ButtonStyle::Toolbar);
-    m_splitButton->setTooltip("How the sidebar and the items share the Asset Table");
+    m_splitButton = prism::make<prism::Button>("", prism::Icon::SplitView, prism::ButtonStyle::Toolbar);
+    m_splitButton->setAccessName("Asset Table layout");
+    m_splitButton->setTooltip("Asset Table layout: side by side, stacked, items only, or sidebar only");
     m_splitButton->onClick = [this] { ShowSplitMenu(); };
     m_filterButton = prism::make<prism::Button>("Filter", prism::Icon::Filter, prism::ButtonStyle::Toolbar);
     m_filterButton->onClick = [this] { ShowFilterMenu(); };

@@ -1477,6 +1477,87 @@ static void testDockEdgeSplitting(Application& app) {
   CHECK(splitTitle == "Tab 2");
 }
 
+static void testUtilityPanelDocking(Application& app) {
+  SECTION("utility_panel_docking");
+  DockSpace docks("utility-panels");
+  auto outliner = make<TabView>();
+  auto inspector = make<TabView>();
+  auto bottom = make<TabView>();
+  auto assets = make<Spacer>();
+  auto profiler = make<Spacer>();
+  outliner->addTab("Outliner", Icon::Layers, make<Spacer>());
+  inspector->addTab("Inspector", Icon::Properties, make<Spacer>());
+  bottom->addTab("Asset Table", Icon::AssetBrowser, assets);
+  bottom->addTab("Profiler", Icon::Profiler, profiler);
+  docks.attach(*bottom);
+  docks.attach(*outliner);
+  docks.attach(*inspector);
+  int selectionChanges = 0;
+  docks.onActiveTabChanged = [&] { ++selectionChanges; };
+
+  auto panels = make<Splitter>(Orientation::Horizontal);
+  panels->add(outliner, {.size = 220, .minSize = 100});
+  panels->add(make<Spacer>(), {.minSize = 100, .flex = true});
+  panels->add(inspector, {.size = 240, .minSize = 100});
+  auto bottomGroups = make<Splitter>(Orientation::Horizontal);
+  bottomGroups->add(bottom, {.minSize = 90, .flex = true});
+  auto bottomFrame = make<Border>();
+  bottomFrame->setChild(bottomGroups);
+  auto root = make<Splitter>(Orientation::Vertical);
+  root->add(panels, {.minSize = 180, .flex = true});
+  root->add(bottomFrame, {.size = 190, .minSize = 100});
+  app.setRoot(root);
+  app.tick();
+  app.render();
+
+  const auto drag = [&](TabView& view, const Widget* page, Vec2 destination) {
+    const int index = view.indexOf(page);
+    CHECK(index >= 0);
+    if (index < 0) return;
+    const Vec2 start = view.tabRect(index).center();
+    app.hostMouseMove(start);
+    app.hostMouseButton(start, MouseButton::Left, true);
+    app.hostMouseMove(destination);
+    app.hostMouseButton(destination, MouseButton::Left, false);
+    app.tick();
+    app.render();
+  };
+
+  bottom->setCurrent(bottom->indexOf(profiler.get()));
+  CHECK(selectionChanges == 1);
+  const Rect outlineRect = outliner->rect();
+  drag(*bottom, assets.get(), {outlineRect.center().x, outlineRect.bottom() - 8});
+  CHECK(bottom->indexOf(assets.get()) == -1);
+  CHECK(assets->parent() != nullptr);
+  CHECK(assets->parent() != outliner.get());
+  if (assets->parent()) CHECK(assets->parent()->rect().y >= outliner->rect().bottom());
+
+  const Rect inspectorRect = inspector->rect();
+  drag(*bottom, profiler.get(), {inspectorRect.x + 6, inspectorRect.center().y});
+  CHECK(bottom->indexOf(profiler.get()) == -1);
+  CHECK(profiler->parent() != nullptr);
+  if (profiler->parent()) CHECK(profiler->parent()->rect().right() <= inspector->rect().x);
+  CHECK(selectionChanges == 2);
+
+  auto* const assetHost = dynamic_cast<TabView*>(assets->parent());
+  CHECK(assetHost != nullptr);
+  if (assetHost) {
+    const Vec2 emptyDrop{panels->rect().center().x, panels->rect().y + 35};
+    drag(*assetHost, assets.get(), emptyDrop);
+    CHECK(docks.floatingCount() == 1);
+  }
+  docks.dissolve(*bottom);
+  CHECK(docks.floatingCount() == 0);
+  CHECK(bottom->indexOf(assets.get()) >= 0);
+  CHECK(bottom->indexOf(profiler.get()) >= 0);
+  CHECK(assets->parent() == bottom.get());
+  CHECK(profiler->parent() == bottom.get());
+  CHECK(bottomFrame->parent() == root.get());
+  CHECK(outliner->count() == 1);
+  CHECK(inspector->count() == 1);
+  app.setRoot(make<Spacer>());
+}
+
 static void testLocalization() {
   SECTION("localization_pipeline");
   auto& loc = LocalizationService::get();
@@ -4741,6 +4822,7 @@ int main(int argc, char** argv) {
   testTransactionService();
   testPropertyReflection();
   testDockEdgeSplitting(app);
+  testUtilityPanelDocking(app);
   testLocalization();
   testCurveEditor();
   testCodeEditor();

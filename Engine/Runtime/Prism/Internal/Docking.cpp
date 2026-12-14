@@ -320,6 +320,11 @@ DockSpace::~DockSpace() {
 
 void DockSpace::wire(TabView& v) {
   v.dockGroup = m_group;
+  auto previousChange = v.onChange;
+  v.onChange = [this, previousChange](int index) {
+    if (previousChange) previousChange(index);
+    if (onActiveTabChanged) onActiveTabChanged();
+  };
   auto prev = v.onTabsChanged;
   v.onTabsChanged = [this, prev] {
     if (prev) prev();
