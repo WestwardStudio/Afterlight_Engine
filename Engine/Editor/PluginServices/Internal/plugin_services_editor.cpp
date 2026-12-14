@@ -17,6 +17,9 @@
 
 namespace AE::PluginServices {
 
+bool RegisterLevelPanelServices(Plugins::PluginServiceRegistry& registry);
+void UnregisterLevelPanelServices(Plugins::PluginServiceRegistry& registry);
+void ClearLevelPanels();
 const AeAssetDoctorService* AssetDoctorServiceTable() noexcept;
 const AeLevelAssetsService* LevelAssetsServiceTable() noexcept;
 void ResetAssetDoctorScan() noexcept;
@@ -97,6 +100,7 @@ const AeRenderDiagnosticsService kRenderDiagnostics{
 
 void BindEditor(Editor::Editor* editor, std::filesystem::path projectRoot) noexcept {
     BindLevelCamera(nullptr, nullptr);
+    if (g_editor != editor) ClearLevelPanels();
     if (editor == nullptr) {
         BindLevelRenderDiagnostics(nullptr, nullptr);
     }
@@ -201,12 +205,26 @@ bool RegisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
         registry.Unregister(AE_SERVICE_ASSETS);
         return false;
     }
+    if (!RegisterLevelPanelServices(registry)) {
+        registry.Unregister(AE_SERVICE_LEVEL_ASSETS);
+        registry.Unregister(AE_SERVICE_OUTLINER_SEARCH);
+        registry.Unregister(AE_SERVICE_LEVEL_CAMERA);
+        registry.Unregister(AE_SERVICE_LEVEL_DIFF);
+        registry.Unregister(AE_SERVICE_ASSET_DOCTOR);
+        registry.Unregister(AE_SERVICE_RENDER_DIAGNOSTICS);
+        registry.Unregister(AE_SERVICE_VIEWPORT);
+        registry.Unregister(AE_SERVICE_WINDOWS);
+        registry.Unregister(AE_SERVICE_UI);
+        registry.Unregister(AE_SERVICE_ASSETS);
+        return false;
+    }
     g_registrationThread = std::this_thread::get_id();
     RegisterPluginWindowHost();
     return true;
 }
 
 void UnregisterEditorPluginServices(Plugins::PluginServiceRegistry& registry) {
+    UnregisterLevelPanelServices(registry);
     UnregisterPluginWindowHost();
     g_registrationThread = {};
     Editor::OutlinerSearch() = {};

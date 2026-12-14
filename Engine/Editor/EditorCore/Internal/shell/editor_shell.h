@@ -110,6 +110,7 @@ private:
     [[nodiscard]] prism::Ref<prism::Widget> BuildDetails();
     [[nodiscard]] prism::Ref<prism::Widget> BuildDock();
     void ShowDockPanel(int index);
+    void SyncLevelPanels();
     enum class PanelPlacement { Tab, Beside, Below, Floating };
     void MoveDockPanel(int index, prism::TabView* target, PanelPlacement placement);
     [[nodiscard]] static prism::TabView* PanelHostFor(prism::Widget* page);

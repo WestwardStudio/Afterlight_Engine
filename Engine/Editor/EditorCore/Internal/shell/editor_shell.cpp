@@ -3,6 +3,8 @@
 #include "editor_dock_toolbar.h"
 #include "editor_outliner_page.h"
 #include "editor_outliner_search.h"
+#include "editor_level_panel.h"
+#include "ui_text_input_component.h"
 #include "scene_component_metadata.h"
 #include "editor_asset_type_extension.h"
 #include "prism/Frames.h"
@@ -214,6 +216,7 @@ bool EditorShell::Initialize(GLFWwindow* const window, const std::filesystem::pa
 }
 
 void EditorShell::Shutdown() {
+    LevelPanels().clear();
     m_editor.SetFilePickerHost({});
     if (m_host.IsReady() && m_fileDialog.WindowId() != 0) {
         m_host.CloseWindow(m_fileDialog.WindowId());
@@ -566,6 +569,21 @@ public:
     }
     void paint(prism::Canvas& c) override {
         prism::Overlay::paint(c);
+        // Paint directly over the displayed image. No widget or hit-test surface.
+        for (const auto& panel : LevelPanels()) {
+            if (panel->markers.empty()) continue;
+            const auto r = rect();
+            c.pushClip(r);
+            const auto& theme = prism::theme();
+            for (const auto point : panel->markers) {
+                const prism::Vec2 center{std::floor(r.x) + point.x * std::floor(r.w),
+                                         std::floor(r.y) + point.y * std::floor(r.h)};
+                c.strokeCircle(center, 8.0F, theme.window.alpha(0.82F), 4.0F);
+                c.strokeCircle(center, 8.0F, theme.highlight, 2.0F);
+                c.fillCircle(center, 2.0F, theme.textBright.alpha(0.94F));
+            }
+            c.popClip();
+        }
         if (m_hot) {
             c.strokeRoundRect(rect(), 3.0F, prism::theme().highlight, 2);
         }
@@ -1340,6 +1358,64 @@ void EditorShell::SetBottomDockVisible(const bool visible) {
     UpdateDockState();
 }
 
+void EditorShell::SyncLevelPanels() {
+    // Callbacks may close their own tab. Keep the body alive until they return.
+    const auto panels = LevelPanels();
+    for (const auto& panel : panels) {
+        if (!panel->owner) continue;
+        auto* tabs = PanelHostFor(panel->body.get());
+        if (panel->reveal) {
+            panel->reveal = false;
+            if (!tabs) {
+                tabs = m_bottomTabs.get();
+                tabs->addTab(panel->title, prism::Icon::None, panel->body);
+                tabs->setVisible(true);
+            }
+            tabs->setCurrent(tabs->indexOf(panel->body.get()));
+            if (IsUnder(tabs, m_dockArea.get())) SetBottomDockVisible(true);
+            if (tabs == m_outlinerTabs.get()) m_editor.m_scenePanelVisible = true;
+            if (tabs == m_detailsTabs.get()) m_editor.m_inspectorPanelVisible = true;
+            UpdateDockColumns();
+        }
+        bool visible = tabs && tabs->current() == tabs->indexOf(panel->body.get()) && !m_host.HasOpaqueFullPage();
+        for (auto* p = panel->body.get(); p && visible; p = p->parent()) visible = p->visible();
+        if (!visible && !panel->shown) continue;
+        panel->shown = visible;
+        LevelPanelFrame frame;
+        if (visible && m_editor.GetPlayModeState() == EditorPlayModeState::Playing) {
+            frame.input = LevelPanelFrame::Input::Blocked;
+            const auto loading = m_editor.GetLoadingState();
+            const auto* engine = dynamic_cast<const Core::EngineCore*>(m_editor.m_simulationControl);
+            const auto field = engine ? engine->GetUIRuntime().GetFocusedEntity() : Scene::kInvalidEntity;
+            const auto& entities = m_editor.GetActiveServices().GetEntityManager();
+            const bool typing = entities.IsAlive(field) && entities.HasComponent<Scene::UITextInputComponent>(field);
+            const auto* focus = m_host.App().focus();
+            const bool ownsKeyboard = focus == m_viewport.get() ||
+                (m_editor.IsGameMouseCaptured() && (!focus || focus == m_playButton.get()));
+            if (engine && m_editor.IsGameWorkspaceActive() && !typing && !loading.startup && !loading.busy &&
+                !m_editor.m_playBootSplashActive &&
+                m_renderLoadDone && m_viewport && m_viewport->visible() && m_editor.m_viewports.level &&
+                m_editor.GetActiveServices().GetWindowManager().IsFocused() &&
+                m_host.App().activeWindow() == EditorHost::kMainWindow &&
+                (ownsKeyboard || m_host.App().platform().singleSurface()) && !m_editor.IsViewportFlying()) {
+                const auto r = m_viewport->rect();
+                const prism::Rect image{std::floor(r.x), std::floor(r.y), std::floor(r.w), std::floor(r.h)};
+                const auto view = m_host.CaptureViewInput(image);
+                if (!view.wantTextInput && !view.alt && !(view.ctrl && focus != m_viewport.get()) &&
+                    image.w > 0 && image.h > 0) {
+                    const float scale = PixelsPerUnit(view.dpiScale);
+                    frame.viewportPixels = {view.imageOrigin.x, view.imageOrigin.y, image.w * scale, image.h * scale};
+                    frame.input = LevelPanelFrame::Input::Live;
+                }
+            }
+        }
+        const bool hadMarkers = !panel->markers.empty();
+        panel->markers.clear();
+        panel->frame(frame, *panel);
+        if (hadMarkers || !panel->markers.empty()) m_viewport->invalidate();
+    }
+}
+
 void EditorShell::ShowDockPanel(const int index) {
     auto* const host = DockPanelHost(index);
     if (host == nullptr) return;
@@ -2003,6 +2079,7 @@ void EditorShell::Frame() {
         m_loadingScreen->Sync(m_editor.GetLoadingState(), m_projectName);
     }
     m_host.BeginFrame();
+    if (!LevelPanels().empty()) SyncLevelPanels();
 
     const bool occludedByFullPage = m_host.HasOpaqueFullPage();
     std::vector<EditorHost::ViewImage> views;
