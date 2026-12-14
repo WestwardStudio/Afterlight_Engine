@@ -160,7 +160,7 @@ EditorShell::EditorShell(Editor& editor)
       m_shortcutsWindow(editor, m_host), m_inputMapWindow(editor, m_host), m_captureWindow(editor, m_host), m_audioMixerWindow(editor, m_host), m_pluginsWindow(editor, m_host), m_montageEditor(editor, m_host), m_materialGraphEditor(editor, m_host), m_vfxEditor(editor, m_host), m_retargetEditor(editor, m_host), m_animationLibraryEditor(editor, m_host), m_assetTable(editor), m_details2(editor), m_dockPanels(editor),
       m_viewToolbar(editor) {
     m_entityEditor.onBrowse = [this](const std::filesystem::path& path) {
-        ShowDockPanel(0, true);
+        ShowDockPanel(0);
         m_assetTable.RevealFile(path);
         m_host.FocusWindow(EditorHost::kMainWindow);
     };
@@ -302,7 +302,7 @@ prism::Ref<prism::Widget> EditorShell::BuildLayout() {
     m_dockSpace->attach(*m_bottomTabs);
     m_dockSpace->attach(*m_outlinerTabs);
     m_dockSpace->attach(*m_detailsTabs);
-    m_dockSpace->onActiveTabChanged = [this] { UpdateDockBar(); };
+    m_dockSpace->onActiveTabChanged = [this] { UpdateDockState(); };
     m_dockSpace->onChanged = [this] {
         m_bottomTabs->setVisible(m_bottomTabs->count() > 0);
         UpdateDockColumns();
@@ -313,8 +313,6 @@ prism::Ref<prism::Widget> EditorShell::BuildLayout() {
     if (m_detailsColumn && m_detailsTabs) {
         m_detailsColumn->setVisible(m_editor.m_inspectorPanelVisible && m_detailsTabs->count() > 0);
     }
-
-    window->add(BuildDockBar());
 
     m_safeFrame = prism::make<prism::Border>();
     m_safeFrame->setBackground(prism::ThemeColor(&prism::Theme::window));
@@ -680,7 +678,7 @@ prism::Ref<prism::Widget> EditorShell::BuildTitleBar() {
     }});
     desc.menus.push_back({"Tools", [this] {
         std::vector<prism::MenuItem> items;
-        items.push_back(prism::MenuItem::Item("Project Browser", [this] { ShowDockPanel(0, true); }));
+        items.push_back(prism::MenuItem::Item("Project Browser", [this] { ShowDockPanel(0); }));
         items.push_back(prism::MenuItem::Item("Import Queue", {}).disabled());
         items.push_back(prism::MenuItem::Sep());
         for (prism::MenuItem& item : CommandItems({"file.projectSettings", "file.preferences", "file.commandPalette"})) {
@@ -720,7 +718,7 @@ prism::Ref<prism::Widget> EditorShell::BuildToolbarRow() {
     row->setPadding(prism::Margin(5.0F, 1.0F, 5.0F, 1.0F));
 
     auto openFolder = ToolButton(prism::Icon::FolderOpen, "Open folder (Asset Table)");
-    openFolder->onClick = [this] { ShowDockPanel(0, true); };
+    openFolder->onClick = [this] { ShowDockPanel(0); };
     row->add(openFolder, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
     auto save = ToolButton(prism::Icon::Save, "Save all (Ctrl+Shift+S)");
     save->onClick = [this] { static_cast<void>(m_editor.RunEditorCommand("file.saveAll")); };
@@ -1132,28 +1130,6 @@ prism::Ref<prism::Widget> EditorShell::BuildDock() {
     return area;
 }
 
-prism::Ref<prism::Widget> EditorShell::BuildDockBar() {
-    auto bar = prism::hbox(2.0F);
-    bar->setPadding(prism::Margin(4.0F, 0.0F, 6.0F, 0.0F));
-    m_dockTabs.clear();
-    for (std::size_t i = 0; i < kUtilityPanels.size(); ++i) {
-        auto tab = prism::make<prism::Button>(kUtilityPanels[i].label, kUtilityPanels[i].icon, prism::ButtonStyle::Toolbar);
-        tab->setCheckable(true);
-        tab->setChecked(IsDockPanelShown(static_cast<int>(i)));
-        tab->onClick = [this, index = static_cast<int>(i)] { ShowDockPanel(index, false); };
-        m_dockTabs.push_back(tab);
-        bar->add(tab, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
-    }
-    bar->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
-    auto sized = prism::make<prism::SizeBox>();
-    sized->setHeightOverride(prism::theme().tabH);
-    sized->setContent(bar);
-    auto border = prism::make<prism::Border>();
-    border->setBackground(prism::ThemeColor(&prism::Theme::statusBar));
-    border->setChild(sized);
-    return border;
-}
-
 namespace {
 
 [[nodiscard]] std::string LowerExtension(const std::filesystem::path& path) {
@@ -1287,7 +1263,7 @@ void EditorShell::UpdateDockColumns() {
     if (m_detailsColumn && m_detailsTabs) {
         m_detailsColumn->setVisible(m_editor.m_inspectorPanelVisible && m_detailsTabs->count() > 0);
     }
-    UpdateDockBar();
+    UpdateDockState();
     if (prism::Application::exists()) {
         prism::Application::get().invalidateLayout();
     }
@@ -1347,10 +1323,9 @@ bool EditorShell::IsDockPanelShown(const int index) const {
     return true;
 }
 
-void EditorShell::UpdateDockBar() {
+void EditorShell::UpdateDockState() {
     if (m_dockArea) m_dockArea->setVisible(m_dockVisible && HasDockPages(*m_dockArea));
     for (std::size_t i = 0; i < m_dockPanelsByIndex.size(); ++i) {
-        if (i < m_dockTabs.size()) m_dockTabs[i]->setChecked(IsDockPanelShown(static_cast<int>(i)));
         if (m_bottomTabs && DockPanelHost(static_cast<int>(i)) == m_bottomTabs.get() &&
             m_bottomTabs->indexOf(m_dockPanelsByIndex[i].get()) == m_bottomTabs->current()) {
             m_lastBottomPanel = static_cast<int>(i);
@@ -1362,17 +1337,13 @@ void EditorShell::UpdateDockBar() {
 void EditorShell::SetBottomDockVisible(const bool visible) {
     m_dockVisible = visible;
     EditorLayoutStore::Instance().SetBool("level.dockVisible", visible);
-    UpdateDockBar();
+    UpdateDockState();
 }
 
-void EditorShell::ShowDockPanel(const int index, const bool forceVisible) {
+void EditorShell::ShowDockPanel(const int index) {
     auto* const host = DockPanelHost(index);
     if (host == nullptr) return;
     const bool inBottomDock = IsUnder(host, m_dockArea.get());
-    if (inBottomDock && IsDockPanelShown(index) && !forceVisible) {
-        SetBottomDockVisible(false);
-        return;
-    }
     host->setCurrent(host->indexOf(m_dockPanelsByIndex[static_cast<std::size_t>(index)].get()));
     if (inBottomDock) {
         SetBottomDockVisible(true);
@@ -1387,7 +1358,7 @@ void EditorShell::MoveDockPanel(const int index, prism::TabView* const target, c
     auto* const source = DockPanelHost(index);
     if (source == nullptr || !m_dockSpace || (target == nullptr && placement != PanelPlacement::Floating)) return;
     if (source == target && (placement == PanelPlacement::Tab || source->count() == 1)) {
-        ShowDockPanel(index, true);
+        ShowDockPanel(index);
         return;
     }
     const int tab = source->indexOf(m_dockPanelsByIndex[static_cast<std::size_t>(index)].get());
@@ -1409,7 +1380,7 @@ void EditorShell::MoveDockPanel(const int index, prism::TabView* const target, c
         break;
     }
     if (source->onTabsChanged) source->onTabsChanged();
-    ShowDockPanel(index, true);
+    ShowDockPanel(index);
 }
 
 // ---------------------------------------------------------------------------------- add / filter
