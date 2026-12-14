@@ -8,6 +8,7 @@
 #include <functional>
 #include <span>
 #include <memory>
+#include <optional>
 #include <map>
 #include <set>
 
@@ -226,13 +227,16 @@ public:
   void setColor(Color c, bool notify = false) { m_color = c; invalidate(); if (notify && onChange) onChange(c); }
   Callback<Color> onChange;
   Callback<> onCommit;
+  // Staged preview only: nullopt ends the transaction on OK or Cancel.
+  Callback<std::optional<Color>> onColorPreview;
+  void setRgbOnly(bool rgbOnly) { m_rgbOnly = rgbOnly; }
   Vec2 measure(Vec2) override { return m_desired = constrain({90, theme().controlH}); }
   void paint(Canvas& c) override;
   bool onMouseDown(const MouseEvent& e) override;
   void onMouseLeave() override { m_suppress = false; }
 private:
   Color m_color;
-  bool m_open = false, m_suppress = false;
+  bool m_open = false, m_suppress = false, m_rgbOnly = false;
 };
 
 // ------------------------------------------------------------------ Dialog

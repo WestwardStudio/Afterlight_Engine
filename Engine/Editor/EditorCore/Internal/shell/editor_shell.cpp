@@ -1938,6 +1938,7 @@ void EditorShell::Frame() {
         const prism::Rect rect = m_viewport->rect();
         if (rect.w >= 1.0F && rect.h >= 1.0F) {
             Editor::ViewportOverlayState& state = m_editor.m_viewportOverlayState;
+            state.materialColorPreview = m_editor.m_materialColorPreview;
             state.gameWorkspaceActive = m_editor.m_activeWorkspace == Editor::EditorWorkspace::Game;
             state.studioView = false;
             state.entityAuthoringView = false;
@@ -1955,33 +1956,20 @@ void EditorShell::Frame() {
                 state.orbitRequestY = orbit[1];
                 m_gizmos->ApplyTouchControllerToState(state);
             }
-            state.input = m_host.CaptureViewInput(rect);
+            const prism::Rect shown{std::floor(rect.x), std::floor(rect.y), std::floor(rect.w), std::floor(rect.h)};
+            state.input = m_host.CaptureViewInput(shown);
             const float dpiScale = PixelsPerUnit(state.input.dpiScale);
-            const bool compactSurface = prism::Application::get().platform().singleSurface();
-            const float renderScale = state.resolvedRenderScale > 0.1F
-                                          ? std::clamp(state.resolvedRenderScale, 0.5F, 1.0F)
-                                          : (compactSurface ? 0.80F : 1.0F);
-            const float effectiveScale = dpiScale * renderScale;
-            // Exactly the rect's size, every frame, as the Entity Editor's viewport is (never a picture of an older size
-            // stretched or cropped into a new rect).
+            const float renderScale = ViewportProfileScale(m_editor.GetRendererProfileResolution().effective,
+                !state.gameWorkspaceActive && m_editor.GetPlayModeState() == EditorPlayModeState::Edit &&
+                state.trialLowerPreviewResolution);
+            const Math::Vector2 displayExtent{shown.w * dpiScale, shown.h * dpiScale};
+            state.levelHostPixelOrigin = state.input.imageOrigin;
+            state.levelHostPixelExtent = displayExtent;
             const ViewportResizePlan resizePlan = PlanViewportResize(ViewportResizeInput{
-                rect.w, rect.h, effectiveScale, m_lastView.usedWidth, m_lastView.usedHeight});
+                shown.w, shown.h, dpiScale * renderScale, m_lastView.usedWidth, m_lastView.usedHeight});
+            MapViewportInputToRenderTarget(state.input, displayExtent, resizePlan, renderScale);
             const float renderW = resizePlan.renderWidth;
             const float renderH = resizePlan.renderHeight;
-            if (renderScale < 0.999F) {
-                state.input.imageOrigin = Math::Vector2{state.input.imageOrigin.x * renderScale,
-                                                           state.input.imageOrigin.y * renderScale};
-                state.input.mousePos = Math::Vector2{state.input.mousePos.x * renderScale,
-                                                        state.input.mousePos.y * renderScale};
-                state.input.mouseDelta = Math::Vector2{state.input.mouseDelta.x * renderScale,
-                                                          state.input.mouseDelta.y * renderScale};
-                state.input.dpiScale = effectiveScale;
-                for (std::size_t i = 0U; i < EditorViewportInput::kButtonCount; ++i) {
-                    state.input.pressPos[i] = Math::Vector2{state.input.pressPos[i].x * renderScale,
-                                                               state.input.pressPos[i].y * renderScale};
-                    state.input.dragDistance[i] *= renderScale;
-                }
-            }
             Math::Vector2 used{0.0F, 0.0F};
             const std::uint64_t texture =
                 m_editor.m_viewports.level(Math::Vector2{renderW, renderH}, used, state);
@@ -1993,7 +1981,7 @@ void EditorShell::Frame() {
             }
             if (texture != 0U && used.x > 0.0F && used.y > 0.0F) {
                 EditorHost::ViewImage view{};
-                view.rect = prism::Rect{std::floor(rect.x), std::floor(rect.y), std::floor(resizePlan.shownWidth), std::floor(resizePlan.shownHeight)};
+                view.rect = shown;
                 view.texture = static_cast<std::uint32_t>(texture);
                 view.usedWidth = used.x;
                 view.usedHeight = used.y;

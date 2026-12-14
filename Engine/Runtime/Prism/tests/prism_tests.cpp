@@ -1634,6 +1634,27 @@ static void testColorPicker() {
   p4.setChannel(ColorChannel::B, 1.0f);
   CHECK(near(seen.b, 2.5f, 0.01f));
 
+  Canvas pickerCanvas;
+  pickerCanvas.resize(500, 320);
+  ColorPicker smooth(Color(255, 0, 0));
+  smooth.arrange(Rect{0.25f, 0.25f, 500, 304});
+  smooth.paint(pickerCanvas);
+  const auto channelAt = [&](int x, int y, int shift) {
+    return int((pickerCanvas.pixels()[y * pickerCanvas.width() + x] >> shift) & 255);
+  };
+  // In the old square every pair of rows shared a color; value now
+  // decreases on every row at this fractional origin.
+  for (int y = 72; y < 88; ++y) {
+    CHECK(channelAt(98, y, 16) > channelAt(98, y + 1, 16));
+  }
+  smooth.setMode(ColorPickerMode::Wheel);
+  smooth.paint(pickerCanvas);
+  // Across the right-hand hue-zero radius, green falls continuously rather
+  // than remaining flat for the width of a ring.
+  for (int x = 120; x < 136; ++x) {
+    CHECK(channelAt(x, 116, 8) > channelAt(x + 1, 116, 8));
+  }
+
   // Recent colours: most recent first, no duplicates
   ColorPicker::addRecent(Color(1, 2, 3));
   ColorPicker::addRecent(Color(4, 5, 6));
@@ -3647,6 +3668,67 @@ static void testColorPickerWindow(Application& app) {
   CHECK(live == Color(200, 100, 50));
   app.closePopup(win);
   CHECK(cancelled && live == Color(10, 20, 30) && applied == Color());
+
+  // Material RGB picker: unsupported channels cannot change its payload, and OK
+  // on the starting color never creates an override or quantizes the source.
+  auto field = make<ColorField>(Color(10, 20, 30));
+  field->setRgbOnly(true);
+  int commits = 0;
+  std::optional<Color> preview;
+  field->onColorPreview = [&](std::optional<Color> value) { preview = value; };
+  field->onCommit = [&] { ++commits; };
+  app.setRoot(field);
+  const auto openPicker = [&] {
+    MouseEvent click{};
+    click.button = MouseButton::Left;
+    CHECK(field->onMouseDown(click));
+    app.tick();
+    app.render();
+    win = app.topPopup();
+    picker = nullptr;
+    if (win) find(win);
+    CHECK(picker != nullptr);
+    return static_cast<ColorPicker*>(picker);
+  };
+  const auto accept = [&] {
+    Button* ok = nullptr;
+    std::function<void(Widget*)> findButton = [&](Widget* w) {
+      if (auto* button = dynamic_cast<Button*>(w); button && button->text() == "OK") ok = button;
+      for (const auto& child : w->children()) findButton(child.get());
+    };
+    if (win) findButton(win);
+    CHECK(ok != nullptr);
+    if (ok) ok->accessActivate();
+  };
+  if (auto* rgb = openPicker()) {
+    CHECK(rgb->children().size() == 7); // six channel fields plus hex, no Alpha or Intensity
+    rgb->setChannel(ColorChannel::A, 80.0f);
+    rgb->setChannel(ColorChannel::I, 5.0f);
+    CHECK(rgb->color() == Color(10, 20, 30) && rgb->intensity() == 1.0f);
+    rgb->setColor(Color(200, 100, 50, 0));
+    CHECK(field->color() == Color(200, 100, 50) && commits == 0 && preview == Color(200, 100, 50));
+    rgb->setColor(Color(10, 20, 30));
+    accept();
+    CHECK(commits == 0 && !preview);
+  }
+  if (auto* rgb = openPicker()) {
+    rgb->setColor(Color(200, 100, 50));
+    accept();
+    CHECK(commits == 1 && field->color() == Color(200, 100, 50) && !preview);
+  }
+  if (auto* rgb = openPicker()) {
+    rgb->setColor(Color(100, 50, 20));
+    app.closePopup(win);
+    CHECK(commits == 1 && field->color() == Color(200, 100, 50) && !preview);
+  }
+  if (auto* rgb = openPicker()) {
+    // The inspector may rebuild while the non-modal window remains on screen.
+    app.setRoot(make<Spacer>());
+    field.reset();
+    rgb->setColor(Color(1, 2, 3));
+    accept();
+    CHECK(commits == 1);
+  }
 }
 
 static void testHostGizmos() {

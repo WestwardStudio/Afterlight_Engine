@@ -434,11 +434,13 @@ struct MaterialGpuResources {
     /// The graph's named values with what this material sets for each (its own, else the graph's), set on the program
     /// every time the material is drawn.
     struct GraphParameterValue final {
+        std::string name;
         std::string uniform;
         Asset::MaterialPinType type = Asset::MaterialPinType::Float;
         std::array<float, 4> value{};
     };
     std::vector<GraphParameterValue> graphParameters{};
+    Asset::AssetGuid graphMaterialGuid{};
     /// The graph the material ASSIGNED (kInvalidAssetGuid when it has none), whether or not it
     /// compiled, and the graph this entry's program was actually built from (invalid on the plain
     /// lit fallback). Both are tracked so a graph reload can drop the materials that named it, and
@@ -2029,6 +2031,9 @@ struct Renderer3D::Impl {
     /// when no entity names the mesh any more.
     std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::MeshAsset>> unmaterialedMeshHandles;
     std::unordered_map<Asset::AssetGuid, MaterialGpuResources> materialCache;
+    const MaterialColorPreview* materialColorPreview = nullptr;
+    std::optional<Asset::MaterialAsset> previewMaterial;
+
 
     /// GPU textures uploaded from a loaded TextureAsset, cached by that texture's own
     /// AssetGuid — independent of materialCache, so two materials sharing an albedo texture
@@ -3515,6 +3520,27 @@ struct Renderer3D::Impl {
         return program;
     }
 
+    [[nodiscard]] const Asset::MaterialAsset* MaterialForShading(
+        const Asset::AssetHandle<Asset::MaterialAsset>& handle) {
+        const Asset::MaterialAsset* material = handle.TryGet();
+        const MaterialColorPreview* preview = materialColorPreview;
+        if (material == nullptr || preview == nullptr || preview->material != handle.GetGuid() ||
+            preview->channel == MaterialColorPreview::Channel::GraphParameter) {
+            return material;
+        }
+        if (!previewMaterial) {
+            previewMaterial.emplace(*material);
+            const Math::Color color{preview->rgb.x, preview->rgb.y, preview->rgb.z};
+            switch (preview->channel) {
+            case MaterialColorPreview::Channel::Albedo: previewMaterial->albedoColor = color; break;
+            case MaterialColorPreview::Channel::Emission: previewMaterial->emissiveColor = color; break;
+            case MaterialColorPreview::Channel::Rim: previewMaterial->rimTint = color; break;
+            case MaterialColorPreview::Channel::GraphParameter: break;
+            }
+        }
+        return &*previewMaterial;
+    }
+
     [[nodiscard]] const MaterialGpuResources* ResolveMaterialGpuResources(
         const Asset::AssetHandle<Asset::MaterialAsset>& materialHandle) {
         const Asset::AssetGuid guid = materialHandle.GetGuid();
@@ -3554,14 +3580,14 @@ struct Renderer3D::Impl {
         // program: a material that asks for additive blending or two-sided culling needs the same
         // source linked with that state, and the shared program would draw it opaque and
         // back-face-culled - the authored control silently doing nothing.
-        if (material->vertexShader == Asset::kInvalidAssetGuid ||
-            material->fragmentShader == Asset::kInvalidAssetGuid) {
+        if (!Asset::MaterialHasRawShaderPair(*material)) {
+            const bool hasActiveGraph = Asset::MaterialUsesShaderGraph(*material);
             std::vector<Asset::MaterialGraphTextureSlot> graphSlotList;
             std::string graphSnippet;
             bool graphWritesWorldOffset = false;
             std::vector<Asset::MaterialGraphParameter> graphParameterList;
             std::shared_ptr<Shader::ShaderProgram> standardProgram =
-                material->shaderGraph != Asset::kInvalidAssetGuid
+                hasActiveGraph
                     ? GraphLitProgram(guid, *material, &graphSlotList, &graphSnippet, &graphWritesWorldOffset, &graphParameterList)
                     : nullptr;
             const bool usesGraph = standardProgram != nullptr;
@@ -3588,12 +3614,13 @@ struct Renderer3D::Impl {
                                               *emissiveTexture,
                                               defaultLitMaterialResources.blendedProgram});
             MaterialGpuResources& resources = insertResult.first->second;
-            resources.assignedGraphGuid = material->shaderGraph;
+            resources.assignedGraphGuid = hasActiveGraph ? material->shaderGraph : Asset::kInvalidAssetGuid;
             if (material->alphaCutoff <= 0.0F && !usesGraph) {   // a graph may change the opacity
                 resources.earlyZProgram = StandardLitEarlyZProgram(*material);
             }
             if (usesGraph) {
                 resources.shaderGraphGuid = material->shaderGraph;
+                resources.graphMaterialGuid = guid;
                 if (graphWritesWorldOffset) {
                     // The shadow map is built from the displaced vertices, so it follows the graph.
                     resources.shadowProgram = GraphShadowProgram(graphSnippet);
@@ -3614,13 +3641,13 @@ struct Renderer3D::Impl {
                     }
                 }
                 for (const Asset::MaterialGraphParameter& parameter : graphParameterList) {
-                    MaterialGpuResources::GraphParameterValue value{parameter.uniform, parameter.type, parameter.defaultValue};
+                    MaterialGpuResources::GraphParameterValue value{parameter.name, parameter.uniform, parameter.type, parameter.defaultValue};
                     if (const auto own = material->graphParameters.find(parameter.name); own != material->graphParameters.end()) {
                         value.value = own->second;
                     }
                     resources.graphParameters.push_back(std::move(value));
                 }
-            } else if (material->shaderGraph != Asset::kInvalidAssetGuid) {
+            } else if (hasActiveGraph) {
                 // Assigned a graph but drew without it: record why, so the diagnostics can say so.
                 const auto failure = graphFailureReasons.find(guid.value);
                 resources.graphCompileFailed = failure != graphFailureReasons.end() &&
@@ -5159,10 +5186,17 @@ struct Renderer3D::Impl {
     /// - The blended variant is a straight-alpha pipeline whatever the material asked for, so it
     ///   never asks the shader to premultiply, however the material composites at full opacity.
     /// A graph material's named values onto its program: what the material sets, else what the graph's nodes hold.
-    static void ApplyGraphParameters(Shader::ShaderProgram& program, const MaterialGpuResources& resources) {
+    void ApplyGraphParameters(Shader::ShaderProgram& program, const MaterialGpuResources& resources) {
+        const MaterialColorPreview* preview = materialColorPreview;
+        if (preview != nullptr && (preview->channel != MaterialColorPreview::Channel::GraphParameter ||
+            preview->material != resources.graphMaterialGuid || preview->graph != resources.shaderGraphGuid)) {
+            preview = nullptr;
+        }
         for (const MaterialGpuResources::GraphParameterValue& parameter : resources.graphParameters) {
             if (parameter.type == Asset::MaterialPinType::Float) {
                 program.SetFloat(parameter.uniform, parameter.value[0]);
+            } else if (preview != nullptr && parameter.name == preview->parameter) {
+                program.SetVector3(parameter.uniform, preview->rgb);
             } else {
                 program.SetVector3(parameter.uniform, Math::Vector3{parameter.value[0], parameter.value[1], parameter.value[2]});
             }
@@ -5467,7 +5501,7 @@ struct Renderer3D::Impl {
             if (!IsValidMeshGpuResources(meshResources)) {
                 continue;
             }
-            const Asset::MaterialAsset* const material = representative.materialHandle.TryGet();
+            const Asset::MaterialAsset* const material = MaterialForShading(representative.materialHandle);
             const bool blendedVariant = representative.opacity < 1.0F || representative.overlay;
             if (material == nullptr || MeshColorInstancedProgram(*materialResources, blendedVariant) == nullptr) {
                 continue;
@@ -5553,7 +5587,7 @@ struct Renderer3D::Impl {
             if (!IsValidMeshGpuResources(meshResources)) {
                 continue;
             }
-            const Asset::MaterialAsset* const material = representative.materialHandle.TryGet();
+            const Asset::MaterialAsset* const material = MaterialForShading(representative.materialHandle);
             // Fade/overlay only: the material's own blend state is already baked into the program
             // MeshColorProgram returns, so folding it in here would swap an additive material for
             // the straight-alpha fade variant at full opacity.
@@ -5710,7 +5744,7 @@ struct Renderer3D::Impl {
             if (!IsValidMeshGpuResources(meshResources)) {
                 continue;
             }
-            const Asset::MaterialAsset* const material = item.materialHandle.TryGet();
+            const Asset::MaterialAsset* const material = MaterialForShading(item.materialHandle);
             const bool blendedVariant = item.opacity < 1.0F || item.overlay;
             Shader::ShaderProgram* const program = MeshColorProgram(*materialResources, blendedVariant);
             if (material == nullptr || program == nullptr) {
@@ -6176,7 +6210,7 @@ struct Renderer3D::Impl {
                     materialResources = nullptr;
                     const auto materialIt = primitiveMaterialHandles.find(item.materialGuid);
                     if (materialIt != primitiveMaterialHandles.end()) {
-                        material = materialIt->second.TryGet();
+                        material = MaterialForShading(materialIt->second);
                         if (material != nullptr) {
                             materialResources = ResolveMaterialGpuResources(materialIt->second);
                         }
@@ -6365,7 +6399,7 @@ struct Renderer3D::Impl {
                 materialResources = nullptr;
                 const auto materialIt = primitiveMaterialHandles.find(representative.materialGuid);
                 if (materialIt != primitiveMaterialHandles.end()) {
-                    material = materialIt->second.TryGet();
+                    material = MaterialForShading(materialIt->second);
                     if (material != nullptr) {
                         materialResources = ResolveMaterialGpuResources(materialIt->second);
                     }

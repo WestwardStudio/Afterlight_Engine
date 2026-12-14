@@ -861,24 +861,42 @@ void ColorField::paint(Canvas& c) {
 }
 
 bool ColorField::onMouseDown(const MouseEvent& e) {
-  if (e.button != MouseButton::Left) return false;
+  if (e.button != MouseButton::Left || !enabled()) return false;
+  if (m_open) return true;
+  const std::weak_ptr<Widget> weak = weak_from_this();
+  Color initial = m_color;
+  if (m_rgbOnly) initial.a = 255;
   m_open = true;
   invalidate();
   showColorPickerWindow(
-    m_color,
-    [this](Color col) {
-      m_open = false;
-      setColor(col, true);
-      if (onCommit) onCommit();
-      invalidate();
+    initial,
+    [weak, initial](Color col) {
+      if (auto owner = weak.lock()) {
+        auto& field = static_cast<ColorField&>(*owner);
+        field.m_open = false;
+        if (field.onColorPreview) field.onColorPreview(std::nullopt);
+        field.setColor(col, true);
+        if ((!field.m_rgbOnly || col != initial) && field.onCommit) field.onCommit();
+      }
     },
-    [this] {
-      m_open = false;
-      invalidate();
+    [weak] {
+      if (auto owner = weak.lock()) {
+        auto& field = static_cast<ColorField&>(*owner);
+        field.m_open = false;
+        if (field.onColorPreview) field.onColorPreview(std::nullopt);
+        field.invalidate();
+      }
     },
-    [this](Color liveCol) {
-      setColor(liveCol, true);
-    });
+    [weak, initial](Color col) {
+      if (auto owner = weak.lock()) {
+        auto& field = static_cast<ColorField&>(*owner);
+        field.setColor(col, true);
+        if (field.onColorPreview) {
+          field.onColorPreview(col == initial ? std::nullopt : std::make_optional(col));
+        }
+      }
+    },
+    m_rgbOnly ? ColorPickerChannels::RgbOnly : ColorPickerChannels::All);
   return true;
 }
 

@@ -62,5 +62,49 @@ TEST(ViewportResizeTest, ATinyRectIsNeverZero) {
     EXPECT_GE(plan.renderHeight, 1.0F);
 }
 
+TEST(ViewportResizeTest, LowerResolutionTrialDoesNotReplaceProfileDefaults) {
+    using Profile = Platform::RendererProfile;
+    EXPECT_FLOAT_EQ(ViewportProfileScale(Profile::Compatibility, false), 0.85F);
+    EXPECT_FLOAT_EQ(ViewportProfileScale(Profile::Compatibility, true), 0.82F);
+    EXPECT_FLOAT_EQ(ViewportProfileScale(Profile::Mobile, false), 0.95F);
+    EXPECT_FLOAT_EQ(ViewportProfileScale(Profile::Mobile, true), 0.92F);
+    EXPECT_FLOAT_EQ(ViewportProfileScale(Profile::ForwardPlus, false), 1.0F);
+    EXPECT_FLOAT_EQ(ViewportProfileScale(Profile::ForwardPlus, true), 1.0F);
+}
+
+TEST(ViewportResizeTest, FirstFrameAfterProfileSwitchMapsFarEdgeUsingRoundedTargetSize) {
+    using Profile = Platform::RendererProfile;
+    constexpr float dpi = 1.25F;
+    constexpr Math::Vector2 origin{133.75F, 92.5F};
+    ViewportResizeInput in{981.0F, 497.0F, 1.0F};
+    for (const auto profile : {Profile::Compatibility, Profile::Mobile, Profile::ForwardPlus}) {
+        for (const bool trial : {false, true}) {
+            const Math::Vector2 extent{in.rectWidth * dpi, in.rectHeight * dpi};
+            const float scale = ViewportProfileScale(profile, trial);
+            in.pixelsPerUnit = dpi * scale;
+            const auto plan = PlanViewportResize(in);
+            EditorViewportInput input;
+            input.dpiScale = dpi;
+            input.imageOrigin = origin;
+            input.mousePos = origin + extent * 0.999F;
+            input.mouseDelta = {4.0F, 3.0F};
+            input.pressPos[0] = input.mousePos - input.mouseDelta;
+            input.dragDistance[0] = 5.0F;
+            input.down[0] = true;
+            MapViewportInputToRenderTarget(input, extent, plan, scale);
+            EXPECT_NEAR(input.LocalMouse().x, plan.renderWidth * 0.999F, 0.001F);
+            EXPECT_NEAR(input.LocalMouse().y, plan.renderHeight * 0.999F, 0.001F);
+            const auto drag = input.DragDelta(EditorViewportInput::Button::Left);
+            EXPECT_NEAR(drag.x, input.mouseDelta.x, 0.001F);
+            EXPECT_NEAR(drag.y, input.mouseDelta.y, 0.001F);
+            EXPECT_FLOAT_EQ(input.dragDistance[0], 5.0F * scale);
+            EXPECT_FLOAT_EQ(input.dpiScale, dpi * scale);
+            in.rectWidth -= 17.0F; // resize while switching profiles and trial settings
+            in.lastWidth = plan.renderWidth;
+            in.lastHeight = plan.renderHeight;
+        }
+    }
+}
+
 } // namespace
 } // namespace AE::Editor

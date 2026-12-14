@@ -1759,7 +1759,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     for (const RenderItem& item : queue.transparentItems) {
                         const MaterialGpuResources* const materialResources =
                             m_impl->ResolveMaterialGpuResources(item.materialHandle);
-                        const Asset::MaterialAsset* const material = item.materialHandle.TryGet();
+                        const Asset::MaterialAsset* const material = m_impl->MaterialForShading(item.materialHandle);
                         if (materialResources == nullptr || material == nullptr) {
                             continue;
                         }

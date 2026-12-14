@@ -5782,6 +5782,39 @@ TEST_F(Renderer3DTest, SetRendererProfile_SwitchesProfilesAndDisablesHeavyPasses
     EXPECT_TRUE(renderer3D->GetLastFrameDiagnostics().toneMappingPassRecorded);
 }
 
+TEST_F(Renderer3DTest, DormantGraphsDoNotCompileOrCountAsFallbacksForStandardAndOrm) {
+    namespace fs = std::filesystem;
+    const fs::path graphDirectory = fs::temp_directory_path() / "ae_renderer3d_dormant_material_graph";
+    fs::remove_all(graphDirectory);
+    ASSERT_TRUE(fs::create_directories(graphDirectory));
+    const fs::path graphPath = graphDirectory / "Surface.ashd";
+    ASSERT_TRUE(Asset::SaveMaterialGraphAsset(Asset::CreateDefaultPbrMaterialGraph(), graphPath));
+    const Asset::AssetGuid graphGuid = assetDatabase.Register(graphPath);
+    assetManager.RegisterLoader<Asset::MaterialAsset>(
+        [graphGuid](const fs::path& path, Asset::MaterialAsset& material) {
+            material.kind = path.filename() == "Orm.astd" ? Asset::MaterialKind::Orm : Asset::MaterialKind::Standard;
+            material.shaderGraph = graphGuid;
+            return true;
+        });
+    const auto standard = assetDatabase.Register(graphDirectory / "Standard.astd");
+    const auto orm = assetDatabase.Register(graphDirectory / "Orm.astd");
+    const auto unused = assetDatabase.Register(graphDirectory / "Unused.asset");
+    for (const auto guid : {standard, orm}) {
+        Scene::PrimitiveMeshComponent component{Scene::PrimitiveMeshKind::Cube, Math::Vector3{0.9F, 0.9F, 0.9F}};
+        component.materialGuid = guid;
+        MakePrimitiveEntity(Math::Vector3{guid == standard ? -0.7F : 0.7F, 0.0F, -10.0F}, component);
+        WaitUntilAssetsReady(unused, guid);
+    }
+    const auto camera = MakeCameraEntity();
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->RenderFrame(entityManager, camera);
+    const auto diagnostics = renderer3D->GetLastFrameDiagnostics();
+    EXPECT_GE(diagnostics.primitiveDrawCallsRecorded, 1U);
+    EXPECT_EQ(diagnostics.materialsUsingGraph, 0U);
+    EXPECT_EQ(diagnostics.materialGraphFallbacks, 0U);
+    fs::remove_all(graphDirectory);
+}
+
 // A material that assigns a .aematgraph must draw through the graph, and an author saving that
 // graph must see the object change without reassigning the material. Both halves were broken:
 // the material cache tracked the material's shader and texture GUIDs but never the graph's, so a
@@ -5801,6 +5834,7 @@ TEST_F(Renderer3DTest, MaterialGraph_DrivesMaterialAndReloadRedrawsWithoutReassi
         [graphGuid](const std::filesystem::path&, Asset::MaterialAsset& material) {
             // No vertex/fragment shader: the built-in lit program is the material's shader, with
             // the graph's surface function spliced in.
+            material.kind = Asset::MaterialKind::Shader;
             material.shaderGraph = graphGuid;
             material.albedoColor = Math::Color{0.2F, 0.4F, 0.6F};
             return true;
@@ -5868,6 +5902,7 @@ TEST_F(Renderer3DTest, MaterialGraph_UnreadableGraphIsReportedAndStillDraws) {
     const Asset::AssetGuid graphGuid = assetDatabase.Register("renderer3d_missing_graph.aematgraph");
     assetManager.RegisterLoader<Asset::MaterialAsset>(
         [graphGuid](const std::filesystem::path&, Asset::MaterialAsset& material) {
+            material.kind = Asset::MaterialKind::Shader;
             material.shaderGraph = graphGuid;
             return true;
         });
@@ -5919,6 +5954,7 @@ TEST_F(Renderer3DTest, MaterialGraph_WorldOffsetSplicesTheVertexStageAndStillDra
 
     assetManager.RegisterLoader<Asset::MaterialAsset>(
         [graphGuid](const std::filesystem::path&, Asset::MaterialAsset& material) {
+            material.kind = Asset::MaterialKind::Shader;
             material.shaderGraph = graphGuid;
             return true;
         });
@@ -6001,6 +6037,7 @@ TEST_F(Renderer3DTest, MaterialGraph_WorldOffsetDisplacesTheShadowCasterToo) {
 
     assetManager.RegisterLoader<Asset::MaterialAsset>(
         [graphGuid](const std::filesystem::path&, Asset::MaterialAsset& material) {
+            material.kind = Asset::MaterialKind::Shader;
             material.shaderGraph = graphGuid;
             return true;
         });
@@ -6096,6 +6133,7 @@ TEST_F(Renderer3DTest, RenderFrame_MeshSurfaceWithGraphMaterial_DrawsThroughTheG
     // No vertex/fragment shader: the built-in lit program is the shader, with the graph spliced in.
     assetManager.RegisterLoader<Asset::MaterialAsset>(
         [graphGuid](const std::filesystem::path&, Asset::MaterialAsset& material) {
+            material.kind = Asset::MaterialKind::Shader;
             material.shaderGraph = graphGuid;
             material.albedoColor = Math::Color{0.2F, 0.4F, 0.6F};
             return true;

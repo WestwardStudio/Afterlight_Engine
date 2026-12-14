@@ -9,8 +9,21 @@
 
 #include <algorithm>
 #include <cmath>
+#include "application_window_settings.h"
+#include "editor_viewport_input.h"
 
 namespace AE::Editor {
+
+/// Resolve at the host, before sizing the target or mapping input. The opt-in
+/// trial must never carry over from the authoring view to the game workspace.
+[[nodiscard]] inline constexpr float ViewportProfileScale(const Platform::RendererProfile profile,
+                                                          const bool authoringTrial) noexcept {
+    switch (profile) {
+        case Platform::RendererProfile::Compatibility: return authoringTrial ? 0.82F : 0.85F;
+        case Platform::RendererProfile::Mobile: return authoringTrial ? 0.92F : 0.95F;
+        default: return 1.0F;
+    }
+}
 
 struct ViewportResizeInput final {
     /// The viewport's rect in UI units and the pixels each unit is drawn with (the render scale included).
@@ -42,6 +55,28 @@ struct ViewportResizePlan final {
     plan.shownWidth = in.rectWidth;
     plan.shownHeight = in.rectHeight;
     return plan;
+}
+
+/// Use the actual rounded target dimensions for interaction with the presented
+/// image. Scalar gesture thresholds use the requested (isotropic) device scale,
+/// while absolute positions and deltas map independently along each axis.
+inline void MapViewportInputToRenderTarget(EditorViewportInput& input,
+                                           const Math::Vector2& displayExtent,
+                                           const ViewportResizePlan& plan,
+                                           const float renderScale) noexcept {
+    const float x = plan.renderWidth / (displayExtent.x > 0.0F ? displayExtent.x : 1.0F);
+    const float y = plan.renderHeight / (displayExtent.y > 0.0F ? displayExtent.y : 1.0F);
+    const auto scaled = [x, y](const Math::Vector2& value) {
+        return Math::Vector2{value.x * x, value.y * y};
+    };
+    input.imageOrigin = scaled(input.imageOrigin);
+    input.mousePos = scaled(input.mousePos);
+    input.mouseDelta = scaled(input.mouseDelta);
+    input.dpiScale *= renderScale;
+    for (std::size_t i = 0; i < EditorViewportInput::kButtonCount; ++i) {
+        input.pressPos[i] = scaled(input.pressPos[i]);
+        input.dragDistance[i] *= renderScale;
+    }
 }
 
 } // namespace AE::Editor

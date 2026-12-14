@@ -3999,6 +3999,7 @@ TEST(EngineCoreTest, WindowedMode_AGraphMaterialDrawsOnABasicMeshInTheGraphsOwnC
     ASSERT_TRUE(engine.Load());
     EngineServices& services = engine.GetServices();
     Asset::MaterialAsset material;
+    material.kind = Asset::MaterialKind::Shader;
     material.shaderGraph = services.GetAssetDatabase().Register(graphPath);
     ASSERT_NE(material.shaderGraph, Asset::kInvalidAssetGuid);
     material.graphParameters["tint"] = {0.90F, 0.05F, 0.05F, 1.0F};   // the material's own value for the graph's tint: red, not the graph's green
@@ -4299,6 +4300,7 @@ LINK 56 0 57 4
     ASSERT_TRUE(engine.Load());
     EngineServices& services = engine.GetServices();
     Asset::MaterialAsset material;
+    material.kind = Asset::MaterialKind::Shader;
     material.shaderGraph = services.GetAssetDatabase().Register(graphPath);
     material.emissiveTexture = services.GetAssetDatabase().Register(reticlePath);   // the graph reads the reticle from its Emissive slot
     ASSERT_TRUE(Asset::SaveMaterialAsset(material, materialPath));

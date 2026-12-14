@@ -914,6 +914,11 @@ PostProcessSettings Renderer3D::GetPostProcessSettings() const noexcept {
     return m_impl->postProcessSettings;
 }
 
+void Renderer3D::SetMaterialColorPreview(const MaterialColorPreview* preview) {
+    m_impl->materialColorPreview = preview;
+    m_impl->previewMaterial.reset();
+}
+
 void Renderer3D::SetPreviewEnvironment(const std::optional<Scene::WorldEnvironmentFrame>& frame) {
     // `hasEnvironment` is deliberately forced here rather than trusted from the caller: the whole
     // point of the preview is that it stands in for the environment the scene does not have, and a
