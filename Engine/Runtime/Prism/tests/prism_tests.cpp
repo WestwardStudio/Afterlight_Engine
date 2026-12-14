@@ -1477,6 +1477,70 @@ static void testDockEdgeSplitting(Application& app) {
   CHECK(splitTitle == "Tab 2");
 }
 
+static void testAdaptiveDockAllocation(Application& app) {
+  SECTION("adaptive_dock_allocation");
+  const Vec2 previous = app.windowSize();
+  auto tabs = make<TabView>();
+  tabs->setAdaptiveStrip(true);
+  std::vector<Ref<Widget>> panels;
+  for (const auto* name : {"Asset Table", "Output Log", "Console", "Profiler", "Search"}) {
+    panels.push_back(make<Spacer>());
+    tabs->addTab(name, Icon::Search, panels.back());
+  }
+  app.hostResize(140, 230);
+  app.setRoot(tabs);
+  app.tick();
+  app.render();
+  CHECK(tabs->tabRect(4).y > tabs->tabRect(0).y);
+  for (int i = 0; i < tabs->count(); ++i) {
+    const Rect tab = tabs->tabRect(i);
+    CHECK(tab.w > 0);
+    CHECK(tab.right() <= tabs->rect().right() + .1f);
+    const Vec2 point = tab.center();
+    app.hostMouseMove(point);
+    app.hostMouseButton(point, MouseButton::Left, true);
+    app.hostMouseButton(point, MouseButton::Left, false);
+    app.tick();
+    CHECK(tabs->current() == i);
+    CHECK(panels[size_t(i)]->rect().y >= tabs->tabRect(4).bottom());
+  }
+  app.hostResize(900, 230);
+  app.tick();
+  CHECK(tabs->tabRect(0).y == tabs->tabRect(4).y);
+  CHECK(tabs->current() == 4);
+
+  auto grid = make<PropertyGrid>();
+  grid->setStackNarrow(true);
+  auto field = make<TextInput>("keep this input");
+  const int category = grid->addCategory("Properties");
+  grid->addRow(category, "An inspector property", field);
+  grid->measure({320, 200});
+  grid->arrange({0, 0, 320, 200});
+  const Rect wide = field->rect();
+  grid->measure({145, 200});
+  grid->arrange({0, 0, 145, 200});
+  CHECK(field->rect().x < wide.x);
+  CHECK(field->rect().y > wide.y);
+  CHECK(field->rect().right() <= 145);
+  CHECK(field->text() == "keep this input");
+
+  auto table = make<TableView>();
+  table->addColumn({.id = "label", .title = "Label", .width = 190, .minWidth = 66});
+  table->addColumn({.id = "value", .title = "Value", .width = 160, .minWidth = 62});
+  table->setFitColumns(true);
+  table->arrange({0, 0, 160, 120});
+  CHECK(table->headerCell(1).right() <= 160.1f);
+  table->arrange({0, 0, 500, 120});
+  CHECK(table->headerCell(0).w == 190);
+  CHECK(table->headerCell(1).w == 160);
+  table->setColumnWidth(0, 240);
+  table->arrange({0, 0, 160, 120});
+  CHECK(table->headerCell(0).w == 240);
+
+  app.setRoot(make<Spacer>());
+  app.hostResize(static_cast<int>(previous.x), static_cast<int>(previous.y));
+}
+
 static void testUtilityPanelDocking(Application& app) {
   SECTION("utility_panel_docking");
   DockSpace docks("utility-panels");
@@ -4822,6 +4886,7 @@ int main(int argc, char** argv) {
   testTransactionService();
   testPropertyReflection();
   testDockEdgeSplitting(app);
+  testAdaptiveDockAllocation(app);
   testUtilityPanelDocking(app);
   testLocalization();
   testCurveEditor();

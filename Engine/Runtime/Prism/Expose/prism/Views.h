@@ -201,6 +201,7 @@ public:
   // `labelExtra` sits at the label column's right edge, by the divider (small buttons: reset, a toggle).
   void addRow(int category, std::string label, Ref<Widget> editor, std::string tip, Ref<Widget> labelExtra);
   void clear();
+  void setStackNarrow(bool enabled) { m_stackNarrow = enabled; relayout(); }
   Vec2 measure(Vec2 avail) override;
   void arrange(Rect r) override;
   void paint(Canvas& c) override;
@@ -216,7 +217,10 @@ private:
   void applyVisibility();
   std::vector<Cat> m_cats;
   float m_ratio = 0.40f;
-  bool m_dragDiv = false;
+  static constexpr float kStackBelow = 245.0f;
+  static constexpr float kStackLabelH = 24.0f;
+  bool stacked(float w) const { return m_stackNarrow && w < kStackBelow; }
+  bool m_dragDiv = false, m_stackNarrow = false;
 };
 
 // ------------------------------------------------------------------ Colour

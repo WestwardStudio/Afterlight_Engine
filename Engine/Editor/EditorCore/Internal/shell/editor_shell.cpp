@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "editor_shell.h"
+#include "editor_dock_toolbar.h"
 #include "editor_outliner_page.h"
 #include "editor_outliner_search.h"
 #include "scene_component_metadata.h"
@@ -943,7 +944,7 @@ prism::Ref<prism::Widget> EditorShell::BuildOutliner() {
 
     // The create row first, with words on the buttons so a finger finds them (the same "+ Add" as the
     // asset table); the search gets its own full-width row below.
-    auto createRow = prism::hbox(4.0F);
+    auto createRow = prism::make<DockToolbar>(prism::Margin(0.0F));
     m_filterButton = prism::make<prism::Button>("Add", prism::Icon::Plus, prism::ButtonStyle::Primary);
     m_filterButton->setTooltip("Place an object in the level");
     m_filterButton->onClick = [this] { ShowAddMenu(); };
@@ -960,9 +961,8 @@ prism::Ref<prism::Widget> EditorShell::BuildOutliner() {
             m_outliner->setFilter(text);
         }
     };
-    createRow->add(m_filterButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
-    createRow->add(m_addButton, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Center});
-    createRow->add(prism::make<prism::Spacer>(), prism::Slot{1.0F});
+    createRow->AddAction(m_filterButton);
+    createRow->AddAction(m_addButton);
     page->add(createRow);
     page->add(m_outlinerSearch);
 

@@ -90,6 +90,7 @@ private:
     void BuildColumns(const Asset::ProjectFileSnapshot& snapshot);
     void BuildBoard(const Asset::ProjectFileSnapshot& snapshot);
     void UpdatePick(const Asset::ProjectFileSnapshot& snapshot);
+    [[nodiscard]] SplitMode EffectiveSplitMode(SplitMode mode) const;
     void ApplySplitMode();
     void ShowViewMenu();
     void CycleSplitMode(bool forward);
@@ -160,7 +161,10 @@ private:
     // The Asset Table's own split.
     std::shared_ptr<prism::Border> m_splitBody;
     std::shared_ptr<prism::Splitter> m_split;
-    SplitMode m_splitMode = SplitMode::SideBySide;
+    SplitMode m_splitMode = SplitMode::SideBySide; // user's choice; not overwritten by a resize
+    std::optional<SplitMode> m_appliedSplitMode;
+    bool m_roomForColumns = true;
+    bool m_roomForStack = true;
 
     /// A preview read back from the engine's thumbnail texture (kept while the texture id is the same).
     struct Preview final {

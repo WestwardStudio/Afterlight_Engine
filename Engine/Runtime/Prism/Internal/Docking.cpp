@@ -320,6 +320,7 @@ DockSpace::~DockSpace() {
 
 void DockSpace::wire(TabView& v) {
   v.dockGroup = m_group;
+  v.setAdaptiveStrip(true);
   auto previousChange = v.onChange;
   v.onChange = [this, previousChange](int index) {
     if (previousChange) previousChange(index);
