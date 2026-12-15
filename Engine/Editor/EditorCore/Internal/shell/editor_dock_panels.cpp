@@ -546,6 +546,7 @@ void EditorDockPanels::FeedTimeline(const bool shown, const float gpuMs) {
         m_editor.m_services->GetRenderer3D().GetLastFrameDiagnostics();
     prism::ProfileFrame frame;
     frame.cpuMs = frameMs;
+    frame.cpuMsIsFrameInterval = true;
     // Only the host timer describes this editor shell frame. A renderer's
     // last pass/surface timing is not interchangeable with its total.
     frame.gpuMs = std::isfinite(gpuMs) && gpuMs > 0.0F && gpuMs <= 1000.0F ? gpuMs : -1.0F;

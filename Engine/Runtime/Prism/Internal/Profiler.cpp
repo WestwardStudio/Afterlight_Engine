@@ -165,7 +165,7 @@ void Profiler::paint(Canvas& c) {
   Card cards[5] = {
     {f->hasFrameRate ? "FPS (avg 30)" : "Avg CPU (30)",
      f->hasFrameRate ? fmt("%.0f", 1000.0 / std::max(0.01f, avg)) : fmt("%.2f ms", avg), t.textBright},
-    {"CPU frame", fmt("%.2f ms", cpu), okc},
+    {f->cpuMsIsFrameInterval ? "Frame interval" : "CPU frame", fmt("%.2f ms", cpu), okc},
     {"GPU frame", f->gpuMs < 0.0f ? "—" : fmt("%.2f ms", f->gpuMs),
      f->gpuMs < 0.0f ? t.textDim : (f->gpuMs <= m_targetMs ? t.success : t.warning)},
     {"Draw calls", f->drawCalls < 0 ? "—" : fmt("%.0f", f->drawCalls), f->drawCalls < 0 ? t.textDim : t.textBright},
@@ -182,7 +182,11 @@ void Profiler::paint(Canvas& c) {
       c.textIn(*t.ui, {r.x + 10, r.y + 3, r.w - 14, 14}, cards[i].k, t.textDim);
       c.textIn(*t.semibold, {r.x + 10, r.y + 17, r.w - 14, r.h - 19}, cards[i].v, cards[i].col);
     } else {
-      const char* key = r.w < 150.0f ? (i == 0 && f->hasFrameRate ? "FPS" : shortKeys[i]) : cards[i].k;
+      const char* key = cards[i].k;
+      if (r.w < 150.0f) {
+        key = i == 0 && f->hasFrameRate ? "FPS" :
+              i == 1 && f->cpuMsIsFrameInterval ? "Frame" : shortKeys[i];
+      }
       const float keyW = std::min(std::ceil(t.small->width(key)) + 4.0f, r.w * 0.46f);
       c.textIn(*t.small, {r.x + 6, r.y, keyW, r.h}, key, t.textDim);
       c.textIn(*t.small, {r.x + 6 + keyW, r.y, std::max(0.0f, r.w - keyW - 10), r.h},
@@ -215,8 +219,12 @@ void Profiler::paint(Canvas& c) {
   float ty = yOf(m_targetMs);
   for (float x = plot.x; x < plot.right(); x += 8) c.hline(x, std::min(plot.right(), x + 4), ty, t.warning);
   c.textIn(*t.ui, Rect{plot.x + 4, ty - 14, 120, 12}, fmt("budget %.1f ms", m_targetMs), t.warning);
-  if (plot.w >= 305.0f) c.textIn(*t.ui, Rect{plot.right() - 150, plot.y, 146, 12},
-           f->gpuMs < 0.0f ? "CPU bars    GPU unavailable" : "CPU bars    GPU ticks", t.textDim, HAlign::Right);
+  if (plot.w >= 305.0f) {
+    const char* legend = f->cpuMsIsFrameInterval
+        ? (f->gpuMs < 0.0f ? "Frame interval    GPU unavailable" : "Frame interval    GPU ticks")
+        : (f->gpuMs < 0.0f ? "CPU bars    GPU unavailable" : "CPU bars    GPU ticks");
+    c.textIn(*t.ui, Rect{plot.right() - 195, plot.y, 191, 12}, legend, t.textDim, HAlign::Right);
+  }
   c.hline(g.x, g.right(), g.bottom(), t.border);
 
   if (l.timeline.h > 20.0f) paintTimeline(c, l.timeline, *f);

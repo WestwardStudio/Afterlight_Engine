@@ -108,7 +108,11 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         const auto previousFbos = m_surface.BeginPass(width, height);
         const bool neutralMainFallback = !m_surface.HasActiveWorldEnvironment();
         m_surface.RenderPass().RenderBackground(neutralMainFallback);
-        m_surface.BlitMeshLayer(meshResult, m_interaction.Camera(), width, height);
+        {
+            const Core::ScopedDiagnosticSpan meshComposite(capture, Core::DiagnosticCategory::Render,
+                "Level viewport: mesh color and depth composite (CPU submission)", 0U, frame);
+            m_surface.BlitMeshLayer(meshResult, m_interaction.Camera(), width, height);
+        }
 
         overlayState.selectionMask.clear();
         overlayState.selectionMaskWidth = overlayState.selectionMaskHeight = 0;
@@ -116,6 +120,8 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         overlayState.hoverMaskWidth = overlayState.hoverMaskHeight = 0;
         m_interaction.ExportGridForHost(m_surface, overlayState, false);
         if (overlayState.hostDrawsGizmos && !lookThroughCamera.has_value()) {
+            const Core::ScopedDiagnosticSpan hostDepth(capture, Core::DiagnosticCategory::Render,
+                "Level viewport: editor depth export (CPU submission)", 0U, frame);
             m_interaction.ExportSceneDepthForHost(m_surface, overlayState, width, height);
         } else {
             overlayState.sceneDepth.reset();

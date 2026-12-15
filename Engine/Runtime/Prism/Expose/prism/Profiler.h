@@ -24,6 +24,7 @@ struct ProfileFrame {
   int triangles = 0;     // Negative when triangle statistics are unavailable.
   bool hasFrameRate = true;
   std::vector<ProfileScope> scopes;
+  bool cpuMsIsFrameInterval = false; // Elapsed between updates, not isolated CPU work.
 };
 
 class Profiler : public Widget {
