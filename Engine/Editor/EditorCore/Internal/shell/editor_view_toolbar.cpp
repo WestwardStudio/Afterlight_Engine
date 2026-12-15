@@ -251,7 +251,7 @@ void EditorViewToolbar::ShowPreviewSettings(const prism::Rect anchor) {
         m_editor.m_viewportOverlayState.trialLowerPreviewResolution = on;
     };
     grid->addRow(profiling, "Lower preview resolution", lowerResolution,
-                 "Session-only trial in the Level editor: Compatibility 82%, Mobile 92%. "
+                 "Session-only Level editor trial: Compatibility 82%, Mobile 92% before the Android cap. "
                  "Does not change the Game workspace or Forward+.");
 
     auto header = prism::hbox(4.0F);

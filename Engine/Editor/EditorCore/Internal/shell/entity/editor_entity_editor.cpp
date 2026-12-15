@@ -3744,11 +3744,14 @@ void EditorEntityEditor::Render() {
             const prism::Rect shown{std::floor(rect.x), std::floor(rect.y), std::floor(rect.w), std::floor(rect.h)};
             state.input = m_host.CaptureViewInput(m_window, shown);
             const float dpiScale = PixelsPerUnit(state.input.dpiScale);
-            const float renderScale = ViewportProfileScale(m_editor.GetRendererProfileResolution().effective, false);
+            const Math::Vector2 displayExtent{shown.w * dpiScale, shown.h * dpiScale};
+            const bool authoring = m_editor.m_activeWorkspace != Editor::EditorWorkspace::Game &&
+                                   m_editor.GetPlayModeState() == EditorPlayModeState::Edit;
+            const float renderScale = ResolveViewportRenderScale(m_editor.GetRendererProfileResolution().effective,
+                false, displayExtent, dpiScale, kViewportHostIsAndroid && authoring);
             const ViewportResizePlan resizePlan = PlanViewportResize(ViewportResizeInput{
                 shown.w, shown.h, dpiScale * renderScale});
-            MapViewportInputToRenderTarget(state.input, Math::Vector2{shown.w * dpiScale, shown.h * dpiScale},
-                                          resizePlan, renderScale);
+            MapViewportInputToRenderTarget(state.input, displayExtent, resizePlan, renderScale);
             const float renderW = resizePlan.renderWidth;
             const float renderH = resizePlan.renderHeight;
             Math::Vector2 used{0.0F, 0.0F};

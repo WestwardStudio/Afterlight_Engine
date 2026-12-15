@@ -2113,10 +2113,12 @@ void EditorShell::Frame() {
             const prism::Rect shown{std::floor(rect.x), std::floor(rect.y), std::floor(rect.w), std::floor(rect.h)};
             state.input = m_host.CaptureViewInput(shown);
             const float dpiScale = PixelsPerUnit(state.input.dpiScale);
-            const float renderScale = ViewportProfileScale(m_editor.GetRendererProfileResolution().effective,
-                !state.gameWorkspaceActive && m_editor.GetPlayModeState() == EditorPlayModeState::Edit &&
-                state.trialLowerPreviewResolution);
             const Math::Vector2 displayExtent{shown.w * dpiScale, shown.h * dpiScale};
+            const bool authoring = !state.gameWorkspaceActive &&
+                                   m_editor.GetPlayModeState() == EditorPlayModeState::Edit;
+            const float renderScale = ResolveViewportRenderScale(m_editor.GetRendererProfileResolution().effective,
+                authoring && state.trialLowerPreviewResolution, displayExtent, dpiScale,
+                kViewportHostIsAndroid && authoring);
             state.levelHostPixelOrigin = state.input.imageOrigin;
             state.levelHostPixelExtent = displayExtent;
             const ViewportResizePlan resizePlan = PlanViewportResize(ViewportResizeInput{

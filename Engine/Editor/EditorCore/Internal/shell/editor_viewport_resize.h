@@ -25,6 +25,42 @@ namespace AE::Editor {
     }
 }
 
+#if defined(__ANDROID__)
+inline constexpr bool kViewportHostIsAndroid = true;
+#else
+inline constexpr bool kViewportHostIsAndroid = false;
+#endif
+
+// Keep the panel and its UI native-sized; bound only the image rendered behind it.
+// A pixel budget, rather than per-axis limits, handles both landscape and portrait.
+inline constexpr double kAndroidAuthoringViewportPixelBudget = 1280.0 * 720.0;
+
+[[nodiscard]] inline float ResolveViewportRenderScale(
+    const Platform::RendererProfile profile, const bool authoringTrial,
+    const Math::Vector2& displayExtent, const float displayDpiScale, const bool androidAuthoring) noexcept {
+    const float requested = ViewportProfileScale(profile, authoringTrial);
+    if (!androidAuthoring ||
+        (profile != Platform::RendererProfile::Compatibility &&
+         profile != Platform::RendererProfile::Mobile) ||
+        !(displayExtent.x > 0.0F && displayExtent.y > 0.0F) ||
+        !std::isfinite(displayExtent.x) || !std::isfinite(displayExtent.y)) {
+        return requested;
+    }
+    const double displayPixels = static_cast<double>(displayExtent.x) * displayExtent.y;
+    const double budgetScale = std::sqrt(kAndroidAuthoringViewportPixelBudget / displayPixels);
+    const float base = ViewportProfileScale(profile, false);
+    if (budgetScale >= base) {
+        return requested;
+    }
+    // Preserve the Level editor's separate lower-resolution trial even when capped.
+    const float capped = static_cast<float>(budgetScale * (static_cast<double>(requested) / base));
+    // Existing interaction code uses 0.25 as its lower DPI bound. With very low UI
+    // zoom, prefer that bound over the budget so the gesture units still agree.
+    const float interactionFloor =
+        displayDpiScale > 0.0F && std::isfinite(displayDpiScale) ? 0.25F / displayDpiScale : 0.0F;
+    return std::min(requested, std::max(capped, interactionFloor));
+}
+
 struct ViewportResizeInput final {
     /// The viewport's rect in UI units and the pixels each unit is drawn with (the render scale included).
     float rectWidth = 0.0F;
