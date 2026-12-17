@@ -2672,6 +2672,27 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     // Volumetric shadow marching is a Forward+ feature and expects all three cascade slots.
     const bool toneMappingReadsShadows =
         shadowsReady && !leanToneMapping && effectiveProfile == Platform::RendererProfile::ForwardPlus;
+    // The stock level preview supplies a full sky and neutral grading. In this case the
+    // only post work is exposure, the project's curve, sRGB and optional dither. The mesh
+    // layer still receives distinct coverage for sky and opaque geometry. Any additional
+    // effect or unsupported target uses the normal shader, including during first link.
+    const auto& toneEnv = m_impl->environmentFrame;
+    const auto& tonePost = m_impl->postProcessSettings;
+    const bool levelPreviewTone =
+        m_impl->levelAuthoring && effectiveProfile == Platform::RendererProfile::Mobile &&
+        leanToneMapping && !capturingProbe && !m_impl->uiViewCaptureActive &&
+        !m_impl->externalEditorBackdrop && !m_impl->captureTransparentBackground &&
+        m_impl->destinationTextureOverride.has_value() &&
+        !ssaoActive && !contactShadowActive && !ssrActive && !bloomActive && !froxelFogActive &&
+        !m_impl->humanEyeEnabled && !tonePost.fastApproximateAAEnabled &&
+        tonePost.sharpeningAmount == 0.0F && !toneEnv.lutEnabled &&
+        toneEnv.hasEnvironment && hasPostOverride && toneEnv.postProcessingEnabled &&
+        toneEnv.brightness == 0.0F && toneEnv.contrast == 1.0F && toneEnv.saturation == 1.0F &&
+        toneEnv.colorFilter.x == 1.0F && toneEnv.colorFilter.y == 1.0F && toneEnv.colorFilter.z == 1.0F &&
+        toneEnv.vignetteIntensity == 0.0F && toneEnv.chromaticAberrationIntensity == 0.0F &&
+        toneEnv.filmGrainIntensity == 0.0F && toneEnv.lensDistortionIntensity == 0.0F &&
+        !toneEnv.depthOfFieldEnabled && !toneEnv.motionBlurEnabled &&
+        m_impl->renderDevice.GetBackendName() == "OpenGL" && m_impl->LevelPreviewToneReady();
     // The default framebuffer is an external presentation surface, not a TextureHandle; the
     // scene color, depth, shadow cascades, and active post-process targets are declared explicitly
     // as Read dependencies while this unified pass writes that external output.
@@ -2714,7 +2735,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
         "ToneMapping",
         std::span<const RenderGraphResourceUse>{toneMappingResources.data(), toneMappingResourceCount},
         [this, toneMappingColorTexture, inverseProjection, previousMotionBlurViewProjection, motionBlurHistoryReady,
-         leanToneMapping, toneMappingReadsShadows, isOrthographic, orthoHalfHeight,
+         leanToneMapping, toneMappingReadsShadows, levelPreviewTone, isOrthographic, orthoHalfHeight,
          sunDiscActive, capturingProbe, hasPostOverride,
          ssaoActive, contactShadowActive, ssrActive, bloomActive, froxelFogActive,
          depthNdcScale, depthNdcBias, projA, projB, invProjX, invProjY, fastDepthReconstruct,
@@ -2729,8 +2750,10 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                 m_impl->rendererProfileResolution.effective == Platform::RendererProfile::Mobile &&
                 !ssaoActive && !contactShadowActive && !ssrActive && !bloomActive && !froxelFogActive &&
                 m_impl->toneMappingMobileProgram && m_impl->toneMappingMobileProgram->IsValid();
+            const bool useLevelTone = simpleMobile && levelPreviewTone &&
+                                      !m_impl->lastFrameDiagnostics.vfxPassRecorded;
             const auto& toneMappingProgram = simpleMobile
-                ? m_impl->toneMappingMobileProgram
+                ? (useLevelTone ? m_impl->levelPreviewToneProgram : m_impl->toneMappingMobileProgram)
                 : (leanToneMapping ? m_impl->toneMappingLeanProgram : m_impl->toneMappingProgram);
             m_impl->lastFrameDiagnostics.toneMappingPassRecorded = true;
             const bool fastApproximateAAEnabled =
@@ -2781,16 +2804,36 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     ? 0
                     : static_cast<std::int32_t>(std::min(m_impl->postProcessSettings.toneMappingMethod, 2U));
             toneMappingProgram->SetInt("uToneMappingMethod", toneMappingMethod);
+            toneMappingProgram->SetInt("uSceneDepthTexture", 1);
+            toneMappingProgram->SetInt("uDitheringEnabled", m_impl->postProcessSettings.ditheringEnabled ? 1 : 0);
+            const auto bindToneSources = [&]() {
+                toneMappingProgram->ApplyTo(commandBuffer);
+                commandBuffer.BindTexture(toneMappingColorTexture, 0U);
+                const SamplerHandle colorSampler = m_impl->postProcessSettings.nearestUpscalingEnabled
+                                                          ? m_impl->shadowPointSampler
+                                                          : m_impl->clampLinearSampler;
+                if (colorSampler != kInvalidSamplerHandle) {
+                    commandBuffer.BindSampler(colorSampler, 0U);
+                }
+                commandBuffer.BindTexture(m_impl->depthTarget, 1U);
+                if (m_impl->shadowPointSampler != kInvalidSamplerHandle) {
+                    commandBuffer.BindSampler(m_impl->shadowPointSampler, 1U);
+                }
+            };
+            if (useLevelTone) {
+                toneMappingProgram->SetFloat("uLevelExposure", m_impl->environmentFrame.exposure);
+                bindToneSources();
+                commandBuffer.Draw(3);
+                commandBuffer.EndRenderPass();
+                return;
+            }
             toneMappingProgram->SetFloat("uSharpeningAmount",
                                                    m_impl->postProcessSettings.sharpeningAmount);
-            toneMappingProgram->SetInt("uDitheringEnabled",
-                                                 m_impl->postProcessSettings.ditheringEnabled ? 1 : 0);
             toneMappingProgram->SetInt("uFastApproximateAA", fastApproximateAAEnabled ? 1 : 0);
             toneMappingProgram->SetInt(
                 "uScreenSpaceAAQuality", static_cast<std::int32_t>(m_impl->postProcessSettings.fastApproximateAAQuality));
             toneMappingProgram->SetFloat("uFxaaTexelX", m_impl->humanEyeTexelX);
             toneMappingProgram->SetFloat("uFxaaTexelY", m_impl->humanEyeTexelY);
-            toneMappingProgram->SetInt("uSceneDepthTexture", 1);
             // A 3D View with a sky behind it is opaque; a probe or a see-through view keeps coverage.
             toneMappingProgram->SetInt("uWriteCoverageAlpha",
                                                    m_impl->destinationTextureOverride.has_value() &&
@@ -2984,18 +3027,7 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
             }
             toneMappingProgram->SetInt("uLutEnabled", m_impl->environmentFrame.lutEnabled ? 1 : 0);
             toneMappingProgram->SetFloat("uLutContribution", m_impl->environmentFrame.lutContribution);
-            toneMappingProgram->ApplyTo(commandBuffer);
-            commandBuffer.BindTexture(toneMappingColorTexture, 0U);
-            const SamplerHandle colorSampler = m_impl->postProcessSettings.nearestUpscalingEnabled
-                                                      ? m_impl->shadowPointSampler
-                                                      : m_impl->clampLinearSampler;
-            if (colorSampler != kInvalidSamplerHandle) {
-                commandBuffer.BindSampler(colorSampler, 0U);
-            }
-            commandBuffer.BindTexture(m_impl->depthTarget, 1U);
-            if (m_impl->shadowPointSampler != kInvalidSamplerHandle) {
-                commandBuffer.BindSampler(m_impl->shadowPointSampler, 1U);
-            }
+            bindToneSources();
             if (toneMappingReadsShadows) {
                 for (std::size_t cascadeIndex = 0; cascadeIndex < kShadowCascadeCount; ++cascadeIndex) {
                     const std::uint32_t slot =

@@ -65,7 +65,11 @@ uniform int uHumanEye;
 uniform float uHumanEyeCenterScale;
 uniform float uHumanEyeTexelX;
 uniform float uHumanEyeTexelY;
+#if defined(AE_TM_LEVEL_PREVIEW)
+uniform float uLevelExposure;
+#else
 uniform float uExposure;
+#endif
 #if !defined(AE_TM_LEAN)
 // fog parameters
 uniform int uFogEnabled;
@@ -938,6 +942,19 @@ void FogVolumeIntegrate(FogVolume volume, vec3 rayOrigin, vec3 rayDirection, flo
 
 #endif
 void main() {
+#if defined(AE_TM_LEVEL_PREVIEW)
+    // Mobile authoring with an opaque sky, fixed display output and no auxiliary effects.
+    // Reuse the exact HDR sampler, selected curve, output transform and deterministic dither.
+    // The later editor composite still needs the distinction between mesh and sky coverage.
+    float depth, colorAlpha;
+    vec3 hdrColor = SampleCompositedHdr(vTexCoord, depth, colorAlpha);
+    vec3 display = LinearToSrgb(ApplyToneMapping(hdrColor * max(uLevelExposure, 0.0)));
+    if (uDitheringEnabled != 0) {
+        float dither = TriangularDitherNoise(floor(gl_FragCoord.xy));
+        display = clamp(display + vec3(dither), 0.0, 1.0);
+    }
+    FragColor = vec4(display, depth < 0.999999 ? 1.0 : 0.75);
+#else
     vec2 sourceUV = LensDistortionSourceUV(vTexCoord);
     float periphery = 0.0;
     if (uHumanEye != 0) {
@@ -1208,5 +1225,6 @@ void main() {
 
     float alpha = uWriteCoverageAlpha != 0 ? covered : 1.0;
     FragColor = vec4(outColor, alpha);
+#endif
 }
 #endif

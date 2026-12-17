@@ -92,6 +92,8 @@ public:
     void SetVfxDrawList(const VfxDrawList* vfxDrawList) noexcept override;
     /// The editor will composite its own backdrop; the scene sky still lights the meshes.
     void SetExternalEditorBackdrop(bool enabled) noexcept;
+    /// Set only for a non-Play Level authoring view; restore the returned state after the draw.
+    bool ExchangeLevelAuthoring(bool enabled) noexcept;
     void SetStudioFloor(const std::optional<StudioFloorSettings>& settings) noexcept override;
     /// Renders every 3D View the UI drew last frame (UIView3DComponent) into its own picture,
     /// which the UI pass then draws in its rect. Called at the start of each frame.

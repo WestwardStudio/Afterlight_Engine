@@ -1268,6 +1268,9 @@ struct Renderer3D::Impl {
     std::shared_ptr<Shader::ShaderProgram> toneMappingLeanProgram;
     /// Mobile GL tone mapping without fog or auxiliary composite textures.
     std::shared_ptr<Shader::ShaderProgram> toneMappingMobileProgram;
+    std::shared_ptr<Shader::ShaderProgram> levelPreviewToneProgram;
+    bool levelPreviewToneRequested = false;
+    bool levelAuthoring = false;
     /// AE_TONE_MAPPING_LEAN=0 forces the full tone mapper, so the lean variant can be A/B'd
     /// on target hardware without rebuilding.
     bool toneMappingLeanAllowed = true;
@@ -2378,6 +2381,22 @@ struct Renderer3D::Impl {
         toneMappingProgramDesc.depthWriteEnabled = false;
         toneMappingProgramDesc.debugName = "ToneMapping";
         return toneMappingProgramDesc;
+    }
+
+    [[nodiscard]] bool LevelPreviewToneReady() {
+        if (!levelPreviewToneRequested) {
+            levelPreviewToneRequested = true;
+            auto desc = ToneMappingDesc();
+            desc.debugName = "ToneMappingMobileLevelPreview";
+            desc.extraDefines.emplace_back("AE_TM_LEAN", "1");
+            desc.extraDefines.emplace_back("AE_TM_SIMPLE", "1");
+            desc.extraDefines.emplace_back("AE_TM_LEVEL_PREVIEW", "1");
+            levelPreviewToneProgram = shaderManager.CreateProgram(desc);
+        }
+        // A project can supply an older shader at the built-in path. If hot reload
+        // links a generic program, do not bind it with the specialized uniform set.
+        return levelPreviewToneProgram && levelPreviewToneProgram->IsValid() &&
+               levelPreviewToneProgram->FindUniform("uLevelExposure").has_value();
     }
 
     void EnsureProgramsForProfile(const Platform::RendererProfile profile) {

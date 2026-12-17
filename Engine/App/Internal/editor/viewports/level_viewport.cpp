@@ -15,6 +15,7 @@
 #include "i_entity_manager.h"
 #include "player_3d.h"
 #include "profiler_diagnostics.h"
+#include "renderer_3d.h"
 #include "vector3.h"
 #include "world_transform_component.h"
 
@@ -92,6 +93,21 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         const Core::ScopedDiagnosticSpan scene(capture, Core::DiagnosticCategory::Render,
                                               "Level viewport: scene submission", 0U, frame);
         const auto preview = !gameWorkspaceActive ? overlayState.materialColorPreview.lock() : nullptr;
+        // Renderer3D is shared by the editor, game, and offscreen captures. Restrict the
+        // Mobile authoring path to this Level view, never Play or camera preview.
+        auto* renderer = dynamic_cast<Render::Renderer3D*>(&m_surface.MutableServices().GetRenderer3D());
+        const bool authoring = !gameWorkspaceActive && !m_interaction.IsPreviewingCamera() &&
+                               !lookThroughCamera.has_value() &&
+                               m_editor.GetPlayModeState() == Editor::EditorPlayModeState::Edit;
+        struct LevelScope final {
+            Render::Renderer3D* renderer;
+            bool previous;
+            ~LevelScope() {
+                if (renderer != nullptr) {
+                    renderer->ExchangeLevelAuthoring(previous);
+                }
+            }
+        } levelScope{renderer, renderer != nullptr && renderer->ExchangeLevelAuthoring(authoring)};
         return m_surface.RenderSceneMeshLayer(m_interaction.Camera(), width, height, lookThroughCamera,
                                               gameWorkspaceActive ? std::make_optional(uiExtent) : std::nullopt,
                                               preview.get());

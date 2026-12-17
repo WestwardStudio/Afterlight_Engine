@@ -312,6 +312,50 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
         self.assertNotEqual(parity[1, 0], parity[2, 0], "ACES must not silently become Soft Filmic")
         self.assertNotEqual(parity[1, 0], parity[1, 1], "The diagonal edge must actually exercise FXAA")
 
+        # The Level preview variant is gated on complete sky coverage, sRGB output
+        # and a neutral grade. Exercise both mesh and sky alpha within the same draw.
+        upload(1, [v for y in range(size) for x in range(size)
+                   for v in (255 if x < y else 96, 0, 0, 255)])
+        set_vec3 = function(gl, "glUniform3f", None, INT, FLOAT, FLOAT, FLOAT)
+        reference = {}
+        for preview in (False, True):
+            defs = {"AE_MOBILE": 1, "AE_MOBILE_PROFILE": 1, "AE_TM_LEAN": 1, "AE_TM_SIMPLE": 1,
+                    **({"AE_TM_LEVEL_PREVIEW": 1} if preview else {})}
+            program = self.compile_program(rewrite_for_dialect(source, "vert", "gles3", defs),
+                                           rewrite_for_dialect(source, "frag", "gles3", defs))
+            self.addCleanup(gl.glDeleteProgram, program)
+            gl.glUseProgram(program)
+            uniform = lambda name: gl.glGetUniformLocation(program, name.encode())
+            self.assertEqual(uniform("uLevelExposure") >= 0, preview)
+            for name, value in (("uSourceTexture", 0), ("uSceneDepthTexture", 1),
+                                ("uWriteCoverageAlpha", 1), ("uSkyCovers", 1),
+                                ("uEncodeSrgbOutput", 1), ("uHasColorGrading", 1)):
+                gl.glUniform1i(uniform(name), value)
+            gl.glUniform1f(uniform("uContrast"), FLOAT(1))
+            gl.glUniform1f(uniform("uSaturation"), FLOAT(1))
+            set_vec3(uniform("uColorFilter"), 1, 1, 1)
+            for mode in (0, 1, 2):
+                gl.glUniform1i(uniform("uToneMappingMethod"), mode)
+                for exposure in (0.0, 1.6):
+                    gl.glUniform1f(uniform("uLevelExposure" if preview else "uExposure"), FLOAT(exposure))
+                    for dither, nearest in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                        key = (mode, exposure, dither, nearest)
+                        with self.subTest(level_preview=preview, settings=key):
+                            gl.glUniform1i(uniform("uDitheringEnabled"), dither)
+                            gl.glUniform1i(uniform("uNearestUpscaling"), nearest)
+                            gl.glDrawArrays(4, 0, 3)
+                            pixels = (c.c_ubyte * (size * size * 4))()
+                            gl.glReadPixels(0, 0, size, size, 0x1908, 0x1401, pixels)
+                            self.assertEqual(gl.glGetError(), 0)
+                            self.assertEqual(set(pixels[3::4]), {191, 255})
+                            if preview:
+                                self.assertEqual(bytes(pixels), reference[key])
+                            else:
+                                reference[key] = bytes(pixels)
+        self.assertNotEqual(reference[1, 0.0, 0, 0], reference[1, 1.6, 0, 0])
+        self.assertNotEqual(reference[1, 1.6, 0, 0], reference[1, 1.6, 1, 0])
+
+
     def test_half_resolution_ssao_keeps_flat_floor_clean(self):
         gl = self.gl
         version = function(gl, "glGetString", STRING, UINT)(0x1F02)

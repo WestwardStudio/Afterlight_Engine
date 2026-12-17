@@ -919,6 +919,10 @@ void Renderer3D::SetMaterialColorPreview(const MaterialColorPreview* preview) {
     m_impl->previewMaterial.reset();
 }
 
+bool Renderer3D::ExchangeLevelAuthoring(const bool enabled) noexcept {
+    return std::exchange(m_impl->levelAuthoring, enabled);
+}
+
 void Renderer3D::SetPreviewEnvironment(const std::optional<Scene::WorldEnvironmentFrame>& frame) {
     // `hasEnvironment` is deliberately forced here rather than trusted from the caller: the whole
     // point of the preview is that it stands in for the environment the scene does not have, and a
