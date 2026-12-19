@@ -189,6 +189,16 @@ TEST(ViewportResizeTest, AndroidLevelExperimentRequiresExplicitTrialAndKeepsNati
         EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(profile, true, {2600.0F, 1260.0F}, 0.35F, true),
                         ResolveViewportRenderScale(profile, true, {2600.0F, 1260.0F}, 0.35F, true));
     }
+    // The experiment should still be strong at a 960x540 panel, where the
+    // previous area cap did not bind the Mobile profile's requested scale.
+    const Math::Vector2 phoneExtent{960.0F, 540.0F};
+    const auto baseline = PlanViewportResize({phoneExtent.x, phoneExtent.y,
+        ResolveLevelViewportRenderScale(Profile::Mobile, false, phoneExtent, 1.0F, true)});
+    const auto stress = PlanViewportResize({phoneExtent.x, phoneExtent.y,
+        ResolveLevelViewportRenderScale(Profile::Mobile, true, phoneExtent, 1.0F, true)});
+    EXPECT_NEAR(stress.renderWidth * stress.renderHeight, 640.0 * 360.0, 1000.0);
+    EXPECT_LT(stress.renderWidth * stress.renderHeight,
+              0.51 * baseline.renderWidth * baseline.renderHeight);
     EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(Profile::ForwardPlus, true, {1600.0F, 900.0F}, 1.0F, true), 1.0F);
 }
 

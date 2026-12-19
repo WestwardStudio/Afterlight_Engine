@@ -61,9 +61,9 @@ inline constexpr double kAndroidAuthoringViewportPixelBudget = 1280.0 * 720.0;
     return std::min(requested, std::max(capped, interactionFloor));
 }
 
-// PR #373 experiment: only the explicit Android Level authoring trial may use
-// a tighter pixel budget. The native panel and host overlays are unaffected.
-inline constexpr double kAndroidLevelTrialPixelBudget = 960.0 * 540.0;
+// Diagnostic stress test: sharply reduce only the opt-in Android Level scene
+// target. Keep the native panel, host overlays and interaction floor unchanged.
+inline constexpr double kAndroidLevelTrialPixelBudget = 640.0 * 360.0;
 
 [[nodiscard]] inline float ResolveLevelViewportRenderScale(
     const Platform::RendererProfile profile, const bool authoringTrial,
