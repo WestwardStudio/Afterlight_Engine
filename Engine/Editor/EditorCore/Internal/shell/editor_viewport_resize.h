@@ -61,6 +61,29 @@ inline constexpr double kAndroidAuthoringViewportPixelBudget = 1280.0 * 720.0;
     return std::min(requested, std::max(capped, interactionFloor));
 }
 
+// Diagnostic stress test: sharply reduce only the opt-in Android Level scene
+// target. Keep the native panel, host overlays and interaction floor unchanged.
+inline constexpr double kAndroidLevelTrialPixelBudget = 640.0 * 360.0;
+
+[[nodiscard]] inline float ResolveLevelViewportRenderScale(
+    const Platform::RendererProfile profile, const bool authoringTrial,
+    const Math::Vector2& displayExtent, const float displayDpiScale, const bool androidAuthoring) noexcept {
+    const float normal = ResolveViewportRenderScale(profile, authoringTrial, displayExtent,
+                                                    displayDpiScale, androidAuthoring);
+    if (!androidAuthoring || !authoringTrial ||
+        (profile != Platform::RendererProfile::Compatibility &&
+         profile != Platform::RendererProfile::Mobile) ||
+        !(displayExtent.x > 0.0F && displayExtent.y > 0.0F) ||
+        !std::isfinite(displayExtent.x) || !std::isfinite(displayExtent.y)) {
+        return normal;
+    }
+    const double displayPixels = static_cast<double>(displayExtent.x) * displayExtent.y;
+    const float budgetScale = static_cast<float>(std::sqrt(kAndroidLevelTrialPixelBudget / displayPixels));
+    const float interactionFloor =
+        displayDpiScale > 0.0F && std::isfinite(displayDpiScale) ? 0.25F / displayDpiScale : 0.0F;
+    return std::min(normal, std::max(budgetScale, interactionFloor));
+}
+
 struct ViewportResizeInput final {
     /// The viewport's rect in UI units and the pixels each unit is drawn with (the render scale included).
     float rectWidth = 0.0F;
