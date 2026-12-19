@@ -110,16 +110,6 @@ void main() {
         float lumaMax = max(lumaM, max(max(lumaN, lumaS), max(lumaE, lumaW)));
         float lumaRange = lumaMax - lumaMin;
 
-        // Android Level preview uses the existing cross taps. Smooth stair
-        // steps only where contrast changes along both axes. Preserve flat
-        // areas and aligned edges without the search loop or CAS ringing.
-        if (uFxaaQuality == 3) {
-            float dx = max(abs(lumaE - lumaM), abs(lumaW - lumaM));
-            float dy = max(abs(lumaN - lumaM), abs(lumaS - lumaM));
-            float corner = smoothstep(0.0312, max(0.0625, lumaRange), min(dx, dy));
-            FragColor = vec4(mix(color, (cN + cS + cE + cW) * 0.25, 0.5 * corner), centerSample.a);
-            return;
-        }
         if (lumaRange >= max(0.0312, lumaMax * 0.125)) {
             float lumaNW = Luma(texture(uSceneColor, uv + vec2(-uInvSize.x, uInvSize.y)).rgb);
             float lumaNE = Luma(texture(uSceneColor, uv + vec2(uInvSize.x, uInvSize.y)).rgb);
@@ -545,7 +535,7 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
 }
 
 std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height,
-                                                const FramebufferBindings previousFbos, const bool skipPostAa, const bool mobileLevel) {
+                                                const FramebufferBindings previousFbos, const bool skipPostAa) {
     const bool postAa = !skipPostAa && WantsPostAa();
     const auto restoreFramebuffers = [&] {
         if (previousFbos.draw == previousFbos.read) {
@@ -602,7 +592,7 @@ std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int heig
                         1.0F / static_cast<float>(std::max(height, 1)));
         }
         if (m_postAaUniforms.fxaaQuality >= 0) {
-            glUniform1i(m_postAaUniforms.fxaaQuality, mobileLevel ? 3 : m_fxaaQuality);
+            glUniform1i(m_postAaUniforms.fxaaQuality, m_fxaaQuality);
         }
         if (m_postAaUniforms.casSharpen >= 0) {
             glUniform1f(m_postAaUniforms.casSharpen, m_casSharpen);
