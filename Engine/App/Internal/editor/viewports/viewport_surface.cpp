@@ -31,6 +31,7 @@ uniform sampler2D uMeshColor;
 uniform highp sampler2D uSceneDepth;
 uniform int uHasDepth;
 uniform int uDirectSceneDepth;
+uniform bool uPerspectiveOrbitDepth;
 uniform mat4 uSceneInvViewProj;
 uniform mat4 uViewProj;
 uniform vec2 uOutSize;
@@ -44,6 +45,14 @@ void main() {
     FragColor = vec4(meshColor.rgb, coverageAlpha);
     if (uHasDepth == 0) {
         gl_FragDepth = 0.0;
+        return;
+    }
+    if (uPerspectiveOrbitDepth) {
+        // With matching perspective planes, Renderer3D's [0,1] NDC z is
+        // exactly the orbit camera's window depth. Undo the GLES viewport
+        // transform without a round trip through world space.
+        float d = texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
+        gl_FragDepth = d >= 0.999999 ? 1.0 : clamp(2.0 * d - 1.0, 0.0, 1.0);
         return;
     }
     ivec2 depthSize = textureSize(uSceneDepth, 0);
@@ -101,6 +110,16 @@ void main() {
         float lumaMax = max(lumaM, max(max(lumaN, lumaS), max(lumaE, lumaW)));
         float lumaRange = lumaMax - lumaMin;
 
+        // Android Level preview uses the existing cross taps. Smooth stair
+        // steps only where contrast changes along both axes. Preserve flat
+        // areas and aligned edges without the search loop or CAS ringing.
+        if (uFxaaQuality == 3) {
+            float dx = max(abs(lumaE - lumaM), abs(lumaW - lumaM));
+            float dy = max(abs(lumaN - lumaM), abs(lumaS - lumaM));
+            float corner = smoothstep(0.0312, max(0.0625, lumaRange), min(dx, dy));
+            FragColor = vec4(mix(color, (cN + cS + cE + cW) * 0.25, 0.5 * corner), centerSample.a);
+            return;
+        }
         if (lumaRange >= max(0.0312, lumaMax * 0.125)) {
             float lumaNW = Luma(texture(uSceneColor, uv + vec2(-uInvSize.x, uInvSize.y)).rgb);
             float lumaNE = Luma(texture(uSceneColor, uv + vec2(uInvSize.x, uInvSize.y)).rgb);
@@ -451,7 +470,8 @@ ViewportSurface::FramebufferBindings ViewportSurface::BeginPass(const int width,
 void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult& meshResult,
                                           const ae::camera::OrbitCamera& camera,
                                           const int width,
-                                          const int height) {
+                                          const int height,
+                                          const bool mobileLevel) {
     if (meshResult.colorTextureId == 0U || !EnsureMeshBlitResources()) {
         return;
     }
@@ -482,13 +502,22 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
     if (m_meshBlitUniforms.directSceneDepth >= 0) {
         glUniform1i(m_meshBlitUniforms.directSceneDepth, m_lastRenderUsedLookThroughCamera ? 1 : 0);
     }
+    // SyncCameraFromOrbit shares the perspective eye and near/far planes.
+    // Orthographic views use a pulled-back proxy and need full reprojection.
+    const bool perspectiveOrbit = mobileLevel && !m_lastRenderUsedLookThroughCamera && !camera.IsOrthographic() &&
+                                  depthTexture != 0U && !glDevice->UsesZeroToOneDepthBuffer() &&
+                                  depth.width == static_cast<std::uint32_t>(width) &&
+                                  depth.height == static_cast<std::uint32_t>(height);
+    if (m_meshBlitUniforms.perspectiveOrbitDepth >= 0) {
+        glUniform1i(m_meshBlitUniforms.perspectiveOrbitDepth, perspectiveOrbit ? 1 : 0);
+    }
     if (depthTexture != 0U) {
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, depthTexture);
         if (m_meshBlitUniforms.sceneDepth >= 0) {
             glUniform1i(m_meshBlitUniforms.sceneDepth, 1);
         }
-        if (m_meshBlitUniforms.sceneInvViewProj >= 0) {
+        if (!perspectiveOrbit && m_meshBlitUniforms.sceneInvViewProj >= 0) {
             std::array<float, 16> invColMajor{};
             for (std::size_t r = 0U; r < 4U; ++r) {
                 for (std::size_t c = 0U; c < 4U; ++c) {
@@ -498,10 +527,10 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
             glUniformMatrix4fv(m_meshBlitUniforms.sceneInvViewProj, 1, GL_FALSE, invColMajor.data());
         }
         const float aspect = static_cast<float>(width) / static_cast<float>(std::max(height, 1));
-        if (m_meshBlitUniforms.viewProj >= 0) {
+        if (!perspectiveOrbit && m_meshBlitUniforms.viewProj >= 0) {
             glUniformMatrix4fv(m_meshBlitUniforms.viewProj, 1, GL_FALSE, camera.ViewProjection(aspect).Data());
         }
-        if (m_meshBlitUniforms.outSize >= 0) {
+        if (!perspectiveOrbit && m_meshBlitUniforms.outSize >= 0) {
             glUniform2f(m_meshBlitUniforms.outSize, static_cast<float>(width), static_cast<float>(height));
         }
         glActiveTexture(GL_TEXTURE0);
@@ -516,7 +545,7 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
 }
 
 std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height,
-                                                const FramebufferBindings previousFbos, const bool skipPostAa) {
+                                                const FramebufferBindings previousFbos, const bool skipPostAa, const bool mobileLevel) {
     const bool postAa = !skipPostAa && WantsPostAa();
     const auto restoreFramebuffers = [&] {
         if (previousFbos.draw == previousFbos.read) {
@@ -573,7 +602,7 @@ std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int heig
                         1.0F / static_cast<float>(std::max(height, 1)));
         }
         if (m_postAaUniforms.fxaaQuality >= 0) {
-            glUniform1i(m_postAaUniforms.fxaaQuality, m_fxaaQuality);
+            glUniform1i(m_postAaUniforms.fxaaQuality, mobileLevel ? 3 : m_fxaaQuality);
         }
         if (m_postAaUniforms.casSharpen >= 0) {
             glUniform1f(m_postAaUniforms.casSharpen, m_casSharpen);
@@ -895,6 +924,7 @@ bool ViewportSurface::EnsureMeshBlitResources() {
     m_meshBlitUniforms.meshColor = m_meshBlitProgram->UniformLocation("uMeshColor");
     m_meshBlitUniforms.hasDepth = m_meshBlitProgram->UniformLocation("uHasDepth");
     m_meshBlitUniforms.directSceneDepth = m_meshBlitProgram->UniformLocation("uDirectSceneDepth");
+    m_meshBlitUniforms.perspectiveOrbitDepth = m_meshBlitProgram->UniformLocation("uPerspectiveOrbitDepth");
     m_meshBlitUniforms.sceneDepth = m_meshBlitProgram->UniformLocation("uSceneDepth");
     m_meshBlitUniforms.sceneInvViewProj = m_meshBlitProgram->UniformLocation("uSceneInvViewProj");
     m_meshBlitUniforms.viewProj = m_meshBlitProgram->UniformLocation("uViewProj");
