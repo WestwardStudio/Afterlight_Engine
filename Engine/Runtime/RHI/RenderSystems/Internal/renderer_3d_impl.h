@@ -5832,6 +5832,12 @@ struct Renderer3D::Impl {
                 program->SetFloat("uSurfaceOpacity", item.opacity);
                 program->ApplyTo(commandBuffer);
                 BindMaterialTextures(*materialResources, frameUniforms, commandBuffer);
+                // Each GL pipeline owns a VAO. Even the same mesh needs both
+                // bindings again after a material changes the active pipeline.
+                if (program != lastProgram) {
+                    lastVertexBuffer = kInvalidBufferHandle;
+                    lastIndexBuffer = kInvalidBufferHandle;
+                }
                 lastProgram = program;
                 lastMaterial = material;
                 lastMaterialResources = materialResources;
@@ -6349,6 +6355,12 @@ struct Renderer3D::Impl {
                     program->SetFloat("uSurfaceOpacity", item.opacity);
                     program->ApplyTo(commandBuffer);
                     BindMaterialTextures(*materialResources, frameUniforms, commandBuffer);
+                    // Each GL pipeline owns a VAO. Even the same mesh needs both
+                    // bindings again after a material changes the active pipeline.
+                    if (program != lastProgram) {
+                        lastVertexBuffer = kInvalidBufferHandle;
+                        lastIndexBuffer = kInvalidBufferHandle;
+                    }
                     lastProgram = program;
                     lastMaterial = material;
                     lastMaterialResources = materialResources;
