@@ -153,7 +153,7 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         const Core::ScopedDiagnosticSpan resolve(capture, Core::DiagnosticCategory::Render,
                                                 "Level viewport: resolve and post-AA", 0U, frame);
         return m_surface.EndPassAndResolve(width, height, previousFbos,
-                                           !gameWorkspaceActive && overlayState.skipPreviewPostAa);
+                                           !gameWorkspaceActive && overlayState.skipPreviewPostAa, mobileLevel);
     }();
     // Renderer3D already includes the runtime HUD in the scene layer. Drawing it again here
     // duplicates glyphs (at a different scale on Mobile/Compatibility) and covers image widgets.
