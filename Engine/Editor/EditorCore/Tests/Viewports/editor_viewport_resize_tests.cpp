@@ -165,6 +165,33 @@ TEST(ViewportResizeTest, AndroidCapPreservesFarEdgePickingAndDragThresholdAtFrac
     EXPECT_NEAR(input.dragDistance[0] / input.dpiScale, 5.0F / dpi, 1e-5F);
 }
 
+TEST(ViewportResizeTest, AndroidLevelExperimentRequiresExplicitTrialAndKeepsNativePanel) {
+    using Profile = Platform::RendererProfile;
+    for (const Profile profile : {Profile::Compatibility, Profile::Mobile}) {
+        for (const Math::Vector2 extent : {Math::Vector2{1600.0F, 900.0F}, Math::Vector2{900.0F, 1600.0F}}) {
+            const float normal = ResolveViewportRenderScale(profile, false, extent, 1.0F, true);
+            EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(profile, false, extent, 1.0F, true), normal);
+            EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(profile, true, extent, 1.0F, false),
+                            ResolveViewportRenderScale(profile, true, extent, 1.0F, false));
+            const float trial = ResolveLevelViewportRenderScale(profile, true, extent, 1.0F, true);
+            const auto plan = PlanViewportResize({extent.x, extent.y, trial});
+            EXPECT_NEAR(plan.renderWidth * plan.renderHeight, kAndroidLevelTrialPixelBudget, 1500.0);
+            EXPECT_FLOAT_EQ(plan.shownWidth, extent.x);
+            EXPECT_FLOAT_EQ(plan.shownHeight, extent.y);
+            EditorViewportInput input;
+            input.mousePos = extent;
+            MapViewportInputToRenderTarget(input, extent, plan, trial);
+            EXPECT_NEAR(input.mousePos.x, plan.renderWidth, 0.001F);
+            EXPECT_NEAR(input.mousePos.y, plan.renderHeight, 0.001F);
+        }
+        EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(profile, true, {640.0F, 360.0F}, 1.0F, true),
+                        ViewportProfileScale(profile, true));
+        EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(profile, true, {2600.0F, 1260.0F}, 0.35F, true),
+                        ResolveViewportRenderScale(profile, true, {2600.0F, 1260.0F}, 0.35F, true));
+    }
+    EXPECT_FLOAT_EQ(ResolveLevelViewportRenderScale(Profile::ForwardPlus, true, {1600.0F, 900.0F}, 1.0F, true), 1.0F);
+}
+
 TEST(ViewportResizeTest, AndroidCapPreservesInteractionDpiAtMinimumUiZoom) {
     using Profile = Platform::RendererProfile;
     constexpr float zoom = 0.4F;

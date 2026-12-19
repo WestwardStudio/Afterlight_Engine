@@ -2256,7 +2256,7 @@ void EditorShell::Frame() {
             const Math::Vector2 displayExtent{shown.w * dpiScale, shown.h * dpiScale};
             const bool authoring = !state.gameWorkspaceActive &&
                                    m_editor.GetPlayModeState() == EditorPlayModeState::Edit;
-            const float renderScale = ResolveViewportRenderScale(m_editor.GetRendererProfileResolution().effective,
+            const float renderScale = ResolveLevelViewportRenderScale(m_editor.GetRendererProfileResolution().effective,
                 authoring && state.trialLowerPreviewResolution, displayExtent, dpiScale,
                 kViewportHostIsAndroid && authoring);
             state.levelHostPixelOrigin = state.input.imageOrigin;
