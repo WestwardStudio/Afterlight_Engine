@@ -140,7 +140,7 @@ void main() {
     /// Resolves MSAA if needed; returns the scene texture directly when post processing is off.
     /// Restores both caller framebuffer bindings, even when they refer to different targets.
     [[nodiscard]] std::uint64_t EndPassAndResolve(int width, int height, FramebufferBindings previousFbos,
-                                                  bool skipPostAa = false);
+                                                  bool skipPostAa = false, bool mobileLevel = false);
 
 private:
     [[nodiscard]] bool WantsPostAa() const noexcept { return m_fxaaQuality > 0 || m_casSharpen > 0.001F; }
@@ -195,6 +195,7 @@ private:
         GLint invSize = -1;
         GLint fxaaQuality = -1;
         GLint casSharpen = -1;
+        GLint mobileLevel = -1;
     };
 
     std::optional<ae::render::ShaderProgram> m_meshBlitProgram;

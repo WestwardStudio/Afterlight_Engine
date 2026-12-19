@@ -83,6 +83,7 @@ uniform sampler2D uSceneColor;
 uniform vec2 uInvSize;
 uniform int uFxaaQuality;
 uniform float uCasSharpen;
+uniform bool uMobileLevel;
 out vec4 FragColor;
 
 float Luma(vec3 rgb) {
@@ -91,13 +92,31 @@ float Luma(vec3 rgb) {
 
 void main() {
     vec2 uv = gl_FragCoord.xy * uInvSize;
-    vec4 centerSample = texture(uSceneColor, uv);
+    vec4 centerSample;
+    vec3 cN, cS, cE, cW;
+    if (uMobileLevel) {
+        // Same-sized RGBA8 input and output. Fetch pixel centers directly.
+        // Fractional edge searches below still use the linear sampler.
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        ivec2 last = textureSize(uSceneColor, 0) - 1;
+        centerSample = texelFetch(uSceneColor, p, 0);
+        cN = texelFetch(uSceneColor, min(p + ivec2(0, 1), last), 0).rgb;
+        cS = texelFetch(uSceneColor, max(p - ivec2(0, 1), ivec2(0)), 0).rgb;
+        cE = texelFetch(uSceneColor, min(p + ivec2(1, 0), last), 0).rgb;
+        cW = texelFetch(uSceneColor, max(p - ivec2(1, 0), ivec2(0)), 0).rgb;
+        // Zero contrast cannot trigger FXAA and CAS preserves a constant.
+        if (cN == centerSample.rgb && cS == cN && cE == cN && cW == cN) {
+            FragColor = centerSample;
+            return;
+        }
+    } else {
+        centerSample = texture(uSceneColor, uv);
+        cN = texture(uSceneColor, uv + vec2(0.0, uInvSize.y)).rgb;
+        cS = texture(uSceneColor, uv - vec2(0.0, uInvSize.y)).rgb;
+        cE = texture(uSceneColor, uv + vec2(uInvSize.x, 0.0)).rgb;
+        cW = texture(uSceneColor, uv - vec2(uInvSize.x, 0.0)).rgb;
+    }
     vec3 color = centerSample.rgb;
-
-    vec3 cN = texture(uSceneColor, uv + vec2(0.0, uInvSize.y)).rgb;
-    vec3 cS = texture(uSceneColor, uv - vec2(0.0, uInvSize.y)).rgb;
-    vec3 cE = texture(uSceneColor, uv + vec2(uInvSize.x, 0.0)).rgb;
-    vec3 cW = texture(uSceneColor, uv - vec2(uInvSize.x, 0.0)).rgb;
 
     if (uFxaaQuality > 0) {
         float lumaM = Luma(color);
@@ -535,7 +554,7 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
 }
 
 std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int height,
-                                                const FramebufferBindings previousFbos, const bool skipPostAa) {
+                                                const FramebufferBindings previousFbos, const bool skipPostAa, const bool mobileLevel) {
     const bool postAa = !skipPostAa && WantsPostAa();
     const auto restoreFramebuffers = [&] {
         if (previousFbos.draw == previousFbos.read) {
@@ -581,6 +600,9 @@ std::uint64_t ViewportSurface::EndPassAndResolve(const int width, const int heig
         glDisable(GL_SCISSOR_TEST);
 
         m_postAaProgram->Use();
+        // Keep the original path on small targets where extra branching costs more.
+        const bool largePreview = static_cast<std::int64_t>(width) * height > 640 * 360;
+        glUniform1i(m_postAaUniforms.mobileLevel, mobileLevel && largePreview ? 1 : 0);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, m_sceneColorTexture);
         if (m_postAaUniforms.sceneColor >= 0) {
@@ -938,6 +960,7 @@ bool ViewportSurface::EnsurePostAaResources() {
             m_postAaFailed = true;
             return false;
         }
+        m_postAaUniforms.mobileLevel = m_postAaProgram->UniformLocation("uMobileLevel");
         m_postAaUniforms.sceneColor = m_postAaProgram->UniformLocation("uSceneColor");
         m_postAaUniforms.invSize = m_postAaProgram->UniformLocation("uInvSize");
         m_postAaUniforms.fxaaQuality = m_postAaProgram->UniformLocation("uFxaaQuality");

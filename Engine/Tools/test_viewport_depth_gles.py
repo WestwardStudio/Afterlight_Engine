@@ -488,6 +488,48 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
         self.assertIsNotNone(match, name)
         return header + match[1]
 
+    def test_level_post_filter_matches_linear_reference(self):
+        gl = self.gl
+        program = self.compile_program(self.editor_shader("viewport_surface.h", "kFullscreenTriangleVertexShader"),
+                                       self.editor_shader("viewport_surface.cpp", "kPostAaCasFragmentShader"))
+        self.addCleanup(gl.glDeleteProgram, program)
+        gl.glUseProgram(program)
+        uniform = lambda name: gl.glGetUniformLocation(program, name.encode())
+        gl.glUniform1i(uniform("uFxaaQuality"), 1)
+        gl.glUniform1f(uniform("uCasSharpen"), FLOAT(0.22))
+        self.assertGreaterEqual(uniform("uMobileLevel"), 0)
+        textures, fbo = (UINT * 2)(), UINT()
+        gl.glGenTextures(2, textures)
+        gl.glGenFramebuffers(1, c.byref(fbo))
+        gl.glBindFramebuffer(0x8D40, fbo)
+        gl.glDisable(0x0BD0)
+        for w, h in ((1, 1), (37, 19), (96, 54)):
+            # Include flat regions, sloping edges and a translucent border.
+            pixels = bytes(channel for y in range(h) for x in range(w)
+                           for channel in ((47, 98, 123, 127) if x == 0 else
+                                           (246, 11, 56, 255) if x < y else (65, 137, 198, 255)))
+            for i in (1, 0):
+                gl.glBindTexture(0x0DE1, textures[i])
+                gl.glTexImage2D(0x0DE1, 0, 0x8058, w, h, 0, 0x1908, 0x1401, pixels if i == 0 else None)
+                for param in (0x2800, 0x2801):
+                    gl.glTexParameteri(0x0DE1, param, 0x2601)
+                for param in (0x2802, 0x2803):
+                    gl.glTexParameteri(0x0DE1, param, 0x812F)
+            gl.glFramebufferTexture2D(0x8D40, 0x8CE0, 0x0DE1, textures[1], 0)
+            self.assertEqual(gl.glCheckFramebufferStatus(0x8D40), 0x8CD5)
+            gl.glUniform2f(uniform("uInvSize"), FLOAT(1/w), FLOAT(1/h))
+            gl.glViewport(0, 0, w, h)
+            outputs = []
+            for mode in (0, 1):
+                gl.glUniform1i(uniform("uMobileLevel"), mode)
+                gl.glClear(0x4000)
+                gl.glDrawArrays(4, 0, 3)
+                buf = (c.c_ubyte * len(pixels))()
+                gl.glReadPixels(0, 0, w, h, 0x1908, 0x1401, buf)
+                self.assertEqual(gl.glGetError(), 0)
+                outputs.append(bytes(buf))
+            self.assertEqual(*outputs)
+
     def test_mobile_perspective_blit_preserves_coverage_and_window_depth(self):
         gl = self.gl
         vertex = self.editor_shader("viewport_surface.h", "kFullscreenTriangleVertexShader")
