@@ -1939,10 +1939,10 @@ struct Renderer3D::Impl {
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitBlendedProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitEarlyZProgramsByProfile{};
-    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultDirectionalPrograms{};
-    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> pairedDirectionalPrograms{};
-    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> instancedDirectionalPrograms{};
-    std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> instancedPairedDirectionalPrograms{};
+    struct DirectionalPrograms {
+        std::shared_ptr<Shader::ShaderProgram> single, paired, instanced, pairedInstanced;
+    };
+    std::array<DirectionalPrograms, 3U> directionalPrograms{}, levelDirectionalPrograms{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitInstancedBlendedProgramsByProfile{};
     std::array<std::shared_ptr<Shader::ShaderProgram>, 3U> defaultLitUboInstancedProgramsByProfile{};
@@ -2468,10 +2468,15 @@ struct Renderer3D::Impl {
             renderDevice.GetBackendName() != "OpenGL" || defaultLitStagesDesc.vertexLayout.empty()) {
             return nullptr;
         }
-        auto& programs = instanced
-                             ? (paired ? instancedPairedDirectionalPrograms : instancedDirectionalPrograms)
-                             : (paired ? pairedDirectionalPrograms : defaultDirectionalPrograms);
-        auto& program = programs[static_cast<std::size_t>(profile)];
+        // Only the opaque built-in material qualifies. Never share an editor
+        // specialization with Play or a reflection capture on the same device.
+        const bool level = !probeCaptureViewActive && levelShadowPreview != LevelShadowPreview::Inactive &&
+                           kDefaultLitMaterial.subsurfaceStrength == 0.0F && kDefaultLitMaterial.rimAmount == 0.0F &&
+                           kDefaultLitMaterial.clearcoatAmount == 0.0F && kDefaultLitMaterial.anisotropyAmount == 0.0F &&
+                           kDefaultLitMaterial.refractionAmount == 0.0F;
+        auto& set = (level ? levelDirectionalPrograms : directionalPrograms)[static_cast<std::size_t>(profile)];
+        auto& program = instanced ? (paired ? set.pairedInstanced : set.instanced)
+                                  : (paired ? set.paired : set.single);
         if (!program) {
             if (std::none_of(primitiveItems.begin(), primitiveItems.end(), [](const PrimitiveRenderItem& item) {
                     return item.materialGuid == Asset::kInvalidAssetGuid && item.opacity >= 1.0F && !item.overlay;
@@ -2481,10 +2486,12 @@ struct Renderer3D::Impl {
             auto desc = MakeLitStagesDescForProfile(profile);
             desc.fragmentSource.extraDefines.emplace_back("AE_EARLY_Z", "1");
             desc.fragmentSource.extraDefines.emplace_back("AE_DEFAULT_DIRECTIONAL", "1");
+            if (level) desc.fragmentSource.extraDefines.emplace_back("AE_LEVEL_DEFAULT", "1");
             if (instanced) desc.vertexSource.extraDefines.emplace_back("AE_INSTANCED", "1");
             if (paired) desc.fragmentSource.extraDefines.emplace_back("AE_SECOND_DIRECTIONAL", "1");
             desc.debugName = (paired ? "BuiltInLit paired directional (" : "BuiltInLit default directional (") +
                              std::string(Platform::GetRendererProfileName(profile)) + ")";
+            if (level) desc.debugName += " Level";
             if (instanced) desc.debugName += " instanced";
             program = shaderManager.CreateProgramFromStages(desc);
         }
@@ -5349,12 +5356,14 @@ struct Renderer3D::Impl {
         // Clear slot zero for an empty view and upload both slots for the
         // template light plus preview sun. Other programs retain their full array.
         const auto profileIndex = static_cast<std::size_t>(rendererProfileResolution.effective);
+        const auto isInstanced = [&program](const DirectionalPrograms& set) {
+            return &program == set.instanced.get() || &program == set.pairedInstanced.get();
+        };
         const bool directional = &program == frameUniforms.defaultDirectionalProgram ||
-                                 &program == instancedDirectionalPrograms[profileIndex].get() ||
-                                 &program == instancedPairedDirectionalPrograms[profileIndex].get();
+                                 isInstanced(directionalPrograms[profileIndex]) ||
+                                 isInstanced(levelDirectionalPrograms[profileIndex]);
         const std::size_t slots = directional ? std::max<std::size_t>(1U, activeLightCount) : kMaxLights;
         for (std::size_t lightIndex = 0; lightIndex < slots; ++lightIndex) {
-            program.SetInt(uniformNames.lightShadowSlots[lightIndex], frameUniforms.lightShadowSlots[lightIndex]);
             // The shader's light slots are fixed at kMaxLights, but the extracted list only
             // holds live lights — paste a default (intensity 0, contributes nothing) over the
             // unused slots so stale uniforms from an earlier frame can never leak through.
@@ -5362,15 +5371,17 @@ struct Renderer3D::Impl {
                                            ? frameUniforms.lights[lightIndex]
                                            : LightData{};
             const LightUniformNames& names = uniformNames.lights[lightIndex];
-            program.SetInt(names.type, static_cast<std::int32_t>(light.type));
-            program.SetVector3(names.position, light.position);
             program.SetVector3(names.direction, light.direction);
             program.SetVector3(names.color, Math::ToVector3(light.color));
             program.SetFloat(names.intensity, light.intensity);
-            program.SetFloat(names.range, light.range);
-            program.SetFloat(names.spotAngleDegrees, light.spotAngleDegrees);
             program.SetInt(names.cullMask, static_cast<std::int32_t>(light.cullMask));
             program.SetFloat(names.specular, light.specular);
+            if (directional) continue;
+            program.SetInt(uniformNames.lightShadowSlots[lightIndex], frameUniforms.lightShadowSlots[lightIndex]);
+            program.SetInt(names.type, static_cast<std::int32_t>(light.type));
+            program.SetVector3(names.position, light.position);
+            program.SetFloat(names.range, light.range);
+            program.SetFloat(names.spotAngleDegrees, light.spotAngleDegrees);
             program.SetVector4(names.areaParams,
                                Math::Vector4{light.areaWidth, light.areaHeight, light.areaRadius, 0.0F});
             program.SetVector3(names.axisX, light.axisX);

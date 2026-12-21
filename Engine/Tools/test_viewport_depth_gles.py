@@ -189,10 +189,12 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
         source = self.mesh_shader_source()
         texture = self.bind_mesh_triangle()
 
-        def render(profile, specialized, paired=False):
+        def render(profile, specialized, paired=False, level=False):
             defs = {"AE_MOBILE": 1, profile: 1, "AE_EARLY_Z": 1}
             if specialized:
                 defs["AE_DEFAULT_DIRECTIONAL"] = 1
+                if level:
+                    defs["AE_LEVEL_DEFAULT"] = 1
                 if paired:
                     defs["AE_SECOND_DIRECTIONAL"] = 1
             uniform, samplers = self.use_mesh_program(source, defs, texture)
@@ -242,8 +244,12 @@ AeMaterialSurface EvaluateMaterialGraph(vec2 uv, vec3 n, vec3 v, vec3 w, float t
                 self.assertNotEqual(pair[0], regular[0])
                 self.assertNotEqual(pair[0], pair[1])
                 self.assertEqual(pair, fast_pair)
+                level_pair, _ = render(profile, True, True, level=True)
+                self.assertEqual(pair, level_pair)
                 optimized, reduced_units = render(profile, True)
                 self.assertLess(reduced_units, full_units)
+                level_single, _ = render(profile, True, level=True)
+                self.assertEqual(optimized, level_single)
                 self.assertNotEqual(regular[0], regular[1])
                 self.assertEqual(regular[1], regular[2])
                 for observed, expected in zip(optimized, regular):
@@ -696,6 +702,40 @@ void main() {
                 self.assertEqual(rgba[3], 255 if z != 1 else 0)
                 self.assertLessEqual(abs(int.from_bytes(bytes(rgba[:3]), "big") - expected), 1)
 
+
+    def test_sand_shadow_fetch_order_and_clamping(self):
+        gl = self.gl
+        source = rewrite_for_dialect(self.mesh_shader_source(), "frag", "gles3",
+                                     {"AE_MOBILE": 1, "AE_MOBILE_PROFILE": 1})
+        fetch = re.search(r"(?s)vec4 SandDepths\([^)]*\) \{.*?\n\}", source)
+        self.assertIsNotNone(fetch)
+        vertex = self.editor_shader("viewport_surface.h", "kFullscreenTriangleVertexShader")
+        fragment = """#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D depths;
+uniform ivec2 cell;
+out vec4 color;
+""" + fetch[0] + """
+void main() {
+    color = SandDepths(depths, max(cell, ivec2(0)), min(cell + 1, textureSize(depths, 0) - 1));
+}
+"""
+        program = self.compile_program(vertex, fragment)
+        self.addCleanup(gl.glDeleteProgram, program)
+        gl.glUseProgram(program)
+        self.bind_mesh_triangle()
+        data = (c.c_ubyte * 4)(32, 96, 160, 224)
+        gl.glPixelStorei(0x0CF5, 1)
+        gl.glTexImage2D(0x0DE1, 0, 0x8229, 2, 2, 0, 0x1903, 0x1401, data)
+        for x, y, expected in ((0, 0, [32, 96, 160, 224]), (-1, 0, [32, 32, 160, 160]),
+                               (1, 1, [224] * 4), (0, -1, [32, 96, 32, 96])):
+            gl.glUniform2i(gl.glGetUniformLocation(program, b"cell"), x, y)
+            gl.glDrawArrays(4, 0, 3)
+            rgba = (c.c_ubyte * 4)()
+            gl.glReadPixels(0, 0, 1, 1, 0x1908, 0x1401, rgba)
+            self.assertEqual(gl.glGetError(), 0)
+            self.assertEqual(list(rgba), expected)
 
     def test_shadow_samplers_preserve_close_depth_differences(self):
         gl = self.gl
