@@ -1831,6 +1831,7 @@ struct Renderer3D::Impl {
     BufferHandle clusteredCellBuffer;
     BufferHandle clusteredIndexBuffer;
     LightClusterGridData clusteredLightGrid;
+    std::uint32_t residentDirectionalCount = 0U;
 
     /// Minimal built-in particle program and reusable CPU-expanded vertex buffer. ShaderManager
     /// owns the linked pipeline lifetime; Renderer3D owns only the buffer and releases it in its
@@ -2802,6 +2803,7 @@ struct Renderer3D::Impl {
             clusteredIndexBuffer != kInvalidBufferHandle) {
             return true;
         }
+        residentDirectionalCount = 0U;
         if (clusteredLightBuffer == kInvalidBufferHandle) {
             clusteredLightBuffer = renderDevice.CreateBuffer(BufferDesc{
                 kMaxClusteredLights * sizeof(ClusteredGpuLight), BufferUsage::Storage});

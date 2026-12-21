@@ -26,7 +26,7 @@
 namespace AE::Render {
 
 /// Session-only Level viewport override. Inactive for runtime and other viewports.
-enum class LevelShadowPreview { Inactive, Hard, Sand, LightingOnly };
+enum class LevelShadowPreview { Inactive, Hard, Sand, LightingOnly, ProfileDefault };
 
 /// Runtime resolution of a project's requested RendererProfile against real GPU capabilities.
 struct RendererProfileResolution final {
@@ -263,6 +263,7 @@ struct Renderer3DFrameDiagnostics final {
     /// queue's sort silently multiplies draw calls while every image stays identical.
     std::size_t shadowBatchesRecorded = 0U;
     std::size_t reusedLevelShadowCascades = 0U;
+    std::size_t reusedClusterTableBytes = 0U;
     std::size_t shadowBatchedItems = 0U;
 
     /// Spatial clusters the visibility set built this frame, and how many of them the MAIN view's

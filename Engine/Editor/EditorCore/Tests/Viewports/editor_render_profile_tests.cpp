@@ -242,7 +242,7 @@ TEST(EditorRenderProfile, ViewportSubmission) {
             shaders.Update(0.0);
         }
         Sample(label, render);
-        if (count) EXPECT_GT(renderer.GetLastFrameDiagnostics().primitiveDrawCallsRecorded, 0U) << label;
+        if (count) { EXPECT_GT(renderer.GetLastFrameDiagnostics().primitiveDrawCallsRecorded, 0U) << label; }
     };
     run("empty", 0, false, 0);
     const auto sun = entities.CreateEntity();
@@ -292,6 +292,40 @@ TEST(EditorRenderProfile, ViewportSubmission) {
     renderer.SetRendererProfile(Platform::RendererProfile::Compatibility);
     ASSERT_TRUE(renderer.ResizeTargets(640U, 360U));
     run("compatibility", 0, true, 0);
+    renderer.SetLevelShadowPreview(LevelShadowPreview::ProfileDefault);
+    run("level-compatibility", 0, true, 0);
+    renderer.SetLevelShadowPreview(LevelShadowPreview::Inactive);
+
+    renderer.SetRendererProfile(Platform::RendererProfile::ForwardPlus);
+    if (renderer.GetRendererProfileResolution().effective == Platform::RendererProfile::ForwardPlus) {
+        ASSERT_TRUE(renderer.ResizeTargets(640U, 360U));
+        // Same context, lights, targets and shaders with and without Level-only reuse.
+        run("forward", 0, false, 0);
+        run("forward-moving", 0, true, 0);
+        renderer.SetLevelShadowPreview(LevelShadowPreview::ProfileDefault);
+        run("level-forward", 0, false, 0);
+        const auto& stationary = renderer.GetLastFrameDiagnostics();
+        EXPECT_TRUE(stationary.clusteredLightingPassActive);
+        EXPECT_GT(stationary.reusedClusterTableBytes, 0U);
+        std::printf("AE_FORWARD static reused_bytes=%zu cascades=%zu\n",
+                    stationary.reusedClusterTableBytes, stationary.reusedLevelShadowCascades);
+        run("level-forward-moving", 0, true, 0);
+        const auto& moving = renderer.GetLastFrameDiagnostics();
+        EXPECT_GT(moving.reusedClusterTableBytes, 0U);
+        std::printf("AE_FORWARD moving reused_bytes=%zu cascades=%zu\n",
+                    moving.reusedClusterTableBytes, moving.reusedLevelShadowCascades);
+
+        const auto local = entities.CreateEntity();
+        graph.AttachTransform(entities, local, Scene::TransformComponent{});
+        Scene::LightComponent light;
+        light.type = Scene::LightType::Point;
+        entities.AddComponent<Scene::LightComponent>(local, light);
+        graph.Update(entities);
+        renderer.RenderFrame(entities, camera);
+        device.Present();
+        EXPECT_EQ(renderer.GetLastFrameDiagnostics().reusedClusterTableBytes, 0U);
+        EXPECT_GE(renderer.GetLastFrameDiagnostics().clusteredLightsSubmitted, 2U);
+    }
 }
 } // namespace
 } // namespace AE::Render::Tests
