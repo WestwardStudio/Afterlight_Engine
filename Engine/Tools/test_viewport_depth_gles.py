@@ -611,8 +611,9 @@ void main() {
         gl.glUniform1i(uniform("uMeshColor"), 0)
         gl.glUniform1i(uniform("uSceneDepth"), 1)
         # The first fast draw must work before any size or matrix upload.
-        for fast, direct, valid in ((1, 0, 1), (0, 0, 1), (0, 1, 1), (0, 0, 0)):
-            with self.subTest(orbit=fast, look_through=direct, valid=valid):
+        modes = ((1, 0, 1), (0, 0, 1), (0, 1, 1), (0, 0, 0))
+        for fast, direct, valid, fused in ((*mode, fused) for fused in (False, True) for mode in modes):
+            with self.subTest(orbit=fast, look_through=direct, valid=valid, fused=fused):
                 gl.glBindFramebuffer(0x8D40, fbos[0])
                 gl.glEnable(0x0B71)  # GL_DEPTH_TEST
                 gl.glDepthFunc(0x0207)  # GL_ALWAYS
@@ -621,6 +622,10 @@ void main() {
                 gl.glUniform1i(uniform("uHasDepth"), valid)
                 gl.glUniform1i(uniform("uDirectSceneDepth"), direct)
                 gl.glUniform1i(uniform("uPerspectiveOrbitDepth"), fast)
+                bottom, top = (.285, .290, .300), (.205, .210, .220)
+                gl.glUniform1f(uniform("uBackgroundHeightInv"), FLOAT(1 / height if fused else 0))
+                gl.glUniform3f(uniform("uBottom"), *map(FLOAT, bottom))
+                gl.glUniform3f(uniform("uTop"), *map(FLOAT, top))
                 if not fast:
                     gl.glUniform2f(uniform("uOutSize"), FLOAT(width), FLOAT(height))
                     inv = (FLOAT * 16)(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1 / b, 0, 0, -1, -a / b)
@@ -635,8 +640,17 @@ void main() {
                 gl.glDrawArrays(4, 0, 3)
                 for i, packed in enumerate(pixels()):
                     t = min(1.0, max(0.0, (alpha[i] / 255 - 0.01) / 0.73))
-                    self.assertAlmostEqual(rgba[i][3], 255 * t * t * (3 - 2 * t), delta=1)
-                    self.assertEqual(rgba[i][:3], [230, 82, 51] if alpha[i] else [0, 0, 0])
+                    coverage = t * t * (3 - 2 * t)
+                    if fused:
+                        # The old background target was RGBA8, with SRC_ALPHA blending.
+                        v = (i // width + .5) / height
+                        dest = [round(255 * (lo + v * (hi - lo))) for lo, hi in zip(bottom, top)] + [255]
+                        src = [230, 82, 51, coverage * 255]
+                        for channel, fg, bg in zip(rgba[i], src, dest):
+                            self.assertAlmostEqual(channel, fg * coverage + bg * (1 - coverage), delta=1)
+                    else:
+                        self.assertAlmostEqual(rgba[i][3], 255 * coverage, delta=1)
+                        self.assertEqual(rgba[i][:3], [230, 82, 51] if alpha[i] else [0, 0, 0])
                     z = samples[i]
                     expected = z if direct else max(0.0, 2 * z - 1)
                     if not valid:

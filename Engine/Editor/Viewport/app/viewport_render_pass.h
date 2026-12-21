@@ -67,6 +67,12 @@ public:
     /// `neutralEditorFallback` is reserved for Main's empty authoring scene. It must not alter
     /// Entity Editor, Retarget, standalone viewport, or authored WorldEnvironment presentation.
     void RenderBackground(bool neutralEditorFallback = false) const;
+    // Both the standalone pass and the Level composite use this ramp.
+    struct Gradient { Vec3 bottom, top; };
+    [[nodiscard]] static Gradient BackgroundGradient(bool neutral) {
+        return neutral ? Gradient{{0.285F, 0.290F, 0.300F}, {0.205F, 0.210F, 0.220F}}
+                       : Gradient{{0.185F, 0.190F, 0.200F}, {0.125F, 0.130F, 0.140F}};
+    }
     void RenderGrid(const OrbitCamera& camera, int framebufferWidth, int framebufferHeight) const;
     void RenderOverlay(const OrbitCamera& camera, int framebufferWidth, int framebufferHeight) const;
 

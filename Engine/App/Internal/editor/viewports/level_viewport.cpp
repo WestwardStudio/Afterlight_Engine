@@ -144,8 +144,9 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         }
 
         const auto previousFbos = m_surface.BeginPass(width, height);
-        const bool neutralMainFallback = !m_surface.HasActiveWorldEnvironment();
-        m_surface.RenderPass().RenderBackground(neutralMainFallback);
+        if (!mobileLevel) {
+            m_surface.RenderPass().RenderBackground(!m_surface.HasActiveWorldEnvironment());
+        }
         {
             const Core::ScopedDiagnosticSpan meshComposite(capture, Core::DiagnosticCategory::Render,
                 "Level viewport: mesh color and depth composite (CPU submission)", 0U, frame);

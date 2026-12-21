@@ -130,7 +130,7 @@ void main() {
     /// Binds and clears the active draw framebuffer; preserve split read/draw bindings for the caller.
     [[nodiscard]] FramebufferBindings BeginPass(int width, int height);
 
-    /// Writes `EditorMeshLayer` colour and real scene depth into the currently bound framebuffer.
+    /// Writes mesh colour and real scene depth. Mobile Level also owns the background draw.
     void BlitMeshLayer(const ae::integration::EditorMeshLayerResult& meshResult,
                           const ae::camera::OrbitCamera& camera,
                           int width,
@@ -182,6 +182,9 @@ private:
 
     struct MeshBlitUniforms final {
         GLint meshColor = -1;
+        GLint backgroundHeightInv = -1;
+        GLint bottom = -1;
+        GLint top = -1;
         GLint hasDepth = -1;
         GLint directSceneDepth = -1;
         GLint perspectiveOrbitDepth = -1;
