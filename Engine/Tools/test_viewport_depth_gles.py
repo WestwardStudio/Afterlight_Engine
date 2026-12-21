@@ -718,7 +718,8 @@ uniform ivec2 cell;
 out vec4 color;
 """ + fetch[0] + """
 void main() {
-    color = SandDepths(depths, max(cell, ivec2(0)), min(cell + 1, textureSize(depths, 0) - 1));
+    vec2 dims = vec2(textureSize(depths, 0));
+    color = SandDepths(depths, vec2(cell), dims, 1.0 / dims);
 }
 """
         program = self.compile_program(vertex, fragment)

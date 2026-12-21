@@ -2404,6 +2404,7 @@ layout(std430, binding = 6) readonly buffer ClusteredIndexBlock {
     uint clusteredLightIndices[];
 };
 uniform int uClusteredLightingEnabled = 0;
+uniform int uSharedDirectionalCount = 0;
 uniform vec3 uClusterGridDims = vec3(16.0, 9.0, 24.0);
 uniform vec2 uClusterNearFar = vec2(0.1, 1000.0);
 uniform vec2 uClusterViewportSize = vec2(1280.0, 720.0);
@@ -3023,11 +3024,13 @@ float ShadowMapDepthFromClipZ(float clipZ) {
 }
 
 #if defined(AE_MOBILE_PROFILE) && defined(AE_BACKEND_GL)
-// Fetch the exact four texels. Select a cascade once per footprint and
-// clamp edge taps before fetching, independent of sampler wrap state.
-vec4 SandDepths(highp sampler2D map, ivec2 lo, ivec2 hi) {
-    return vec4(texelFetch(map, lo, 0).r, texelFetch(map, ivec2(hi.x, lo.y), 0).r,
-                texelFetch(map, ivec2(lo.x, hi.y), 0).r, texelFetch(map, hi, 0).r);
+// Choose the cascade once for all four taps. Sampling texel centers at
+// explicit LOD zero also works where adjacent fragments cross a split.
+vec4 SandDepths(highp sampler2D map, vec2 cell, vec2 mapDims, vec2 texelSize) {
+    vec2 lo = (max(cell, vec2(0.0)) + 0.5) * texelSize;
+    vec2 hi = (min(cell + 1.0, mapDims - 1.0) + 0.5) * texelSize;
+    return vec4(textureLod(map, lo, 0.0).r, textureLod(map, vec2(hi.x, lo.y), 0.0).r,
+                textureLod(map, vec2(lo.x, hi.y), 0.0).r, textureLod(map, hi, 0.0).r);
 }
 #endif
 
@@ -3085,12 +3088,10 @@ float ShadowFactorFromPosition(vec4 lightSpacePosition, vec3 normal, vec3 lightD
         vec2 f = fract(texel);
         vec2 grain = fract(cell * vec2(0.75487767, 0.56984029)) - 0.5;
         f += grain * f * (1.0 - f) * 0.25;
-        ivec2 lo = max(ivec2(cell), ivec2(0));
-        ivec2 hi = min(ivec2(cell) + 1, mapSize - 1);
         vec4 taps;
-        if (cascadeIndex == 0) taps = SandDepths(uShadowMapTextures[0], lo, hi);
-        else if (cascadeIndex == 1) taps = SandDepths(uShadowMapTextures[1], lo, hi);
-        else taps = SandDepths(uShadowMapTextures[2], lo, hi);
+        if (cascadeIndex == 0) taps = SandDepths(uShadowMapTextures[0], cell, mapDims, texelSize);
+        else if (cascadeIndex == 1) taps = SandDepths(uShadowMapTextures[1], cell, mapDims, texelSize);
+        else taps = SandDepths(uShadowMapTextures[2], cell, mapDims, texelSize);
         vec4 lit = step(vec4(compareDepth), taps);
         visibleWeight = mix(mix(lit.x, lit.y, f.x), mix(lit.z, lit.w, f.x), f.y);
         totalWeight = 1.0;
@@ -3447,9 +3448,9 @@ float PointShadowFactor(int lightIndex, vec3 normal, vec3 lightPosition, float l
     }
     float factor = mix(1.0, visibleSamples / float(max(sampleCount, 1)), clamp(uShadowOpacity, 0.0, 1.0));
     return (isnan(factor) || isinf(factor)) ? 1.0 : factor;
-}
+)GLSLSRC", R"GLSLSRC(}
 // One exit point for the colour/alpha pair, so the four debug and unshaded early-outs cannot drift
-)GLSLSRC", R"GLSLSRC(// from the lit path on premultiplication. Only the pipeline state decides whether it is needed.
+// from the lit path on premultiplication. Only the pipeline state decides whether it is needed.
 float Luminance(vec3 color) {
     return dot(max(color, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
 }
@@ -4005,23 +4006,28 @@ void main() {
 
 #if !AE_MOBILE && !defined(AE_COMPATIBILITY) && !defined(AE_MOBILE_PROFILE)
     if (uClusteredLightingEnabled != 0) {
-        int gridX = max(int(uClusterGridDims.x + 0.5), 1);
-        int gridY = max(int(uClusterGridDims.y + 0.5), 1);
-        int gridZ = max(int(uClusterGridDims.z + 0.5), 1);
-        vec2 screenUv = clamp(gl_FragCoord.xy / max(uClusterViewportSize, vec2(1.0)), vec2(0.0), vec2(0.999999));
-        int cx = clamp(int(screenUv.x * float(gridX)), 0, gridX - 1);
-        int cy = clamp(int(screenUv.y * float(gridY)), 0, gridY - 1);
-        float positiveViewDepth = max(dot(vWorldPosition - uViewPosition, SafeNormalize(uCameraForward)),
-                                      max(uClusterNearFar.x, 0.001));
-        float safeNear = max(uClusterNearFar.x, 0.001);
-        float safeFar = max(uClusterNearFar.y, safeNear + 0.01);
-        float sliceRatio = log(clamp(positiveViewDepth, safeNear, safeFar) / safeNear) / log(safeFar / safeNear);
-        int cz = clamp(int(sliceRatio * float(gridZ)), 0, gridZ - 1);
-        int clusterIndex = (cz * gridY + cy) * gridX + cx;
-        uvec2 cell = clusteredCells[clusterIndex];
+        // Every cell references [0, count) for a shared directional grid.
+        // Skip the logarithmic slice calculation and both dependent reads.
+        uvec2 cell = uvec2(0u, uint(uSharedDirectionalCount));
+        if (uSharedDirectionalCount == 0) {
+            int gridX = max(int(uClusterGridDims.x + 0.5), 1);
+            int gridY = max(int(uClusterGridDims.y + 0.5), 1);
+            int gridZ = max(int(uClusterGridDims.z + 0.5), 1);
+            vec2 screenUv = clamp(gl_FragCoord.xy / max(uClusterViewportSize, vec2(1.0)), vec2(0.0), vec2(0.999999));
+            int cx = clamp(int(screenUv.x * float(gridX)), 0, gridX - 1);
+            int cy = clamp(int(screenUv.y * float(gridY)), 0, gridY - 1);
+            float positiveViewDepth = max(dot(vWorldPosition - uViewPosition, SafeNormalize(uCameraForward)),
+                                          max(uClusterNearFar.x, 0.001));
+            float safeNear = max(uClusterNearFar.x, 0.001);
+            float safeFar = max(uClusterNearFar.y, safeNear + 0.01);
+            float sliceRatio = log(clamp(positiveViewDepth, safeNear, safeFar) / safeNear) / log(safeFar / safeNear);
+            int cz = clamp(int(sliceRatio * float(gridZ)), 0, gridZ - 1);
+            int clusterIndex = (cz * gridY + cy) * gridX + cx;
+            cell = clusteredCells[clusterIndex];
+        }
         uint count = min(cell.y, 64u);
         for (uint ci = 0u; ci < count; ++ci) {
-            uint li = clusteredLightIndices[cell.x + ci];
+            uint li = uSharedDirectionalCount > 0 ? ci : clusteredLightIndices[cell.x + ci];
             ClusteredGpuLight gpuLight = clusteredLights[li];
             Light light;
             light.type = int(gpuLight.directionAndType.w + 0.5);

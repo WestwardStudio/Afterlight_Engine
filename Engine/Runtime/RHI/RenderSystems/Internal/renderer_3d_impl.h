@@ -5343,6 +5343,7 @@ struct Renderer3D::Impl {
             renderDevice.GetCapabilities().storageBuffers != RenderFeatureSupport::Unsupported) {
             program.SetInt("uClusteredLightingEnabled", frameUniforms.clusteredLightingEnabled ? 1 : 0);
             if (frameUniforms.clusteredLightingEnabled) {
+                program.SetInt("uSharedDirectionalCount", static_cast<std::int32_t>(residentDirectionalCount));
                 program.SetVector3("uClusterGridDims",
                                       Math::Vector3{static_cast<float>(kLightClusterCountX),
                                                        static_cast<float>(kLightClusterCountY),
