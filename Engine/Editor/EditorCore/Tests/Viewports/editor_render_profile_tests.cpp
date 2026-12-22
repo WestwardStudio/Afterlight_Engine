@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace AE::Render::Tests {
 namespace {
@@ -242,7 +243,7 @@ TEST(EditorRenderProfile, ViewportSubmission) {
             shaders.Update(0.0);
         }
         Sample(label, render);
-        if (count) EXPECT_GT(renderer.GetLastFrameDiagnostics().primitiveDrawCallsRecorded, 0U) << label;
+        if (count) { EXPECT_GT(renderer.GetLastFrameDiagnostics().primitiveDrawCallsRecorded, 0U) << label; }
     };
     run("empty", 0, false, 0);
     const auto sun = entities.CreateEntity();
@@ -292,6 +293,68 @@ TEST(EditorRenderProfile, ViewportSubmission) {
     renderer.SetRendererProfile(Platform::RendererProfile::Compatibility);
     ASSERT_TRUE(renderer.ResizeTargets(640U, 360U));
     run("compatibility", 0, true, 0);
+    renderer.SetLevelShadowPreview(LevelShadowPreview::ProfileDefault);
+    run("level-compatibility", 0, true, 0);
+    renderer.SetLevelShadowPreview(LevelShadowPreview::Inactive);
+
+    renderer.SetRendererProfile(Platform::RendererProfile::ForwardPlus);
+    if (renderer.GetRendererProfileResolution().effective == Platform::RendererProfile::ForwardPlus) {
+        ASSERT_TRUE(renderer.ResizeTargets(640U, 360U));
+        // Same context, lights, targets and shaders with and without Level-only reuse.
+        // Read only outside the sample interval, before swapping. The matched
+        // end poses exercise the general cluster lookup and shared directionals.
+        using ReadPixels = void (*)(int, int, int, int, unsigned, unsigned, void*);
+        auto readPixels = reinterpret_cast<ReadPixels>(LoadUi("glReadPixels"));
+        ASSERT_TRUE(readPixels);
+        auto capture = [&] {
+            renderer.RenderFrame(entities, camera);
+            std::vector<std::uint32_t> rgba(640 * 360);
+            readPixels(0, 0, 640, 360, 0x1908, 0x1401, rgba.data());
+            device.Present();
+            return rgba;
+        };
+        run("forward", 0, false, 0);
+        const auto staticReference = capture();
+        run("forward-moving", 0, true, 0);
+        auto stepCamera = [&] {
+            Scene::TransformComponent pose;
+            pose.localPosition = Math::Vector3{31.0F * 0.005F, 0.0F, 0.0F};
+            graph.SetLocalTransform(entities, camera, pose);
+            graph.Update(entities);
+            return capture();
+        };
+        const auto movedReference = stepCamera();
+        EXPECT_NE(staticReference, movedReference);
+        renderer.SetLevelShadowPreview(LevelShadowPreview::ProfileDefault);
+        run("level-forward", 0, false, 0);
+        EXPECT_EQ(capture(), staticReference);
+        const auto& stationary = renderer.GetLastFrameDiagnostics();
+        EXPECT_TRUE(stationary.clusteredLightingPassActive);
+        EXPECT_GT(stationary.reusedClusterTableBytes, 0U);
+        std::printf("AE_FORWARD static reused_bytes=%zu cascades=%zu\n",
+                    stationary.reusedClusterTableBytes, stationary.reusedLevelShadowCascades);
+        run("level-forward-moving", 0, true, 0);
+        EXPECT_EQ(stepCamera(), movedReference);
+        EXPECT_EQ(capture(), movedReference);  // Hold the same pose for one more frame.
+        const auto& moving = renderer.GetLastFrameDiagnostics();
+        EXPECT_GT(moving.reusedClusterTableBytes, 0U);
+        std::printf("AE_FORWARD moving reused_bytes=%zu cascades=%zu\n",
+                    moving.reusedClusterTableBytes, moving.reusedLevelShadowCascades);
+
+        const auto local = entities.CreateEntity();
+        graph.AttachTransform(entities, local, Scene::TransformComponent{});
+        Scene::LightComponent light;
+        light.type = Scene::LightType::Point;
+        entities.AddComponent<Scene::LightComponent>(local, light);
+        graph.Update(entities);
+        renderer.RenderFrame(entities, camera);
+        device.Present();
+        EXPECT_EQ(renderer.GetLastFrameDiagnostics().reusedClusterTableBytes, 0U);
+        EXPECT_GE(renderer.GetLastFrameDiagnostics().clusteredLightsSubmitted, 2U);
+        const auto mixed = capture();
+        renderer.SetLevelShadowPreview(LevelShadowPreview::Inactive);
+        EXPECT_EQ(capture(), mixed);
+    }
 }
 } // namespace
 } // namespace AE::Render::Tests

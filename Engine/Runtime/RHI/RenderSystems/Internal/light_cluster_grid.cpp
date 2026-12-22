@@ -186,11 +186,12 @@ void BuildLightClusterGrid(const std::span<const LightData> lights, const LightS
     outGrid.overflowed = false;
     outGrid.lights.clear();
     outGrid.lightIndices.clear();
-    outGrid.cells.fill(LightClusterCell{});
+    outGrid.sharedDirectionalCount = 0U;
 
     const std::size_t lightCount = std::min(lights.size(), kMaxClusteredLights);
     outGrid.activeLightCount = static_cast<std::uint32_t>(lightCount);
     if (lightCount == 0U) {
+        outGrid.cells.fill(LightClusterCell{});
         return;
     }
 
@@ -205,7 +206,14 @@ void BuildLightClusterGrid(const std::span<const LightData> lights, const LightS
         std::uint32_t maxZ = 0U;
         bool visible = false;
     };
-    std::vector<LightBounds> bounds(lightCount);
+    // Directional lights cover every cluster. Share one ordered index list
+    // only when the normal allocation would have fit without truncation.
+    const bool shared = lightCount <= kMaxLightsPerCluster &&
+        lightCount <= kMaxClusterLightIndices / kTotalLightClusters &&
+        std::all_of(lights.begin(), lights.begin() + lightCount, [](const auto& light) {
+            return light.type == Scene::LightType::Directional && light.intensity > 0.0F;
+        });
+    std::vector<LightBounds> bounds(shared ? 0U : lightCount);
 
     const float projX = std::abs(projectionMatrix.m[0][0]);
     const float projY = std::abs(projectionMatrix.m[1][1]);
@@ -237,12 +245,9 @@ void BuildLightClusterGrid(const std::span<const LightData> lights, const LightS
         }
 
         if (src.type == Scene::LightType::Directional) {
-            // Each cell can reference the same index: the shader uses offset and count.
-            // Keep the general packing/overflow policy if the grid no longer fits the old limit.
-            if (lightCount == 1U && kTotalLightClusters <= kMaxClusterLightIndices) {
-                outGrid.cells.fill(LightClusterCell{0U, 1U});
-                outGrid.lightIndices.push_back(0U);
-                return;
+            if (shared) {
+                outGrid.lightIndices.push_back(static_cast<std::uint32_t>(i));
+                continue;
             }
             bounds[i] = LightBounds{0U, kLightClusterCountX - 1U, 0U, kLightClusterCountY - 1U,
                                        0U, kLightClusterCountZ - 1U, true};
@@ -317,6 +322,12 @@ void BuildLightClusterGrid(const std::span<const LightData> lights, const LightS
         bounds[i].minZ = minZ;
         bounds[i].maxZ = std::max(minZ, maxZ);
         bounds[i].visible = true;
+    }
+
+    if (shared) {
+        outGrid.sharedDirectionalCount = outGrid.activeLightCount;
+        outGrid.cells.fill(LightClusterCell{0U, outGrid.activeLightCount});
+        return;
     }
 
     // Two-pass count + prefix sum + scatter (zero per-cluster heap allocations).

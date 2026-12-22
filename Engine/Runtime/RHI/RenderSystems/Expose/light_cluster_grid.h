@@ -64,6 +64,8 @@ struct LightClusterGridData final {
     float nearPlane = 0.1F;
     float farPlane = 1000.0F;
     bool overflowed = false;
+    // Nonzero only when every cell addresses the same contiguous [0, count) list.
+    std::uint32_t sharedDirectionalCount = 0U;
 };
 
 /// Logarithmic depth slice index in [0, sliceCount - 1] matching lit_shadowed_3d.glsl.

@@ -27,6 +27,9 @@ namespace {
 // and the scene's own clear colour is indistinguishable from dark geometry.
 constexpr std::string_view kMeshBlitFragmentShader = R"(#version 330 core
 uniform sampler2D uMeshColor;
+uniform float uBackgroundHeightInv;
+uniform vec3 uBottom;
+uniform vec3 uTop;
 // GLES sampler precision determines texelFetch precision independently of float defaults.
 uniform highp sampler2D uSceneDepth;
 uniform int uHasDepth;
@@ -38,11 +41,23 @@ uniform vec2 uOutSize;
 out vec4 FragColor;
 void main() {
     vec4 meshColor = texelFetch(uMeshColor, ivec2(gl_FragCoord.xy), 0);
-    if (meshColor.a < 0.01) {
-        discard;
-    }
     float coverageAlpha = meshColor.a >= 0.74 ? 1.0 : smoothstep(0.01, 0.74, meshColor.a);
     FragColor = vec4(meshColor.rgb, coverageAlpha);
+    if (uBackgroundHeightInv > 0.0) {
+        if (meshColor.a < 0.74) {
+            // Reproduce the previous RGBA8 destination and SRC_ALPHA blend,
+            // including the destination alpha used by later overlays.
+            float t = gl_FragCoord.y * uBackgroundHeightInv;
+            vec3 ramp = floor(mix(uBottom, uTop, t) * 255.0 + 0.5) / 255.0;
+            FragColor = mix(vec4(ramp, 1.0), FragColor, coverageAlpha);
+            if (meshColor.a < 0.01) {
+                gl_FragDepth = 1.0;
+                return;
+            }
+        }
+    } else if (meshColor.a < 0.01) {
+        discard;
+    }
     if (uHasDepth == 0) {
         gl_FragDepth = 0.0;
         return;
@@ -485,7 +500,9 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
                                           const int width,
                                           const int height,
                                           const bool mobileLevel) {
+    const bool background = mobileLevel && m_renderPass->Settings().viewEnvironment;
     if (meshResult.colorTextureId == 0U || !EnsureMeshBlitResources()) {
+        if (background) m_renderPass->RenderBackground(!HasActiveWorldEnvironment());
         return;
     }
     // GL_ALWAYS rather than disabling GL_DEPTH_TEST: OpenGL skips depth writes while depth testing
@@ -495,9 +512,17 @@ void ViewportSurface::BlitMeshLayer(const ae::integration::EditorMeshLayerResult
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_ALWAYS);
     glDepthMask(GL_TRUE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     m_meshBlitProgram->Use();
+    glUniform1f(m_meshBlitUniforms.backgroundHeightInv, background ? 1.0F / static_cast<float>(height) : 0.0F);
+    if (background) {
+        glDisable(GL_BLEND);
+        const auto [bottom, top] = m_renderPass->BackgroundGradient(!HasActiveWorldEnvironment());
+        glUniform3f(m_meshBlitUniforms.bottom, bottom.x, bottom.y, bottom.z);
+        glUniform3f(m_meshBlitUniforms.top, top.x, top.y, top.z);
+    } else {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, meshResult.colorTextureId);
     if (m_meshBlitUniforms.meshColor >= 0) {
@@ -938,6 +963,9 @@ bool ViewportSurface::EnsureMeshBlitResources() {
         return false;
     }
     m_meshBlitUniforms.meshColor = m_meshBlitProgram->UniformLocation("uMeshColor");
+    m_meshBlitUniforms.backgroundHeightInv = m_meshBlitProgram->UniformLocation("uBackgroundHeightInv");
+    m_meshBlitUniforms.bottom = m_meshBlitProgram->UniformLocation("uBottom");
+    m_meshBlitUniforms.top = m_meshBlitProgram->UniformLocation("uTop");
     m_meshBlitUniforms.hasDepth = m_meshBlitProgram->UniformLocation("uHasDepth");
     m_meshBlitUniforms.directSceneDepth = m_meshBlitProgram->UniformLocation("uDirectSceneDepth");
     m_meshBlitUniforms.perspectiveOrbitDepth = m_meshBlitProgram->UniformLocation("uPerspectiveOrbitDepth");

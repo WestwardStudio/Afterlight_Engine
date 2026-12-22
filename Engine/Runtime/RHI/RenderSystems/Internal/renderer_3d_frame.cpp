@@ -362,9 +362,12 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     m_impl->visibilitySet.viewLayerMask =
         capturingProbe ? m_impl->probeCaptureVisibilityLayers : 0xFFFFFFFFU;
     m_impl->visibilitySet.frustumTestsDisabled = frustumCullingFrozen;
-    const bool levelPreview = !capturingProbe &&
-        m_impl->rendererProfileResolution.effective == Platform::RendererProfile::Mobile &&
-        m_impl->levelShadowPreview != LevelShadowPreview::Inactive;
+    const bool editingLevel = !capturingProbe && m_impl->levelShadowPreview != LevelShadowPreview::Inactive;
+    const bool levelPreview = editingLevel &&
+        m_impl->rendererProfileResolution.effective == Platform::RendererProfile::Mobile;
+    const bool retainLevelDepth = levelPreview || (editingLevel &&
+        m_impl->rendererProfileResolution.effective == Platform::RendererProfile::ForwardPlus &&
+        m_impl->renderDevice.GetBackendName() == "OpenGL");
     const bool lightingOnly = levelPreview && m_impl->levelShadowPreview == LevelShadowPreview::LightingOnly;
     const LightData* const earlyShadowCaster = lightingOnly ? nullptr : FindShadowCaster(lights);
     m_impl->meshRenderer.SynchronizeSpatialAcceleration(entityManager, m_impl->assetManager,
@@ -833,9 +836,17 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
                     ? std::span<const std::byte>{reinterpret_cast<const std::byte*>(&dummyIndex), sizeof(dummyIndex)}
                     : std::span<const std::byte>{reinterpret_cast<const std::byte*>(grid.lightIndices.data()),
                                                  grid.lightIndices.size() * sizeof(std::uint32_t)};
+            // Only the light values can change in a directional-only grid
+            // of the same size. Never retain a partial or mixed-table write.
+            const auto sharedCount = editingLevel && m_impl->renderDevice.GetBackendName() == "OpenGL"
+                                         ? grid.sharedDirectionalCount : 0U;
+            const bool reuseTables = sharedCount && m_impl->residentDirectionalCount == sharedCount;
+            m_impl->residentDirectionalCount = 0U;
             if (m_impl->renderDevice.UpdateBuffer(m_impl->clusteredLightBuffer, lightBytes) &&
-                m_impl->renderDevice.UpdateBuffer(m_impl->clusteredCellBuffer, cellBytes) &&
-                m_impl->renderDevice.UpdateBuffer(m_impl->clusteredIndexBuffer, indexBytes)) {
+                (reuseTables || (m_impl->renderDevice.UpdateBuffer(m_impl->clusteredCellBuffer, cellBytes) &&
+                                 m_impl->renderDevice.UpdateBuffer(m_impl->clusteredIndexBuffer, indexBytes)))) {
+                m_impl->residentDirectionalCount = sharedCount;
+                if (reuseTables) m_impl->lastFrameDiagnostics.reusedClusterTableBytes = cellBytes.size() + indexBytes.size();
                 frameUniforms.clusteredLightingEnabled = true;
                 m_impl->lastFrameDiagnostics.clusteredLightingPassActive = true;
                 m_impl->lastFrameDiagnostics.clusteredLightsSubmitted = grid.lights.size();
@@ -1149,15 +1160,17 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     const RenderGraphResourceHandle colorResource = renderGraph.ImportTexture(m_impl->colorTarget, "MainColor");
     const RenderGraphResourceHandle depthResource = renderGraph.ImportTexture(m_impl->depthTarget, "MainDepth");
 
-    if (!levelPreview || !shadowsReady) {
+    if (!retainLevelDepth || !shadowsReady) {
         for (auto& history : m_impl->levelShadowHistory) history.valid = false;
     }
     if (shadowsReady) {
         for (std::size_t cascadeIndex = 0; cascadeIndex < activeCascadeCount; ++cascadeIndex) {
             auto& history = m_impl->levelShadowHistory[cascadeIndex];
             const auto& draws = m_impl->shadowPrimitiveQueues[cascadeIndex];
-            const bool retain = levelPreview && m_impl->CanRetainLevelDepth(cascadeIndex);
-            if (retain && history.valid && history.lightSpace == lightSpaceMatrices[cascadeIndex] &&
+            const bool retain = retainLevelDepth && m_impl->CanRetainLevelDepth(cascadeIndex);
+            // An already cleared map stays clear across a camera move only
+            // when both caster lists are still empty (including offscreen casters).
+            if (retain && history.valid && (draws.empty() || history.lightSpace == lightSpaceMatrices[cascadeIndex]) &&
                 std::equal(draws.begin(), draws.end(), history.casters.begin(), history.casters.end(),
                            [](const auto& draw, const auto& caster) {
                                return draw.kind == caster.kind && draw.worldMatrix == caster.model;

@@ -256,6 +256,7 @@ layout(std430, binding = 6) readonly buffer ClusteredIndexBlock {
     uint clusteredLightIndices[];
 };
 uniform int uClusteredLightingEnabled = 0;
+uniform int uSharedDirectionalCount = 0;
 uniform vec3 uClusterGridDims = vec3(16.0, 9.0, 24.0);
 uniform vec2 uClusterNearFar = vec2(0.1, 1000.0);
 uniform vec2 uClusterViewportSize = vec2(1280.0, 720.0);
@@ -874,6 +875,17 @@ float ShadowMapDepthFromClipZ(float clipZ) {
     return (uDepthNdcScale > 0.5 && uDepthNdcScale < 1.5) ? clipZ : (clipZ * 0.5 + 0.5);
 }
 
+#if defined(AE_MOBILE_PROFILE) && defined(AE_BACKEND_GL)
+// Choose the cascade once for all four taps. Sampling texel centers at
+// explicit LOD zero also works where adjacent fragments cross a split.
+vec4 SandDepths(highp sampler2D map, vec2 cell, vec2 mapDims, vec2 texelSize) {
+    vec2 lo = (max(cell, vec2(0.0)) + 0.5) * texelSize;
+    vec2 hi = (min(cell + 1.0, mapDims - 1.0) + 0.5) * texelSize;
+    return vec4(textureLod(map, lo, 0.0).r, textureLod(map, vec2(hi.x, lo.y), 0.0).r,
+                textureLod(map, vec2(lo.x, hi.y), 0.0).r, textureLod(map, hi, 0.0).r);
+}
+#endif
+
 float ShadowFactorFromPosition(vec4 lightSpacePosition, vec3 normal, vec3 lightDirection, int cascadeIndex) {
     if (abs(lightSpacePosition.w) <= 0.0001) {
         return 1.0;
@@ -928,12 +940,10 @@ float ShadowFactorFromPosition(vec4 lightSpacePosition, vec3 normal, vec3 lightD
         vec2 f = fract(texel);
         vec2 grain = fract(cell * vec2(0.75487767, 0.56984029)) - 0.5;
         f += grain * f * (1.0 - f) * 0.25;
-        vec2 lo = (max(cell, vec2(0.0)) + 0.5) * texelSize;
-        vec2 hi = (min(cell + 1.0, mapDims - 1.0) + 0.5) * texelSize;
-        vec4 taps = vec4(SampleCascadeDepth(cascadeIndex, lo),
-                         SampleCascadeDepth(cascadeIndex, vec2(hi.x, lo.y)),
-                         SampleCascadeDepth(cascadeIndex, vec2(lo.x, hi.y)),
-                         SampleCascadeDepth(cascadeIndex, hi));
+        vec4 taps;
+        if (cascadeIndex == 0) taps = SandDepths(uShadowMapTextures[0], cell, mapDims, texelSize);
+        else if (cascadeIndex == 1) taps = SandDepths(uShadowMapTextures[1], cell, mapDims, texelSize);
+        else taps = SandDepths(uShadowMapTextures[2], cell, mapDims, texelSize);
         vec4 lit = step(vec4(compareDepth), taps);
         visibleWeight = mix(mix(lit.x, lit.y, f.x), mix(lit.z, lit.w, f.x), f.y);
         totalWeight = 1.0;
@@ -1012,7 +1022,10 @@ float FadeShadowToLitAtDistance(float shadowFactor, float viewDepth, float final
 }
 
 float DirectionalShadowFactor(vec3 normal, vec3 lightDirection) {
-#if defined(AE_COMPATIBILITY)
+#if defined(AE_LEVEL_DEFAULT) && defined(AE_COMPATIBILITY)
+    // Compatibility's cascade budget is zero and the renderer disables reception.
+    return 1.0;
+#elif defined(AE_COMPATIBILITY)
     float shadowFactor = ShadowFactorFromPosition(vLightSpacePosition, normal, lightDirection, -1);
     if (uShadowCascadeCount > 0) {
         float planarDepth = dot(vWorldPosition - uViewPosition, SafeNormalize(uCameraForward));
@@ -1028,8 +1041,13 @@ float DirectionalShadowFactor(vec3 normal, vec3 lightDirection) {
     return shadowFactor;
 #else
     if (uShadowCascadeCount <= 0) {
-        // No cascades: one map in uShadowMapTexture, projected by vLightSpacePosition.
+#if defined(AE_LEVEL_DEFAULT)
+        // With only directional lights a Level view has no local atlas or
+        // legacy shadow source. Zero cascades means no shadow casters.
+        return 1.0;
+#else
         return ShadowFactorFromPosition(vLightSpacePosition, normal, lightDirection, -1);
+#endif
     }
 
     float planarDepth = dot(vWorldPosition - uViewPosition, SafeNormalize(uCameraForward));
@@ -1787,12 +1805,19 @@ void main() {
     vec3 ambientSpecular = (ambientBaseReflectance * envBrdf.x + vec3(envBrdf.y)) * specEnv * energyCompensation;
     vec3 indirectLighting = (ambientDiffuse + ambientSpecular) * ambientOcclusion;
 
+#if defined(AE_LEVEL_DEFAULT)
+    // ResolveDefaultDirectionalProgram verifies the neutral default values
+    // before requesting this variant. Preserve the full PBR surface below.
+    const float clearcoat = 0.0, clearcoatRoughness = 0.1, anisotropy = 0.0;
+    const float subsurface = 0.0, refraction = 0.0, rimAmount = 0.0;
+#else
     float clearcoat = clamp(uClearcoatAmount, 0.0, 1.0);
     float clearcoatRoughness = clamp(uClearcoatRoughness, 0.04, 1.0);
     float anisotropy = clamp(uAnisotropyAmount, -1.0, 1.0);
     float subsurface = clamp(uSubsurfaceStrength, 0.0, 1.0);
     float refraction = clamp(uRefractionAmount, 0.0, 1.0);
     float rimAmount = clamp(uRimAmount, 0.0, 2.0);
+#endif
 #if !AE_MOBILE && !defined(AE_MOBILE_PROFILE)
     if (refraction > 0.001) {
         float refractF = FresnelSchlick(normalDotViewAmbient, vec3(0.04)).r;
@@ -1833,23 +1858,28 @@ void main() {
 
 #if !AE_MOBILE && !defined(AE_COMPATIBILITY) && !defined(AE_MOBILE_PROFILE)
     if (uClusteredLightingEnabled != 0) {
-        int gridX = max(int(uClusterGridDims.x + 0.5), 1);
-        int gridY = max(int(uClusterGridDims.y + 0.5), 1);
-        int gridZ = max(int(uClusterGridDims.z + 0.5), 1);
-        vec2 screenUv = clamp(gl_FragCoord.xy / max(uClusterViewportSize, vec2(1.0)), vec2(0.0), vec2(0.999999));
-        int cx = clamp(int(screenUv.x * float(gridX)), 0, gridX - 1);
-        int cy = clamp(int(screenUv.y * float(gridY)), 0, gridY - 1);
-        float positiveViewDepth = max(dot(vWorldPosition - uViewPosition, SafeNormalize(uCameraForward)),
-                                      max(uClusterNearFar.x, 0.001));
-        float safeNear = max(uClusterNearFar.x, 0.001);
-        float safeFar = max(uClusterNearFar.y, safeNear + 0.01);
-        float sliceRatio = log(clamp(positiveViewDepth, safeNear, safeFar) / safeNear) / log(safeFar / safeNear);
-        int cz = clamp(int(sliceRatio * float(gridZ)), 0, gridZ - 1);
-        int clusterIndex = (cz * gridY + cy) * gridX + cx;
-        uvec2 cell = clusteredCells[clusterIndex];
+        // Every cell references [0, count) for a shared directional grid.
+        // Skip the logarithmic slice calculation and both dependent reads.
+        uvec2 cell = uvec2(0u, uint(uSharedDirectionalCount));
+        if (uSharedDirectionalCount == 0) {
+            int gridX = max(int(uClusterGridDims.x + 0.5), 1);
+            int gridY = max(int(uClusterGridDims.y + 0.5), 1);
+            int gridZ = max(int(uClusterGridDims.z + 0.5), 1);
+            vec2 screenUv = clamp(gl_FragCoord.xy / max(uClusterViewportSize, vec2(1.0)), vec2(0.0), vec2(0.999999));
+            int cx = clamp(int(screenUv.x * float(gridX)), 0, gridX - 1);
+            int cy = clamp(int(screenUv.y * float(gridY)), 0, gridY - 1);
+            float positiveViewDepth = max(dot(vWorldPosition - uViewPosition, SafeNormalize(uCameraForward)),
+                                          max(uClusterNearFar.x, 0.001));
+            float safeNear = max(uClusterNearFar.x, 0.001);
+            float safeFar = max(uClusterNearFar.y, safeNear + 0.01);
+            float sliceRatio = log(clamp(positiveViewDepth, safeNear, safeFar) / safeNear) / log(safeFar / safeNear);
+            int cz = clamp(int(sliceRatio * float(gridZ)), 0, gridZ - 1);
+            int clusterIndex = (cz * gridY + cy) * gridX + cx;
+            cell = clusteredCells[clusterIndex];
+        }
         uint count = min(cell.y, 64u);
         for (uint ci = 0u; ci < count; ++ci) {
-            uint li = clusteredLightIndices[cell.x + ci];
+            uint li = uSharedDirectionalCount > 0 ? ci : clusteredLightIndices[cell.x + ci];
             ClusteredGpuLight gpuLight = clusteredLights[li];
             Light light;
             light.type = int(gpuLight.directionAndType.w + 0.5);

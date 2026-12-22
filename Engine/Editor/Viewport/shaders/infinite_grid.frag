@@ -187,16 +187,19 @@ void main() {
     // it, so without this it "hit" at the eye itself, behind the near plane, and that depth failed
     // the depth test for the whole view, taking the other axes with it.
     float eyeScale = max(uFadeStart, 1e-6) * 1e-3;
-    float axisXDist = length(axisXClosestPoint - uCameraPos);
-    float axisYDist = length(axisYClosestPoint - uCameraPos);
-    float axisZDist = length(axisZClosestPoint - uCameraPos);
-    axisX *= step(eyeScale, axisXDist);
-    axisY *= step(eyeScale, axisYDist);
-    axisZ *= step(eyeScale, axisZDist);
-
-    float axisXAlpha = axisX * (1.0 - smoothstep(uFadeStart, uFadeEnd, axisXDist)) * uOpacity;
-    float axisYAlpha = axisY * (1.0 - smoothstep(uFadeStart, uFadeEnd, axisYDist)) * uOpacity;
-    float axisZAlpha = axisZ * (1.0 - smoothstep(uFadeStart, uFadeEnd, axisZDist)) * uOpacity;
+    // Almost every fragment misses all three axes. Keep the derivatives
+    // unconditional, but only evaluate the camera distance on actual lines.
+    vec3 axisAlpha = vec3(0.0);
+    if (axisX > 0.0 || axisY > 0.0 || axisZ > 0.0) {
+        vec3 distanceToEye = vec3(length(axisXClosestPoint - uCameraPos),
+                                  length(axisYClosestPoint - uCameraPos),
+                                  length(axisZClosestPoint - uCameraPos));
+        vec3 visible = vec3(axisX, axisY, axisZ) * step(eyeScale, distanceToEye);
+        axisAlpha = visible * (1.0 - smoothstep(uFadeStart, uFadeEnd, distanceToEye)) * uOpacity;
+    }
+    float axisXAlpha = axisAlpha.x;
+    float axisYAlpha = axisAlpha.y;
+    float axisZAlpha = axisAlpha.z;
     float groundDist = length(worldPos.xz - ToGridPlane(uCameraPos).xz);
     float groundFade = 1.0 - smoothstep(uFadeStart, uFadeEnd, groundDist);
 
@@ -213,9 +216,12 @@ void main() {
     // The upper clamp keeps pow(10, floor(lod)) finite for the stretched
     // pixels right at the horizon; 10^20 world units is far past any scene,
     // so it never constrains a spacing anyone will actually see.
-    float lod = clamp(log(pixelWorld * uTargetCellPixels / uBaseSpacing) * kLog10, 0.0, 20.0);
+    // Close to the plane the clamped LOD is zero. The entire first
+    // decade uses base spacing, including its cross-fade into the next.
+    float ratio = pixelWorld * uTargetCellPixels / uBaseSpacing;
+    float lod = ratio > 1.0 ? clamp(log(ratio) * kLog10, 0.0, 20.0) : 0.0;
     float lodFade = fract(lod);
-    float spacing0 = uBaseSpacing * pow(10.0, floor(lod));
+    float spacing0 = lod < 1.0 ? uBaseSpacing : uBaseSpacing * pow(10.0, floor(lod));
     float spacing1 = spacing0 * 10.0;
     float spacing2 = spacing1 * 10.0;
     float spacing3 = spacing2 * 10.0;

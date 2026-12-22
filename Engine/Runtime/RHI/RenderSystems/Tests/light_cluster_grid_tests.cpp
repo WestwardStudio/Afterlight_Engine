@@ -86,6 +86,34 @@ TEST(LightClusterGridTest, SingleDirectionalLightSharesIndexAndResetsForOtherLig
     EXPECT_LT(nonEmptyClusters, kTotalLightClusters / 4U);
 }
 
+TEST(LightClusterGridTest, SharedSunIndicesPreserveOrderAndResetForMixedOrEmptyViews) {
+    std::array<LightData, 2> suns{};
+    for (auto& sun : suns) sun.type = Scene::LightType::Directional;
+    suns[0].intensity = 1.0F;
+    suns[1].intensity = 2.0F;
+    LightClusterGridData grid;
+    const auto view = Math::Matrix4x4::Identity();
+    const auto proj = Math::Matrix4x4::Perspective(Math::DegToRad(60.0F), 1.0F, 0.1F, 100.0F);
+    BuildLightClusterGrid(suns, nullptr, view, proj, 0.1F, 100.0F, grid);
+    ASSERT_EQ(grid.sharedDirectionalCount, 2U);
+    ASSERT_EQ(grid.lightIndices, (std::vector<std::uint32_t>{0U, 1U}));
+    for (const auto& cell : grid.cells) {
+        ASSERT_EQ(cell.offset, 0U);
+        ASSERT_EQ(cell.count, 2U);
+    }
+    suns[0].intensity = 0.0F;
+    BuildLightClusterGrid(suns, nullptr, view, proj, 0.1F, 100.0F, grid);
+    EXPECT_EQ(grid.sharedDirectionalCount, 0U);
+    EXPECT_EQ(grid.lightIndices.front(), 1U);
+    suns[0].type = Scene::LightType::Point;
+    suns[0].intensity = 2.0F;
+    BuildLightClusterGrid(suns, nullptr, view, proj, 0.1F, 100.0F, grid);
+    EXPECT_EQ(grid.sharedDirectionalCount, 0U);
+    BuildLightClusterGrid({}, nullptr, view, proj, 0.1F, 100.0F, grid);
+    EXPECT_TRUE(grid.lightIndices.empty());
+    EXPECT_EQ(grid.cells.back().count, 0U);
+}
+
 TEST(LightClusterGridTest, PointLightIsLocalizedAndBehindCameraLightIsCulled) {
     const Math::Matrix4x4 view = Math::Matrix4x4::Identity();
     const Math::Matrix4x4 proj =

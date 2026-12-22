@@ -62,11 +62,10 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
     SyncPlayCameraPose();
 
     const bool gameWorkspaceActive = overlayState.gameWorkspaceActive;
+    const bool editingLevel = !gameWorkspaceActive && m_editor.GetPlayModeState() == Editor::EditorPlayModeState::Edit;
 #if defined(__ANDROID__)
     const auto profile = m_surface.Services()->GetRenderer3D().GetRendererProfileResolution().effective;
-    const bool mobileLevel = !gameWorkspaceActive && m_editor.GetPlayModeState() == Editor::EditorPlayModeState::Edit &&
-                             (profile == Platform::RendererProfile::Mobile ||
-                              profile == Platform::RendererProfile::Compatibility);
+    const bool mobileLevel = editingLevel && profile != Platform::RendererProfile::ForwardPlus;
 #else
     constexpr bool mobileLevel = false;
 #endif
@@ -104,21 +103,24 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         const Core::ScopedDiagnosticSpan scene(capture, Core::DiagnosticCategory::Render,
                                               "Level viewport: scene submission", 0U, frame);
         const auto preview = !gameWorkspaceActive ? overlayState.materialColorPreview.lock() : nullptr;
-#if defined(__ANDROID__)
         struct ShadowScope {
             Render::IRenderer3D* renderer;
             ~ShadowScope() {
                 if (renderer) renderer->SetLevelShadowPreview(Render::LevelShadowPreview::Inactive);
             }
         };
-        const ShadowScope scope{mobileLevel && profile == Platform::RendererProfile::Mobile
-                                    ? &m_surface.MutableServices().GetRenderer3D() : nullptr};
+        const ShadowScope scope{editingLevel ? &m_surface.MutableServices().GetRenderer3D() : nullptr};
         if (scope.renderer) {
             using Mode = Render::LevelShadowPreview;
-            scope.renderer->SetLevelShadowPreview(overlayState.skipPreviewSunShadows ? Mode::LightingOnly
-                                                   : overlayState.sandPreviewShadows ? Mode::Sand : Mode::Hard);
-        }
+            auto mode = Mode::ProfileDefault;
+#if defined(__ANDROID__)
+            if (profile == Platform::RendererProfile::Mobile) {
+                mode = overlayState.skipPreviewSunShadows ? Mode::LightingOnly
+                       : overlayState.sandPreviewShadows ? Mode::Sand : Mode::Hard;
+            }
 #endif
+            scope.renderer->SetLevelShadowPreview(mode);
+        }
         return m_surface.RenderSceneMeshLayer(m_interaction.Camera(), width, height, lookThroughCamera,
                                               gameWorkspaceActive ? std::make_optional(uiExtent) : std::nullopt,
                                               preview.get());
@@ -144,8 +146,9 @@ std::uint64_t LevelViewport::Render(const Math::Vector2& availableSize,
         }
 
         const auto previousFbos = m_surface.BeginPass(width, height);
-        const bool neutralMainFallback = !m_surface.HasActiveWorldEnvironment();
-        m_surface.RenderPass().RenderBackground(neutralMainFallback);
+        if (!mobileLevel) {
+            m_surface.RenderPass().RenderBackground(!m_surface.HasActiveWorldEnvironment());
+        }
         {
             const Core::ScopedDiagnosticSpan meshComposite(capture, Core::DiagnosticCategory::Render,
                 "Level viewport: mesh color and depth composite (CPU submission)", 0U, frame);

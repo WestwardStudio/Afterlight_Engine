@@ -29,13 +29,12 @@ void main() {
 constexpr const char* kBackgroundFragmentSource = R"GLSL(#version 330 core
 in vec2 vClipPos;
 out vec4 fragColor;
-uniform bool uNeutralEditorFallback;
+uniform vec3 uBottom;
+uniform vec3 uTop;
 void main() {
     // Viewport background is clean neutral achromatic tones. A real WorldEnvironment is composited over it.
     float t = clamp(vClipPos.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 top = uNeutralEditorFallback ? vec3(0.205, 0.210, 0.220) : vec3(0.125, 0.130, 0.140);
-    vec3 bottom = uNeutralEditorFallback ? vec3(0.285, 0.290, 0.300) : vec3(0.185, 0.190, 0.200);
-    fragColor = vec4(mix(bottom, top, t), 1.0);
+    fragColor = vec4(mix(uBottom, uTop, t), 1.0);
 }
 )GLSL";
 
@@ -262,7 +261,9 @@ void ViewportRenderPass::RenderBackground(const bool neutralEditorFallback) cons
         return;
     }
     backgroundProgram_.Use();
-    glUniform1i(backgroundProgram_.UniformLocation("uNeutralEditorFallback"), neutralEditorFallback ? 1 : 0);
+    const auto [bottom, top] = BackgroundGradient(neutralEditorFallback);
+    glUniform3f(backgroundProgram_.UniformLocation("uBottom"), bottom.x, bottom.y, bottom.z);
+    glUniform3f(backgroundProgram_.UniformLocation("uTop"), top.x, top.y, top.z);
     DrawBackground();
 }
 
