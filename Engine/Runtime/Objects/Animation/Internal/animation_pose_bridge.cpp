@@ -409,7 +409,6 @@ namespace {
     case AnimationGraphNodeKind::TwoBoneIK:
     case AnimationGraphNodeKind::ModifyBone:
     case AnimationGraphNodeKind::LookAt:
-    case AnimationGraphNodeKind::AdaptiveBodyStabilizer:
     case AnimationGraphNodeKind::BodyStabilizer: {
         if (node->inputs.empty()) {
             return 0U;

@@ -36,7 +36,6 @@ struct InputRule final {
             return {0U, false};
         case Kind::Blend2:
         case Kind::Additive:
-        case Kind::AdaptiveBodyStabilizer:
         case Kind::OneShot:
             return {2U, false};
         case Kind::Select:
@@ -87,7 +86,6 @@ struct InputRule final {
         case Kind::UsePose: return "UsePose";
         case Kind::External: return "External";
         case Kind::BodyStabilizer: return "BodyStabilizer";
-        case Kind::AdaptiveBodyStabilizer: return "AdaptiveBodyStabilizer";
     }
     return "?";
 }
@@ -134,7 +132,7 @@ std::string DescribeAnimationGraphProblem(const AnimationGraphComponent& compone
         if (node.id == 0U || !indexById.emplace(node.id, index).second) {
             return "node ids must be unique and non-zero";
         }
-        if ((node.kind > Kind::AdaptiveBodyStabilizer || node.kind == static_cast<Kind>(static_cast<unsigned>(Kind::External) + 1U)) || !IsNameValid(node.name)) {
+        if ((node.kind > Kind::BodyStabilizer || node.kind == static_cast<Kind>(static_cast<unsigned>(Kind::External) + 1U)) || !IsNameValid(node.name)) {
             return "a node has an invalid kind or name";
         }
         outputs += node.kind == Kind::Output ? 1U : 0U;
@@ -232,12 +230,6 @@ std::string DescribeAnimationGraphProblem(const AnimationGraphComponent& compone
             }
         } else if (!node.externalType.empty() || !node.externalParameters.empty()) {
             return label + ": only an External node has an external type or parameters";
-        }
-        if (node.kind == Kind::AdaptiveBodyStabilizer) {
-            if (node.value < 0.F || node.value > 1.F || node.valueY < 0.F || node.valueY > 1.F ||
-                node.smoothingSeconds > 2.F || (node.targetSource != AnimationGraphTargetSource::Fixed &&
-                    node.targetSource != AnimationGraphTargetSource::Object))
-                return label + ": invalid adaptive pose settings";
         }
         if (node.kind == Kind::BodyStabilizer) {
             if (node.value < 0.0F || node.value > 1.0F || node.smoothingSeconds > 2.0F ||

@@ -1552,9 +1552,8 @@ void Editor::TickEntitySimulation(const double deltaSeconds, const bool allowInp
                 return Scene::ResolveAnimationSceneGripTarget(entityManager,target,prop,preferMesh,
                     m_services->GetAssetManager(),m_services->GetAssetDatabase());
             };
-            const bool posed=Scene::StepSkeletalAnimationGraph(tree,resolveClip,dtFloat*mixer.speedScale,
-                entityManager.GetComponent<Scene::Skeleton3DComponent>(target),mixer,e,resolvePrimitive);
-            if (posed && !tree.adaptivePoseChannels.empty()) tree.adaptivePoseSource=target;
+            static_cast<void>(Scene::StepSkeletalAnimationGraph(tree,resolveClip,dtFloat*mixer.speedScale,
+                entityManager.GetComponent<Scene::Skeleton3DComponent>(target),mixer,e,resolvePrimitive));
         });
         static_cast<void>(Scene::UpdateRagdoll3DObjects(entityManager, dtFloat, /*editorPreviewOnly=*/false,
                                                         /*fallbackFloorPlaneY=*/0.0F));

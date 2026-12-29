@@ -105,8 +105,7 @@ enum class AnimationGraphNodeKind : std::uint8_t {
     // The retired graph node value is reserved for serialized graph compatibility.
     /// Temporally smooths explicitly selected local bone rotations while retaining the input pose.
     BodyStabilizer = External + 2,
-    /// Independent base and authored reference poses; component-space character correction.
-    AdaptiveBodyStabilizer,
+    // External + 3 is retired. Reserve it for loading old graphs.
 };
 
 /// Where a Two Bone IK's effector or a Look At's target comes from.
@@ -143,17 +142,6 @@ struct AnimationGraphSlotBone final {
     Math::Quaternion rotation{};
     Math::Vector3 scale{1.0F, 1.0F, 1.0F};
     [[nodiscard]] bool operator==(const AnimationGraphSlotBone&) const = default;
-};
-
-
-/// The terminal adaptive node's selected channels, for the final visual pose stage.
-struct AnimationAdaptivePoseChannel final {
-    std::uint32_t index{};
-    std::string name;
-    std::int32_t parentIndex = -1;
-    Math::Vector3 position{};
-    Math::Quaternion rotation{};
-    [[nodiscard]] bool operator==(const AnimationAdaptivePoseChannel&) const = default;
 };
 
 /// What plays on one slot this step: the montage's pose (one entry per skeleton bone) and weight.
@@ -613,7 +601,6 @@ struct AnimationGraphNodeState final {
 
     AnimationLookAtSteeringState lookAtSteering;
     std::vector<AnimationStabilizedBoneState> stabilizedBones;
-    float adaptiveInfluence = 0.F;
     std::vector<std::string> stabilizerSelection;
     bool stabilizerArmChain = false;
     std::array<std::string, 4> stabilizerArmBones{};
@@ -795,12 +782,6 @@ struct AnimationGraphComponent final {
     AnimationHostClip hostClip;
     // Scene object target samples for this graph step, keyed by node id; never saved.
     std::vector<std::pair<std::uint32_t, Math::Vector3>> resolvedObjectTargets;
-    struct ResolvedPoseFrame final { std::uint32_t id{}; Math::Vector3 position{}; Math::Quaternion rotation{}; [[nodiscard]] bool operator==(const ResolvedPoseFrame&) const = default; };
-    std::vector<ResolvedPoseFrame> resolvedPoseFrames;
-    std::vector<AnimationAdaptivePoseChannel> adaptivePoseChannels;
-    Entity adaptivePoseSource = kInvalidEntity;
-    std::uint32_t adaptivePoseNode = 0U;
-    std::string adaptivePoseSkeletonAsset;
 
     [[nodiscard]] static std::vector<AnimationGraphNode> MakeDefaultAnimationGraph() {
         AnimationGraphNode output;

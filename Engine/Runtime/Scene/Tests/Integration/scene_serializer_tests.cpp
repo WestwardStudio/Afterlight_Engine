@@ -1796,9 +1796,13 @@ TEST_F(SceneSerializerTest, Load_ALegacyRawExclusionListIsDroppedRatherThanMisre
 }
 
 
-TEST_F(SceneSerializerTest, RetiredBindingDataDoesNotRestoreOrChangeOtherNodes) {
+TEST_F(SceneSerializerTest, RetiredPoseNodesKeepTheBaseInputAndOtherClips) {
     const Entity object = entityManager.CreateEntity();
-    const AnimationGraphComponent graph;
+    AnimationGraphComponent graph;
+    auto reference = graph.nodes.at(1);
+    reference.id = 5U;
+    reference.name = "Reference clip";
+    graph.nodes.push_back(reference);
     entityManager.AddComponent<AnimationGraphComponent>(object, graph);
     const auto snapshot = serializer.Capture(entityManager, {object}, SceneAssetType::Scene);
     ASSERT_TRUE(snapshot.has_value());
@@ -1808,12 +1812,17 @@ TEST_F(SceneSerializerTest, RetiredBindingDataDoesNotRestoreOrChangeOtherNodes) 
         reinterpret_cast<const char*>(envelope->second.data()), envelope->second.size()));
     auto& components = payload.at("entities").at(0).at("components");
     auto& nodes = components.at("AnimationGraphComponent").at("nodes");
-    ASSERT_EQ(nodes.size(), 2U);
+    ASSERT_EQ(nodes.size(), 3U);
     auto retired = nodes.at(1);
     retired["id"] = 3U;
     retired["kind"] = static_cast<unsigned>(AnimationGraphNodeKind::External) + 1U;
     retired["inputs"] = {2U};
-    nodes.at(0)["inputs"] = {3U};
+    auto dual = nodes.at(1);
+    dual["id"] = 4U;
+    dual["kind"] = static_cast<unsigned>(AnimationGraphNodeKind::External) + 3U;
+    dual["inputs"] = {3U, 5U};
+    nodes.at(0)["inputs"] = {4U};
+    nodes.push_back(std::move(dual));
     nodes.push_back(std::move(retired));
     components["LocalSocketBinding3DComponent"] = nlohmann::json::object();
     const auto text = payload.dump();

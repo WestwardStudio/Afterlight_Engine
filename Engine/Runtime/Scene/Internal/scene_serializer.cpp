@@ -642,7 +642,7 @@ void ResolveParallelTargets(std::vector<Key>& keys, Entity Key::*member,
                 {"pitchWeight", object.shoulderPitchWeight}, {"yawLimit", object.shoulderYawLimit},
                 {"pitchLimit", object.shoulderPitchLimit}, {"smoothness", object.shoulderSmoothness}};
         }
-        if (object.kind == AnimationGraphNodeKind::BodyStabilizer || object.kind == AnimationGraphNodeKind::AdaptiveBodyStabilizer) {
+        if (object.kind == AnimationGraphNodeKind::BodyStabilizer) {
             nodes.back()["stabilizerEnabled"] = object.stabilizerEnabled;
             nodes.back()["stabilizerArmChain"] = object.stabilizerArmChain;
             nodes.back()["stabilizerArmBones"] = object.stabilizerArmBones;
@@ -977,18 +977,21 @@ void ResolveParallelTargets(std::vector<Key>& keys, Entity Key::*member,
             object.areaMax = Math::Vector2{hi.x + marginX, hi.y + marginY};
         }
     }
-    // Remove the retired terminal pose-pass-through node from older serialized graphs.
-    // The numeric value is reserved; never reinterpret it as another animation node.
-    const auto retiredKind = static_cast<AnimationGraphNodeKind>(
-        static_cast<unsigned>(AnimationGraphNodeKind::External) + 1U);
+    // Retired pose nodes pass through input zero. Keep the original source clips
+    // and never reinterpret either reserved wire value as a different solver.
+    const auto retiredPose = [](const AnimationGraphNode& node) {
+        constexpr auto external = static_cast<unsigned>(AnimationGraphNodeKind::External);
+        const auto kind = static_cast<unsigned>(node.kind);
+        return kind == external + 1U || kind == external + 3U;
+    };
     for (const auto& retired : tree.nodes) {
-        if (retired.kind != retiredKind) continue;
+        if (!retiredPose(retired)) continue;
         const auto input = retired.inputs.empty() ? 0U : retired.inputs.front();
         for (auto& node : tree.nodes) {
             for (auto& id : node.inputs) if (id == retired.id) id = input;
         }
     }
-    std::erase_if(tree.nodes, [retiredKind](const auto& node) { return node.kind == retiredKind; });
+    std::erase_if(tree.nodes, retiredPose);
     if (json.contains("comments") && json["comments"].is_array()) {
         for (const nlohmann::json& item : json["comments"]) {
             if (!item.is_object()) {
@@ -4070,8 +4073,7 @@ void EntityRefsToLocalIds(nlohmann::json& value, const std::unordered_map<Entity
                     const auto& node = graph.nodes[i];
                     if (node.kind != AnimationGraphNodeKind::External &&
                         node.kind != AnimationGraphNodeKind::LookAt &&
-                        node.kind != AnimationGraphNodeKind::TwoBoneIK &&
-                        node.kind != AnimationGraphNodeKind::AdaptiveBodyStabilizer) {
+                        node.kind != AnimationGraphNodeKind::TwoBoneIK) {
                         continue;
                     }
                     if (const auto target = entityToLocalId.find(node.externalSceneTarget); target != entityToLocalId.end()) {
@@ -4651,8 +4653,7 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
                             if (node != graph.nodes.end() &&
                                 (node->kind == AnimationGraphNodeKind::External ||
                                  node->kind == AnimationGraphNodeKind::LookAt ||
-                                 node->kind == AnimationGraphNodeKind::TwoBoneIK ||
-                                 node->kind == AnimationGraphNodeKind::AdaptiveBodyStabilizer)) {
+                                 node->kind == AnimationGraphNodeKind::TwoBoneIK)) {
                                 node->externalSceneTarget = target->second;
                             }
                         }
