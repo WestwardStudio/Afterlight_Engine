@@ -145,10 +145,17 @@ bool AreHumanoidNames(const std::vector<std::string>& names, const HumanoidRefer
     }
     const std::unordered_set<std::string> have(names.begin(), names.end());
     std::size_t found = 0U;
-    for (const RetargetBone& bone : reference.skeleton.bones) {
-        found += have.contains(bone.name) ? 1U : 0U;
+    // Generate leaves optional correctives out of rigs that lack them. Count the
+    // same core here so opening a generated character does not ask to rebuild it.
+    std::size_t required = 0U;
+    for (std::size_t i = 0U; i < reference.skeleton.bones.size(); ++i) {
+        if (i < reference.info.size() && reference.info[i].optional) {
+            continue;
+        }
+        ++required;
+        found += have.contains(reference.skeleton.bones[i].name) ? 1U : 0U;
     }
-    return found * 5U >= reference.skeleton.bones.size() * 4U;
+    return required > 0U && found * 5U >= required * 4U;
 }
 
 HumanoidMatch MatchHumanoidNames(const std::vector<std::string>& names, const HumanoidReference& reference) {

@@ -1158,7 +1158,6 @@ std::vector<RigBrainSample> ReadRigBrainSamples(const std::string_view text) {
 
 namespace {
 std::atomic<bool> gDefaultBrainReady{false};
-std::atomic<bool> gFpsBrainReady{false};
 } // namespace
 
 const RigBrain& GetDefaultRigBrain() {
@@ -1180,20 +1179,5 @@ void WarmDefaultRigBrain() {
 bool IsDefaultRigBrainReady() noexcept {
     return gDefaultBrainReady.load();
 }
-
-const RigBrain& GetFullBodyFpsRigBrain() {
-    static RigBrain brain;
-    static std::once_flag once;
-    std::call_once(once, [] { brain.Train(GetFullBodyFpsReference()); gFpsBrainReady = true; });
-    return brain;
-}
-void WarmFullBodyFpsRigBrain() {
-    static std::once_flag once;
-    static std::future<void> training;
-    std::call_once(once, [] { training = std::async(std::launch::async, [] {
-        static_cast<void>(GetFullBodyFpsRigBrain());
-    }); });
-}
-bool IsFullBodyFpsRigBrainReady() noexcept { return gFpsBrainReady.load(); }
 
 } // namespace AE::Retarget

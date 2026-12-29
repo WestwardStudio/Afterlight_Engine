@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
+#include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -23,7 +25,7 @@ using Retarget::RetargetAnimationState;
 struct PlanFixture {
     fs::path dir = Tests::MakeTestCaseDirectory();
     TPoseRig rig;
-    fs::path model = dir / "hero.aemodel";
+    fs::path model = dir / "hero.asset";
     std::vector<fs::path> animations;
 
     PlanFixture() {
@@ -34,7 +36,7 @@ struct PlanFixture {
         Asset::AnimationClipAsset done = MakeClip(rig, "done");
         done.conformed = true;
         for (const auto& [name, clip] : {std::pair{"idle", fresh}, std::pair{"old", noSkeleton}, std::pair{"done", done}}) {
-            const fs::path path = dir / (std::string{name} + ".aeanim");
+            const fs::path path = dir / (std::string{name} + ".acast");
             EXPECT_TRUE(Asset::SaveAnimationClipAsset(clip, path));
             animations.push_back(path);
         }
@@ -91,9 +93,9 @@ TEST(RetargetPlanTest, CancellationStopsTheScanBeforePublishingPartialRows) {
 
 TEST(RetargetPlanTest, ACharacterThatCannotBeReadCannotBeGenerated) {
     const PlanFixture fixture;
-    const RetargetPlan missing = PlanRetarget(fixture.dir / "nobody.aemodel", fixture.animations);
+    const RetargetPlan missing = PlanRetarget(fixture.dir / "nobody.asset", fixture.animations);
     EXPECT_FALSE(missing.modelReadable);
-    EXPECT_NE(missing.modelError.find("nobody.aemodel"), std::string::npos);
+    EXPECT_NE(missing.modelError.find("nobody.asset"), std::string::npos);
     EXPECT_FALSE(missing.CanGenerate());
     EXPECT_TRUE(missing.joints.empty());
 
@@ -101,7 +103,7 @@ TEST(RetargetPlanTest, ACharacterThatCannotBeReadCannotBeGenerated) {
     Asset::MeshAsset plain = MakeMesh(fixture.rig);
     plain.joints.clear();
     plain.skinningInfluences.clear();
-    const fs::path prop = fixture.dir / "prop.aemodel";
+    const fs::path prop = fixture.dir / "prop.asset";
     ASSERT_TRUE(Asset::SaveMeshAsset(plain, prop));
     const RetargetPlan staticPlan = PlanRetarget(prop, fixture.animations);
     EXPECT_FALSE(staticPlan.modelReadable);
@@ -117,8 +119,11 @@ TEST(RetargetPlanTest, AConformedCharacterIsRecognisedAndNeedsNothingWithoutAnim
     const RetargetPlan plan = PlanRetarget(fixture.model, {});
     ASSERT_TRUE(plan.modelReadable) << plan.modelError;
     EXPECT_TRUE(plan.modelAlreadyConformed);
-    EXPECT_EQ(plan.Count(JointStatus::Missing), 0U);
-    EXPECT_EQ(plan.Count(JointStatus::Good), plan.joints.size());
+    const auto optional = static_cast<std::size_t>(std::ranges::count(plan.joints, true, &RetargetJointRow::optional));
+    EXPECT_EQ(plan.Count(JointStatus::Missing), optional);
+    EXPECT_EQ(plan.Count(JointStatus::Good), plan.joints.size() - optional);
+    EXPECT_EQ(plan.missingCore, 0U);
+    EXPECT_EQ(plan.bonesToAdd, 0U);
     EXPECT_FALSE(plan.CanGenerate()) << "nothing to conform";
 }
 
@@ -130,7 +135,7 @@ TEST(RetargetPlanTest, EmbeddedAnimationsAreDiscoveredEvenWhenCharacterIsAlready
     request.useBrain = false;
     ASSERT_TRUE(Retarget::RetargetFiles(request, Retarget::GetHumanoidReference()).ok);
 
-    // Embed 10 un-conformed takes into the already-conformed .aemodel.
+    // Embed 10 un-conformed takes into the already-conformed .asset.
     std::vector<Asset::AnimationClipAsset> takes;
     for (std::size_t i = 0U; i < 10U; ++i) {
         takes.push_back(MakeClip(fixture.rig, "Take_" + std::to_string(i)));
@@ -151,7 +156,7 @@ TEST(RetargetPlanTest, EmbeddedAnimationsAreDiscoveredEvenWhenCharacterIsAlready
 
     // Pre-set cancel flag exits immediately without scanning animations.
     std::atomic<bool> cancel{true};
-    const RetargetPlan cancelled = PlanRetarget(fixture.model, {}, {}, &cancel);
+    const RetargetPlan cancelled = PlanRetarget(fixture.model, {}, {}, [&cancel] { return cancel.load(); });
     EXPECT_TRUE(cancelled.animations.empty());
 }
 

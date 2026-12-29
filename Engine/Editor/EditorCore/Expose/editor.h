@@ -368,7 +368,6 @@ struct RetargetWindowState final {
     /// The character: a content-relative model source (its imported model is conformed) or a `.asset`.
     std::filesystem::path target;
     RetargetPlan plan;
-    bool fullBodyFps = false;
     bool planStale = true;
     /// Counts plans made, so a window showing one knows when it changed.
     std::size_t planSerial = 0U;

@@ -74,7 +74,7 @@ struct HumanoidMatch final {
 [[nodiscard]] const char* JointStatusName(JointStatus status) noexcept;
 
 /// True when `names` are the humanoid's own (a rig that has been conformed): at least four in five
-/// of the reference's bone names appear exactly, case included. A rig from another tool names its
+/// of the reference's required bone names appear exactly, case included. A rig from another tool names its
 /// bones its own way, so this is not true of one that has not been conformed.
 [[nodiscard]] bool AreHumanoidNames(const std::vector<std::string>& names, const HumanoidReference& reference);
 

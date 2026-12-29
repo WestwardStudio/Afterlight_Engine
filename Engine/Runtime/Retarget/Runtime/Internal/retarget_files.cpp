@@ -264,15 +264,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
                                         const RetargetProgress& progress) {
     RetargetFilesResult result;
     const bool hasModel = !request.model.empty();
-    if (request.fullBodyFps && (!hasModel || !request.animations.empty())) {
-        result.error = "Full Body FPS is for a model only; use Original Animation for clips";
-        return result;
-    }
-    if (request.fullBodyFps && !Asset::ListModelAnimations(request.model).empty()) {
-        result.error = "Import an animation-free model for Full Body FPS; the original animation profile keeps the clips separate";
-        return result;
-    }
-    const std::size_t modelReports = request.fullBodyFps ? 1U : 2U;
+    constexpr std::size_t modelReports = 2U;
     // The mesh nodes of the character published beside it (`<model>.part-<node>.asset`): each is a mesh of
     // its own that binds to the same skeleton, so it is conformed with the model or the scene would draw
     // old meshes on the conformed rig.
@@ -303,7 +295,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
     }
 
     // Names first; the Rig Brain for the bones they cannot place.
-    const RigBrain* const brain = !request.useBrain ? nullptr : (request.brain != nullptr ? request.brain : (request.fullBodyFps ? &GetFullBodyFpsRigBrain() : &GetDefaultRigBrain()));
+    const RigBrain* const brain = !request.useBrain ? nullptr : (request.brain != nullptr ? request.brain : &GetDefaultRigBrain());
     const auto matchOf = [&](const RetargetSkeleton& rig) {
         return brain != nullptr ? MatchHumanoidWithBrain(rig, reference, *brain) : MatchHumanoid(rig, reference);
     };
@@ -331,8 +323,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         // An all-but-complete character is renamed, not rebuilt: body bones are added only when it
         // lacks many of them.
         ConformOptions options;
-        options.addBodyBonesOnlyWhenLacking = !request.fullBodyFps;
-        options.includeOptional = request.fullBodyFps;
+        options.addBodyBonesOnlyWhenLacking = true;
         const std::optional<ConformedRig> conformed = ConformSkeleton(*rig, match, reference, &error, options);
         const Asset::MeshAsset before = conformedModelMesh;
         // The character keeps its own rest pose: no vertex moves (the A-pose is where clips take it).
@@ -506,19 +497,17 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         result.files[0] = RetargetFileReport{request.model, true, modelNote};
         ++progressDone;
 
-        if (!request.fullBodyFps) {
-            // Write sibling .arig (A-pose rest skeleton).
-            if (!backup.BackupOnce(skeletonFile, backupError)) {
-                return failWithRollback(backupError);
-            }
-            const fs::path skelTemp = TemporaryPath(skeletonFile);
-            if (!Asset::SaveSkeletonAsset(conformedSkeletonAsset, skelTemp) || !MoveIntoPlace(skelTemp, skeletonFile)) {
-                std::error_code rmErr;
-                fs::remove(skelTemp, rmErr);
-                return failWithRollback("cannot write " + skeletonFile.string());
-            }
-            result.files[1] = RetargetFileReport{skeletonFile, true, "the character's skeleton: the engine's bones, resting in the A-pose"};
+        // Write sibling .arig (A-pose rest skeleton).
+        if (!backup.BackupOnce(skeletonFile, backupError)) {
+            return failWithRollback(backupError);
         }
+        const fs::path skelTemp = TemporaryPath(skeletonFile);
+        if (!Asset::SaveSkeletonAsset(conformedSkeletonAsset, skelTemp) || !MoveIntoPlace(skelTemp, skeletonFile)) {
+            std::error_code rmErr;
+            fs::remove(skelTemp, rmErr);
+            return failWithRollback("cannot write " + skeletonFile.string());
+        }
+        result.files[1] = RetargetFileReport{skeletonFile, true, "the character's skeleton: the engine's bones, resting in the A-pose"};
 
         // Write mesh parts published beside the character.
         for (std::size_t p = 0U; p < partFiles.size(); ++p) {

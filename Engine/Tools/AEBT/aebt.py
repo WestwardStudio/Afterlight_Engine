@@ -678,11 +678,6 @@ class EngineBuilder:
         if retarget_src.exists() and needs_regen(retarget_inc, [retarget_src, embed_script]):
             subprocess.run([sys.executable, str(embed_script), str(retarget_src), str(retarget_inc), "ae_retarget_humanoid_json"], check=True)
 
-        fps_inc = retarget_gen / "fps_humanoid_reference_json.inc"
-        fps_src = self.repo_root / "Engine" / "Runtime" / "Retarget" / "Runtime" / "Data" / "fps_humanoid_reference.json"
-        if fps_src.exists() and needs_regen(fps_inc, [fps_src, embed_script]):
-            subprocess.run([sys.executable, str(embed_script), str(fps_src), str(fps_inc), "ae_retarget_fps_json"], check=True)
-
         # 2. UI runtime font
         ui_gen = gen_dir / "UI"
         ui_gen.mkdir(parents=True, exist_ok=True)

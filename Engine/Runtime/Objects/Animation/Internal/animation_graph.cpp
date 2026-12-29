@@ -2134,7 +2134,7 @@ private:
 
         const auto& bones=m_skeleton->bones;
         std::array<std::size_t,Adaptive::Count> indices{};
-        // Exact, unique FPS-V2 names. An explicitly mapped or incompatible different rig must not
+        // Exact, unique Body Core names. An explicitly mapped or incompatible different rig must not
         // silently choose a similarly named joint. Helper joints between mapped nodes are allowed.
         if (!node.bones.empty() && node.bones.size()!=Adaptive::Count) return fail();
         for (std::size_t j=0;j<indices.size();++j) {

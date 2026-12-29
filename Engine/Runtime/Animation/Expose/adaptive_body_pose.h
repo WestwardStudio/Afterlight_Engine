@@ -17,10 +17,10 @@ namespace AE::Scene::AdaptiveBodyPose {
 // solver is adapted to AE's Y-up coordinates and native quaternion math.
 enum Joint : std::size_t { Hips, S1, S2, S3, S4, S5, LC, LU, LF, LH, RC, RU, RF, RH, Neck1, Neck2, Head, Count };
 inline constexpr std::array<std::string_view, Count> kNames{
-    "AE_Hips_CE", "AE_Spine1_CE", "AE_Spine2_CE", "AE_Spine3_CE", "AE_Spine4_CE", "AE_Spine5_CE",
-    "AE_Clavicle_LE", "AE_UpperArm_LE", "AE_ForeArm_LE", "AE_Hand_LE",
-    "AE_Clavicle_RE", "AE_UpperArm_RE", "AE_ForeArm_RE", "AE_Hand_RE",
-    "AE_Neck1_CE", "AE_Neck2_CE", "AE_Head_CE"};
+    "pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05",
+    "clavicle_l", "upper_arm_l", "forearm_l", "hand_l",
+    "clavicle_r", "upper_arm_r", "forearm_r", "hand_r",
+    "neck_01", "neck_02", "head"};
 using Frame = Core::TransformPose;
 using Pose = std::array<Frame, Count>;
 

@@ -245,7 +245,7 @@ std::string EditorAnimGraphPanel::Summary(const Node& node) {
             }
             return node.externalType;
         }
-        case Kind::AdaptiveBodyStabilizer: return node.stabilizerEnabled ? "Dual-pose · FPS-V2" : "Bypassed";
+        case Kind::AdaptiveBodyStabilizer: return node.stabilizerEnabled ? "Dual-pose · Body Core" : "Bypassed";
         case Kind::BodyStabilizer:
             if (!node.stabilizerEnabled) return "Bypassed";
             if (node.stabilizerArmChain) return "Arm chains";
@@ -625,7 +625,7 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
             };
             body->add(Row("Offset",triple(node.target,false)));
             body->add(Row("Rotation",triple(node.rotationDegrees,true)));
-            auto frame=prism::make<prism::Label>("Auto-map FPS-V2 rig",prism::FontRole::Small);
+            auto frame=prism::make<prism::Label>("Auto-map Body Core rig",prism::FontRole::Small);
             body->add(Row("Rig",frame));
             break;
         }

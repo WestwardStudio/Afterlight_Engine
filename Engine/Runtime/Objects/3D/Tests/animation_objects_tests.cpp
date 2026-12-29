@@ -1142,11 +1142,11 @@ TEST(AnimationGraphTest, AdaptiveBodyStabilizerUsesTwoPosesAndPreservesUnselecte
     EXPECT_EQ(fixture.skeleton.pose[Adaptive::Head].rotation,Math::Quaternion{});
 }
 
-TEST(AnimationGraphTest, AdaptiveBodyStabilizerAcceptsCanonicalFullBodyFpsRig) {
+TEST(AnimationGraphTest, AdaptiveBodyStabilizerAcceptsBodyCore) {
     namespace Adaptive=AdaptiveBodyPose;
     SkeletalGraph fixture, raw;
-    const auto model=Retarget::FoldScale(Retarget::GetFullBodyFpsReference().skeleton);
-    ASSERT_EQ(model.bones.size(),158U);
+    const auto model=Retarget::FoldScale(Retarget::GetHumanoidReference().skeleton);
+    ASSERT_EQ(model.bones.size(),187U);
     fixture.skeleton.bones.clear();
     Asset::AnimationClipAsset base, reference;
     base.clipId="base";reference.clipId="reference";base.durationSeconds=reference.durationSeconds=1.;
@@ -1155,7 +1155,7 @@ TEST(AnimationGraphTest, AdaptiveBodyStabilizerAcceptsCanonicalFullBodyFpsRig) {
         reference.bones.push_back({bone.name,{{0.,{bone.position,bone.rotation,{1.F,1.F,1.F}}}}});
         base.bones.push_back(reference.bones.back());
     }
-    const auto hips=Retarget::FindBone(model,"AE_Hips_CE"), spine=Retarget::FindBone(model,"AE_Spine3_CE");
+    const auto hips=Retarget::FindBone(model,"pelvis"), spine=Retarget::FindBone(model,"spine_03");
     ASSERT_GE(hips,0);ASSERT_GE(spine,0);
     base.bones[static_cast<std::size_t>(hips)].samples[0].pose.position.x+=.015F;
     const auto oldSpine=base.bones[static_cast<std::size_t>(spine)].samples[0].pose.rotation;

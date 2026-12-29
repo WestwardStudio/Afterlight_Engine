@@ -36,7 +36,6 @@ The matcher accepts previous naming conventions through `MakeBoneKey`. The hand 
 tags match the older prop tracks. Hand and foot targets follow the limb origins with their
 own bind orientations. The pole and root controls retain authored offsets. Corrective and
 muscle bones are included in the reference and remain optional when filling missing joints.
-The FPS reference is a separate asset.
 
 ### Rebuilding the reference
 

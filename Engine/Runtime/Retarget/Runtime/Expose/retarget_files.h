@@ -29,8 +29,6 @@ struct RetargetFilesRequest final {
     /// when `useBrain` is off).
     const RigBrain* brain = nullptr;
     bool useBrain = true;
-    /// Model-only FPS profile: complete the reference, keep embedded rig, do not rewrite animations.
-    bool fullBodyFps = false;
 };
 
 struct RetargetFileReport final {
