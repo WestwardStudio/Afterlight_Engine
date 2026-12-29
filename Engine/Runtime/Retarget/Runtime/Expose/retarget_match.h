@@ -71,6 +71,9 @@ struct HumanoidMatch final {
 [[nodiscard]] HumanoidMatch MatchHumanoidNames(const std::vector<std::string>& names,
                                                      const HumanoidReference& reference);
 
+/// Leaf markers that can safely share the parent joint in a full Mixamo conversion.
+[[nodiscard]] std::vector<bool> MixamoEndSites(const RetargetSkeleton& rig);
+
 [[nodiscard]] const char* JointStatusName(JointStatus status) noexcept;
 
 /// True when `names` are the humanoid's own (a rig that has been conformed): at least four in five

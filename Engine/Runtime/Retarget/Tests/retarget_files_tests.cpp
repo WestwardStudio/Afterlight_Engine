@@ -69,7 +69,7 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsTheModelAndEveryAnimationInPlace) 
     ASSERT_TRUE(Asset::IsMeshSkinningDataValid(mesh));
     const HumanoidReference& reference = GetHumanoidReference();
     EXPECT_EQ(mesh.joints.size(),
-              static_cast<std::size_t>(std::ranges::count_if(reference.info, [](const HumanoidBoneInfo& info) { return !info.optional; })) + 1U);
+              reference.info.size() + 1U);
     EXPECT_TRUE(std::ranges::any_of(mesh.joints, [](const auto& joint) { return joint.name == "HeadTop_End"; }));
     EXPECT_TRUE(std::ranges::any_of(mesh.joints, [](const auto& joint) { return joint.name == "tag_head"; }));
     // The character keeps its own rest pose: not one vertex moved.

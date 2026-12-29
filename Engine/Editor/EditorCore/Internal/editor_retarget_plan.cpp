@@ -196,13 +196,9 @@ RetargetPlan PlanRetarget(const std::filesystem::path& modelFile,
         const Retarget::HumanoidMatch match = plan.usedBrain
             ? Retarget::MatchHumanoidWithBrain(rig, reference, Retarget::GetDefaultRigBrain())
             : Retarget::MatchHumanoid(rig, reference);
-        std::vector<std::string> names;
-        names.reserve(rig.bones.size());
-        for (const Retarget::RetargetBone& bone : rig.bones) {
-            names.push_back(bone.name);
-        }
+        const auto ends = Retarget::MixamoEndSites(rig);
         plan.modelReadable = true;
-        plan.modelAlreadyConformed = !modelFile.empty() && Retarget::AreHumanoidNames(names, reference);
+        plan.modelAlreadyConformed = !modelFile.empty();
         plan.heightScale = match.heightScale;
         plan.counts = match.counts;
         std::vector<std::int32_t> depth(reference.skeleton.bones.size(), 0);
@@ -223,27 +219,21 @@ RetargetPlan PlanRetarget(const std::filesystem::path& modelFile,
             if (match.joints[ref].bone >= 0) {
                 row.characterName = rig.bones[static_cast<std::size_t>(match.joints[ref].bone)].name;
             }
+            row.willMake = match.joints[ref].bone < 0;
+            if (row.willMake) ++plan.bonesToAdd;
+            if (row.willMake || row.characterName != reference.skeleton.bones[ref].name ||
+                rig.bones[static_cast<std::size_t>(match.joints[ref].bone)].parent !=
+                    (parent < 0 ? -1 : match.joints[static_cast<std::size_t>(parent)].bone)) {
+                plan.modelAlreadyConformed = false;
+            }
             plan.joints.push_back(std::move(row));
         }
         for (std::size_t bone = 0U; bone < rig.bones.size(); ++bone) {
-            if (match.referenceOfBone[bone] < 0) {
+            if (!ends[bone] && match.referenceOfBone[bone] < 0) {
                 plan.keptBones.push_back(rig.bones[bone].name);
             }
         }
-        // What Generate will add: helpers it lacks, and body bones only when it lacks many.
-        const Retarget::BodyBoneCount body = Retarget::CountBodyBones(match, reference);
-        plan.bonesToAdd = body.missingHelpers + (Retarget::IsRigVeryLacking(match, reference) ? body.missing : 0U);
         plan.renameOnly = plan.bonesToAdd == 0U;
-        const bool lacking = Retarget::IsRigVeryLacking(match, reference);
-        for (RetargetJointRow& row : plan.joints) {
-            if (row.status != Retarget::JointStatus::Missing || row.optional || row.referenceBone < 0) {
-                continue;
-            }
-            const Retarget::HumanoidBoneKind kind = reference.info[static_cast<std::size_t>(row.referenceBone)].kind;
-            const bool helper = kind == Retarget::HumanoidBoneKind::Root || kind == Retarget::HumanoidBoneKind::IK ||
-                                kind == Retarget::HumanoidBoneKind::Socket;
-            row.willMake = helper || lacking;
-        }
     }
 
     if (progress && !allAnimations.empty()) {

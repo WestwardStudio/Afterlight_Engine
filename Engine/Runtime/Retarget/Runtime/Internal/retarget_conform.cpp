@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "retarget_full_rig.h"
 #include "retarget_keys.h"
 #include "retarget_pose.h"
 
@@ -246,6 +247,8 @@ std::optional<ConformedRig> ConformSkeleton(const RetargetSkeleton& rig, const H
 
     // ---- Layout: the humanoid's bones, then the rig's own ------------------------------------
     ConformedRig out;
+    out.fullRig = options.fullRig;
+    const auto ends = options.fullRig ? MixamoEndSites(rig) : std::vector<bool>(rig.bones.size(), false);
     out.heightScale = match.heightScale > 0.0F ? match.heightScale : 1.0F;
     RetargetSkeleton& layout = out.skeleton;
     layout.bones = reference.skeleton.bones;
@@ -269,6 +272,10 @@ std::optional<ConformedRig> ConformSkeleton(const RetargetSkeleton& rig, const H
     }
     for (std::size_t bone = 0U; bone < rig.bones.size(); ++bone) {
         if (out.boneOfRigBone[bone] >= 0) {
+            continue;
+        }
+        if (ends[bone]) {
+            out.boneOfRigBone[bone] = out.boneOfRigBone[rig.bones[bone].parent];
             continue;
         }
         RetargetBone kept = folded.bones[bone];
@@ -354,6 +361,10 @@ std::optional<ConformedRig> ConformSkeleton(const RetargetSkeleton& rig, const H
     for (std::size_t bone = 0U; bone < rig.bones.size(); ++bone) {
         const WorldTransform& posed = world[static_cast<std::size_t>(out.boneOfRigBone[bone])];
         RigidMove& move = out.moveOfRigBone[bone];
+        if (ends[bone]) {
+            move = out.moveOfRigBone[rig.bones[bone].parent];
+            continue;
+        }
         move.rotation = Normalized(Math::Multiply(posed.rotation, Inverse(rigWorld[bone].rotation)));
         move.translation = posed.position - Math::RotateVector(move.rotation, rigWorld[bone].position);
     }
@@ -432,7 +443,7 @@ std::optional<ConformedRig> ConformSkeleton(const RetargetSkeleton& rig, const H
         std::vector<std::int32_t> rigOfBone(count, -1);
         for (std::size_t bone = 0U; bone < out.boneOfRigBone.size(); ++bone) {
             if (const std::int32_t at = out.boneOfRigBone[bone]; at >= 0) {
-                rigOfBone[static_cast<std::size_t>(at)] = static_cast<std::int32_t>(bone);
+                if (!ends[bone]) rigOfBone[static_cast<std::size_t>(at)] = static_cast<std::int32_t>(bone);
             }
         }
         const std::int32_t hipsRig = rigOfBone[static_cast<std::size_t>(hips)];
@@ -470,7 +481,7 @@ std::optional<ConformedRig> ConformSkeleton(const RetargetSkeleton& rig, const H
 
     // ---- Only what was asked for -----------------------------------------------------------------
     const bool pruneBody = options.addBodyBonesOnlyWhenLacking && !IsRigVeryLacking(match, reference, options.lackingFraction);
-    if (!options.includeOptional || pruneBody) {
+    if (!options.fullRig && (!options.includeOptional || pruneBody)) {
         PruneAddedBones(out, reference, !options.includeOptional, pruneBody);
     }
     return out;
@@ -654,6 +665,7 @@ bool ConformMesh(Asset::MeshAsset& mesh, const ConformedRig& conformed, std::str
     }
     const RetargetSkeleton& bindRest = keepRest ? conformed.restSkeleton : conformed.skeleton;
     const std::vector<WorldTransform> world = ComputeWorldTransforms(bindRest);
+    if (conformed.fullRig) FullRig::Redistribute(result, conformed, world);
     result.joints.clear();
     // Native .amodel owns its rest skeleton. Do not retain the old joint-order array
     // when conforming has renamed, reordered or inserted bones.
@@ -772,6 +784,7 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
             continue;
         }
         const auto index = static_cast<std::size_t>(mapped);
+        if (rigOfBone[index] >= 0) continue; // Collapsed end marker.
         rigOfBone[index] = static_cast<std::int32_t>(bone);
         toNewFrame[index] = Normalized(Math::Multiply(
             Math::Multiply(Inverse(rigRest[bone].rotation), Inverse(conformed.moveOfRigBone[bone].rotation)),
@@ -808,6 +821,7 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
     RetargetSkeleton posed = rig;
     std::vector<WorldTransform> world(count);
     std::vector<bool> done(count);
+    const auto drivers = FullRig::BuildDrivers(conformed, conformedRest);
     for (const double time : times) {
         for (std::size_t bone = 0U; bone < rig.bones.size(); ++bone) {
             if (const Asset::AnimationAssetBoneTrack* const track = trackOfRigBone[bone]; track != nullptr) {
@@ -856,6 +870,7 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
                 progress = true;
             }
         }
+        FullRig::Drive(drivers, conformedRest, world);
         const RetargetSkeleton local = SkeletonFromWorld(skeleton, world);
         for (std::size_t index = 0U; index < count; ++index) {
             Asset::AnimationAssetSample sample;

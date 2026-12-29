@@ -29,6 +29,7 @@ struct RigidMove final {
 /// A rig made into the humanoid (ConformSkeleton). Its own proportions stay; everything else
 /// is the humanoid's.
 struct ConformedRig final {
+    bool fullRig = false;
     /// The humanoid's bones first, with its names, parents and order (every one of them: the ones
     /// the rig lacked are added), then the rig's own bones the humanoid has no place for, kept
     /// under their parents. At rest in the A-pose, each humanoid bone turned to the reference's
@@ -81,6 +82,8 @@ struct ConformOptions final {
     /// Root, IK targets and sockets are still added when missing.
     bool addBodyBonesOnlyWhenLacking = false;
     float lackingFraction = 0.25F;
+    /// Fill all reference joints and generate skin weights and baked helper motion.
+    bool fullRig = false;
 };
 
 /// How many body bones (spine, limbs, fingers, twists; not the optional correctives) `match` lacks,

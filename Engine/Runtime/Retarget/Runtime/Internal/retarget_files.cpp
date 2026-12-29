@@ -301,6 +301,8 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
     };
 
     // ---- 1. Validate & conform the character + parts in memory first (fail fast, zero disk changes) ---
+    ConformOptions options;
+    options.fullRig = true;
     Asset::MeshAsset conformedModelMesh;
     std::string modelNote;
     fs::path skeletonFile;
@@ -320,10 +322,6 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
             return result;
         }
         const HumanoidMatch match = matchOf(*rig);
-        // An all-but-complete character is renamed, not rebuilt: body bones are added only when it
-        // lacks many of them.
-        ConformOptions options;
-        options.addBodyBonesOnlyWhenLacking = true;
         const std::optional<ConformedRig> conformed = ConformSkeleton(*rig, match, reference, &error, options);
         const Asset::MeshAsset before = conformedModelMesh;
         // The character keeps its own rest pose: no vertex moves (the A-pose is where clips take it).
@@ -337,8 +335,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         char distortion[64];
         std::snprintf(distortion, sizeof(distortion), "; %.1f%% of edges changed by more than 10%%",
                       static_cast<double>(result.meshDistortion.fractionOverTenPercent) * 100.0);
-        const std::size_t added =
-            conformed->skeleton.bones.size() > rig->bones.size() ? conformed->skeleton.bones.size() - rig->bones.size() : 0U;
+        const auto added = std::ranges::count(conformed->added, true);
         modelNote = (added == 0U ? std::string{"renamed only, no bone added"} : std::to_string(added) + " bones added") + distortion;
 
         // The character's skeleton beside the model (what the editor builds its Skeleton3D from):
@@ -407,7 +404,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
             CachedClipRig cached;
             cached.rig = RigFromClip(clip);
             const HumanoidMatch match = matchOf(cached.rig);
-            cached.conformed = ConformSkeleton(cached.rig, match, reference, &cached.error);
+            cached.conformed = ConformSkeleton(cached.rig, match, reference, &cached.error, options);
             it = clipRigCache.emplace(rigKey, std::move(cached)).first;
         }
         const CachedClipRig& cached = it->second;

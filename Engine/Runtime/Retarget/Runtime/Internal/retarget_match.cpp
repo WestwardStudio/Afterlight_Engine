@@ -129,6 +129,25 @@ void Count(HumanoidMatch& match) {
 
 } // namespace
 
+std::vector<bool> MixamoEndSites(const RetargetSkeleton& rig) {
+    std::vector<bool> ends(rig.bones.size(), false), leaf(rig.bones.size(), true);
+    for (const auto& bone : rig.bones) {
+        if (bone.parent >= 0 && static_cast<std::size_t>(bone.parent) < leaf.size()) leaf[bone.parent] = false;
+    }
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        const auto& bone = rig.bones[i];
+        if (!leaf[i] || bone.parent < 0 || static_cast<std::size_t>(bone.parent) >= i) continue;
+        if (!bone.name.contains("mixamorig") && !bone.name.contains("MixamoRig")) continue;
+        const auto key = SplitBoneKey(MakeBoneKey(bone.name));
+        const auto parent = SplitBoneKey(MakeBoneKey(rig.bones[bone.parent].name));
+        ends[i] = (parent.Is("head") && key.Has("head") && key.Has("end")) ||
+                  (parent.Is("toe") && key.Has("toe") && key.Has("end")) ||
+                  (parent.IsFinger() && parent.Number() == 3 && key.IsFinger() &&
+                   key.words.front() == parent.words.front() && key.side == parent.side && key.Number() == 4);
+    }
+    return ends;
+}
+
 const char* JointStatusName(const JointStatus status) noexcept {
     switch (status) {
         case JointStatus::Good: return "good";

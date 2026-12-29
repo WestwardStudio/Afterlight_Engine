@@ -46,7 +46,7 @@ struct RetargetAnimationRow final {
 /// What conforming a character and some animations would do, worked out without touching a file.
 /// The Retarget window shows it; Generate carries it out.
 struct RetargetPlan final {
-    /// Core bones the character lacks: what Generate adds (optional correctives are not made).
+    /// Missing core bones excluding optional helpers.
     std::size_t missingCore = 0U;
     /// The Rig Brain helped find the bones (it trains in the background when the window opens).
     bool usedBrain = false;
@@ -59,8 +59,7 @@ struct RetargetPlan final {
     /// The editor retargeted this character already (its file is unchanged since): Generate
     /// leaves it alone and only conforms animations.
     bool alreadyRetargeted = false;
-    /// Bones Generate adds to the character: the root, IK targets and sockets it lacks, and body
-    /// bones only when it lacks many (else it is renamed, not rebuilt).
+    /// All missing reference bones including correctives.
     std::size_t bonesToAdd = 0U;
     /// Nothing to add: Generate only gives the bones the engine's names.
     bool renameOnly = false;
@@ -84,7 +83,7 @@ struct RetargetPlan final {
     }
     /// The character needs nothing more (named as the engine's, or retargeted already).
     [[nodiscard]] bool CharacterDone() const noexcept {
-        return modelAlreadyConformed || alreadyRetargeted;
+        return modelAlreadyConformed || (alreadyRetargeted && bonesToAdd == 0U);
     }
 };
 

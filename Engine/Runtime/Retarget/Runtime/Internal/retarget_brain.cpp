@@ -962,6 +962,7 @@ HumanoidMatch MatchHumanoidWithBrain(const RetargetSkeleton& rig, const Humanoid
     if (!brain.IsTrained() || !IsRetargetSkeletonValid(rig)) {
         return match;
     }
+    const auto ends = MixamoEndSites(rig);
     const std::vector<BonePrediction> predictions = brain.Predict(rig, reference);
     // The surest first; a guess is taken only where the hierarchy agrees: under the rig bone of the
     // nearest humanoid bone above it that is found, and above the rig bones of those below it.
@@ -1011,7 +1012,7 @@ HumanoidMatch MatchHumanoidWithBrain(const RetargetSkeleton& rig, const Humanoid
     std::vector<std::pair<std::size_t, float>> found;   // reference bone, confidence
     for (const std::size_t bone : order) {
         const BonePrediction& guess = predictions[bone];
-        if (match.referenceOfBone[bone] >= 0 || guess.reference < 0 || guess.confidence < minimumConfidence) {
+        if (ends[bone] || match.referenceOfBone[bone] >= 0 || guess.reference < 0 || guess.confidence < minimumConfidence) {
             continue;
         }
         const auto ref = static_cast<std::size_t>(guess.reference);
@@ -1056,7 +1057,7 @@ HumanoidMatch MatchHumanoidWithBrain(const RetargetSkeleton& rig, const Humanoid
             }
             std::vector<std::size_t> free;
             for (const std::size_t child : rigChildren[static_cast<std::size_t>(at)]) {
-                if (match.referenceOfBone[child] < 0) {
+                if (!ends[child] && match.referenceOfBone[child] < 0) {
                     free.push_back(child);
                 }
             }

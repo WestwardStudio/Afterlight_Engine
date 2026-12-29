@@ -119,9 +119,8 @@ TEST(RetargetPlanTest, AConformedCharacterIsRecognisedAndNeedsNothingWithoutAnim
     const RetargetPlan plan = PlanRetarget(fixture.model, {});
     ASSERT_TRUE(plan.modelReadable) << plan.modelError;
     EXPECT_TRUE(plan.modelAlreadyConformed);
-    const auto optional = static_cast<std::size_t>(std::ranges::count(plan.joints, true, &RetargetJointRow::optional));
-    EXPECT_EQ(plan.Count(JointStatus::Missing), optional);
-    EXPECT_EQ(plan.Count(JointStatus::Good), plan.joints.size() - optional);
+    EXPECT_EQ(plan.Count(JointStatus::Missing), 0U);
+    EXPECT_EQ(plan.Count(JointStatus::Good), plan.joints.size());
     EXPECT_EQ(plan.missingCore, 0U);
     EXPECT_EQ(plan.bonesToAdd, 0U);
     EXPECT_FALSE(plan.CanGenerate()) << "nothing to conform";

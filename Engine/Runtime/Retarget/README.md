@@ -34,8 +34,17 @@ drop 45 degrees in front view, with the elbows slightly forward.
 Body Core preserves source names such as `pelvis`, `upper_arm_l`, `hand_ik_r` and `tag_head`.
 The matcher accepts previous naming conventions through `MakeBoneKey`. The hand attachment
 tags match the older prop tracks. Hand and foot targets follow the limb origins with their
-own bind orientations. The pole and root controls retain authored offsets. Corrective and
-muscle bones are included in the reference and remain optional when filling missing joints.
+own bind orientations. The pole and root controls retain authored offsets. Generate Full Rig fills all 187 reference joints for models and animations. Mixamo leaf
+markers for head, toes and fingertips collapse onto their parents. Extra authored joints
+such as clothing or gear remain after the 187 reference joints.
+
+The mesh keeps its bind pose. Generated twist and corrective bones borrow weight from
+nearby vertices on their anatomical carrier, with four influences per vertex. When slots
+are full, only a smaller related influence under 5% can be folded into the donor. Some
+helpers may receive no weights on sparse meshes. Check the result at deep bends.
+Retarget bakes joint-relative corrections and twist into new clips at source key times.
+These tracks do not respond to later procedural IK changes. Use original takes for older
+conformed animations because Generate skips clips already marked as conformed.
 
 ### Rebuilding the reference
 
@@ -161,8 +170,8 @@ IK targets follow what they follow.
 
 ## Files: in place, with a backup
 
-`RetargetFiles(request, reference, progress)` conforms a character (`.aemodel`) and any number
-of animations (`.aeanim`) where they are; it makes no new files.
+`RetargetFiles(request, reference, progress)` conforms a character (`.asset`) and animations
+(`.acast`) in place and writes the sibling skeleton (`.arig`).
 
 1. Everything is read and conformed in memory first. A character that cannot be conformed (missing,
    static, no hips) stops the run before any file is touched. An animation that cannot be (no
@@ -195,7 +204,7 @@ window:
   it), red (found, broken), grey (missing: Generate adds it). The character's own name shows in
   brackets. Filter by name, or show problems only.
 - **Animations.** Each says whether it will be conformed or why it will be left alone.
-- **Generate Retarget** conforms the character and the animations in place on a worker thread with
+- **Generate Full Rig** conforms the character and the animations in place on a worker thread with
   a progress bar; the originals go to `.retarget-backup/` beside the content folder. **Undo Last**
   puts them back.
 - While the window is open the scene is put aside and the preview takes its place, the way the Entity

@@ -257,10 +257,10 @@ prism::Ref<prism::Widget> EditorRetargetWindow::Build() {
             if (!joint.characterName.empty()) {
                 return joint.characterName;
             }
-            return joint.optional ? std::string("(optional, not made)") : joint.willMake ? std::string("(generated)") : std::string("(none - renamed only)");
+            return joint.willMake ? std::string("(generated)") : std::string("(none - renamed only)");
         }
         if (joint.characterName.empty()) {
-            return joint.optional ? std::string{} : std::string("Rig Brain");
+            return std::string("Full Rig");
         }
         if (joint.byBrain) {
             char text[32];
@@ -276,7 +276,7 @@ prism::Ref<prism::Widget> EditorRetargetWindow::Build() {
         }
         const RetargetJointRow& joint = m_editor.m_retargetWindow->plan.joints[m_boneRows[static_cast<std::size_t>(row)]];
         if (col == 0) {
-            PaintDotCell(c, r, StatusColour(joint.status), text, joint.optional && joint.characterName.empty());
+            PaintDotCell(c, r, StatusColour(joint.status), text, false);
             return;
         }
         const prism::Theme& t = prism::theme();
@@ -338,7 +338,7 @@ prism::Ref<prism::Widget> EditorRetargetWindow::BuildTitleBar() {
     desc.onClose = [this] { m_editor.CloseRetargetWindow(); };
     desc.menus.push_back({"File", [this] {
         std::vector<prism::MenuItem> items;
-        prism::MenuItem generate = prism::MenuItem::Item("Generate Retarget", [this] { static_cast<void>(m_editor.StartRetarget()); }, "",
+        prism::MenuItem generate = prism::MenuItem::Item("Generate Full Rig", [this] { static_cast<void>(m_editor.StartRetarget()); }, "",
                                                          prism::Icon::Play);
         generate.enabled = m_editor.m_retargetWindow.has_value() && m_editor.m_retargetWindow->plan.CanGenerate();
         items.push_back(std::move(generate));
@@ -364,7 +364,7 @@ prism::Ref<prism::Widget> EditorRetargetWindow::BuildTitleBar() {
             prism::MenuItem::Item("Green: found and fine. Yellow: found, look at it. Red: broken. Grey: missing.", {}).disabled(),
             prism::MenuItem::Item("The Source box draws the skeleton the character answers; click a joint to find it everywhere.", {}).disabled(),
             prism::MenuItem::Item("Generate keeps the character's own rest pose: no vertex moves.", {}).disabled(),
-            prism::MenuItem::Item("Missing core bones (root, IK, sockets ...) are made; correctives are optional.", {}).disabled(),
+            prism::MenuItem::Item("Full Rig adds missing joints, redistributes skin weights and bakes corrective motion.", {}).disabled(),
             prism::MenuItem::Item("The Rig Brain finds bones whose names say nothing; every bone takes the engine's name.", {}).disabled()};
     }});
     return BuildEditorHeader(std::move(desc));
@@ -397,7 +397,7 @@ prism::Ref<prism::Widget> EditorRetargetWindow::BuildToolbar() {
     m_legend = prism::make<prism::Label>("", prism::FontRole::Small);
     m_legend->setColor(prism::ThemeColor(&prism::Theme::textDim));
     row->add(m_legend, prism::Slot{1.0F, {}, prism::HAlign::Fill, prism::VAlign::Center});
-    m_generate = prism::make<prism::Button>("Generate Retarget", prism::Icon::Play, prism::ButtonStyle::Primary);
+    m_generate = prism::make<prism::Button>("Generate Full Rig", prism::Icon::Play, prism::ButtonStyle::Primary);
     m_generate->setTooltip("Conform the character and the animations in place (the originals are saved first; Undo Last puts them back)");
     m_generate->onClick = [this] { static_cast<void>(m_editor.StartRetarget()); };
     row->add(m_generate, Centre());
@@ -487,10 +487,10 @@ void EditorRetargetWindow::Refresh() {
         if (m_legend) {
             char text[256];
             if (plan.modelReadable) {
-                std::snprintf(text, sizeof(text), "%zu good    %zu check    %zu broken    %zu missing (%zu made, the rest optional)%s",
+                std::snprintf(text, sizeof(text), "%zu good    %zu check    %zu broken    %zu missing (%zu to generate)%s",
                               plan.Count(Retarget::JointStatus::Good), plan.Count(Retarget::JointStatus::Warning),
                               plan.Count(Retarget::JointStatus::Broken), plan.Count(Retarget::JointStatus::Missing),
-                              plan.missingCore, plan.usedBrain ? "    Rig Brain on" : "    Rig Brain learning...");
+                              plan.bonesToAdd, plan.usedBrain ? "    Rig Brain on" : "    Rig Brain learning...");
             } else {
                 std::snprintf(text, sizeof(text), "%s",
                               window.target.empty() && plan.animations.empty() ? "Pick a character or an animation." : plan.modelError.c_str());
@@ -506,7 +506,7 @@ void EditorRetargetWindow::Refresh() {
         const bool animOnlyOrDone = plan.modelReadable && (plan.model.empty() || plan.CharacterDone());
         const std::string label = animOnlyOrDone
                                       ? (plan.ReadyAnimations() > 0U ? "Retarget Animations" : "Already Retargeted")
-                                      : plan.renameOnly ? "Generate (Rename Only)" : "Generate Retarget";
+                                      : plan.renameOnly ? "Generate (Rename Only)" : "Generate Full Rig";
         if (m_generate->text() != label) {
             m_generate->setText(label);
         }
@@ -514,7 +514,7 @@ void EditorRetargetWindow::Refresh() {
                                    ? "Conforms the listed animations in place to the engine's humanoid skeleton"
                                : plan.CharacterDone() ? "This character is retargeted already: Undo Last, or import it again, to retarget it anew"
                                : plan.renameOnly       ? "The character has every bone, helper and IK target: its bones only take the engine's names"
-                                                       : "Adds the bones the character lacks, then names every bone as the engine's");
+                                                       : "Generate 187 body bones, redistribute skin weights and bake corrective motion");
     }
     if (m_undo) {
         m_undo->setEnabled(!busy && !window.lastBackup.empty());
@@ -596,8 +596,7 @@ void EditorRetargetWindow::RebuildSource(const bool refit) {
         }
         const RetargetJointRow& joint = plan.joints[ref];
         if (joint.characterName.empty()) {
-            return joint.optional   ? "optional - the character has none"
-                   : joint.willMake ? "the character has none - Generate makes it"
+            return joint.willMake ? "the character has none - Generate makes it"
                                     : "the character has none - left out (the rig is all but complete: renamed only)";
         }
         std::string text = "character: " + joint.characterName;
@@ -628,7 +627,7 @@ void EditorRetargetWindow::RebuildSource(const bool refit) {
             joint.colour = colourOf(bone);
             const bool answered = bone < plan.joints.size() && !plan.joints[bone].characterName.empty();
             joint.faint = !answered;
-            joint.hidden = bone < reference.info.size() && reference.info[bone].optional && !answered;
+            joint.hidden = false;
             if (bone < reference.info.size()) {
                 const Retarget::HumanoidBoneKind kind = reference.info[bone].kind;
                 joint.helper = kind == Retarget::HumanoidBoneKind::Root || kind == Retarget::HumanoidBoneKind::IK ||

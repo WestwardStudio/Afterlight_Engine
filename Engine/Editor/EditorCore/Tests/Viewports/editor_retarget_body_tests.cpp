@@ -19,6 +19,8 @@ TEST(RetargetPlanTest, BodyCorePlansModelAndAnimationsTogether) {
     ASSERT_EQ(plan.animations.size(), 1U);
     EXPECT_EQ(plan.animations.front().file, animations.front());
     EXPECT_GT(plan.bonesToAdd, 0U);
+    EXPECT_EQ(plan.bonesToAdd, plan.Count(Retarget::JointStatus::Missing));
+    for (const auto& row : plan.joints) EXPECT_EQ(row.willMake, row.characterName.empty());
     EXPECT_EQ(plan.joints.size(), 187U);
 }
 } // namespace AE::Editor
