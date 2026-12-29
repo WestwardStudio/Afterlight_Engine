@@ -757,6 +757,7 @@ prism::Ref<prism::Widget> EditorEntityEditor::BuildComponents() {
 
     m_components = prism::make<prism::TreeView>();
     m_components->setShowGuides(true);
+    m_components->setObjectColumns(true);
     m_components->onSelect = [this](const std::vector<prism::TreeNode*>& nodes) {
         if (m_syncingSelection || nodes.empty()) {
             return;
@@ -830,6 +831,7 @@ prism::Ref<prism::Widget> EditorEntityEditor::BuildComponents() {
         };
         EditorObjectMenu::Show(m_editor, entity, node, at, hooks);
     };
+    page->add(prism::TreeView::objectColumnHeader());
     auto drop=prism::make<EntityVfxDrop<prism::Border>>();
     drop->setChild(m_components);
     drop->accepts=[this](const std::string& path) {
