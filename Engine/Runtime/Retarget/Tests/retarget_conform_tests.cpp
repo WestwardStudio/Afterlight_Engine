@@ -122,7 +122,8 @@ TEST(RetargetConformTest, ConformSkeleton_FitsTheBonesTheRigLacksToItsOwnLimbs) 
     // IK targets on what they follow; the root on the ground under the hips.
     ExpectNear(fixture.At("IKFoot_L"), fixture.At("Foot_L"), 1e-5F, "ik foot");
     ExpectNear(fixture.At("IKHand_R"), fixture.At("Hand_R"), 1e-5F, "ik hand");
-    ExpectNear(fixture.At("IKFootRoot"), fixture.At("Root"), 1e-5F, "ik root");
+    ExpectNear(fixture.At("IKFootRoot") - fixture.At("Root"),
+               ReferenceAt("IKFootRoot") * fixture.conformed.heightScale, 1e-5F, "ik root");
     const float toe = std::min(fixture.At("Toe_L").y, fixture.At("Foot_L").y);
     EXPECT_NEAR(fixture.At("Root").y, toe - ReferenceAt("Toe_L").y * 1.1F, 5e-3F);
     // Each of the rig's bones moved rigidly into its conformed place.
@@ -162,7 +163,7 @@ TEST(RetargetConformTest, ConformMesh_CarriesTheSkinIntoTheAPoseAndRebindsIt) {
     ASSERT_EQ(mesh.joints.size(), conformed->skeleton.bones.size());
     const std::int32_t upperArm = FindBone(conformed->skeleton, "AE_UpperArm_LE");
     ASSERT_GE(upperArm, 0);
-    EXPECT_EQ(mesh.joints[static_cast<std::size_t>(upperArm)].name, "AE_UpperArm_LE");
+    EXPECT_EQ(mesh.joints[static_cast<std::size_t>(upperArm)].name, "upper_arm_l");
     EXPECT_EQ(mesh.skinningInfluences[0].joints[0], static_cast<std::uint32_t>(upperArm));
 
     // The vertex went down with the arm: still half way along it.
@@ -188,7 +189,7 @@ TEST(RetargetConformTest, ConformClip_KeepsEveryBoneWhereTheClipPutItInTheHumano
     ASSERT_TRUE(result.has_value()) << error;
     ASSERT_EQ(result->bones.size(), fixture.conformed.skeleton.bones.size());
     EXPECT_EQ(result->clipId, "Wave");
-    EXPECT_EQ(result->bones[1].bone, "AE_Hips_CE");
+    EXPECT_EQ(result->bones[1].bone, "pelvis");
 
     for (int frame = 0; frame < 3; ++frame) {
         RetargetSkeleton source = rig.skeleton;
@@ -213,6 +214,17 @@ TEST(RetargetConformTest, ConformClip_KeepsEveryBoneWhereTheClipPutItInTheHumano
         // Added IK targets follow the moving feet and hands.
         ExpectNear(playedWorld[static_cast<std::size_t>(FindBone(played, "IKHand_L"))].position,
                    playedWorld[static_cast<std::size_t>(FindBone(played, "Hand_L"))].position, 1e-4F, "ik hand");
+        // A target follows the limb's motion while preserving its own local frame.
+        const auto hand = static_cast<std::size_t>(FindBone(played, "hand_l"));
+        const auto ik = static_cast<std::size_t>(FindBone(played, "hand_ik_l"));
+        const auto bind = ComputeWorldTransforms(fixture.conformed.skeleton);
+        for (const auto axis : {Vector3{1, 0, 0}, Vector3{0, 1, 0}, Vector3{0, 0, 1}}) {
+            Math::Quaternion inverse{};
+            ASSERT_TRUE(Math::TryInverse(bind[hand].rotation, inverse));
+            const auto local = Math::RotateVector(inverse, Math::RotateVector(bind[ik].rotation, axis));
+            ExpectNear(Math::RotateVector(playedWorld[ik].rotation, axis),
+                       Math::RotateVector(playedWorld[hand].rotation, local), 1e-4F, "IK axis");
+        }
     }
     // A bone that never moves relative to its parent (the head, and the hand riding the forearm)
     // keeps one sample; the bones the clip moves keep all three.
@@ -465,10 +477,10 @@ TEST(RetargetConformTest, ConformSkeleton_MakesOptionalBonesOnlyWhenAsked) {
     const std::optional<ConformedRig> all = ConformSkeleton(rig.skeleton, match, reference, nullptr, ConformOptions{true});
     ASSERT_TRUE(all.has_value());
     EXPECT_EQ(all->skeleton.bones.size(), reference.skeleton.bones.size() + 1U);
-    EXPECT_GE(FindBone(all->skeleton, "UpperArmBicep_L"), 0);
+    EXPECT_GE(FindBone(all->skeleton, "biceps_01_l"), 0);
     const std::optional<ConformedRig> core = ConformSkeleton(rig.skeleton, match, reference);
     ASSERT_TRUE(core.has_value());
-    EXPECT_LT(FindBone(core->skeleton, "UpperArmBicep_L"), 0);
+    EXPECT_LT(FindBone(core->skeleton, "biceps_01_l"), 0);
     // The core still has its twists, IK targets and sockets.
     for (const char* name : {"UpperArmTwist1_L", "IKFoot_L", "IKHand_R", "IKFootRoot", "CenterOfMass", "Root"}) {
         EXPECT_GE(FindBone(core->skeleton, name), 0) << name;

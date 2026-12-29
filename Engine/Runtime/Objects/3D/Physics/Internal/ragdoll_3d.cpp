@@ -27,6 +27,7 @@
 #include "collider_world_aabb_cache.h"
 #include "retarget_humanoid.h"
 #include "retarget_match.h"
+#include "retarget_names.h"
 
 namespace AE::Scene {
 namespace {
@@ -1140,8 +1141,9 @@ void KeepStructuralBodies(std::vector<Candidate>& candidates) {
         if (reference_index < 0 || static_cast<std::size_t>(reference_index) >= reference.info.size()) continue;
         const Retarget::HumanoidBoneKind kind = reference.info[static_cast<std::size_t>(reference_index)].kind;
         if (kind != Retarget::HumanoidBoneKind::Body && kind != Retarget::HumanoidBoneKind::Finger) continue;
+        // The profile uses anatomical words (metacarpal, pinky) independent of FBX spelling.
         const std::string canonicalName =
-            reference.skeleton.bones[static_cast<std::size_t>(reference_index)].name;
+            Retarget::MakeHumanoidBoneName(reference.info[static_cast<std::size_t>(reference_index)].key);
         const std::string lowered = ToLowerAscii(canonicalName);
         // A metacarpal is the palm's own rigid frame: it rides on the hand body.
         if (lowered.find("metacarpal") != std::string::npos) continue;

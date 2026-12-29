@@ -39,7 +39,11 @@ The runtime registry accepts both the short extensions above and the previous lo
 
 ## Humanoid bone names
 
-Afterlight-authored humanoid skeletons use:
+The shipped Body Core reference keeps its original lower-case names with an optional
+`_l` or `_r` suffix. Examples include `root`, `pelvis`, `spine_01`, `upper_arm_l`,
+`hand_ik_r`, `tag_hand_l` and `tag_head`. Roles are stored in the reference metadata.
+
+The generic formatter and older assets use the following prefixes.
 
 | Prefix | Role |
 |---|---|

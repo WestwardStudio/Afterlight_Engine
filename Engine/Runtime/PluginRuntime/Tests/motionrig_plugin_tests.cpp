@@ -761,9 +761,9 @@ TEST_F(MotionRigGraphTest, HandAnchorShoulderAssistUsesTheShippedHumanoidAxesAnd
     }
     Set("shoulder_assist", 1);
     Set("head_aim", 1);
-    Set("aim_y", -1);
-    Set("aim_z", 0);
-    Set("hand", 0, "AE_Hand_LE");
+    Set("aim_y", 0);
+    Set("aim_z", 1);
+    Set("hand", 0, "hand_l");
     Step();
     const auto* instance = dynamic_cast<const Scene::IAnimationExternalNodeInstance*>(graph.nodeStates[2].external.Get());
     ASSERT_NE(instance, nullptr);
@@ -775,8 +775,8 @@ TEST_F(MotionRigGraphTest, HandAnchorShoulderAssistUsesTheShippedHumanoidAxesAnd
         posed.bones[i].rotation = skeleton.pose[i].rotation;
     }
     const auto solved = Retarget::ComputeWorldTransforms(posed);
-    const auto direction = Math::RotateVector(solved[head].rotation, {0,-1,0});
-    const auto expected = Math::RotateVector(desiredGaze, {0,-1,0});
+    const auto direction = Math::RotateVector(solved[head].rotation, {0,0,1});
+    const auto expected = Math::RotateVector(desiredGaze, {0,0,1});
     EXPECT_NEAR(Math::Length(direction - expected), 0.0F, 2e-5F);
     const auto offset = solved[hand].position - solved[head].position;
     EXPECT_GT(Math::Dot(offset, direction), 0.0F);

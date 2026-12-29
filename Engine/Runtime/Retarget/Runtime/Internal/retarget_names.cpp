@@ -248,6 +248,10 @@ std::string MakeBoneKey(const std::string_view rawName) {
     }
     if (lowered == "tag_weapon_left") return "L|prop";
     if (lowered == "tag_weapon_right") return "R|prop";
+    // Body Core keeps the FBX labels. Match older attachment and helper tracks by role.
+    if (lowered == "tag_hand_l") return "L|prop";
+    if (lowered == "tag_hand_r") return "R|prop";
+    if (lowered == "mass_center") return "C|com";
     const bool codJoint = lowered.starts_with("j_");
     // Xsens names its spine after the vertebra it sits at; "L5" is not a left "5".
     if (lowered == "l5" || lowered == "l3" || lowered == "t12" || lowered == "t8") {
@@ -332,6 +336,12 @@ std::string MakeBoneKey(const std::string_view rawName) {
             continue;
         }
         parts.push_back(canonical);
+    }
+    if (parts.size() == 2U && IsFinger(parts.front()) && parts.back() == "meta") {
+        parts.back() = "metacarpal";
+    }
+    if (parts.size() >= 2U && parts.back() == "ik") {
+        std::rotate(parts.begin(), parts.end() - 1, parts.end());
     }
     if (afterlightSide.has_value()) {
         side = *afterlightSide;

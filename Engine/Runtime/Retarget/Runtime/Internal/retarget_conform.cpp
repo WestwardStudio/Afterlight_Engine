@@ -458,7 +458,11 @@ std::optional<ConformedRig> ConformSkeleton(const RetargetSkeleton& rig, const H
         for (std::size_t index = 0U; index < count; ++index) {
             const std::int32_t ref = out.referenceOfBone[index];
             if (ref >= 0 && out.added[index] && reference.info[static_cast<std::size_t>(ref)].follows >= 0) {
-                rest[index] = rest[static_cast<std::size_t>(reference.info[static_cast<std::size_t>(ref)].follows)];
+                // The target shares an origin with its limb, but has its own bind axes.
+                const auto target = static_cast<std::size_t>(reference.info[static_cast<std::size_t>(ref)].follows);
+                const auto offset = Math::Multiply(Inverse(posed[target].rotation), posed[index].rotation);
+                rest[index].position = rest[target].position;
+                rest[index].rotation = Normalized(Math::Multiply(rest[target].rotation, offset));
             }
         }
         out.restSkeleton = SkeletonFromWorld(layout, rest);
@@ -781,6 +785,7 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
         }
     }
     std::vector<std::int32_t> follows(count, -1);
+    std::vector<Math::Quaternion> followOffset(count);
     for (std::size_t index = 0U; index < count && index < conformed.referenceOfBone.size(); ++index) {
         if (const std::int32_t ref = conformed.referenceOfBone[index];
             ref >= 0 && static_cast<std::size_t>(ref) < reference.info.size()) {
@@ -788,6 +793,10 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
             follows[index] = (followed >= 0 && static_cast<std::size_t>(followed) < boneOfReference.size())
                                  ? boneOfReference[static_cast<std::size_t>(followed)]
                                  : -1;
+            if (follows[index] >= 0) {
+                const auto target = static_cast<std::size_t>(follows[index]);
+                followOffset[index] = Math::Multiply(Inverse(conformedRest[target].rotation), conformedRest[index].rotation);
+            }
         }
     }
 
@@ -830,7 +839,8 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
                         continue;
                     }
                     world[index].position = world[static_cast<std::size_t>(follows[index])].position;
-                    world[index].rotation = world[static_cast<std::size_t>(follows[index])].rotation;
+                    world[index].rotation = Normalized(Math::Multiply(
+                        world[static_cast<std::size_t>(follows[index])].rotation, followOffset[index]));
                 } else if (parent >= 0 && static_cast<std::size_t>(parent) < count) {
                     if (!done[static_cast<std::size_t>(parent)]) {
                         continue;

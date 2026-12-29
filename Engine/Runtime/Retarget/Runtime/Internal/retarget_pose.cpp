@@ -85,7 +85,17 @@ Math::Quaternion OrientationOfRig(const std::vector<WorldTransform>& rigWorld,
     if (!hips.has_value() || !top.has_value()) {
         return Math::Quaternion{};
     }
-    const Math::Vector3 up = SnapToAxis(*top - *hips);
+    Math::Vector3 up = SnapToAxis(*top - *hips);
+    // For an off-axis export the head can sit forward of the pelvis even at rest.
+    // Prefer the lower spine when it agrees within five degrees and no axis snapped.
+    if (std::max({std::abs(up.x), std::abs(up.y), std::abs(up.z)}) < kAxisSnapCosine) {
+        if (const auto spine = positionOf("C|spine 1"); spine && Math::Length(*spine - *hips) > 1e-6F) {
+            const auto base = Math::Normalize(*spine - *hips);
+            if (Math::Dot(base, up) > 0.9961947F) {
+                up = base;
+            }
+        }
+    }
     if (!(Math::Length(up) > 1e-6F)) {
         return Math::Quaternion{};
     }

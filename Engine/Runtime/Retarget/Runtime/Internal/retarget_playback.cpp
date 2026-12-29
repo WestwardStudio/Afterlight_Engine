@@ -58,6 +58,7 @@ struct World final {
 
 struct HumanoidLabel final {
     std::string_view canonical;
+    std::string prefixed;
     std::string legacy;
 };
 
@@ -72,6 +73,7 @@ struct HumanoidLabel final {
                 const auto index = static_cast<std::size_t>(bone - reference.info.begin());
                 result[role].canonical = reference.skeleton.bones[index].name;
             }
+            result[role].prefixed = MakeAfterlightBoneName(keys[role]);
             result[role].legacy = MakeHumanoidBoneName(keys[role]);
         }
         return result;
@@ -84,6 +86,9 @@ struct HumanoidLabel final {
         std::ranges::find(skeleton, label.canonical, &RestBoneView::name);
     auto found = canonical;
     if (found == skeleton.end()) {
+        found = std::ranges::find(skeleton, label.prefixed, &RestBoneView::name);
+    }
+    if (found == skeleton.end()) {
         found = std::ranges::find(skeleton, label.legacy, &RestBoneView::name);
     }
     return found == skeleton.end() ? skeleton.size() : static_cast<std::size_t>(found - skeleton.begin());
@@ -93,7 +98,7 @@ struct HumanoidLabel final {
 
 float ConformedHipsHeight(const std::span<const RestBoneView> skeleton) {
     Math::Vector3 hips{};
-    // Current conformed assets use AE labels; existing saved clips can still carry legacy labels.
+    // Body Core, prefixed AE assets and older PascalCase clips can each supply the rest pose.
     // Prefer the canonical label and avoid allocating normalized names on the playback path.
     const auto& labels = GroundingLabels();
     const std::size_t hipsIndex = IndexOf(skeleton, labels.front());

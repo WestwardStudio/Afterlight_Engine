@@ -118,6 +118,8 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsTheModelAndEveryAnimationInPlace) 
     const HumanoidReference& reference = GetHumanoidReference();
     EXPECT_EQ(mesh.joints.size(),
               static_cast<std::size_t>(std::ranges::count_if(reference.info, [](const HumanoidBoneInfo& info) { return !info.optional; })) + 1U);
+    EXPECT_TRUE(std::ranges::any_of(mesh.joints, [](const auto& joint) { return joint.name == "HeadTop_End"; }));
+    EXPECT_TRUE(std::ranges::any_of(mesh.joints, [](const auto& joint) { return joint.name == "tag_head"; }));
     // The character keeps its own rest pose: not one vertex moved.
     const Asset::MeshAsset original = MakeMesh(fixture.rig);
     ASSERT_EQ(mesh.vertices.size(), original.vertices.size());
@@ -127,7 +129,7 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsTheModelAndEveryAnimationInPlace) 
         EXPECT_EQ(mesh.vertices[vertex].position.z, original.vertices[vertex].position.z);
     }
     EXPECT_EQ(result.meshDistortion.maximumEdgeChange, 0.0F);
-    EXPECT_EQ(mesh.joints[1].name, "AE_Hips_CE");
+    EXPECT_EQ(mesh.joints[1].name, "pelvis");
 
     for (const fs::path& path : fixture.request.animations) {
         Asset::AnimationClipAsset clip;
@@ -135,7 +137,7 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsTheModelAndEveryAnimationInPlace) 
         EXPECT_TRUE(clip.conformed);
         EXPECT_EQ(clip.bones.size(), mesh.joints.size());
         EXPECT_EQ(clip.rest.size(), mesh.joints.size());
-        EXPECT_EQ(clip.bones[1].bone, "AE_Hips_CE");
+        EXPECT_EQ(clip.bones[1].bone, "pelvis");
         EXPECT_EQ(clip.clipId, path.stem().string());
     }
 }
@@ -157,7 +159,7 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsTheMeshNodesPublishedBesideTheChar
         ASSERT_TRUE(Asset::LoadMeshAsset(path, part));
         ASSERT_TRUE(Asset::IsMeshSkinningDataValid(part));
         ASSERT_EQ(part.joints.size(), model.joints.size()) << "a mesh node binds to the same conformed skeleton";
-        EXPECT_EQ(part.joints[1].name, "AE_Hips_CE");
+        EXPECT_EQ(part.joints[1].name, "pelvis");
     }
 }
 
@@ -262,7 +264,7 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsFiftyEmbeddedAnimationsInOneWriteA
         EXPECT_EQ(afterTakes[i].clipId, "Anim_" + std::to_string(i));
         EXPECT_TRUE(afterTakes[i].conformed);
         EXPECT_FALSE(afterTakes[i].bones.empty());
-        EXPECT_EQ(afterTakes[i].bones[1].bone, "AE_Hips_CE");
+        EXPECT_EQ(afterTakes[i].bones[1].bone, "pelvis");
     }
 
     // Sibling .arig was created in the A-pose.

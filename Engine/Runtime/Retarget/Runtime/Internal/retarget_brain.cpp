@@ -1015,6 +1015,11 @@ HumanoidMatch MatchHumanoidWithBrain(const RetargetSkeleton& rig, const Humanoid
             continue;
         }
         const auto ref = static_cast<std::size_t>(guess.reference);
+        // A terminal joint such as HeadTop_End can share the shape of tag_head.
+        // Attachment semantics require a name match, never a shape-only guess.
+        if (reference.info[ref].kind == HumanoidBoneKind::Socket) {
+            continue;
+        }
         if (match.joints[ref].bone >= 0 || !agrees(ref, static_cast<std::int32_t>(bone))) {
             continue;   // the names already found it, or it would sit in the wrong place
         }

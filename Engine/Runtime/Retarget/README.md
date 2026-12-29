@@ -12,7 +12,7 @@ Retarget/
     Expose/    public headers (ae/retarget/...)
     Internal/  implementation
     Data/      humanoid_reference.json, embedded into the library at build time
-    Tools/     ae_retarget_make_reference, which rebuilds the JSON from a source rig
+    Tools/     ae_retarget_make_reference, for generating a generic reference from other rigs
   Editor/    the Retarget window (its code lives in Engine/Editor/EditorCore: editor_retarget_*)
 ```
 
@@ -26,56 +26,33 @@ the editor.
 
 ## The humanoid
 
-162 bones, in metres, +Y up, facing +Z with its left side toward +X. The root is on the ground at
-the origin. The structure covers:
+The shipped body reference comes from `Afterlight_Body_Core.fbx` (187 bones, 85 mirrored
+pairs). It uses metres, +Y up, +Z forward and +X toward character left. The root is at the
+origin. The pelvis is 0.94 m above the root and 0.915 m above the toe joints. The upper arms
+drop 45 degrees in front view, with the elbows slightly forward.
 
-- the body: Hips, Spine1-5, Neck1-2, Head, clavicles, arms, legs, feet, toes;
-- fingers with metacarpals;
-- twist bones;
-- corrective and muscle helpers;
-- IK targets (IKFootRoot, IKFoot_L/R, IKHandRoot, IKHandProp, IKHand_L/R);
-- sockets (Prop_L/R, Mount, CenterOfMass, Interaction).
-
-Canonical Afterlight names use `AE_`, `AES_`, `AEI_`, or `AEH_` role prefixes and `_CE`, `_LE`, or `_RE` side tokens, for example `AE_UpperArm_LE` and `AEH_UpperArmTwist1_LE`. Imported rig names remain unchanged and are mapped through `MakeBoneKey()`.
-
-The rest pose is an A-pose, defined exactly, so every conformed rig means the same thing by "rest":
-
-| Part | Rest |
-|---|---|
-| Hips, spine, neck | Straight up. |
-| Head | Level, looking along +Z. |
-| Arms | 45 degrees below level and straight to the fingertips. Each elbow's bend axis lies across the arm so that it bends toward +Z. |
-| Palms | Toward the body, thumb side forward: the knuckle line runs along +Z. |
-| Legs | Straight down. |
-| Feet | As they stood on the ground: flat, toes ahead and turned out a little. |
-| IK bones | Exactly on the bones they follow. |
-
-`Test/Retarget/retarget_humanoid_ae_tests.cpp` checks all of this against the shipped JSON:
-
-- directions to 1e-4;
-- palms;
-- a level head;
-- toes ahead of the heels;
-- IK placement;
-- left/right mirror to 1 cm.
-
-The largest left/right difference is 9 mm, on the ankle helpers. It comes from the source rig's
-own helper placement, not from the pose.
+Body Core preserves source names such as `pelvis`, `upper_arm_l`, `hand_ik_r` and `tag_head`.
+The matcher accepts previous naming conventions through `MakeBoneKey`. The hand attachment
+tags match the older prop tracks. Hand and foot targets follow the limb origins with their
+own bind orientations. The pole and root controls retain authored offsets. Corrective and
+muscle bones are included in the reference and remain optional when filling missing joints.
+The FPS reference is a separate asset.
 
 ### Rebuilding the reference
 
-The JSON is generated, not hand-written. The source rig (an FBX) is kept outside the repository:
+Run Blender 4.3.2 from the repository root with the original FBX kept outside the checkout.
+The first command writes the JSON. The second checks the existing JSON without writing.
 
-```
-build/Engine/Runtime/Retarget/Runtime/ae_retarget_make_reference <source.fbx> \
-    Engine/Runtime/Retarget/Runtime/Data/humanoid_reference.json --report > report.tsv
+```sh
+blender -b --factory-startup --python-exit-code 1 -P Engine/Tools/Retarget/bake_body_core.py -- /path/to/Afterlight_Body_Core.fbx
+blender -b --factory-startup --python-exit-code 1 -P Engine/Tools/Retarget/bake_body_core.py -- /path/to/Afterlight_Body_Core.fbx --check
 ```
 
-- `BuildHumanoidReference` renames every bone through its key, poses it as described above, and
-  refuses a rig that does not face +Z or has no hips.
-- `--report` prints every bone before and after: world position, rotation and length to its
-  parent. Check it before committing a new reference. Only the hips (set on the ground) and the
-  IK bones (moved onto what they follow) may change length.
+The bake maps Blender world coordinates (x, y, z) to (x, z, -y) once, then computes
+parent-relative transforms. Verification reconstructs every world origin and all three axes
+from the stored XYZW quaternions. It also checks names, parent order, roles and targets.
+The generic `BuildHumanoidReference` tool renames and reposes arbitrary rigs, so it would
+change the authored frames of this asset.
 
 ## Rigs from other tools
 

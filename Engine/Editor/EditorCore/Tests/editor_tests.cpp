@@ -5432,7 +5432,7 @@ TEST(EditorTest, RetargetPreview_PutsTheSceneAsideAndBringsItBack) {
         const Scene::Entity humanoid = EditorAccess::GetRetargetSourceSkeleton(editor);
         ASSERT_NE(humanoid, Scene::kInvalidEntity);
         const auto& bones = entityManager.GetComponent<Scene::Skeleton3DComponent>(humanoid).bones;
-        EXPECT_EQ(bones.size(), 162U);
+        EXPECT_EQ(bones.size(), 187U);
         EXPECT_EQ(EditorAccess::GetRetargetSourceColourCount(editor), bones.size());
         // A rebuild replaces the world, it does not pile a second one on.
         EditorAccess::RebuildRetargetPreview(editor, RetargetPlan{}, {});

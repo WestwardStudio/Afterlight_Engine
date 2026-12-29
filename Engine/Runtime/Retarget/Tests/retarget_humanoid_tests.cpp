@@ -215,30 +215,29 @@ TEST(RetargetHumanoidTest, WriteAndParseHumanoidReference_RoundTrip) {
 // The reference the engine ships, checked number by number: the pose every rig is conformed to.
 TEST(RetargetHumanoidTest, GetHumanoidReference_IsASymmetricAPoseStandingOnTheGround) {
     const HumanoidReference& reference = GetHumanoidReference();
-    ASSERT_EQ(reference.skeleton.bones.size(), 162U);
+    ASSERT_EQ(reference.skeleton.bones.size(), 187U);
     ASSERT_TRUE(IsRetargetSkeletonValid(reference.skeleton));
-    EXPECT_EQ(reference.skeleton.bones[0].name, "AE_Root_CE");
-    EXPECT_NEAR(reference.hipsHeight, 0.954F, 0.01F);
+    EXPECT_EQ(reference.skeleton.bones[0].name, "root");
+    EXPECT_NEAR(reference.hipsHeight, 0.915F, 1e-5F);
     const std::vector<WorldTransform> world = ComputeWorldTransforms(reference.skeleton);
     ExpectNear(world[0].position, {}, 1e-6F, "root");
 
     ExpectNear(Direction(reference, world, "Hips", "Spine1"), {0.0F, 1.0F, 0.0F}, 1e-4F, "hips");
     ExpectNear(Direction(reference, world, "Spine5", "Neck1"), {0.0F, 1.0F, 0.0F}, 1e-4F, "chest");
     ExpectNear(Direction(reference, world, "Neck2", "Head"), {0.0F, 1.0F, 0.0F}, 1e-4F, "neck");
-    // The A-pose measured from a production rig: the upper arms about 55 degrees below level, the
-    // elbows bent forward, the legs a little apart.
+    // Body Core has a 45 degree arm drop in front view and a relaxed forward bend.
     for (const auto& [side, x] : {std::pair{std::string{"_L"}, 1.0F}, std::pair{std::string{"_R"}, -1.0F}}) {
         const Vector3 upper = Direction(reference, world, "UpperArm" + side, "ForeArm" + side);
-        ExpectNear(upper, Math::Normalize(Vector3{0.576F * x, -0.817F, 0.023F}), 2e-3F, "upper arm" + side);
+        ExpectNear(upper, Math::Normalize(Vector3{0.704416F * x, -0.704416F, 0.087156F}), 2e-3F, "upper arm" + side);
         const float below = std::atan2(-upper.y, std::abs(upper.x)) * 57.29578F;
-        EXPECT_GT(below, 54.0F) << side;
-        EXPECT_LT(below, 56.0F) << side;
+        EXPECT_GT(below, 44.99F) << side;
+        EXPECT_LT(below, 45.01F) << side;
         ExpectNear(Direction(reference, world, "ForeArm" + side, "Hand" + side),
-                   Math::Normalize(Vector3{0.468F * x, -0.603F, 0.646F}), 2e-3F, "forearm" + side);
+                   Math::Normalize(Vector3{0.683013F * x, -0.683013F, 0.258819F}), 2e-3F, "forearm" + side);
         ExpectNear(Direction(reference, world, "Thigh" + side, "Shin" + side),
-                   Math::Normalize(Vector3{0.055F * x, -0.999F, 0.001F}), 2e-3F, "thigh" + side);
+                   Math::Normalize(Vector3{0.F, -0.99905F, 0.043619F}), 2e-3F, "thigh" + side);
         ExpectNear(Direction(reference, world, "Shin" + side, "Foot" + side),
-                   Math::Normalize(Vector3{0.042F * x, -0.996F, -0.085F}), 2e-3F, "shin" + side);
+                   Math::Normalize(Vector3{0.F, -0.99905F, -0.043619F}), 2e-3F, "shin" + side);
         // The palm faces the body, the thumb side forward.
         const Vector3 knuckles = PositionOf(reference, world, "Index1" + side) - PositionOf(reference, world, "Pinky1" + side);
         EXPECT_GT(knuckles.z, 0.0F) << "index ahead of pinky" + side;
@@ -265,21 +264,21 @@ TEST(RetargetHumanoidTest, GetHumanoidReference_IsASymmetricAPoseStandingOnTheGr
     }
     EXPECT_NEAR(up, 1.0F, 1e-4F);
 
-    // Left and right mirror each other; the few millimetres left are the source's own helpers.
+    // Check every mirrored Body Core pair.
     std::size_t mirroredPairs = 0U;
     for (std::size_t index = 0U; index < reference.skeleton.bones.size(); ++index) {
         const std::string& name = reference.skeleton.bones[index].name;
-        if (!name.ends_with("_LE")) {
+        if (!name.ends_with("_l")) {
             continue;
         }
-        const std::int32_t right = FindBone(reference.skeleton, name.substr(0U, name.size() - 3U) + "_RE");
+        const std::int32_t right = FindBone(reference.skeleton, name.substr(0U, name.size() - 2U) + "_r");
         ASSERT_GE(right, 0) << name;
         const Vector3 left = world[index].position;
         const Vector3 mirrored = world[static_cast<std::size_t>(right)].position;
-        ExpectNear({-left.x, left.y, left.z}, mirrored, 0.01F, name);
+        ExpectNear({-left.x, left.y, left.z}, mirrored, 1e-4F, name);
         ++mirroredPairs;
     }
-    EXPECT_EQ(mirroredPairs, 73U) << "the shipped rig's complete left/right pairs were checked";
+    EXPECT_EQ(mirroredPairs, 85U) << "the shipped rig's complete left/right pairs were checked";
     // IK bones rest on the bones they follow.
     for (std::size_t index = 0U; index < reference.info.size(); ++index) {
         if (const std::int32_t follows = reference.info[index].follows; follows >= 0) {

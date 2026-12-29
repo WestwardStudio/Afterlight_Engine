@@ -47,6 +47,9 @@ protected:
     Asset::AnimationClipAsset clip;
     int hips{}, chest{}, thigh{};
 
+    static std::int32_t BodyRole(std::string_view role) {
+        return Retarget::FindBone(Retarget::GetHumanoidReference().skeleton, std::string(role));
+    }
     void SetUp() override {
         ASSERT_TRUE(services.Register(AE_SERVICE_GRAPH, GraphServiceTable(), AE_CAPABILITY_RUNTIME_GRAPH));
         const auto loaded = host.Load(AE_POSEWARPING_LIBRARY_PATH);
@@ -72,17 +75,17 @@ protected:
             first.pose.scale = b.localScale;
             auto last = first;
             last.timeSeconds = clip.durationSeconds;
-            if (b.name == "AE_Root_CE") last.pose.position.z += 2.0F;
-            if (b.name == "AE_Thigh_LE" || b.name == "AE_Thigh_RE") {
+            if (b.name == "root") last.pose.position.z += 2.0F;
+            if (b.name == "thigh_l" || b.name == "thigh_r") {
                 Math::Quaternion swing;
-                ASSERT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, b.name == "AE_Thigh_LE" ? 0.45F : -0.45F, swing));
+                ASSERT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, b.name == "thigh_l" ? 0.45F : -0.45F, swing));
                 last.pose.rotation = Math::Multiply(first.pose.rotation, swing);
             }
             clip.bones.push_back({b.name, {first, last}});
         }
         unwarped = skeleton;
         mixer.rootMotion = Scene::AnimationRootMotionMode::ApplyToTarget;
-        mixer.rootMotionBone = "AE_Root_CE";
+        mixer.rootMotionBone = "root";
 
         graph.nodes.resize(3);
         graph.nodes[0].id = 1;
@@ -94,6 +97,8 @@ protected:
         graph.nodes[1].loop = false;
         graph.nodes[2].id = 3;
         ASSERT_TRUE(Scene::InitializeAnimationExternalNode(graph.nodes[2], kNode));
+        Set("pelvis", 0.F, skeleton.bones[hips].name);
+        Set("chest", 0.F, skeleton.bones[chest].name);
         ASSERT_EQ(graph.nodes[2].inputs.size(), 1U);
         graph.nodes[2].inputs = {2};
         ASSERT_TRUE(Scene::ValidateAnimationExternalNode(graph.nodes[2]).empty());
@@ -233,21 +238,21 @@ TEST_F(PoseWarpingGraphTest, BadMappingsPassThroughAndRetargetedRolesMapWithQuic
     ASSERT_NE(type, nullptr);
     std::vector<Scene::AnimationSetupBone> setupBones;
     for (const auto& b : skeleton.bones) setupBones.push_back({b.name, b.parentIndex, {}, {}});
-    const Scene::AnimationSetupRig rig{setupBones, {}};
+    const Scene::AnimationSetupRig rig{setupBones, BodyRole};
     const auto plan = type->QuickSetup(rig, Scene::AnimationSetupAction::Stance);
     ASSERT_EQ(plan.values.size(), 2U);
-    EXPECT_EQ(plan.values[0].text, "AE_Hips_CE");
-    EXPECT_EQ(plan.values[1].text, "AE_Spine5_CE");
+    EXPECT_EQ(plan.values[0].text, "pelvis");
+    EXPECT_EQ(plan.values[1].text, "spine_05");
     Set("target_heading", 40.F);
-    Set("pelvis", 0.F, "AE_Root_CE");
+    Set("pelvis", 0.F, "root");
     Step(0.1F);
     EXPECT_TRUE(SamePose());
-    Set("pelvis", 0.F, "AE_Hips_CE");
+    Set("pelvis", 0.F, plan.values[0].text);
     Set("chest", 0.F, "missing");
     Step(0.1F);
     EXPECT_TRUE(SamePose());
 
-    Set("chest", 0.F, "AE_Spine5_CE");
+    Set("chest", 0.F, plan.values[1].text);
     Step(0.1F);
     EXPECT_FALSE(SamePose());
     EXPECT_TRUE(host.Unload("ae.posewarping"));
@@ -268,6 +273,9 @@ protected:
         graph.nodes[2] = {};
         graph.nodes[2].id = 3;
         ASSERT_TRUE(Scene::InitializeAnimationExternalNode(graph.nodes[2], kLean));
+        Set("hips", 0.F, skeleton.bones[hips].name);
+        Set("spine", 0.F, skeleton.bones[spine].name);
+        Set("chest", 0.F, skeleton.bones[chest].name);
         graph.nodes[2].inputs = {2};
         ASSERT_TRUE(Scene::ValidateAnimationExternalNode(graph.nodes[2]).empty());
         graph.parameters = {{"Acceleration", Scene::AnimationParameterType::Vector3, 0.F, {8,0,0}}};
@@ -704,11 +712,12 @@ TEST_F(StrideWarpGraphTest, QuickSetupBindsTheWeightedFeetOnTheShippedHumanoid) 
     ASSERT_NE(type,nullptr);
     std::vector<Scene::AnimationSetupBone> bones;
     for (const auto& bone : skeleton.bones) bones.push_back({bone.name,bone.parentIndex,{},{}});
-    const Scene::AnimationSetupRig rig{bones,{}};
+    const Scene::AnimationSetupRig rig{bones, BodyRole};
     const auto plan = type->QuickSetup(rig, Scene::AnimationSetupAction::Stance);
     ASSERT_EQ(plan.values.size(),6U) << plan.message;
-    EXPECT_EQ(plan.values[2].text,"AE_Foot_LE");
-    EXPECT_EQ(plan.values[5].text,"AE_Foot_RE");
+    EXPECT_EQ(plan.values[2].text,"foot_l");
+    EXPECT_EQ(plan.values[5].text,"foot_r");
+    for (const auto& v : plan.values) Set(v.name.c_str(), 0.F, v.text);
     Set("stride_scale",.65F);
     Set("blend_rate",0.F);
     Step(.6F);

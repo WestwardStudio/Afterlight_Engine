@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -239,21 +240,16 @@ TEST(RetargetNamesTest, MakeHumanoidBoneName_SpellsKeysInPascalCaseWithASideSuff
 TEST(RetargetNamesTest, EveryReferenceNameKeysBackToItself) {
     const HumanoidReference& reference = GetHumanoidReference();
     ASSERT_FALSE(reference.skeleton.bones.empty());
+    std::unordered_set<std::string> keys;
     for (std::size_t index = 0U; index < reference.skeleton.bones.size(); ++index) {
         const std::string& name = reference.skeleton.bones[index].name;
         EXPECT_EQ(MakeBoneKey(name), reference.info[index].key) << name;
-        AfterlightBoneRole role = AfterlightBoneRole::Normal;
-        switch (reference.info[index].kind) {
-            case HumanoidBoneKind::IK: role = AfterlightBoneRole::IK; break;
-            case HumanoidBoneKind::Socket: role = AfterlightBoneRole::Socket; break;
-            case HumanoidBoneKind::Twist:
-            case HumanoidBoneKind::Corrective: role = AfterlightBoneRole::Helper; break;
-            case HumanoidBoneKind::Root:
-            case HumanoidBoneKind::Body:
-            case HumanoidBoneKind::Finger: role = AfterlightBoneRole::Normal; break;
-        }
-        EXPECT_EQ(MakeAfterlightBoneName(reference.info[index].key, role), name) << name;
+        EXPECT_TRUE(keys.insert(reference.info[index].key).second) << name;
+        EXPECT_EQ(name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_"), std::string::npos) << name;
     }
+    ExpectKeys({{"pelvis", "C|hips"}, {"upper_arm_l", "L|upperarm"}, {"little_meta_r", "R|pinky metacarpal"},
+                {"tag_hand_l", "L|prop"}, {"tag_head", "C|tag head"}, {"foot_ik_r", "R|ik foot"},
+                {"hand_root_ik", "C|ik hand root"}, {"mass_center", "C|com"}});
 }
 
 TEST(RetargetNamesTest, MakeBoneKey_ReadsAfterlightRoleAndSideMarkers) {
