@@ -53,7 +53,6 @@ constexpr float kRow = 25.0F;
 [[nodiscard]] std::size_t BodyRows(const Kind kind) noexcept {
     switch (kind) {
         case Kind::Output: return 0U;
-        case Kind::BodyStabilizer: return 6U;
         case Kind::Slot: return 2U;
         case Kind::StateMachine: return 3U;
         case Kind::BlendSpace1D: return 3U;
@@ -186,7 +185,6 @@ float EditorAnimGraphPanel::BodyHeight(const Node& node, bool* hasSettings) {
     if (node.kind == Kind::LookAt) {
         rows += std::clamp(node.bones.size(), std::size_t{1}, std::size_t{9});
     }
-    if (node.kind == Kind::BodyStabilizer && node.stabilizerArmChain) rows += 3U;
     if (hasSettings) *hasSettings = rows > (node.kind == Kind::External ? 1U : 0U);
     return rows == 0U ? 0.0F : static_cast<float>(rows) * kRow + 8.0F;
 }
@@ -243,10 +241,6 @@ std::string EditorAnimGraphPanel::Summary(const Node& node) {
             }
             return node.externalType;
         }
-        case Kind::BodyStabilizer:
-            if (!node.stabilizerEnabled) return "Bypassed";
-            if (node.stabilizerArmChain) return "Arm chains";
-            return std::to_string(node.bones.size()) + " selected bones";
         case Kind::Output: return {};
     }
     return {};
@@ -570,78 +564,6 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
     };
 
     switch (node.kind) {
-        case Kind::BodyStabilizer: {
-            body->add(Row("Enabled", check("Smooth pose", node.stabilizerEnabled,
-                [](Node& n, bool enabled) { n.stabilizerEnabled = enabled; })));
-            body->add(Row("Strength", valueSlider(0.0F, 1.0F, node.value, node.alphaParameter, false)));
-            body->add(Row("Half-life", number(node.smoothingSeconds, 0.01F, 0.0F, 2.0F, " s",
-                [](Node& n, float value) { n.smoothingSeconds = value; })));
-            body->add(Row("Max angle", number(node.clampDegrees, 1.0F, 0.0F, 90.0F, " deg",
-                [](Node& n, float value) { n.clampDegrees = value; })));
-            const auto& em = m_editor.m_services->GetEntityManager();
-            std::vector<std::string> names;
-            if (m_view.skeleton != Scene::kInvalidEntity && em.HasComponent<Scene::Skeleton3DComponent>(m_view.skeleton)) {
-                for (const auto& bone : em.GetComponent<Scene::Skeleton3DComponent>(m_view.skeleton).bones)
-                    if (bone.parentIndex >= 0) names.push_back(bone.name);
-            }
-            auto mode = check("Arm chains", node.stabilizerArmChain,
-                [](Node& n, bool enabled) { n.stabilizerArmChain = enabled; });
-            mode->setTooltip("Smooth explicit arm chains in the locomotion pose before adding an independent authored gesture layer. Off keeps selected-bones mode.");
-            body->add(Row("Mode", mode));
-            if (node.stabilizerArmChain) {
-                static constexpr const char* kLabels[] = {"L shoulder", "L hand", "R shoulder", "R hand"};
-                for (std::size_t slot = 0U; slot < node.stabilizerArmBones.size(); ++slot) {
-                    const auto& current = node.stabilizerArmBones[slot];
-                    const bool missing = !current.empty() && std::ranges::find(names, current) == names.end();
-                    auto button = prism::make<prism::Button>(current.empty() ? "(none)" : current + (missing ? " (missing)" : ""),
-                        prism::Icon::None, prism::ButtonStyle::Default);
-                    button->setTooltip(slot % 2U == 0U ? "Shoulder ancestor of the corresponding hand." : "Hand descendant of the corresponding shoulder; the authored child pose is preserved.");
-                    std::weak_ptr<prism::Button> weak = button;
-                    button->onClick = [this, id, slot, names, current, missing, weak] {
-                        if (auto anchor = weak.lock()) {
-                            const auto pick = [this, id, slot](std::string name) {
-                                EditNode(id, [slot, name = std::move(name)](Node& n) { n.stabilizerArmBones[slot] = name; });
-                            };
-                            std::vector<prism::MenuItem> items;
-                            items.push_back(prism::MenuItem::Check("(none)", current.empty(), [pick] { pick({}); }));
-                            for (const auto& name : names)
-                                items.push_back(prism::MenuItem::Check(name, name == current, [pick, name] { pick(name); }));
-                            if (missing) items.push_back(prism::MenuItem::Header("Missing bone: " + current));
-                            prism::showSearchMenu(std::move(items), anchor->rect(), prism::PopupPlacement::Below, "Search bones...");
-                        }
-                    };
-                    body->add(Row(kLabels[slot], button, 84.0F));
-                }
-                break;
-            }
-            for (const auto& name : node.bones)
-                if (std::ranges::find(names, name) == names.end()) names.push_back(name);
-            auto picker = prism::make<prism::Button>(std::to_string(node.bones.size()) + " selected",
-                prism::Icon::None, prism::ButtonStyle::Default);
-            picker->setTooltip("Select exact bones to smooth. Other pose channels and root motion stay intact.");
-            std::weak_ptr<prism::Button> weak = picker;
-            picker->onClick = [this, id, names = std::move(names), selection = node.bones, weak] {
-                if (auto anchor = weak.lock()) {
-                    std::vector<prism::MenuItem> items;
-                    items.push_back(prism::MenuItem::Item("Clear selection", [this, id] {
-                        EditNode(id, [](Node& n) { n.bones.clear(); });
-                    }));
-                    for (const auto& name : names) {
-                        const bool selected = std::ranges::find(selection, name) != selection.end();
-                        items.push_back(prism::MenuItem::Check(name, selected, [this, id, name] {
-                            EditNode(id, [&name](Node& n) {
-                                const auto found = std::ranges::find(n.bones, name);
-                                if (found != n.bones.end()) n.bones.erase(found);
-                                else if (n.bones.size() < Scene::kMaximumAnimationLayerBones) n.bones.push_back(name);
-                            });
-                        }));
-                    }
-                    prism::showSearchMenu(std::move(items), anchor->rect(), prism::PopupPlacement::Below, "Search bones...");
-                }
-            };
-            body->add(Row("Bones", picker));
-            break;
-        }
         case Kind::Output: break;
         case Kind::Clip: {
             const std::vector<Asset::AssetGuid> clips = ClipChoices();

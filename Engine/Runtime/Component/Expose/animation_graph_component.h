@@ -13,7 +13,6 @@
 #include "animation_external_instance.h"
 #include "asset_guid.h"
 #include "entity.h"
-#include "animation_pose_smoothing.h"
 #include "quaternion.h"
 #include "vector2.h"
 #include "vector3.h"
@@ -102,10 +101,7 @@ enum class AnimationGraphNodeKind : std::uint8_t {
     /// type either supplies playback (no inputs) or modifies one input pose. A missing modifier passes its input
     /// through; a missing playback source shows no pose (see animation_external_node.h).
     External,
-    // The retired graph node value is reserved for serialized graph compatibility.
-    /// Temporally smooths explicitly selected local bone rotations while retaining the input pose.
-    BodyStabilizer = External + 2,
-    // External + 3 is retired. Reserve it for loading old graphs.
+    // External + 1 through External + 3 are reserved for retired serialized nodes.
 };
 
 /// Where a Two Bone IK's effector or a Look At's target comes from.
@@ -452,14 +448,6 @@ struct AnimationGraphNode final {
     float shoulderYawLimit = 35.0F;
     float shoulderPitchLimit = 55.0F;
     float shoulderSmoothness = 0.12F;
-    /// BodyStabilizer uses value/alphaParameter as strength, smoothingSeconds as half-life,
-    /// clampDegrees as the maximum angular correction, and bones as an explicit selection.
-    bool stabilizerEnabled = true;
-    /// Optional proximal-only arm chain correction in skeleton component space.
-    /// Explicit locomotion input only; overlay unrelated authored gesture layers downstream.
-    bool stabilizerArmChain = false;
-    /// Left shoulder/end, right shoulder/end. Either pair may be entirely blank.
-    std::array<std::string, 4> stabilizerArmBones{};
     /// TwoBoneIK / ModifyBone / LookAt: a Float parameter for the alpha, instead of `value`.
     std::string alphaParameter;
     /// BlendByBool: seconds to fade back to the second input when the Bool turns false.
@@ -508,14 +496,6 @@ struct AnimationExternalPlayback final {
     bool plantedSettle = false;
     bool keepSettleFacing = false;
     [[nodiscard]] bool operator==(const AnimationExternalPlayback&) const = default;
-};
-
-struct AnimationStabilizedBoneState final {
-    std::string name;
-    std::uint32_t index = 0;
-    Math::Quaternion restRotation{};
-    Math::Quaternion filtered{};
-    [[nodiscard]] bool operator==(const AnimationStabilizedBoneState&) const = default;
 };
 
 /// What a node remembers between steps. Kept beside the graph, index for index, and rebuilt
@@ -600,14 +580,6 @@ struct AnimationGraphNodeState final {
     float externalFadeSeconds = 0.0F;
 
     AnimationLookAtSteeringState lookAtSteering;
-    std::vector<AnimationStabilizedBoneState> stabilizedBones;
-    std::vector<std::string> stabilizerSelection;
-    bool stabilizerArmChain = false;
-    std::array<std::string, 4> stabilizerArmBones{};
-    std::array<std::size_t, 4> stabilizerArmIndices{};
-    std::vector<std::pair<std::size_t, std::int32_t>> stabilizerArmTopology;
-    std::size_t stabilizerSkeletonSize = 0U;
-    std::string stabilizerSkeletonAsset;
     std::array<Math::Vector2, 2> shoulderFollowAngles{};
     std::array<std::string, 2> shoulderFollowNames{};
     bool rootWarpAligned = false;

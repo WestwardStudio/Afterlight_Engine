@@ -53,7 +53,6 @@ struct InputRule final {
         case Kind::TwoBoneIK:
         case Kind::ModifyBone:
         case Kind::LookAt:
-        case Kind::BodyStabilizer:
             return {1U, false};
         case Kind::BlendByBool:
             return {2U, false};
@@ -85,7 +84,6 @@ struct InputRule final {
         case Kind::SavePose: return "SavePose";
         case Kind::UsePose: return "UsePose";
         case Kind::External: return "External";
-        case Kind::BodyStabilizer: return "BodyStabilizer";
     }
     return "?";
 }
@@ -132,7 +130,7 @@ std::string DescribeAnimationGraphProblem(const AnimationGraphComponent& compone
         if (node.id == 0U || !indexById.emplace(node.id, index).second) {
             return "node ids must be unique and non-zero";
         }
-        if ((node.kind > Kind::BodyStabilizer || node.kind == static_cast<Kind>(static_cast<unsigned>(Kind::External) + 1U)) || !IsNameValid(node.name)) {
+        if (node.kind > Kind::External || !IsNameValid(node.name)) {
             return "a node has an invalid kind or name";
         }
         outputs += node.kind == Kind::Output ? 1U : 0U;
@@ -230,17 +228,6 @@ std::string DescribeAnimationGraphProblem(const AnimationGraphComponent& compone
             }
         } else if (!node.externalType.empty() || !node.externalParameters.empty()) {
             return label + ": only an External node has an external type or parameters";
-        }
-        if (node.kind == Kind::BodyStabilizer) {
-            if (node.value < 0.0F || node.value > 1.0F || node.smoothingSeconds > 2.0F ||
-                node.clampDegrees > 90.0F)
-                return label + ": invalid Body Stabilizer strength, half-life or correction limit";
-            std::unordered_set<std::string> seen;
-            for (const auto& bone : node.bones)
-                if (!seen.insert(bone).second) return label + ": duplicate selected bone";
-            for (const auto& bone : node.stabilizerArmBones) {
-                if (!IsNameValid(bone)) return label + ": invalid Arm Chain bone name";
-            }
         }
         if (node.kind == Kind::TwoBoneIK && node.bones.size() > 3U) {
             return label + ": a Two Bone IK names three bones: root, middle, tip";

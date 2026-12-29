@@ -148,7 +148,6 @@ const char* AnimationGraphKindLabel(const Kind kind) noexcept {
         case Kind::SavePose: return "Save Pose";
         case Kind::UsePose: return "Use Pose";
         case Kind::External: return "External";
-        case Kind::BodyStabilizer: return "Body Stabilizer (Legacy)";
     }
     return "?";
 }
@@ -181,7 +180,6 @@ const char* AnimationGraphKindHelp(const Kind kind) noexcept {
             return "Passes its pose on and keeps it under a name, so Use Pose nodes - here or inside a state - can show the same pose.";
         case Kind::UsePose: return "Shows the pose a Save Pose node with the same name kept, without a second wire.";
         case Kind::External: return "A node a plugin supplies: its type picks which animation plays and where in it.";
-        case Kind::BodyStabilizer: return "Gently smooths selected bone rotations or explicit arm chains. Apply to locomotion before independent authored gestures. Unselected bones and root motion pass through.";
     }
     return "";
 }
@@ -199,7 +197,6 @@ std::string AnimationGraphSlotLabel(const Kind kind, const std::size_t slot) {
         case Kind::BlendByBool: return slot == 0U ? "True" : "False";
         case Kind::TwoBoneIK:
         case Kind::ModifyBone:
-        case Kind::BodyStabilizer:
         case Kind::LookAt: return "Pose";
         default: return "Input";
     }
@@ -260,12 +257,6 @@ std::uint32_t AddAnimationGraphNode(std::vector<AnimationGraphNode>& nodes, cons
         case Kind::ModifyBone:
             added.inputs = {0U};
             added.value = 1.0F;
-            break;
-        case Kind::BodyStabilizer:
-            added.inputs = {0U};
-            added.value = 0.65F;
-            added.smoothingSeconds = 0.12F;
-            added.clampDegrees = 20.0F;
             break;
         case Kind::LookAt:
             added.inputs = {0U};
@@ -943,7 +934,6 @@ std::optional<AnimationNodeParameter> NodeParameterOf(const Kind kind) {
         case Kind::BlendByBool: return AnimationNodeParameter{&N::parameter, Type::Bool};
         case Kind::TwoBoneIK:
         case Kind::LookAt:
-        case Kind::BodyStabilizer:
         case Kind::ModifyBone: return AnimationNodeParameter{&N::alphaParameter, Type::Float};
         case Kind::Output:
         case Kind::SavePose:

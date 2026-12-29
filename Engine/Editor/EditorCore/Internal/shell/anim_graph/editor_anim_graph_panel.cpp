@@ -52,7 +52,7 @@ namespace {
 using Kind = Scene::AnimationGraphNodeKind;
 
 bool IsPoseSetting(const Scene::AnimationGraphNode& node) {
-    if (node.kind == Kind::TwoBoneIK || node.kind == Kind::ModifyBone || node.kind == Kind::LookAt || node.kind == Kind::BodyStabilizer) return true;
+    if (node.kind == Kind::TwoBoneIK || node.kind == Kind::ModifyBone || node.kind == Kind::LookAt) return true;
     if (node.kind != Kind::External) return false;
     const auto type = Scene::AnimationExternalNodes().Find(node.externalType);
     return type && type->IsPoseModifier();
@@ -392,7 +392,6 @@ prism::BlueprintNode EditorAnimGraphPanel::MakeNode(const Node& node) const {
         case Kind::TwoBoneIK: n.icon = prism::Icon::TwoBoneIK; break;
         case Kind::ModifyBone: n.icon = prism::Icon::ModifyBone; break;
         case Kind::LookAt: n.icon = prism::Icon::LookAt; break;
-        case Kind::BodyStabilizer: n.icon = prism::Icon::NodeFilter; break;
         case Kind::BlendByBool: n.icon = prism::Icon::BlendByBool; break;
         case Kind::SavePose:
         case Kind::UsePose: n.icon = prism::Icon::AnimClipNode; break;
@@ -441,7 +440,7 @@ std::vector<prism::BlueprintNodeSpec> EditorAnimGraphPanel::NodeLibrary() const 
         prism::BlueprintNodeSpec spec;
         spec.category = kind == Kind::StateMachine                                                ? "State Machines"
                         : kind == Kind::Clip || kind == Kind::Slot                                   ? "Sources"
-                        : kind == Kind::TwoBoneIK || kind == Kind::ModifyBone || kind == Kind::LookAt || kind == Kind::BodyStabilizer ? "Bones"
+                        : kind == Kind::TwoBoneIK || kind == Kind::ModifyBone || kind == Kind::LookAt ? "Bones"
                                                                                                       : "Blends";
         spec.name = AnimationGraphKindLabel(kind);
         spec.keywords = AnimationGraphKindHelp(kind);

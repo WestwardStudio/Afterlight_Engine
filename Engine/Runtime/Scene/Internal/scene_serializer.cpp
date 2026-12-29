@@ -642,11 +642,6 @@ void ResolveParallelTargets(std::vector<Key>& keys, Entity Key::*member,
                 {"pitchWeight", object.shoulderPitchWeight}, {"yawLimit", object.shoulderYawLimit},
                 {"pitchLimit", object.shoulderPitchLimit}, {"smoothness", object.shoulderSmoothness}};
         }
-        if (object.kind == AnimationGraphNodeKind::BodyStabilizer) {
-            nodes.back()["stabilizerEnabled"] = object.stabilizerEnabled;
-            nodes.back()["stabilizerArmChain"] = object.stabilizerArmChain;
-            nodes.back()["stabilizerArmBones"] = object.stabilizerArmBones;
-        }
         if (object.kind == AnimationGraphNodeKind::External) {
             // Only External nodes write these, so a graph without one saves exactly the bytes it always did.
             nlohmann::json externalParameters = nlohmann::json::array();
@@ -882,9 +877,6 @@ void ResolveParallelTargets(std::vector<Key>& keys, Entity Key::*member,
                 object.shoulderPitchLimit = follow->value("pitchLimit", 55.0F);
                 object.shoulderSmoothness = follow->value("smoothness", 0.12F);
             }
-            object.stabilizerEnabled = item.value("stabilizerEnabled", true);
-            object.stabilizerArmChain = item.value("stabilizerArmChain", false);
-            object.stabilizerArmBones = item.value("stabilizerArmBones", std::array<std::string, 4>{});
             object.alphaParameter = item.value("alphaParameter", std::string{});
             object.poseName = item.value("poseName", std::string{});
             object.fadeBackSeconds = item.value("fadeBackSeconds", 0.2F);
@@ -978,11 +970,11 @@ void ResolveParallelTargets(std::vector<Key>& keys, Entity Key::*member,
         }
     }
     // Retired pose nodes pass through input zero. Keep the original source clips
-    // and never reinterpret either reserved wire value as a different solver.
+    // and never reinterpret any reserved wire value as a different solver.
     const auto retiredPose = [](const AnimationGraphNode& node) {
         constexpr auto external = static_cast<unsigned>(AnimationGraphNodeKind::External);
         const auto kind = static_cast<unsigned>(node.kind);
-        return kind == external + 1U || kind == external + 3U;
+        return kind > external && kind <= external + 3U;
     };
     for (const auto& retired : tree.nodes) {
         if (!retiredPose(retired)) continue;

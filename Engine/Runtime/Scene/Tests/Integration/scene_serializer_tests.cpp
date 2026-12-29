@@ -1817,12 +1817,17 @@ TEST_F(SceneSerializerTest, RetiredPoseNodesKeepTheBaseInputAndOtherClips) {
     retired["id"] = 3U;
     retired["kind"] = static_cast<unsigned>(AnimationGraphNodeKind::External) + 1U;
     retired["inputs"] = {2U};
+    auto single = nodes.at(1);
+    single["id"] = 6U;
+    single["kind"] = static_cast<unsigned>(AnimationGraphNodeKind::External) + 2U;
+    single["inputs"] = {3U};
     auto dual = nodes.at(1);
     dual["id"] = 4U;
     dual["kind"] = static_cast<unsigned>(AnimationGraphNodeKind::External) + 3U;
-    dual["inputs"] = {3U, 5U};
+    dual["inputs"] = {6U, 5U};
     nodes.at(0)["inputs"] = {4U};
     nodes.push_back(std::move(dual));
+    nodes.push_back(std::move(single));
     nodes.push_back(std::move(retired));
     components["LocalSocketBinding3DComponent"] = nlohmann::json::object();
     const auto text = payload.dump();
@@ -1840,29 +1845,6 @@ TEST_F(SceneSerializerTest, RetiredPoseNodesKeepTheBaseInputAndOtherClips) {
     const auto clean = nlohmann::json::parse(std::string(
         reinterpret_cast<const char*>(cleanEnvelope->second.data()), cleanEnvelope->second.size()));
     EXPECT_FALSE(clean.at("entities").at(0).at("components").contains("LocalSocketBinding3DComponent"));
-}
-
-TEST_F(SceneSerializerTest, BodyStabilizerSettingsRoundTripWithoutHistory) {
-    const Entity player=entityManager.CreateEntity();
-    AnimationGraphComponent graph;
-    AnimationGraphNode node;node.id=3;node.kind=AnimationGraphNodeKind::BodyStabilizer;
-    node.inputs={2};node.bones={"Chest","Shoulder"};node.value=.65F;node.smoothingSeconds=.12F;
-    node.clampDegrees=20.F;node.stabilizerEnabled=false;
-    node.stabilizerArmChain=true; node.stabilizerArmBones={"LeftShoulder","LeftHand","RightShoulder","RightHand"};
-    graph.nodes[0].inputs={3};graph.nodes.push_back(node);
-    graph.nodeStates.resize(graph.nodes.size());
-    graph.nodeStates[2].stabilizerSelection=node.bones;
-    entityManager.AddComponent<AnimationGraphComponent>(player,graph);
-    const auto snapshot=serializer.Capture(entityManager,{player},SceneAssetType::Scene);
-    ASSERT_TRUE(snapshot.has_value());
-    EntityManager fresh{memoryManager.GetDefaultAllocator(),eventSystem};
-    const auto roots=serializer.Restore(fresh,*snapshot);
-    ASSERT_EQ(roots.size(),1U);
-    const auto& restored=fresh.GetComponent<AnimationGraphComponent>(roots[0]);
-    EXPECT_TRUE(restored.HasSameSettings(graph));
-    EXPECT_TRUE(restored.nodes[2].stabilizerArmChain);
-    EXPECT_EQ(restored.nodes[2].stabilizerArmBones,node.stabilizerArmBones);
-    for(const auto& state:restored.nodeStates) EXPECT_TRUE(state.stabilizedBones.empty());
 }
 
 TEST_F(SceneSerializerTest, ShoulderFollowSettingsRoundTripWithoutTransientState) {

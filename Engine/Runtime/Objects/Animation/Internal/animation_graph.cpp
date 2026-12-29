@@ -254,8 +254,6 @@ public:
                 return EvaluateModifyBone(node, deltaSeconds, weight, phase);
             case Kind::LookAt:
                 return EvaluateLookAt(node, state, deltaSeconds, weight, phase);
-            case Kind::BodyStabilizer:
-                return EvaluateBodyStabilizer(node, state, deltaSeconds, weight, phase);
             case Kind::BlendByBool:
                 return EvaluateBlendByBool(node, state, deltaSeconds, weight, phase);
             case Kind::SavePose:
@@ -1578,11 +1576,6 @@ private:
     void SeekSubtree(const std::size_t index, const double seconds) {
         const AnimationGraphNode& node = m_tree.nodes[index];
         AnimationGraphNodeState& state = m_tree.nodeStates[index];
-        if (node.kind == Kind::BodyStabilizer) {
-            state.stabilizedBones.clear();
-            state.stabilizerSelection.clear();
-            state.stabilizerSkeletonSize = 0U;
-        }
         if (node.kind == Kind::LookAt) {
             state.lookAtSteering = {};
             state.shoulderFollowAngles = {};
@@ -2111,139 +2104,6 @@ private:
         }
     }
 
-    /// Optional proximal correction of an explicitly selected animation input, before unrelated gesture layers.
-    [[nodiscard]] Result EvaluateBodyStabilizer(const AnimationGraphNode& node, AnimationGraphNodeState& state,
-        float deltaSeconds, float weight, const std::optional<float> phase) {
-        Result result = EvaluateInput(node, 0U, deltaSeconds, weight, phase);
-        const auto reset = [&] {
-            state.stabilizedBones.clear();
-            state.stabilizerSelection.clear();
-            state.stabilizerArmChain = false;
-            state.stabilizerArmBones = {};
-            state.stabilizerArmIndices = {};
-            state.stabilizerArmTopology.clear();
-            state.stabilizerSkeletonSize = 0U;
-            state.stabilizerSkeletonAsset.clear();
-        };
-        const float strength = Read(node.alphaParameter, node.value);
-        if (!node.stabilizerEnabled || !m_mixer.animateRotation || !m_skeleton || !result.pose ||
-            result.pose->size() != m_skeleton->bones.size() || m_skeleton->ragdollWeight > 0.0F ||
-            (!node.stabilizerArmChain && node.bones.empty()) || !std::isfinite(strength) || strength <= 0.0F || weight <= 0.0F ||
-            node.smoothingSeconds <= 0.0F || !std::isfinite(node.smoothingSeconds) ||
-            node.clampDegrees <= 0.0F || !std::isfinite(node.clampDegrees) ||
-            deltaSeconds <= 0.0F || deltaSeconds > 0.25F) {
-            reset();
-            return result;
-        }
-        const auto& bones = m_skeleton->bones;
-        auto& pose = *result.pose;
-        bool changed = state.stabilizerSelection != node.bones ||
-            state.stabilizerArmChain != node.stabilizerArmChain ||
-            state.stabilizerArmBones != node.stabilizerArmBones ||
-            state.stabilizerSkeletonSize != bones.size() ||
-            state.stabilizerSkeletonAsset != m_skeleton->skeletonAssetPath;
-        if (!changed) for (const auto& old : state.stabilizedBones) {
-            if (old.index >= bones.size() || bones[old.index].name != old.name ||
-                bones[old.index].localRotation != old.restRotation) {
-                changed = true;
-                break;
-            }
-        }
-        if (node.stabilizerArmChain && !changed) {
-            changed = state.stabilizedBones.empty();
-            for (std::size_t slot=0U; !changed && slot<node.stabilizerArmBones.size(); ++slot) {
-                if (node.stabilizerArmBones[slot].empty()) continue;
-                const auto index = state.stabilizerArmIndices[slot];
-                changed = index >= bones.size() || bones[index].name != node.stabilizerArmBones[slot];
-            }
-            for (const auto& [index,parent] : state.stabilizerArmTopology)
-                if (index >= bones.size() || bones[index].parentIndex != parent) { changed = true; break; }
-        }
-        if (changed) {
-            reset();
-            state.stabilizerSelection = node.bones;
-            state.stabilizerArmChain = node.stabilizerArmChain;
-            state.stabilizerArmBones = node.stabilizerArmBones;
-            state.stabilizerSkeletonSize = bones.size();
-            state.stabilizerSkeletonAsset = m_skeleton->skeletonAssetPath;
-            if (!node.stabilizerArmChain) {
-                for (const auto& name : node.bones) {
-                    const auto index = BoneIndex(name);
-                    if (!index || bones[*index].parentIndex < 0) continue;
-                    Math::Quaternion q{};
-                    if (!Math::TryNormalize(pose[*index].rotation, q)) continue;
-                    state.stabilizedBones.push_back({name, static_cast<std::uint32_t>(*index),
-                        bones[*index].localRotation, q});
-                }
-                return result;
-            }
-            const auto exactBone = [&](const std::string& name) -> std::optional<std::size_t> {
-                std::optional<std::size_t> found;
-                for (std::size_t i=0U; i<bones.size(); ++i) if (bones[i].name == name) {
-                    if (found) return std::nullopt;
-                    found = i;
-                }
-                return found;
-            };
-            std::array<std::vector<std::size_t>,2> ancestry;
-            std::array<std::optional<std::size_t>,2> roots;
-            for (std::size_t arm=0U; arm<2U; ++arm) {
-                const auto& startName = node.stabilizerArmBones[arm*2U];
-                const auto& endName = node.stabilizerArmBones[arm*2U+1U];
-                if (startName.empty() && endName.empty()) continue;
-                const auto start = exactBone(startName), end = exactBone(endName);
-                if (startName.empty() || endName.empty() || !start || !end || start == end || bones[*start].parentIndex < 0) {
-                    reset(); return result;
-                }
-                roots[arm] = start;
-                state.stabilizerArmIndices[arm*2U] = *start;
-                state.stabilizerArmIndices[arm*2U+1U] = *end;
-                auto index = *end;
-                for (std::size_t step=0U; ; ++step) {
-                    if (step >= bones.size() || index >= bones.size()) { reset(); return result; }
-                    const auto parent = bones[index].parentIndex;
-                    ancestry[arm].push_back(index);
-                    state.stabilizerArmTopology.emplace_back(index,parent);
-                    if (parent == -1) break;
-                    if (parent < 0) { reset(); return result; }
-                    index = static_cast<std::size_t>(parent);
-                }
-                if (std::ranges::find(ancestry[arm],*start) == ancestry[arm].end()) { reset(); return result; }
-                Math::Quaternion parent{}, q{};
-                if (!AnimationParentRotation(bones,pose,*start,parent) ||
-                    !Math::TryNormalize(Math::Multiply(parent,pose[*start].rotation),q)) { reset(); return result; }
-                state.stabilizedBones.push_back({startName,static_cast<std::uint32_t>(*start), bones[*start].localRotation,q});
-            }
-            if (roots[0] && roots[1] &&
-                (std::ranges::find(ancestry[0],*roots[1]) != ancestry[0].end() ||
-                 std::ranges::find(ancestry[1],*roots[0]) != ancestry[1].end())) { reset(); return result; }
-            return result; // first sample is unchanged
-        }
-        if (!node.stabilizerArmChain) {
-            for (auto& filter : state.stabilizedBones) {
-                auto& joint = pose[filter.index];
-                Math::Quaternion out{};
-                if (SmoothAnimationRotation(joint.rotation, filter.filtered, deltaSeconds, strength,
-                        node.smoothingSeconds, node.clampDegrees, out)) joint.rotation=out;
-            }
-            return result;
-        }
-        // Stage both proximal corrections before changing either arm; no child-local edits.
-        std::array<Math::Quaternion,2> corrected{};
-        if (state.stabilizedBones.size()>corrected.size()) { reset(); return result; }
-        for (std::size_t i=0U; i<state.stabilizedBones.size(); ++i) {
-            auto& f=state.stabilizedBones[i];
-            Math::Quaternion parent{}, inverse{}, incoming{}, out{};
-            if (!AnimationParentRotation(bones,pose,f.index,parent) || !Math::TryInverse(parent,inverse) ||
-                !Math::TryNormalize(Math::Multiply(parent,pose[f.index].rotation),incoming) ||
-                !SmoothAnimationRotation(incoming,f.filtered,deltaSeconds,strength,node.smoothingSeconds,node.clampDegrees,out) ||
-                !Math::TryNormalize(Math::Multiply(inverse,out),corrected[i])) { reset(); return result; }
-        }
-        for (std::size_t i=0U; i<state.stabilizedBones.size(); ++i)
-            pose[state.stabilizedBones[i].index].rotation=corrected[i];
-        return result;
-    }
-
     [[nodiscard]] Result EvaluateLookAt(const AnimationGraphNode& node, AnimationGraphNodeState& state,
                                         const float deltaSeconds, const float weight, const std::optional<float> phase) {
         Result result = EvaluatePoseInput(node, deltaSeconds, weight, phase);
@@ -2398,10 +2258,6 @@ private:
     tree.firedEvents.clear();
     tree.slotUsed = false;
     if (!mixer.active || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0F) {
-        for (auto& state : tree.nodeStates) {
-            state.stabilizedBones.clear();
-            state.stabilizerSelection.clear();
-        }
         return std::nullopt;
     }
     const std::uint64_t topologyHash = ComputeAnimationGraphTopologyHash(tree);
@@ -2422,12 +2278,7 @@ private:
         return std::nullopt;
     }
     Result result = evaluator.Evaluate(*output, deltaSeconds, 1.0F, std::nullopt);
-    const bool hostOverride = tree.hostClip.active || tree.hostClip.playRequested;
     result = evaluator.ApplyHostClip(tree.hostClip, deltaSeconds, std::move(result));
-    for (auto& state : tree.nodeStates) if (hostOverride || state.weight <= 0.0F) {
-        state.stabilizedBones.clear();
-        state.stabilizerSelection.clear();
-    }
     tree.activeStates = evaluator.DescribeActiveStates();
     tree.firedEvents = evaluator.TakeEvents();
     tree.rootMotionDelta = result.rootMotion;

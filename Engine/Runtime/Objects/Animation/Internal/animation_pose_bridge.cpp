@@ -408,8 +408,7 @@ namespace {
     case AnimationGraphNodeKind::Slot:
     case AnimationGraphNodeKind::TwoBoneIK:
     case AnimationGraphNodeKind::ModifyBone:
-    case AnimationGraphNodeKind::LookAt:
-    case AnimationGraphNodeKind::BodyStabilizer: {
+    case AnimationGraphNodeKind::LookAt: {
         if (node->inputs.empty()) {
             return 0U;
         }
