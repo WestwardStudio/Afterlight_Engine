@@ -81,10 +81,12 @@ struct AimOffset3DComponent final {
         Asset::AssetGuid clip{};
         float duration = 0.F;
         float movingSeconds = 0.F;
-        float stride = 0.F;
-        int support = -1;
-        Math::Vector3 anchor{};
-        Math::Quaternion ankleRotation{};
+        struct Contact {
+            Math::Vector3 position{};
+            Math::Quaternion rotation{};
+            bool locked = false;
+        };
+        std::array<Contact, 2> contacts{};
     } turn;
 
     // Filter history belongs to this binding only and never enters a scene file.

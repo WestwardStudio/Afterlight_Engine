@@ -252,6 +252,150 @@ TEST_F(BoneAttachmentPassTest, HybridSamplesOnlyLegsAndCommitsFallbackUntilLandi
     EXPECT_EQ(a.turn.clip.value, 0U);
 }
 
+TEST_F(BoneAttachmentPassTest, ProceduralTurnUsesTheAnimatedStanceAndLeavesTheGraphPoseIntact) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, {});
+    entityManager.AddComponent<CameraComponent>(camera);
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.yawEnabled = true;
+    aim.yawSmoothSeconds = 0.F;
+    aim.turnMode = TurnMode::Procedural;
+    aim.stepAngle = 90.F;
+    aim.turnThreshold = 40.F;
+    aim.turnResidual = 0.F;
+    aim.minStepSeconds = 1.F;
+    const auto driver = entityManager.CreateEntity();
+    entityManager.AddComponent<AimOffset3DComponent>(driver, aim);
+    auto& a = entityManager.GetComponent<AimOffset3DComponent>(driver);
+    auto& sk = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    sk.bones = {{"pelvis", -1}, {"spine_01", 0}, {"thigh_l", 0}, {"shin_l", 2}, {"foot_l", 3},
+                {"thigh_r", 0}, {"shin_r", 5}, {"foot_r", 6}};
+    const auto frame = [&](unsigned bone) {
+        ObjectWorldFrame f;
+        EXPECT_TRUE(TryResolvePresentedBoneWorldFrame(sk, bone, {}, f));
+        return f;
+    };
+    const auto tick = [&](float dt) {
+        (void)SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt);
+    };
+    for (const float direction : {-1.F, 1.F}) {
+        TransformComponent view;
+        ASSERT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, direction * 1.2F, view.localRotation));
+        sceneGraph.SetLocalTransform(entityManager, camera, view);
+        for (const float width : {.04F, .32F}) {
+            a.turn = {};
+            sk.pose.clear();
+            sk.aimOffsets.clear();
+            sk.pose = GetSkeletonCurrentPose(sk);
+            const bool crouched = width > .1F;
+            const float height = crouched ? .68F : .88F;
+            sk.pose[0].position = {.03F, height, -.07F};
+            for (unsigned hip : {2U, 5U}) {
+                const float side = hip == 2U ? -1.F : 1.F;
+                const float stagger = crouched ? .16F * side : 0.F;
+                sk.pose[hip].position = {.04F * side, 0, 0};
+                sk.pose[hip + 1].position = {(width - .04F) * side * .5F, -height * .5F, stagger * .5F - .15F};
+                sk.pose[hip + 2].position = {(width - .04F) * side * .5F, -height * .5F, stagger * .5F + .15F};
+                ASSERT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, side * .27F, sk.pose[hip + 2].rotation));
+            }
+            const unsigned swing = direction > 0.F ? 4U : 7U;
+            const unsigned support = swing == 4U ? 7U : 4U;
+            const auto start = frame(swing);
+            const auto planted = frame(support);
+            const auto pivot = frame(0).position;
+            tick(.125F);
+            tick(.125F);
+            EXPECT_LT(Math::Length(frame(support).position - planted.position), kEpsilon);
+            EXPECT_NEAR(frame(0).position.y, height, kEpsilon);
+            const auto lifted = frame(swing);
+            EXPECT_GT(lifted.position.y, start.position.y + .005F);
+            tick(0.F);
+            EXPECT_LT(Math::Length(lifted.position - frame(swing).position), kEpsilon);
+            const auto local = sk.pose[swing].position;
+            tick(.25F);
+            const auto landed = frame(swing);
+            const auto destination = pivot + Math::RotateVector(view.localRotation, start.position - pivot);
+            EXPECT_LT(Math::Length(landed.position - destination), kEpsilon);
+            const auto desired = Math::Multiply(view.localRotation, start.rotation);
+            EXPECT_LT(Math::Length(Math::RotateVector(landed.rotation, {0, 0, 1}) -
+                                   Math::RotateVector(desired, {0, 0, 1})), kEpsilon);
+            tick(.25F);
+            EXPECT_LT(Math::Length(frame(swing).position - destination), kEpsilon);
+            tick(.25F);
+            EXPECT_LT(Math::Length(frame(support).position - pivot -
+                                   Math::RotateVector(view.localRotation, planted.position - pivot)), kEpsilon);
+            EXPECT_EQ(sk.pose[swing].position, local);
+            EXPECT_FALSE(a.turn.contacts[0].locked);
+            EXPECT_FALSE(a.turn.contacts[1].locked);
+        }
+    }
+}
+
+TEST_F(BoneAttachmentPassTest, ImportedStepTransfersItsLiftWithoutAddingAnotherCrouch) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    TransformComponent view;
+    ASSERT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, 1.5F, view.localRotation));
+    sceneGraph.AttachTransform(entityManager, camera, view);
+    entityManager.AddComponent<CameraComponent>(camera);
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.yawEnabled = true;
+    aim.turnLeft90.value = 1;
+    const auto driver = entityManager.CreateEntity();
+    entityManager.AddComponent<AimOffset3DComponent>(driver, aim);
+    auto& sk = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    sk.bones = {{"pelvis", -1}, {"spine_01", 0}, {"thigh_l", 0, {-.12F, 0, 0}},
+                {"shin_l", 2, {0, -.45F, 0}}, {"foot_l", 3, {0, -.45F, 0}},
+                {"thigh_r", 0, {.12F, 0, 0}}, {"shin_r", 5, {0, -.45F, 0}}, {"foot_r", 6, {0, -.45F, 0}}};
+    const auto bend = [](float angle) {
+        Math::Quaternion q;
+        EXPECT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, angle, q));
+        return q;
+    };
+    Asset::AnimationClipAsset clip;
+    clip.durationSeconds = 1.;
+    for (unsigned i : {2U, 3U, 4U, 5U, 6U, 7U}) {
+        Asset::AnimationAssetSample mid;
+        mid.timeSeconds = .25;
+        mid.pose.rotation = bend(i == 3U || i == 6U ? -.6F : .3F);
+        clip.bones.push_back({sk.bones[i].name, {{}, mid, {1., {}}}});
+    }
+    const auto tick = [&](float dt) {
+        (void)SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt,
+            [&](Asset::AssetGuid) { return &clip; });
+    };
+    const auto foot = [&](unsigned index) {
+        ObjectWorldFrame frame;
+        EXPECT_TRUE(TryResolvePresentedBoneWorldFrame(sk, index, {}, frame));
+        return frame.position;
+    };
+    sk.pose = GetSkeletonCurrentPose(sk);
+    const auto crouch = [&](float angle) {
+        sk.pose[0].position.y = .9F * std::cos(angle);
+        for (unsigned i : {2U, 5U}) {
+            sk.pose[i].rotation = bend(angle);
+            sk.pose[i + 1].rotation = bend(-2.F * angle);
+            sk.pose[i + 2].rotation = bend(angle);
+        }
+    };
+    crouch(.1F);
+    tick(.125F);
+    const auto anchor = foot(7);
+    crouch(.62F);
+    sk.pose[0].position.x += .015F;
+    tick(.125F);
+    EXPECT_NEAR(foot(4).y, .9F * (1.F - std::cos(.3F)), kEpsilon);
+    EXPECT_LT(Math::Length(foot(7) - anchor), kEpsilon);
+    tick(.75F);
+    EXPECT_NEAR(foot(4).y, 0.F, kEpsilon);
+    EXPECT_NEAR(foot(7).y, 0.F, kEpsilon);
+}
+
 TEST(AimOffsetValidation, RejectsInvalidTurnSettings) {
     AimOffset3DComponent aim;
     aim.turnResidual = aim.turnThreshold;

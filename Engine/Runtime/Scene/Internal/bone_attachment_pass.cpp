@@ -122,8 +122,6 @@ struct YawPose {
     float upper = 0.F;
     float left = 0.F;
     float right = 0.F;
-    float leftBend = 0.F;
-    float rightBend = 0.F;
 };
 
 std::string_view TurnName(std::string_view name) {
@@ -166,7 +164,7 @@ bool BeginTurn(AimOffset3DComponent& a, float remaining, const Skeleton3DCompone
         t.active = false;
         return false;
     }
-    t.support = -1;
+    t.contacts = {};
     t.clip = {};
     if (clips && a.turnMode != TurnMode::Procedural) {
         const auto ids = a.TurnClips();
@@ -201,7 +199,6 @@ bool BeginTurn(AimOffset3DComponent& a, float remaining, const Skeleton3DCompone
     t.step = std::copysign(requested / pairs, remaining);
     t.active = pairs > 1.F;
     t.duration = std::max(a.minStepSeconds, std::abs(t.step) / (a.turnSpeed * kRad));
-    t.stride = std::min(1.F, std::abs(t.step) / (a.stepAngle * kRad));
     return true;
 }
 
@@ -262,23 +259,25 @@ YawPose AdvanceYaw(AimOffset3DComponent& a, const ObjectWorldFrame& model,
     pose.upper = std::clamp(WrapAngle(t.aim - base - pose.hips), -a.yawRight * kRad, a.yawLeft * kRad);
     pose.left = start + t.step * ease(left);
     pose.right = start + t.step * ease(rightPhase);
-    const auto lift = [&](float phase) {
-        const float s = std::sin(std::numbers::pi_v<float> * phase);
-        return .5F * a.stepBend * kRad * s * s;
-    };
-    if (t.clip == Asset::kInvalidAssetGuid) {
-        pose.leftBend = lift(left) * t.stride;
-        pose.rightBend = lift(rightPhase) * t.stride;
-    } else if (!a.plantFeet) {
+    if (t.clip != Asset::kInvalidAssetGuid && !a.plantFeet) {
         pose.left = pose.right = pose.hips;
     }
     return pose;
 }
 
+struct TurnMotion {
+    struct Joint {
+        Math::Quaternion first{};
+        Math::Quaternion delta{};
+        bool sampled = false;
+    };
+    std::array<Joint, 6> joints{};
+};
+
 // Apply local deltas relative to the first key on top of the graph pose.
 // Ignore track translations and global rotation so root motion cannot turn the player twice.
 void ApplyTurnClip(Skeleton3DComponent& rig, const AimOffset3DComponent& settings,
-                   const Asset::AnimationClipAsset& clip, float weight) {
+                   const Asset::AnimationClipAsset& clip, float weight, TurnMotion& motion) {
     const auto& t = settings.turn;
     const float phase = t.progress;
     const auto ramp = [](float seconds, float fade) {
@@ -306,6 +305,7 @@ void ApplyTurnClip(Skeleton3DComponent& rig, const AimOffset3DComponent& setting
         const auto delta = Math::Multiply(sample.rotation, Math::Conjugate(track.samples.front().pose.rotation));
         Math::Quaternion offset;
         if (Math::TrySlerp({}, delta, blend * mask, offset)) {
+            motion.joints[slot] = {track.samples.front().pose.rotation, offset, true};
             const auto before = std::find_if(rig.aimOffsets.begin(), rig.aimOffsets.end(),
                 [index](const auto& entry) { return entry.bone == index; });
             rig.aimOffsets.insert(before, {index, offset, false});
@@ -313,15 +313,20 @@ void ApplyTurnClip(Skeleton3DComponent& rig, const AimOffset3DComponent& setting
     }
 }
 
-// Hold the planted ankle in world space while the opposite leg swings.
-// Store only the anchor, never a graph pose or a pointer into an asset cache.
-void PlantTurnFoot(Skeleton3DComponent& rig, AimOffset3DComponent& a, const ObjectWorldFrame& model) {
+// The graph pose has already been turned about the animated pelvis. Use this
+// frame's ankle as the landing reference, including its lateral and forward
+// offsets, toe-out and crouch. Only a contact is allowed to outlive a frame.
+void AdaptTurnLeg(Skeleton3DComponent& rig, AimOffset3DComponent& a,
+                  const ObjectWorldFrame& model, bool left, float heading, const TurnMotion& motion) {
     auto& t = a.turn;
-    if (!a.yawEnabled || !a.plantFeet || t.step == 0.F || rig.ragdollWeight > 0.F) {
-        t.support = -1;
-        return;
-    }
-    const bool left = (t.step > 0.F) == (t.progress >= .5F);
+    auto& contact = t.contacts[left ? 0 : 1];
+    const bool first = left == (t.step > 0.F);
+    const bool swinging = first == (t.progress < .5F);
+    const bool procedural = t.clip == Asset::kInvalidAssetGuid;
+    const float phase = std::clamp(t.progress * 2.F - (first ? 0.F : 1.F), 0.F, 1.F);
+    if (!a.plantFeet) contact = {};
+    if (!a.plantFeet && procedural && !swinging) return;
+
     const int slot = left ? 2 : 5;
     const auto foot = std::find_if(rig.bones.begin(), rig.bones.end(),
         [&](const SkeletonBone& b) { return LegSlot(TurnName(b.name)) == slot; });
@@ -333,36 +338,110 @@ void PlantTurnFoot(Skeleton3DComponent& rig, AimOffset3DComponent& a, const Obje
     if (hip >= knee || LegSlot(TurnName(rig.bones[hip].name)) != slot - 2) return;
     const auto pelvis = static_cast<std::uint32_t>(rig.bones[hip].parentIndex);
     ObjectWorldFrame end, middle, root, parent;
-    if (pelvis >= hip || !TryResolvePresentedBoneWorldFrame(rig, ankle, model, end)) return;
-    if (t.support != slot) {
-        t.support = slot;
-        t.anchor = end.position;
-        t.ankleRotation = end.rotation;
-        return;
-    }
-    if (Math::LengthSquared(t.anchor - end.position) < 1e-10F ||
+    if (pelvis >= hip || !TryResolvePresentedBoneWorldFrame(rig, ankle, model, end) ||
         !TryResolvePresentedBoneWorldFrame(rig, knee, model, middle) ||
         !TryResolvePresentedBoneWorldFrame(rig, hip, model, root) ||
         !TryResolvePresentedBoneWorldFrame(rig, pelvis, model, parent)) return;
-    const auto solution = SolveTwoBoneIK({root.position, middle.position, end.position,
-        parent.rotation, root.rotation, middle.rotation}, t.anchor, {});
-    if (!solution) return;
+
+    auto target = end.position;
+    auto orientation = end.rotation;
+    if (!procedural && (swinging || !a.plantFeet)) {
+        // Transfer the clip's ankle displacement, not a second crouch. Evaluate
+        // the reference and sampled chains with the same limb lengths. The
+        // landing frame is taken from the live pose before any turn offsets.
+        ObjectWorldFrame pivot, animated;
+        if (!TryResolveSkeletonBoneWorldFrame(rig, pelvis, model, pivot) ||
+            !TryResolveSkeletonBoneWorldFrame(rig, ankle, model, animated)) return;
+        Math::Quaternion turn;
+        if (!Math::TryMakeAxisAngle({0.F, 1.F, 0.F}, heading, turn)) return;
+        const auto displacement = [&](bool sampled) {
+            auto rotation = Math::Multiply(turn, pivot.rotation);
+            Math::Vector3 point{};
+            for (int j = 0; j < 2; ++j) {
+                const auto& key = motion.joints[slot - 2 + j];
+                auto local = key.sampled ? key.first : rig.bones[j == 0 ? hip : knee].localRotation;
+                if (sampled) local = Math::Multiply(key.delta, local);
+                rotation = Math::Multiply(rotation, local);
+                const auto scale = j == 0 ? root.scale : middle.scale;
+                const auto v = rig.bones[j == 0 ? knee : ankle].localPosition;
+                point = point + Math::RotateVector(rotation, {scale.x * v.x, scale.y * v.y, scale.z * v.z});
+            }
+            return point;
+        };
+        target = pivot.position + Math::RotateVector(turn, animated.position - pivot.position) +
+                 (displacement(true) - displacement(false));
+    }
+    if (!swinging && a.plantFeet && !contact.locked) {
+        contact = {end.position, end.rotation, true};
+    }
+    if (contact.locked) {
+        // Fade out the difference, not the animation itself. This also handles
+        // a stance change or a crouch while the other foot was in the air.
+        const float release = swinging ? phase : (first ? std::max(0.F, 4.F * t.progress - 3.F) : 0.F);
+        const float u = std::min(1.F, release * (swinging ? 2.F : 1.F));
+        const float lock = 1.F - u * u * (3.F - 2.F * u);
+        target = target + (contact.position - target) * lock;
+        if (!Math::TrySlerp(end.rotation, contact.rotation, lock, orientation)) return;
+        if (u >= 1.F) contact = {};
+    }
+
+    const auto leg = end.position - root.position;
+    const float reach = Math::Length(leg);
+    if (reach < 1e-5F) return;
+    if (swinging && procedural) {
+        // A wide or staggered foot travels a longer chord than a foot close
+        // to the pivot. Limit clearance by leg reach and the authored bend.
+        const auto radius = end.position - parent.position;
+        const float distance = 2.F * std::hypot(radius.x, radius.z) * std::sin(.5F * std::abs(t.step));
+        const float halfBend = .5F * a.stepBend * kRad;
+        const float clearance = reach * (1.F - std::cos(halfBend));
+        const float arc = std::sin(std::numbers::pi_v<float> * phase);
+        target.y += std::min(clearance, distance * std::sin(halfBend)) * arc * arc;
+    }
+
+    // Project the current knee off the hip-ankle line before lifting the
+    // target. A straight knee has no bend plane, so use the rig's facing.
+    const auto upper = middle.position - root.position;
+    const auto axis = Math::Normalize(leg);
+    auto pole = upper - axis * Math::Dot(axis, upper);
+    if (Math::LengthSquared(pole) < 1e-8F * reach * reach) {
+        Math::Quaternion facing;
+        const float u = phase * phase * (3.F - 2.F * phase);
+        if (!Math::TryMakeAxisAngle({0.F, 1.F, 0.F}, t.heading + t.step * u, facing)) return;
+        pole = Math::RotateVector(facing, {0.F, 0.F, -1.F});
+    }
     const auto delta = [](Math::Quaternion parentQ, Math::Quaternion original, Math::Quaternion solved) {
         return Math::Multiply(solved, Math::Conjugate(Math::Multiply(Math::Conjugate(parentQ), original)));
     };
-    rig.aimOffsets.push_back({hip, delta(parent.rotation, root.rotation, solution->rootLocalRotation), false});
-    rig.aimOffsets.push_back({knee, delta(root.rotation, middle.rotation, solution->middleLocalRotation), false});
-    const auto shin = Math::Multiply(Math::Multiply(parent.rotation, solution->rootLocalRotation),
-                                     solution->middleLocalRotation);
-    const auto local = Math::Multiply(Math::Conjugate(shin), t.ankleRotation);
+    auto shin = middle.rotation;
+    if (Math::LengthSquared(target - end.position) > 1e-10F) {
+        const auto solution = SolveTwoBoneIK({root.position, middle.position, end.position,
+            parent.rotation, root.rotation, middle.rotation}, target, pole);
+        if (!solution) return;
+        rig.aimOffsets.push_back({hip, delta(parent.rotation, root.rotation, solution->rootLocalRotation), false});
+        rig.aimOffsets.push_back({knee, delta(root.rotation, middle.rotation, solution->middleLocalRotation), false});
+        shin = Math::Multiply(Math::Multiply(parent.rotation, solution->rootLocalRotation),
+                              solution->middleLocalRotation);
+    }
+    const auto local = Math::Multiply(Math::Conjugate(shin), orientation);
     rig.aimOffsets.push_back({ankle, delta(middle.rotation, end.rotation, local), false});
+}
+
+void AdaptTurnStance(Skeleton3DComponent& rig, AimOffset3DComponent& a, const ObjectWorldFrame& model,
+                     const YawPose& yaw, const TurnMotion& motion) {
+    if (!a.yawEnabled || a.turn.step == 0.F || rig.ragdollWeight > 0.F) {
+        a.turn.contacts = {};
+        return;
+    }
+    AdaptTurnLeg(rig, a, model, true, yaw.left, motion);
+    AdaptTurnLeg(rig, a, model, false, yaw.right, motion);
 }
 
 // Pitch is measured from the camera's -Z forward. Convert the horizontal
 // right axis to each animated parent's space, including imported bone roll.
 void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
                      const Math::Quaternion& camera, const AimOffset3DComponent& settings, float angle,
-                     const YawPose& yaw, const TurnClipResolver& clips) {
+                     const YawPose& yaw, const TurnClipResolver& clips, TurnMotion& motion) {
     const auto forward = Math::RotateVector(camera, {0.F, 0.F, -1.F});
     auto right = Math::Cross(forward, {0.F, 1.F, 0.F});
     if (Math::LengthSquared(right) < 1e-10F) right = Math::RotateVector(camera, {1.F, 0.F, 0.F});
@@ -392,7 +471,6 @@ void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
         Math::Quaternion applied{};
         float share = 0.F;
         float heading = 0.F;
-        float bend = 0.F;
     };
     std::vector<Frame> frames(rig.bones.size());
     for (std::uint32_t i = 0; i < rig.bones.size(); ++i) {
@@ -414,18 +492,12 @@ void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
             share = settings.weaponInfluence * .01F;
         auto rotation = rig.pose.size() == rig.bones.size() ? rig.pose[i].rotation : bone.localRotation;
         float heading = parent.heading;
-        float bend = parent.bend;
         const bool thigh = name == "thigh_l" || name == "thigh_r" || name == "LeftUpLeg" || name == "RightUpLeg";
         if (settings.yawEnabled) {
             const bool left = name.ends_with("_l") || name.starts_with("Left");
             if (name == "pelvis" || name == "Hips") heading = yaw.hips;
             else if (thigh) {
                 heading = left ? yaw.left : yaw.right;
-                bend = left ? yaw.leftBend : yaw.rightBend;
-            } else if (name == "shin_l" || name == "shin_r" || name == "LeftLeg" || name == "RightLeg") {
-                bend = -parent.bend;
-            } else if (name == "foot_l" || name == "foot_r" || name == "LeftFoot" || name == "RightFoot") {
-                bend = 0.F;
             } else if (spine(name)) {
                 if (name == "Spine" || name == "spine_01") heading = yaw.hips;
                 heading += yaw.upper * settings.spineYaw * .01F / static_cast<float>(count);
@@ -446,10 +518,10 @@ void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
             }
             rig.aimOffsets.push_back({i, offset, shoulder});
             rotation = Math::Multiply(offset, rotation);
-        } else if (heading != parent.heading || bend != parent.bend || (pitch != 0.F && share != parent.share)) {
+        } else if (heading != parent.heading || (pitch != 0.F && share != parent.share)) {
             Math::Quaternion turn, tilt;
             if (!Math::TryMakeAxisAngle(up, heading * weight, turn) ||
-                !Math::TryMakeAxisAngle(axis, pitch * share + bend * weight, tilt)) {
+                !Math::TryMakeAxisAngle(axis, pitch * share, tilt)) {
                 rig.aimOffsets.clear();
                 return;
             }
@@ -466,10 +538,10 @@ void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
             rig.aimOffsets.push_back({i, offset, shoulder || thigh});
             rotation = Math::Multiply(offset, rotation);
         }
-        frames[i] = {Math::Multiply(parent.rotation, rotation), applied, share, heading, bend};
+        frames[i] = {Math::Multiply(parent.rotation, rotation), applied, share, heading};
     }
     if (settings.yawEnabled && clips && settings.turn.clip != Asset::kInvalidAssetGuid) {
-        if (const auto* clip = clips(settings.turn.clip)) ApplyTurnClip(rig, settings, *clip, weight);
+        if (const auto* clip = clips(settings.turn.clip)) ApplyTurnClip(rig, settings, *clip, weight, motion);
     }
     AlignSupportHand(rig, settings, weight);
 }
@@ -616,8 +688,9 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
                 aim->previousSkeleton = binding.entity;
                 aim->filteredPitch = pitch;
             }
-            BuildAimOffsets(*binding.rig, world, view, aim ? *aim : legacy, pitch, yaw, clips);
-            if (aim) PlantTurnFoot(*binding.rig, *aim, model);
+            TurnMotion motion;
+            BuildAimOffsets(*binding.rig, world, view, aim ? *aim : legacy, pitch, yaw, clips, motion);
+            if (aim) AdaptTurnStance(*binding.rig, *aim, model, yaw, motion);
         }
     }
 }
