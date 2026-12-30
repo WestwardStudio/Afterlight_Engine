@@ -1135,6 +1135,14 @@ TEST(SceneComponentMetadataTest, AimOffsetInspectorEditsAuthoredValuesOnly) {
     pitch->setValue(&aim, &limit);
     EXPECT_FLOAT_EQ(aim.pitchUp, limit);
     EXPECT_EQ(FindProperty(*entry, "filteredPitch"), nullptr);
+    EXPECT_EQ(FindProperty(*entry, "turn"), nullptr);
+    for (const auto* key : {"yawEnabled", "forwardYaw", "yawLeft", "yawRight", "yawSmoothSeconds",
+                            "spineYaw", "shoulderYaw", "headYaw", "neckYaw", "weaponYaw", "turnInPlace",
+                            "turnThreshold", "turnResidual", "turnSpeed", "stepAngle", "stepBend", "stationarySpeed"}) {
+        const auto* field = FindProperty(*entry, key);
+        ASSERT_NE(field, nullptr) << key;
+        EXPECT_NE(field->setValue, nullptr);
+    }
 }
 
 TEST(SceneComponentMetadataTest, TheTwoBoneIKSectionDeclaresThreeReferencesTheChainAndTheAnswer) {

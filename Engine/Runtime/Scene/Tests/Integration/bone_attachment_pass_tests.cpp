@@ -62,6 +62,117 @@ protected:
     }
 };
 
+TEST_F(BoneAttachmentPassTest, StationaryYawHoldsFeetThenStepsAndReleasesToLocomotion) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, {});
+    entityManager.AddComponent<CameraComponent>(camera);
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.yawEnabled = true;
+    aim.yawSmoothSeconds = 0.F;
+    aim.turnThreshold = 45.F;
+    aim.turnResidual = 5.F;
+    aim.turnSpeed = 100.F;
+    aim.stepAngle = 50.F;
+    const auto controller = entityManager.CreateEntity();
+    entityManager.AddComponent<AimOffset3DComponent>(controller, aim);
+    auto& settings = entityManager.GetComponent<AimOffset3DComponent>(controller);
+    auto& sk = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    sk.bones = {{"pelvis", -1}, {"spine_01", 0}, {"clavicle_r", 1}, {"hand_r", 2},
+                {"thigh_l", 0, {.1F, 0.F, 0.F}}, {"thigh_r", 0, {-.1F, 0.F, 0.F}}};
+    constexpr float rad = .01745329252F;
+    const auto step = [&](float body, float look, float dt, float travel = 0.F) {
+        TransformComponent model, view;
+        model.localPosition.x = travel;
+        EXPECT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, body * rad, model.localRotation));
+        EXPECT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, look * rad, view.localRotation));
+        sceneGraph.SetLocalTransform(entityManager, rig, model);
+        sceneGraph.SetLocalTransform(entityManager, camera, view);
+        (void)SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt);
+    };
+    const auto heading = [&](unsigned index) {
+        ObjectWorldFrame f;
+        EXPECT_TRUE(TryResolvePresentedBoneWorldFrame(sk, index, {}, f));
+        const auto v = Math::RotateVector(f.rotation, {0, 0, 1});
+        return std::atan2(v.x, v.z) / rad;
+    };
+    step(0, 0, .01F);
+    step(30, 30, .1F); // FPS rotates the root with the view.
+    EXPECT_NEAR(heading(0), -30.F, .001F);
+    EXPECT_NEAR(heading(3), 0.F, .001F);
+    step(0, 75, .25F);
+    EXPECT_NEAR(heading(0), 25.F, .001F);
+    EXPECT_NEAR(heading(4), 50.F, .001F);
+    EXPECT_NEAR(heading(5), 0.F, .001F);
+    EXPECT_NEAR(heading(3), 75.F, .001F);
+    step(0, 75, .6F);
+    EXPECT_NEAR(heading(0), 70.F, .001F);
+    step(0, -65, 2.F);
+    EXPECT_NEAR(heading(0), -60.F, .001F);
+    step(0, -65, .1F, 1.F);
+    EXPECT_NEAR(heading(0), 0.F, .001F);
+    settings.turnInPlace = false;
+    settings.yawRight = 20.F;
+    step(0, -65, 1.F, 1.F);
+    EXPECT_NEAR(heading(3), -20.F, .001F);
+    settings.yawEnabled = false;
+    step(0, -65, 1.F);
+    EXPECT_NEAR(heading(3), 0.F, .001F);
+    EXPECT_FALSE(settings.turn.initialized);
+    EXPECT_TRUE(sk.pose.empty());
+}
+
+TEST_F(BoneAttachmentPassTest, PlusZModelWrapsYawAndPreservesWeaponElevation) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, {});
+    entityManager.AddComponent<CameraComponent>(camera);
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.yawEnabled = true;
+    aim.forwardYaw = 180.F;
+    aim.yawSmoothSeconds = .1F;
+    aim.smoothSeconds = 0.F;
+    const auto controller = entityManager.CreateEntity();
+    entityManager.AddComponent<AimOffset3DComponent>(controller, aim);
+    auto& sk = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    sk.bones = {{"pelvis", -1}, {"spine_01", 0}, {"clavicle_r", 1}, {"hand_r", 2}};
+    constexpr float rad = .01745329252F;
+    const auto sample = [&](float angle, float dt) {
+        TransformComponent view;
+        Math::Quaternion yaw, pitch;
+        EXPECT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, angle * rad, yaw));
+        EXPECT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, 30.F * rad, pitch));
+        view.localRotation = Math::Multiply(yaw, pitch);
+        sceneGraph.SetLocalTransform(entityManager, camera, view);
+        (void)SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt);
+        ObjectWorldFrame f;
+        EXPECT_TRUE(TryResolvePresentedBoneWorldFrame(sk, 3, {}, f));
+        const auto v = Math::RotateVector(f.rotation, {0, 0, 1});
+        EXPECT_NEAR(v.y, .5F, kEpsilon);
+        return std::atan2(v.x, v.z) / rad;
+    };
+    EXPECT_NEAR(sample(170.F, .1F), -10.F, .001F);
+    EXPECT_NEAR(sample(-170.F, 0.F), -10.F, .001F);
+    EXPECT_NEAR(sample(-170.F, .1F * std::log(2.F)), 0.F, .001F);
+    EXPECT_NEAR(sample(-170.F, 2.F), 10.F, .001F);
+}
+
+TEST(AimOffsetValidation, RejectsInvalidTurnSettings) {
+    AimOffset3DComponent aim;
+    aim.turnResidual = aim.turnThreshold;
+    EXPECT_FALSE(IsAimOffset3DValid(aim));
+    aim.turnResidual = 0.F;
+    aim.turnSpeed = 0.F;
+    EXPECT_FALSE(IsAimOffset3DValid(aim));
+    aim.turnSpeed = 120.F;
+    aim.stepAngle = 0.F;
+    EXPECT_FALSE(IsAimOffset3DValid(aim));
+}
+
 TEST_F(BoneAttachmentPassTest, AimOffsetLimitsAndSmoothingDriveTheHeldWeapon) {
     const auto rig = MakeSkeleton(kInvalidEntity);
     const auto camera = entityManager.CreateEntity();

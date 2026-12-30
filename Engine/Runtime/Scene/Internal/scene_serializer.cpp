@@ -1538,6 +1538,23 @@ template <typename VectorT>
         {"pitchUp", value.pitchUp},
         {"pitchDown", value.pitchDown},
         {"smoothSeconds", value.smoothSeconds},
+        {"yawEnabled", value.yawEnabled},
+        {"forwardYaw", value.forwardYaw},
+        {"yawLeft", value.yawLeft},
+        {"yawRight", value.yawRight},
+        {"yawSmoothSeconds", value.yawSmoothSeconds},
+        {"spineYaw", value.spineYaw},
+        {"shoulderYaw", value.shoulderYaw},
+        {"neckYaw", value.neckYaw},
+        {"headYaw", value.headYaw},
+        {"weaponYaw", value.weaponYaw},
+        {"turnInPlace", value.turnInPlace},
+        {"turnThreshold", value.turnThreshold},
+        {"turnResidual", value.turnResidual},
+        {"turnSpeed", value.turnSpeed},
+        {"stepAngle", value.stepAngle},
+        {"stepBend", value.stepBend},
+        {"stationarySpeed", value.stationarySpeed},
         {"spineInfluence", value.spineInfluence},
         {"shoulderInfluence", value.shoulderInfluence},
         {"neckInfluence", value.neckInfluence},
@@ -1555,6 +1572,23 @@ template <typename VectorT>
     value.pitchUp = json.value("pitchUp", value.pitchUp);
     value.pitchDown = json.value("pitchDown", value.pitchDown);
     value.smoothSeconds = json.value("smoothSeconds", value.smoothSeconds);
+    value.yawEnabled = json.value("yawEnabled", value.yawEnabled);
+    value.forwardYaw = json.value("forwardYaw", value.forwardYaw);
+    value.yawLeft = json.value("yawLeft", value.yawLeft);
+    value.yawRight = json.value("yawRight", value.yawRight);
+    value.yawSmoothSeconds = json.value("yawSmoothSeconds", value.yawSmoothSeconds);
+    value.spineYaw = json.value("spineYaw", value.spineYaw);
+    value.shoulderYaw = json.value("shoulderYaw", value.shoulderYaw);
+    value.neckYaw = json.value("neckYaw", value.neckYaw);
+    value.headYaw = json.value("headYaw", value.headYaw);
+    value.weaponYaw = json.value("weaponYaw", value.weaponYaw);
+    value.turnInPlace = json.value("turnInPlace", value.turnInPlace);
+    value.turnThreshold = json.value("turnThreshold", value.turnThreshold);
+    value.turnResidual = json.value("turnResidual", value.turnResidual);
+    value.turnSpeed = json.value("turnSpeed", value.turnSpeed);
+    value.stepAngle = json.value("stepAngle", value.stepAngle);
+    value.stepBend = json.value("stepBend", value.stepBend);
+    value.stationarySpeed = json.value("stationarySpeed", value.stationarySpeed);
     value.spineInfluence = json.value("spineInfluence", value.spineInfluence);
     value.shoulderInfluence = json.value("shoulderInfluence", value.shoulderInfluence);
     value.neckInfluence = json.value("neckInfluence", value.neckInfluence);
