@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
+#include "aim_offset_3d.h"
 #include "scene_component_metadata.h"
 
 #include <gtest/gtest.h>
@@ -1115,6 +1116,25 @@ TEST(SceneComponentMetadataTest, TheBoneAttachmentSectionDeclaresTheReferenceThe
     BoneAttachment3DComponent notFinite = valid;
     notFinite.localPosition.x = std::numeric_limits<float>::infinity();
     EXPECT_FALSE(entry->isInstanceValid(&notFinite));
+}
+
+TEST(SceneComponentMetadataTest, AimOffsetInspectorEditsAuthoredValuesOnly) {
+    const auto* entry = FindSceneComponentMetadata(std::type_index(typeid(AimOffset3DComponent)));
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->displayName, "Aim Offset 3D");
+    for (const auto* name : {"skeleton", "camera"}) {
+        const auto* reference = FindProperty(*entry, name);
+        ASSERT_NE(reference, nullptr);
+        EXPECT_TRUE(reference->flags.Has(TypeMetadataPropertyFlags::EntityReference));
+    }
+    AimOffset3DComponent aim;
+    const auto* pitch = FindProperty(*entry, "pitchUp");
+    ASSERT_NE(pitch, nullptr);
+    ASSERT_NE(pitch->setValue, nullptr);
+    const float limit = 42.F;
+    pitch->setValue(&aim, &limit);
+    EXPECT_FLOAT_EQ(aim.pitchUp, limit);
+    EXPECT_EQ(FindProperty(*entry, "filteredPitch"), nullptr);
 }
 
 TEST(SceneComponentMetadataTest, TheTwoBoneIKSectionDeclaresThreeReferencesTheChainAndTheAnswer) {

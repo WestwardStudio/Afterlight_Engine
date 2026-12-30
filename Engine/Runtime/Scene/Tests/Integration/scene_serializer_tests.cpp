@@ -2,6 +2,7 @@
 
 
 #include "scene_serializer.h"
+#include "aim_offset_3d.h"
 
 #include <algorithm>
 #include <atomic>
@@ -566,6 +567,42 @@ TEST_F(SceneSerializerTest, CaptureThenRestore_AllRegisteredComponentTypes_Round
     EXPECT_TRUE(entityManager.HasComponent<VisibilityRegion3DComponent>(restored));
     EXPECT_TRUE(entityManager.HasComponent<WorldPartition3DComponent>(restored));
     EXPECT_TRUE(entityManager.HasComponent<WorldTransformComponent>(restored));
+}
+
+TEST_F(SceneSerializerTest, AimOffsetRemapsReferencesAndDropsFilterHistory) {
+    const Entity rig = entityManager.CreateEntity();
+    const Entity camera = entityManager.CreateEntity();
+    const Entity driver = entityManager.CreateEntity();
+    entityManager.AddComponent<Skeleton3DComponent>(rig, Skeleton3DComponent{});
+    entityManager.AddComponent<CameraComponent>(camera, CameraComponent{});
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.pitchUp = 31.F;
+    aim.shoulderInfluence = 61.F;
+    aim.gripOffset.x = .04F;
+    aim.leftHandIK = false;
+    aim.filteredPitch = .7F;
+    entityManager.AddComponent<AimOffset3DComponent>(driver, aim);
+    const auto snapshot = serializer.Capture(entityManager, {rig, camera, driver}, SceneAssetType::Scene);
+    ASSERT_TRUE(snapshot.has_value());
+    EntityManager fresh{memoryManager.GetDefaultAllocator(), eventSystem};
+    static_cast<void>(fresh.CreateEntity());
+    const auto roots = serializer.Restore(fresh, *snapshot);
+    ASSERT_EQ(roots.size(), 3U);
+    for (const Entity entity : roots) {
+        if (!fresh.HasComponent<AimOffset3DComponent>(entity)) continue;
+        const auto& restored = fresh.GetComponent<AimOffset3DComponent>(entity);
+        EXPECT_TRUE(fresh.HasComponent<Skeleton3DComponent>(restored.skeleton));
+        EXPECT_TRUE(fresh.HasComponent<CameraComponent>(restored.camera));
+        EXPECT_FLOAT_EQ(restored.pitchUp, 31.F);
+        EXPECT_FLOAT_EQ(restored.shoulderInfluence, 61.F);
+        EXPECT_FLOAT_EQ(restored.gripOffset.x, .04F);
+        EXPECT_FALSE(restored.leftHandIK);
+        EXPECT_FLOAT_EQ(restored.filteredPitch, 0.F);
+        return;
+    }
+    FAIL() << "Missing restored Aim Offset 3D";
 }
 
 TEST_F(SceneSerializerTest, BoneAttachmentSkeletonReferenceRoundTripsThroughTheFileLocalId) {

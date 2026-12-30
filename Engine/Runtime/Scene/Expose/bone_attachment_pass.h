@@ -51,7 +51,8 @@ struct BoneAttachmentPassReport final {
 /// Writes nothing for an attachment that cannot resolve: the object keeps the transform it was
 /// authored with, `bound` is cleared, and `resolvedBoneIndex` stays the sentinel.
 [[nodiscard]] BoneAttachmentPassReport SyncBoneAttachment3DObjects(IEntityManager& entityManager,
-                                                                         const ISceneGraph& sceneGraph);
+                                                                         const ISceneGraph& sceneGraph,
+                                                                         float deltaSeconds = -1.F);
 
 
 /// Resolve a skeletal animation driver target from an object hierarchy.

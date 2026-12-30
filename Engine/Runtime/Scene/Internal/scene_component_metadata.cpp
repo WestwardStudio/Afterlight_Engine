@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
+#include "aim_offset_3d.h"
 #include "scene_component_metadata.h"
 
 #include <cstdint>
@@ -3610,7 +3611,35 @@ void DeclareObjectBases(std::vector<TypeMetadataEntry>& entries) {
             }));
 }
 
-/// Skeleton3D: a Object3D child. Its bones are read-only here - they come from the rigged model the
+void DeclareAimOffset(std::vector<TypeMetadataEntry>& entries) {
+    using A = AimOffset3DComponent;
+    const auto reference = [](TypeMetadataProperty property) {
+        property.flags = TypeMetadataPropertyFlags::EntityReference;
+        return property;
+    };
+    AddValidated<A, &IsAimOffset3DValid>(entries,
+        MakeEntry("component.aim_offset_3d", "AimOffset3DComponent", "Aim Offset 3D", kSectionOrderTypeSpecific, {
+            reference(Declare<&A::skeleton>("skeleton", "Skeleton", kPropertyTypeEntity)),
+            reference(WithTooltip(Declare<&A::camera>("camera", "Camera", kPropertyTypeEntity),
+                "Leave empty to use the camera bound to the first-person body.")),
+            Declare<&A::enabled>("enabled", "Enabled", kPropertyTypeBool),
+            InGroup(WithRange(Declare<&A::pitchUp>("pitchUp", "Pitch Up Limit (deg)", kPropertyTypeFloat), 0.0, 90.0, 1.0), "Pitch"),
+            InGroup(WithRange(Declare<&A::pitchDown>("pitchDown", "Pitch Down Limit (deg)", kPropertyTypeFloat), 0.0, 90.0, 1.0), "Pitch"),
+            InGroup(WithRange(Declare<&A::smoothSeconds>("smoothSeconds", "Smoothing (s)", kPropertyTypeFloat), 0.0, 2.0, 0.01), "Pitch"),
+            InGroup(WithRange(Declare<&A::spineInfluence>("spineInfluence", "Spine (%)", kPropertyTypeFloat), 0.0, 100.0, 1.0), "Body"),
+            InGroup(WithRange(Declare<&A::shoulderInfluence>("shoulderInfluence", "Shoulders (%)", kPropertyTypeFloat), 0.0, 100.0, 1.0), "Body"),
+            InGroup(WithRange(Declare<&A::neckInfluence>("neckInfluence", "Neck (%)", kPropertyTypeFloat), 0.0, 100.0, 1.0), "Body"),
+            InGroup(WithRange(Declare<&A::headInfluence>("headInfluence", "Head (%)", kPropertyTypeFloat), 0.0, 100.0, 1.0), "Body"),
+            InGroup(Declare<&A::weaponAlignment>("weaponAlignment", "Weapon Alignment", kPropertyTypeBool), "Weapon"),
+            InGroup(WithRange(Declare<&A::weaponInfluence>("weaponInfluence", "Weapon Pitch (%)", kPropertyTypeFloat), 0.0, 100.0, 1.0), "Weapon"),
+            InGroup(Declare<&A::leftHandIK>("leftHandIK", "Left Hand IK", kPropertyTypeBool), "Support Hand"),
+            InGroup(WithRange(Declare<&A::gripInfluence>("gripInfluence", "IK Weight (%)", kPropertyTypeFloat), 0.0, 100.0, 1.0), "Support Hand"),
+            InGroup(WithTooltip(Declare<&A::gripOffset>("gripOffset", "Grip Offset (m)", kPropertyTypeVector3),
+                "Adjustment from the animated support grip in right hand space."), "Support Hand"),
+        }));
+}
+
+/// Skeleton3D: an Object3D child. Its bones are read-only here - they come from the rigged model the
 /// Source names and change only by re-exporting it - so they are declared for display and saving,
 /// with a drawer that shows the hierarchy instead of a generic editor.
 void DeclareSkeleton(std::vector<TypeMetadataEntry>& entries) {
@@ -4369,6 +4398,7 @@ void DeclareObjectCommon(std::vector<TypeMetadataEntry>& entries) {
     DeclareRenderInstanceObjects(entries);
     DeclareSkeleton(entries);
     DeclareBoneAttachment(entries);
+    DeclareAimOffset(entries);
     DeclareTwoBoneIK(entries);
     DeclareRagdoll3D(entries);
     DeclareObjectCommon(entries);

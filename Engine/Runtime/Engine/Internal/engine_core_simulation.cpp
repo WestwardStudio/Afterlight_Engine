@@ -1999,7 +1999,8 @@ void EngineCore::SyncBoneAttachment3DObjects() {
     // the pose arrives instead of a frame behind its own animation. The report is discarded on
     // purpose - an attachment that could not resolve recorded why in its own runtime fields, which is
     // what the Inspector reads and what a test can pin.
-    static_cast<void>(Scene::SyncBoneAttachment3DObjects(*m_entityManager, *m_sceneGraph));
+    static_cast<void>(Scene::SyncBoneAttachment3DObjects(*m_entityManager, *m_sceneGraph,
+        static_cast<float>(m_frameStats.deltaTimeSeconds)));
     static_cast<void>(Scene::UpdateSpringBoneSimulator3DObjects(
         *m_entityManager, static_cast<float>(m_frameStats.deltaTimeSeconds)));
 }

@@ -2,6 +2,7 @@
 
 
 #include "bone_attachment_pass.h"
+#include "aim_offset_3d.h"
 
 #include <cmath>
 #include <vector>
@@ -60,6 +61,77 @@ protected:
         return entity;
     }
 };
+
+TEST_F(BoneAttachmentPassTest, AimOffsetLimitsAndSmoothingDriveTheHeldWeapon) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, {});
+    entityManager.AddComponent<CameraComponent>(camera);
+    const auto controller = entityManager.CreateEntity();
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.pitchUp = 30.F;
+    aim.pitchDown = 45.F;
+    aim.shoulderInfluence = 50.F;
+    aim.headInfluence = 60.F;
+    entityManager.AddComponent<AimOffset3DComponent>(controller, aim);
+    BoneAttachment3DComponent attachment;
+    attachment.boneName = "hand_r";
+    const auto gun = MakeAttachment(kInvalidEntity, rig, attachment);
+    auto& settings = entityManager.GetComponent<AimOffset3DComponent>(controller);
+    auto& skeleton = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    skeleton.bones = {{"spine_01", -1}, {"clavicle_r", 0}, {"hand_r", 1}, {"head", 0}};
+    const auto step = [&](float angle, float dt) {
+        TransformComponent view;
+        EXPECT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, angle, view.localRotation));
+        sceneGraph.SetLocalTransform(entityManager, camera, view);
+        EXPECT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt).bound, 1U);
+        const auto rotation = entityManager.GetComponent<TransformComponent>(gun).localRotation;
+        return Math::RotateVector(rotation, {0, 0, -1}).y;
+    };
+    EXPECT_NEAR(step(1.4F, .016F), .5F, kEpsilon);
+    ObjectWorldFrame head;
+    ASSERT_TRUE(TryResolvePresentedBoneWorldFrame(skeleton, 3, {}, head));
+    EXPECT_NEAR(Math::RotateVector(head.rotation, {0, 0, -1}).y, std::sin(.31415927F), kEpsilon);
+    EXPECT_NEAR(step(-1.4F, 0.F), .5F, kEpsilon);
+    EXPECT_NEAR(step(-1.4F, aim.smoothSeconds * std::log(2.F)), std::sin(-.1308997F), kEpsilon);
+    settings.smoothSeconds = 0.F;
+    EXPECT_NEAR(step(-1.4F, .01F), -std::sqrt(.5F), kEpsilon);
+    settings.weaponAlignment = false;
+    EXPECT_NEAR(step(-1.4F, .01F), std::sin(-.3926991F), kEpsilon);
+    settings.enabled = false;
+    EXPECT_NEAR(step(1.F, .01F), 0.F, kEpsilon);
+    settings.enabled = true;
+    settings.neckInfluence = 101.F;
+    EXPECT_FALSE(IsAimOffset3DValid(settings));
+    EXPECT_NEAR(step(1.F, .01F), 0.F, kEpsilon);
+}
+
+TEST_F(BoneAttachmentPassTest, SupportGripOffsetIsAppliedOnlyWithLeftHandIK) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, {});
+    entityManager.AddComponent<CameraComponent>(camera);
+    const auto controller = entityManager.CreateEntity();
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.gripOffset = {0.F, .1F, 0.F};
+    entityManager.AddComponent<AimOffset3DComponent>(controller, aim);
+    auto& skeleton = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    skeleton.bones = {{"spine_01", -1}, {"upper_arm_l", 0}, {"forearm_l", 1, {.3F, 0, 0}},
+                      {"hand_l", 2, {0, 0, -.3F}}, {"hand_r", 0}};
+    for (bool enabled : {true, false, true}) {
+        entityManager.GetComponent<AimOffset3DComponent>(controller).leftHandIK = enabled;
+        static_cast<void>(SyncBoneAttachment3DObjects(entityManager, sceneGraph, .016F));
+        ObjectWorldFrame hand;
+        ASSERT_TRUE(TryResolvePresentedBoneWorldFrame(skeleton, 3, {}, hand));
+        EXPECT_NEAR(hand.position.y, enabled ? .1F : 0.F, kEpsilon);
+        EXPECT_NEAR(std::abs(hand.rotation.w), 1.F, kEpsilon);
+        EXPECT_TRUE(skeleton.pose.empty());
+    }
+}
 
 TEST_F(BoneAttachmentPassTest, HeadCameraDoesNotAccumulatePresentationPitch) {
     const Entity rig = MakeSkeleton(kInvalidEntity);

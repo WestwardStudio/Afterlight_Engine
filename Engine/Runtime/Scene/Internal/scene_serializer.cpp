@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 
+#include "aim_offset_3d.h"
 #include "scene_serializer.h"
 #include "perception.h"
 #include "utility_ai.h"
@@ -1531,6 +1532,42 @@ template <typename VectorT>
 /// The three `*LocalId` keys are deliberately NOT written here - they are entity references, and
 /// only the save pass can turn one into a file-local id (see the reference pass in Save, which
 /// writes them from the component's resolved references for every saved chain).
+[[nodiscard]] nlohmann::json ToJson(const AimOffset3DComponent& value) {
+    return {
+        {"enabled", value.enabled},
+        {"pitchUp", value.pitchUp},
+        {"pitchDown", value.pitchDown},
+        {"smoothSeconds", value.smoothSeconds},
+        {"spineInfluence", value.spineInfluence},
+        {"shoulderInfluence", value.shoulderInfluence},
+        {"neckInfluence", value.neckInfluence},
+        {"headInfluence", value.headInfluence},
+        {"weaponAlignment", value.weaponAlignment},
+        {"weaponInfluence", value.weaponInfluence},
+        {"leftHandIK", value.leftHandIK},
+        {"gripInfluence", value.gripInfluence},
+        {"gripOffset", ToJson(value.gripOffset)}};
+}
+
+[[nodiscard]] AimOffset3DComponent AimOffsetFromJson(const nlohmann::json& json) {
+    AimOffset3DComponent value;
+    value.enabled = json.value("enabled", value.enabled);
+    value.pitchUp = json.value("pitchUp", value.pitchUp);
+    value.pitchDown = json.value("pitchDown", value.pitchDown);
+    value.smoothSeconds = json.value("smoothSeconds", value.smoothSeconds);
+    value.spineInfluence = json.value("spineInfluence", value.spineInfluence);
+    value.shoulderInfluence = json.value("shoulderInfluence", value.shoulderInfluence);
+    value.neckInfluence = json.value("neckInfluence", value.neckInfluence);
+    value.headInfluence = json.value("headInfluence", value.headInfluence);
+    value.weaponAlignment = json.value("weaponAlignment", value.weaponAlignment);
+    value.weaponInfluence = json.value("weaponInfluence", value.weaponInfluence);
+    value.leftHandIK = json.value("leftHandIK", value.leftHandIK);
+    value.gripInfluence = json.value("gripInfluence", value.gripInfluence);
+    if (json.contains("gripOffset")) value.gripOffset = Vector3FromJson(json.at("gripOffset"));
+    if (!IsAimOffset3DValid(value)) throw std::runtime_error("Invalid AimOffset3DComponent payload");
+    return value;
+}
+
 [[nodiscard]] nlohmann::json ToJson(const TwoBoneIK3DComponent& value) {
     return {{"rootBoneIndex", value.rootBoneIndex},
             {"rootBoneName", value.rootBoneName},
@@ -3263,6 +3300,8 @@ void ReadColliderPayload(const nlohmann::json& json, ColliderComponent& collider
                 }
                 return value;
             }, IsBoneAttachment3DObjectComponentValid));
+        table.emplace("AimOffset3DComponent", MakeRegistration<AimOffset3DComponent>(
+            AimOffsetFromJson, IsAimOffset3DValid));
         table.emplace("TwoBoneIK3DComponent", MakeRegistration<TwoBoneIK3DComponent>(
             [](const nlohmann::json& json) {
                 const TwoBoneIK3DComponent value = TwoBoneIK3DObjectFromJson(json);
@@ -3983,6 +4022,15 @@ void EntityRefsToLocalIds(nlohmann::json& value, const std::unordered_map<Entity
                 }
                 componentsJson[*name]["skeletonLocalId"] = skeletonLocalId;
             }
+            if (type == std::type_index(typeid(AimOffset3DComponent))) {
+                const auto& aim = entityManager.GetComponent<AimOffset3DComponent>(entity);
+                const auto save = [&](const char* key, Entity target) {
+                    const auto found = entityToLocalId.find(target);
+                    if (found != entityToLocalId.end()) componentsJson[*name][key] = found->second;
+                };
+                save("skeletonLocalId", aim.skeleton);
+                save("cameraLocalId", aim.camera);
+            }
             if (type == std::type_index(typeid(TwoBoneIK3DComponent))) {
                 // A chain's skeleton, target and pole are entity references like an attachment's
                 // skeleton, written as file-local ids and resolved back on load.
@@ -4552,6 +4600,18 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
                 if (CanonicalComponentName(componentName) == "BoneAttachment3DComponent") {
                     entityManager.AddComponent<BoneAttachment3DComponent>(
                         entity, BoneAttachment3DComponentWithResolvedSkeleton(componentJson, localIdToEntity));
+                    continue;
+                }
+                if (CanonicalComponentName(componentName) == "AimOffset3DComponent") {
+                    auto aim = AimOffsetFromJson(componentJson);
+                    const auto resolve = [&](const char* key) {
+                        const auto id = componentJson.value(key, std::numeric_limits<std::uint32_t>::max());
+                        const auto found = localIdToEntity.find(id);
+                        return found == localIdToEntity.end() ? kInvalidEntity : found->second;
+                    };
+                    aim.skeleton = resolve("skeletonLocalId");
+                    aim.camera = resolve("cameraLocalId");
+                    entityManager.AddComponent<AimOffset3DComponent>(entity, aim);
                     continue;
                 }
                 if (CanonicalComponentName(componentName) == "TwoBoneIK3DComponent") {

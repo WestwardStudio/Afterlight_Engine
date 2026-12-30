@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
+#include "aim_offset_3d.h"
 #include <algorithm>
 #include <string_view>
 #include <type_traits>
@@ -15,7 +16,7 @@ namespace {
 TEST(SceneObjectRegistryTest, BuiltInDescriptors_AreStableUniqueAndRuntimeBound) {
     const std::span<const SceneObjectDescriptor> descriptors = GetSceneObjectDescriptors();
     // 53 kinds: the 51 an object list offers plus the document's own two structural rows.
-    ASSERT_EQ(descriptors.size(), 52U);
+    ASSERT_EQ(descriptors.size(), 53U);
     for (const auto& descriptor : descriptors) {
         EXPECT_NE(descriptor.typeId, "local_socket_binding_3d");
     }
@@ -106,6 +107,8 @@ TEST(SceneObjectRegistryTest, PlacementSeparatesTheLevelFromEntityParts) {
     EXPECT_EQ(GetSceneObjectPlacement(SceneObjectKind::Player3D), SceneObjectPlacement::Entity);
     EXPECT_EQ(GetSceneObjectPlacement(SceneObjectKind::AnimationGraph), SceneObjectPlacement::Entity);
     EXPECT_EQ(GetSceneObjectPlacement(SceneObjectKind::Hitbox3D), SceneObjectPlacement::Entity);
+    EXPECT_EQ(GetSceneObjectPlacement(SceneObjectKind::AimOffset3D), SceneObjectPlacement::Entity);
+    ASSERT_NE(FindSceneObjectDescriptor(SceneObjectKind::AimOffset3D), nullptr);
     EXPECT_EQ(GetSceneObjectPlacement(SceneObjectKind::Ragdoll3D), SceneObjectPlacement::Entity);
 }
 
