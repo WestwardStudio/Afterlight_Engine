@@ -378,7 +378,7 @@ TEST(AnimationClipAssetTest, CompositeClipCanStoreTwoIndependentRigsWithoutRaisi
     AnimationClipAsset clip;
     clip.clipId = "composite";
     clip.durationSeconds = 1.0;
-    for (std::size_t i = 0; i < 271; ++i) {
+    for (std::size_t i = 0; i < kMaximumAnimationAssetBoneTracks; ++i) {
         AnimationAssetBoneTrack track;
         track.bone = "track_" + std::to_string(i);
         track.samples = {{0.0, {{}, {}, {1.F,1.F,1.F}}}};
@@ -390,8 +390,8 @@ TEST(AnimationClipAssetTest, CompositeClipCanStoreTwoIndependentRigsWithoutRaisi
     AnimationClipAsset restored;
     ASSERT_TRUE(ParseAnimationClipPayload(payload, restored));
     EXPECT_EQ(restored.bones, clip.bones);
-    EXPECT_EQ(kMaximumAnimationAssetBones, 256U);
-    EXPECT_EQ(kMaximumAnimationAssetBoneTracks, 512U);
+    EXPECT_EQ(kMaximumAnimationAssetBones, 512U);
+    EXPECT_EQ(kMaximumAnimationAssetBoneTracks, 1024U);
 }
 
 TEST(AnimationClipAssetTest, InspectSummaryBoundsOnlyTheTopLevelTrackEntries) {

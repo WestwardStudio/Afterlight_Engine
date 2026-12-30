@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "rig_limits.h"
 #include "quaternion.h"
 #include "vector3.h"
 
@@ -19,7 +20,7 @@ inline constexpr std::size_t kMaximumAnimationAssetPayloadBytes = 96U * 1024U * 
 inline constexpr std::size_t kMaximumAnimationAssetSamples = 32768U;
 inline constexpr std::size_t kMaximumAnimationAssetEvents = 1024U;
 inline constexpr std::size_t kMaximumAnimationAssetIdentifierBytes = 128U;
-inline constexpr std::size_t kMaximumAnimationAssetBones = 256U;
+inline constexpr std::size_t kMaximumAnimationAssetBones = kMaximumRigJoints;
 /// A composite clip may address two independent rigs without changing either rig's joint limit.
 inline constexpr std::size_t kMaximumAnimationAssetBoneTracks = 2U * kMaximumAnimationAssetBones;
 /// How many blend-shape tracks one clip may carry. A facial clip drives ONE mesh (the head) and

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "gltf_skeleton.h"
+#include "rig_limits.h"
 #include "quaternion.h"
 #include "vector3.h"
 
@@ -16,7 +17,7 @@ namespace AE::Asset {
 
 /// Bounds mirror the animation clip's bone caps — a skeleton never needs more joints than a
 /// clip can track, and identifiers stay short enough for stable hashing and logging.
-inline constexpr std::size_t kMaximumSkeletonAssetJoints = 256U;
+inline constexpr std::size_t kMaximumSkeletonAssetJoints = kMaximumRigJoints;
 inline constexpr std::size_t kMaximumSkeletonAssetIdentifierBytes = 128U;
 inline constexpr std::size_t kMaximumSkeletonAssetPayloadBytes = 1U * 1024U * 1024U;
 

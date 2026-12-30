@@ -4736,7 +4736,7 @@ struct Renderer3D::Impl {
                     const auto key = (static_cast<std::uint64_t>(entity.generation) << 32U) | entity.index;
                     auto& entry = skinnedMeshCache.at(key);
                     if (entry.legRanges.empty()) {
-                        auto legs = BuildFirstPersonLegs(*mesh);
+                        auto legs = BuildFirstPersonLegs(*mesh, true);
                         if (!legs.indices.empty()) {
                             const auto bytes = std::as_bytes(std::span<const std::uint32_t>(legs.indices));
                             entry.legs.indexBuffer = renderDevice.CreateBuffer(BufferDesc{bytes.size(), BufferUsage::Index}, bytes);
@@ -4747,6 +4747,7 @@ struct Renderer3D::Impl {
                     }
                     if (entry.legs.indexCount == 0U || entry.legRanges.size() != mesh->SurfaceCount()) return;
                     entry.legs.vertexBuffer = skinned->vertexBuffer;
+                    worldMatrix = worldMatrix * OwnerBodyTransform(viewRotation, mesh->localBounds.min.y);
                     legEntry = &entry;
                 }
                 if (skinned != nullptr && IsOrderedFiniteAabb(localBounds)) {

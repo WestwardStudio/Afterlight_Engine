@@ -23,7 +23,7 @@ enum class CameraProjectionMode : std::uint8_t {
 
 struct CameraComponent final {
     float fieldOfViewDegrees = 60.0F;
-    float nearPlane = 0.1F;
+    float nearPlane = 0.001F;
     float farPlane = 1000.0F;
     CameraProjectionMode projection = CameraProjectionMode::Perspective;
     float orthographicSize = 5.0F;

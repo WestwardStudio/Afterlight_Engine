@@ -15,6 +15,7 @@
 #include "entity.h"
 #include "skin_component.h"
 #include "vector3.h"
+#include "rig_limits.h"
 #include "quaternion.h"
 #include "object_3d_common.h"
 
@@ -22,7 +23,7 @@ namespace AE::Scene {
 
 class IEntityManager;
 
-inline constexpr std::size_t kMaximumSkeletonBones = 256U;
+inline constexpr std::size_t kMaximumSkeletonBones = Asset::kMaximumRigJoints;
 
 /// The sentinel bone index: "no bone named or resolved". Kept as a named constant because the
 /// components built on a skeleton carry two of these (the authored request and the runtime answer)

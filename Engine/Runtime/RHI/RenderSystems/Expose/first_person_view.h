@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+#include <numbers>
 #include <string_view>
 #include <vector>
 
@@ -26,11 +29,35 @@ enum class FirstPersonDraw { Full, Legs, Arms, Hidden };
     return mesh.firstPersonPart != Scene::FirstPersonPart::Arms;
 }
 
-/// The camera faces local -Z. The supplied tag must use the same camera basis.
+/// The camera faces local -Z. A Y-forward, Z-up socket imported into a
+/// Y-up mesh needs a quarter turn. Native camera-space tags stay unchanged.
 /// Use the reference tag so authored movement relative to it survives animation.
 [[nodiscard]] inline Math::Matrix4x4 FirstPersonArmWorld(const Math::Matrix4x4& cameraWorld,
                                                          const Math::Matrix4x4& inverseReferenceTag) noexcept {
+    if (inverseReferenceTag.m[2][1] > .999F && inverseReferenceTag.m[1][2] > .999F) {
+        auto basis = Math::Matrix4x4::Identity();
+        basis.m[1][1] = basis.m[2][2] = 0.F;
+        basis.m[1][2] = 1.F;
+        basis.m[2][1] = -1.F;
+        return cameraWorld * basis * inverseReferenceTag;
+    }
     return cameraWorld * inverseReferenceTag;
+}
+
+/// Apply a height-dependent offset in mesh space only to the owner's draw.
+/// Pivot on the sole plane so the ground contact stays fixed. The shadow
+/// and observer draws reuse the original pose and entity transform.
+[[nodiscard]] inline Math::Matrix4x4 OwnerBodyTransform(const Math::Quaternion& viewRotation,
+                                                        float floorY) noexcept {
+    const auto forward = Math::RotateVector(viewRotation, {0.F, 0.F, -1.F});
+    const float down = std::asin(std::clamp(-forward.y, -1.F, 1.F)) * 180.F / std::numbers::pi_v<float>;
+    const float t = std::clamp((down - 30.F) / 35.F, 0.F, 1.F);
+    // Initial clearance keeps collar gear behind the camera before the pitch ramp.
+    const float retreat = .115F + .240F * t * t * (3.F - 2.F * t);
+    auto result = Math::Matrix4x4::Identity();
+    result.m[2][1] = -retreat;
+    result.m[2][3] = retreat * floorY;
+    return result;
 }
 
 struct FirstPersonLegs {
@@ -40,7 +67,7 @@ struct FirstPersonLegs {
 
 /// Build once per bound body. Keep the original vertex numbering, skinning,
 /// surface order and material slots. Never edit the full shadow index buffer.
-[[nodiscard]] inline FirstPersonLegs BuildFirstPersonLegs(const Asset::MeshAsset& mesh) {
+[[nodiscard]] inline FirstPersonLegs BuildFirstPersonLegs(const Asset::MeshAsset& mesh, bool includeTorso = false) {
     FirstPersonLegs out;
     if (mesh.skinningInfluences.size() != mesh.vertices.size()) return out;
     std::vector<bool> leg(mesh.joints.size());
@@ -50,6 +77,15 @@ struct FirstPersonLegs {
         const auto local = name.substr(name.find_last_of(':') + 1U);
         leg[i] = local == "thigh_l" || local == "thigh_r" || local == "LeftUpLeg" ||
                  local == "RightUpLeg" || (joint.parentIndex < i && leg[joint.parentIndex]);
+        if (includeTorso) {
+            if (local == "pelvis" || local == "Hips") leg[i] = true;
+            // Keep belt, vest and their attachments continuous with the legs.
+            // End the owner mesh at the neck and shoulder branches.
+            if (local.starts_with("neck") || local.starts_with("Neck") || local == "head" ||
+                local == "Head" || local.starts_with("clavicle_") || local.starts_with("upper_arm_") ||
+                local == "LeftShoulder" || local == "RightShoulder" || local == "LeftArm" || local == "RightArm")
+                leg[i] = false;
+        }
     }
     std::vector<bool> keep(mesh.vertices.size());
     for (std::size_t i = 0; i < keep.size(); ++i) {
