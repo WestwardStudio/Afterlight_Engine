@@ -15,6 +15,42 @@ namespace AE::Retarget {
 namespace {
 using namespace TestRig;
 
+TEST(FullRigTest, RigidIslandsStayOnTheirJointWhileConnectedSkinCanBlend) {
+    TPoseRig rig;
+    const auto& ref = GetHumanoidReference();
+    ConformOptions options;
+    options.fullRig = true;
+    const auto layout = ConformSkeleton(rig.skeleton, MatchHumanoid(rig.skeleton, ref), ref, nullptr, options);
+    ASSERT_TRUE(layout);
+    auto mesh = MakeMesh(rig);
+    const auto arm = mesh.skinningInfluences.front().joints[0];
+    const auto elbow = FindBone(rig.skeleton, "LeftForeArm");
+    ASSERT_GE(elbow, 0);
+    // Two disconnected patches occupy identical positions. Only the second
+    // has a blend, on the triangle furthest from the first vertex.
+    const auto vertex = mesh.vertices.front();
+    const auto influence = mesh.skinningInfluences.front();
+    mesh.vertices.resize(8, vertex);
+    mesh.skinningInfluences.resize(8, influence);
+    for (std::size_t i = 0; i < 8; ++i) {
+        if (i % 2) mesh.vertices[i].position.x += .01F;
+        if (i % 4 >= 2) mesh.vertices[i].position.y += .01F;
+    }
+    mesh.indices = {0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7};
+    auto& blend = mesh.skinningInfluences[7];
+    blend.weights[0] = .8F;
+    blend.weights[1] = .2F;
+    blend.joints[1] = static_cast<std::uint32_t>(elbow);
+    ASSERT_TRUE(ConformMesh(mesh, *layout, nullptr, SkinBlend::DualQuaternion, ConformMeshMode::KeepRestPose));
+    ASSERT_TRUE(Asset::IsMeshSkinningDataValid(mesh));
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto& skin = mesh.skinningInfluences[i];
+        EXPECT_EQ(skin.joints[0], static_cast<std::uint32_t>(layout->boneOfRigBone[arm]));
+        EXPECT_FLOAT_EQ(skin.weights[0], 1.F);
+    }
+    EXPECT_LT(mesh.skinningInfluences[4].weights[0], 1.F);
+}
+
 TEST(FullRigTest, MixamoMeshSkeletonAndBakedTracksAgree) {
     TPoseRig rig;
     const auto append = [&](const std::string& name, const std::string& parent) {

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <numeric>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -103,8 +104,52 @@ inline void Drive(const std::vector<Driver>& drivers, const std::vector<WorldTra
     }
 }
 
+// Only protect entire triangle islands driven by one joint. A fully weighted
+// vertex on a connected, blended limb still participates in redistribution.
+inline std::vector<bool> RigidVertices(const Asset::MeshAsset& mesh) {
+    const auto count = mesh.vertices.size();
+    std::vector<std::size_t> parent(count);
+    std::iota(parent.begin(), parent.end(), std::size_t{0});
+    const auto root = [&](std::size_t i) {
+        while (parent[i] != i) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    };
+    std::vector<bool> rigid(count, false);
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const auto a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+        if (a >= count || b >= count || c >= count || a == b || b == c || a == c) continue;
+        const auto first = root(a);
+        parent[root(b)] = first;
+        parent[root(c)] = first;
+        rigid[a] = rigid[b] = rigid[c] = true;
+    }
+    // An island is flexible if any positive weight references a different
+    // joint. Ignore spare slots and allow repeated indices after tip merging.
+    std::vector<std::uint32_t> owner(count, Asset::kInvalidJointParent);
+    std::vector<bool> mixed(count, false);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!rigid[i]) continue;
+        const auto r = root(i);
+        const auto& skin = mesh.skinningInfluences[i];
+        for (std::size_t j = 0; j < Asset::kMaxJointInfluences; ++j) {
+            if (skin.weights[j] <= 0.F) continue;
+            if (owner[r] == Asset::kInvalidJointParent) owner[r] = skin.joints[j];
+            if (owner[r] != skin.joints[j]) mixed[r] = true;
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (rigid[i]) rigid[i] = !mixed[root(i)];
+    }
+    return rigid;
+}
+
 inline void Redistribute(Asset::MeshAsset& mesh, const ConformedRig& rig, const std::vector<WorldTransform>& bind) {
     const auto drivers = BuildDrivers(rig, bind);
+    if (drivers.empty()) return;
+    const auto rigid = RigidVertices(mesh);
     std::vector<std::vector<const Driver*>> candidates(bind.size());
     for (const auto& d : drivers) {
         if (d.radius <= 0.F) continue;
@@ -124,6 +169,7 @@ inline void Redistribute(Asset::MeshAsset& mesh, const ConformedRig& rig, const 
     struct Share { std::size_t source{}, bone{}; float weight{}; };
     constexpr auto slots = Asset::kMaxJointInfluences;
     for (std::size_t v = 0; v < mesh.vertices.size(); ++v) {
+        if (rigid[v]) continue;
         auto& skin = mesh.skinningInfluences[v];
         std::array<Share, slots> best{};
         // Coalesce end sites collapsed onto the same parent.
