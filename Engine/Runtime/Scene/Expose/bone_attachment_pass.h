@@ -27,7 +27,8 @@ struct BoneAttachmentPassReport final {
     std::size_t unbound = 0U;
 };
 
-/// Puts every ticking BoneAttachment3D of a scene on its bone.
+/// Evaluate camera pitch on bound body rigs, then put each ticking attachment on its bone.
+/// Camera anchors read the unmodified pose to avoid feeding presentation pitch back into look.
 ///
 /// The skeleton is the entity the component's reference names, the bone is chosen by index when that
 /// names a real bone and by exact name otherwise, the bone's world frame is composed down the bone

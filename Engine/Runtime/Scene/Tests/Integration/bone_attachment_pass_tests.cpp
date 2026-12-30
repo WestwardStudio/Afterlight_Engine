@@ -18,6 +18,8 @@
 #include "bone_attachment_3d.h"
 #include "skeleton_3d.h"
 #include "scene_graph.h"
+#include "camera_component.h"
+#include "mesh_component.h"
 
 namespace AE::Scene::Tests {
 namespace {
@@ -58,6 +60,84 @@ protected:
         return entity;
     }
 };
+
+TEST_F(BoneAttachmentPassTest, HeadCameraDoesNotAccumulatePresentationPitch) {
+    const Entity rig = MakeSkeleton(kInvalidEntity);
+    BoneAttachment3DComponent anchor;
+    anchor.boneName = "Head";
+    const Entity mount = MakeAttachment(kInvalidEntity, rig, anchor);
+    const Entity camera = entityManager.CreateEntity();
+    TransformComponent view;
+    ASSERT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, .8F, view.localRotation));
+    sceneGraph.AttachTransform(entityManager, camera, view);
+    sceneGraph.SetParent(entityManager, camera, mount);
+    entityManager.AddComponent<CameraComponent>(camera);
+    MeshComponent mesh{}, arms{};
+    ASSERT_TRUE(BindFirstPersonMeshes(camera, mesh, arms));
+    entityManager.AddComponent<MeshComponent>(rig, mesh);
+    auto& skeleton = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    skeleton.bones = {{"mixamorig:Spine", -1}, {"mixamorig:Neck", 0}, {"Head", 1}};
+    for (int i = 0; i < 10; ++i) {
+        sceneGraph.Update(entityManager);
+        ASSERT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph).bound, 1U);
+        EXPECT_EQ(entityManager.GetComponent<TransformComponent>(mount).localRotation, Math::Quaternion{});
+        ObjectWorldFrame head{};
+        ASSERT_TRUE(TryResolvePresentedBoneWorldFrame(skeleton, 2, {}, head));
+        EXPECT_NEAR(Math::RotateVector(head.rotation, {0, 0, -1}).y, std::sin(.6F), kEpsilon);
+    }
+}
+
+TEST_F(BoneAttachmentPassTest, BodyPitchMovesWeaponAndBothGripsWithoutFeedingBackIntoAnimation) {
+    const Entity body = MakeSkeleton(kInvalidEntity);
+    const Entity arms = MakeSkeleton(kInvalidEntity);
+    const Entity camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, TransformComponent{});
+    entityManager.AddComponent<CameraComponent>(camera);
+    MeshComponent bodyMesh{}, armsMesh{};
+    ASSERT_TRUE(BindFirstPersonMeshes(camera, bodyMesh, armsMesh));
+    entityManager.AddComponent<MeshComponent>(body, bodyMesh);
+    entityManager.AddComponent<MeshComponent>(arms, armsMesh);
+    BoneAttachment3DComponent weapon;
+    weapon.boneName = "hand_r";
+    const Entity gun = MakeAttachment(kInvalidEntity, body, weapon);
+    auto& rig = entityManager.GetComponent<Skeleton3DComponent>(body);
+    rig.bones = {{"pelvis", -1}, {"spine_01", 0}, {"spine_02", 1}, {"clavicle_l", 2},
+                 {"hand_l", 3, {.12F, 0.F, -.5F}}, {"clavicle_r", 2},
+                 {"hand_r", 5, {-.1F, 0.F, -.25F}}, {"neck_01", 2}, {"head", 7}, {"foot_l", 0}};
+    rig.pose = GetSkeletonCurrentPose(rig);
+    entityManager.GetComponent<Skeleton3DComponent>(arms).bones = rig.bones;
+    for (const float pitch : {.9F, .9F, -1.4F, 0.F}) {
+        TransformComponent view;
+        ASSERT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, pitch, view.localRotation));
+        sceneGraph.SetLocalTransform(entityManager, camera, view);
+        ASSERT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph).bound, 1U);
+        const auto pose = GetSkeletonPresentationPose(rig);
+        const auto& held = entityManager.GetComponent<TransformComponent>(gun);
+        const auto aim = Math::RotateVector(held.localRotation, {0, 0, -1});
+        EXPECT_NEAR(aim.y, std::sin(pitch * .78F), kEpsilon);
+        EXPECT_NEAR(held.localPosition.y, .25F * aim.y, kEpsilon);
+        ObjectWorldFrame support{}, head{};
+        ASSERT_TRUE(TryResolvePresentedBoneWorldFrame(rig, 4, {}, support));
+        ASSERT_TRUE(TryResolvePresentedBoneWorldFrame(rig, 8, {}, head));
+        EXPECT_NEAR(support.position.y, .5F * aim.y, kEpsilon);
+        EXPECT_NEAR(Math::RotateVector(head.rotation, {0, 0, -1}).y, std::sin(.75F * pitch), kEpsilon);
+        EXPECT_EQ(pose[9].rotation, Math::Quaternion{});
+        EXPECT_EQ(rig.pose[1].rotation, Math::Quaternion{});
+        EXPECT_TRUE(entityManager.GetComponent<Skeleton3DComponent>(arms).aimOffsets.empty());
+    }
+    TransformComponent view;
+    ASSERT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, .7F, view.localRotation));
+    sceneGraph.SetLocalTransform(entityManager, camera, view);
+    rig.ragdollWeight = 1.F;
+    static_cast<void>(SyncBoneAttachment3DObjects(entityManager, sceneGraph));
+    EXPECT_TRUE(rig.aimOffsets.empty());
+    rig.ragdollWeight = 0.F;
+    static_cast<void>(SyncBoneAttachment3DObjects(entityManager, sceneGraph));
+    EXPECT_FALSE(rig.aimOffsets.empty());
+    entityManager.GetComponent<MeshComponent>(body).firstPersonPart = FirstPersonPart::None;
+    static_cast<void>(SyncBoneAttachment3DObjects(entityManager, sceneGraph));
+    EXPECT_TRUE(rig.aimOffsets.empty());
+}
 
 TEST_F(BoneAttachmentPassTest, PutsAnAttachmentOnItsBoneInItsParentsSpace) {
     // Character at x=10, skeleton inside it, attachment sitting 10 cm up the hand bone. The object is

@@ -175,9 +175,25 @@ bool TryBuildSkinFromMeshJoints(const Asset::MeshAsset& mesh, const Skeleton3DCo
     return true;
 }
 
+static void ApplyAimOffset(const Skeleton3DComponent::AimOffset& offset,
+                           Math::Vector3& position, Math::Quaternion& rotation) noexcept {
+    if (offset.rotatePosition) position = Math::RotateVector(offset.rotation, position);
+    rotation = Math::Multiply(offset.rotation, rotation);
+}
+
+std::vector<SkeletonBonePose> GetSkeletonPresentationPose(const Skeleton3DComponent& skeleton) {
+    auto pose = GetSkeletonCurrentPose(skeleton);
+    for (const auto& offset : skeleton.aimOffsets) {
+        if (offset.bone >= pose.size()) continue;
+        auto& bone = pose[offset.bone];
+        ApplyAimOffset(offset, bone.position, bone.rotation);
+    }
+    return pose;
+}
+
 static bool ResolveSkeletonBoneFrame(const Skeleton3DComponent& skeleton, const std::uint32_t boneIndex,
                                          const ObjectWorldFrame& skeletonWorldFrame,
-                                         ObjectWorldFrame& outFrame, bool restOnly) noexcept {
+                                         ObjectWorldFrame& outFrame, bool restOnly, bool presented = false) noexcept {
     outFrame = ObjectWorldFrame{};
     if (skeleton.bones.empty() || boneIndex >= skeleton.bones.size()) {
         return false;
@@ -222,6 +238,11 @@ static bool ResolveSkeletonBoneFrame(const Skeleton3DComponent& skeleton, const 
             localScale = authored.localScale;
         } else {
             GetBoneLocalTRS(skeleton, bone, localPosition, localRotation, localScale);
+            if (presented) {
+                for (const auto& offset : skeleton.aimOffsets) {
+                    if (offset.bone == bone) ApplyAimOffset(offset, localPosition, localRotation);
+                }
+            }
         }
 
         // Scale, then rotate, then translate - the order every TRS compose in this engine uses, so a
@@ -239,6 +260,11 @@ static bool ResolveSkeletonBoneFrame(const Skeleton3DComponent& skeleton, const 
 bool TryResolveSkeletonBoneWorldFrame(const Skeleton3DComponent& skeleton, std::uint32_t boneIndex,
     const ObjectWorldFrame& skeletonWorldFrame, ObjectWorldFrame& outFrame) noexcept {
     return ResolveSkeletonBoneFrame(skeleton, boneIndex, skeletonWorldFrame, outFrame, false);
+}
+
+bool TryResolvePresentedBoneWorldFrame(const Skeleton3DComponent& skeleton, std::uint32_t boneIndex,
+    const ObjectWorldFrame& skeletonWorldFrame, ObjectWorldFrame& outFrame) noexcept {
+    return ResolveSkeletonBoneFrame(skeleton, boneIndex, skeletonWorldFrame, outFrame, false, true);
 }
 
 bool TryResolveSkeletonBoneRestWorldFrame(const Skeleton3DComponent& skeleton, std::uint32_t boneIndex,

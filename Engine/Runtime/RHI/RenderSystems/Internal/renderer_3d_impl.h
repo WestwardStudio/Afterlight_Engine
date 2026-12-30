@@ -4430,7 +4430,7 @@ struct Renderer3D::Impl {
         if (skeleton == nullptr || !skeleton->enabled || skeleton->bones.empty()) {
             return nullptr;
         }
-        const std::vector<Scene::SkeletonBonePose> pose = Scene::GetSkeletonCurrentPose(*skeleton);
+        const std::vector<Scene::SkeletonBonePose> pose = Scene::GetSkeletonPresentationPose(*skeleton);
         const MeshGpuResources& shared = ResolveMeshGpuResources(guid, &mesh);
         if (!IsValidMeshGpuResources(shared)) {
             return nullptr;

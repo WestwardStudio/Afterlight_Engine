@@ -70,13 +70,21 @@ struct Skeleton3DComponent final {
     /// effector that has nothing to reach and comes back as the body stands up.
     float ragdollWeight = 0.0F;
 
+    // Presentation only. Rebuilt after IK and ragdoll, never fed back into animation.
+    struct AimOffset {
+        std::uint32_t bone;
+        Math::Quaternion rotation;
+        bool rotatePosition;
+    };
+    std::vector<AimOffset> aimOffsets;
+
     /// Authored data only: a playing skeleton equals its saved self.
     [[nodiscard]] bool operator==(const Skeleton3DComponent& other) const {
         return skeletonAssetPath == other.skeletonAssetPath && bones == other.bones && enabled == other.enabled;
     }
 };
 
-/// The pose a renderer should draw: `pose` when it covers every bone, else the rest pose.
+/// Animation and IK input before camera pitch, falling back to the rest pose.
 [[nodiscard]] std::vector<SkeletonBonePose> GetSkeletonCurrentPose(const Skeleton3DComponent& skeleton);
 
 [[nodiscard]] bool IsSkeleton3DObjectComponentValid(const Skeleton3DComponent& value) noexcept;
@@ -175,6 +183,11 @@ private:
                                                        std::uint32_t boneIndex,
                                                        const ObjectWorldFrame& skeletonWorldFrame,
                                                        ObjectWorldFrame& outFrame) noexcept;
+
+/// Same pose for the skinned body, shadow caster and held items.
+[[nodiscard]] std::vector<SkeletonBonePose> GetSkeletonPresentationPose(const Skeleton3DComponent& skeleton);
+[[nodiscard]] bool TryResolvePresentedBoneWorldFrame(const Skeleton3DComponent& skeleton,
+    std::uint32_t boneIndex, const ObjectWorldFrame& skeletonWorldFrame, ObjectWorldFrame& outFrame) noexcept;
 
 /// Resolves only the authored rest transforms, independently of the evaluated animation pose.
 [[nodiscard]] bool TryResolveSkeletonBoneRestWorldFrame(const Skeleton3DComponent& skeleton,

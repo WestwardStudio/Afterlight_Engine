@@ -1,15 +1,18 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
-#include <unordered_set>
-#include <vector>
 #include "bone_attachment_pass.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <optional>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "camera_component.h"
+#include "mesh_component.h"
 #include "hierarchy_component.h"
 #include "process_component.h"
 #include "transform_component.h"
@@ -38,11 +41,122 @@ namespace {
 /// the pass, not hang the frame.
 inline constexpr int kMaximumHierarchyDepth = 1024;
 
+// Pitch is measured from the camera's -Z forward. Convert the horizontal
+// right axis to each animated parent's space, including imported bone roll.
+void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
+                     const Math::Quaternion& camera) {
+    const auto forward = Math::RotateVector(camera, {0.F, 0.F, -1.F});
+    auto right = Math::Cross(forward, {0.F, 1.F, 0.F});
+    if (Math::LengthSquared(right) < 1e-10F) right = Math::RotateVector(camera, {1.F, 0.F, 0.F});
+    if (!std::isfinite(rig.ragdollWeight)) return;
+    const float pitch = std::asin(std::clamp(forward.y, -1.F, 1.F)) *
+                        (1.F - std::clamp(rig.ragdollWeight, 0.F, 1.F));
+    if (std::abs(pitch) < 1e-6F || rig.bones.empty() || rig.bones.size() > kMaximumSkeletonBones) return;
+    const auto axis = Math::RotateVector(Math::Conjugate(model), Math::Normalize(right));
+    const auto localName = [](std::string_view name) { return name.substr(name.rfind(':') + 1U); };
+    const auto spine = [](std::string_view name) {
+        return (name.size() == 8U && name.starts_with("spine_0") && name.back() >= '1' && name.back() <= '9') ||
+               name == "Spine" || name == "Spine1" || name == "Spine2";
+    };
+    const auto count = std::count_if(rig.bones.begin(), rig.bones.end(),
+        [&](const SkeletonBone& bone) { return spine(localName(bone.name)); });
+    if (count == 0) return;
+
+    // The Ready pose already holds the weapon. Rotate both shoulder branches
+    // around their shared chest pivot so the two grips stay together.
+    struct Frame { Math::Quaternion rotation; float share; };
+    std::vector<Frame> frames(rig.bones.size());
+    for (std::uint32_t i = 0; i < rig.bones.size(); ++i) {
+        const auto& bone = rig.bones[i];
+        const auto name = localName(bone.name);
+        if (bone.parentIndex >= static_cast<std::int32_t>(i)) {
+            rig.aimOffsets.clear();
+            return;
+        }
+        const Frame parent = bone.parentIndex < 0 ? Frame{} : frames[bone.parentIndex];
+        const bool shoulder = name == "clavicle_l" || name == "clavicle_r" ||
+                              name == "LeftShoulder" || name == "RightShoulder";
+        float share = parent.share;
+        if (spine(name)) share += .16F / static_cast<float>(count);
+        else if (shoulder) share = .78F;
+        else if (name == "neck_01" || name == "Neck") share = .55F;
+        else if (name == "head" || name == "Head") share = .75F;
+        auto rotation = rig.pose.size() == rig.bones.size() ? rig.pose[i].rotation : bone.localRotation;
+        if (share != parent.share) {
+            Math::Quaternion offset;
+            const auto localAxis = Math::RotateVector(Math::Conjugate(parent.rotation), axis);
+            if (!Math::TryMakeAxisAngle(localAxis, pitch * (share - parent.share), offset)) {
+                rig.aimOffsets.clear();
+                return;
+            }
+            rig.aimOffsets.push_back({i, offset, shoulder});
+            rotation = Math::Multiply(offset, rotation);
+        }
+        frames[i] = {Math::Multiply(parent.rotation, rotation), share};
+    }
+}
+
+Entity ParentOf(IEntityManager& em, Entity e) {
+    return em.IsAlive(e) && em.HasComponent<HierarchyComponent>(e)
+        ? em.GetComponent<HierarchyComponent>(e).parent : kInvalidEntity;
+}
+
+// A body can have several material meshes. Evaluate its skeleton once,
+// even on frames with no animation driver or no separate weapon entity.
+void SyncBodyPitch(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors) {
+    struct Source { Entity mesh; Entity camera; };
+    std::vector<Source> sources;
+    em.ForEach<MeshComponent>([&](Entity mesh, const MeshComponent& part) {
+        const Entity camera = part.firstPersonCamera;
+        if (part.firstPersonPart == FirstPersonPart::Body && em.IsAlive(camera) &&
+            em.HasComponent<CameraComponent>(camera) && em.HasComponent<TransformComponent>(camera)) {
+            sources.push_back({mesh, camera});
+        }
+    });
+    struct Binding { Entity entity; Entity parent; Skeleton3DComponent* rig; bool evaluated; };
+    std::vector<Binding> rigs;
+    em.ForEach<Skeleton3DComponent>([&](Entity e, Skeleton3DComponent& rig) {
+        rig.aimOffsets.clear();
+        if (!sources.empty() && rig.enabled) rigs.push_back({e, ParentOf(em, e), &rig, false});
+    });
+    if (rigs.empty()) return;
+    for (const auto& [mesh, camera] : sources) {
+        Binding* match = nullptr;
+        Entity node = mesh;
+        for (int depth = 0; depth < kMaximumHierarchyDepth && em.IsAlive(node); ++depth) {
+            for (auto& candidate : rigs) {
+                if (candidate.entity == node) {
+                    match = &candidate;
+                    break;
+                }
+                if (!match && candidate.parent == node) match = &candidate;
+            }
+            if (match) break;
+            node = ParentOf(em, node);
+        }
+        if (!match || match->evaluated) continue;
+        match->evaluated = true;
+        // Do not feed a head attachment's presentation pitch back into its own view.
+        node = camera;
+        for (int depth = 0; depth < kMaximumHierarchyDepth && em.IsAlive(node); ++depth) {
+            if (em.HasComponent<BoneAttachment3DComponent>(node)) cameraAnchors.insert(node);
+            node = ParentOf(em, node);
+        }
+        Math::Quaternion world, view;
+        if (Math::TryNormalize(ComposeSceneObjectWorldFrame(em, match->entity).rotation, world) &&
+            Math::TryNormalize(ComposeSceneObjectWorldFrame(em, camera).rotation, view)) {
+            BuildAimOffsets(*match->rig, world, view);
+        }
+    }
+}
+
 } // namespace
 
 BoneAttachmentPassReport SyncBoneAttachment3DObjects(IEntityManager& entityManager,
                                                            const ISceneGraph& sceneGraph) {
     BoneAttachmentPassReport report{};
+    std::unordered_set<Entity> cameraAnchors;
+    SyncBodyPitch(entityManager, cameraAnchors);
 
     // Collected and ordered rather than iterated in place: two attachments can hang off one object,
     // and an author orders them the same way they order every other scene system - physicsPriority -
@@ -126,7 +240,9 @@ BoneAttachmentPassReport SyncBoneAttachment3DObjects(IEntityManager& entityManag
 
         const ObjectWorldFrame skeletonWorld = worldFrameOf(attachment.skeleton);
         ObjectWorldFrame boneWorld{};
-        if (!TryResolveSkeletonBoneWorldFrame(skeleton, boneIndex, skeletonWorld, boneWorld)) {
+        const auto resolve = cameraAnchors.contains(entity) ? TryResolveSkeletonBoneWorldFrame
+                                                            : TryResolvePresentedBoneWorldFrame;
+        if (!resolve(skeleton, boneIndex, skeletonWorld, boneWorld)) {
             ++report.unbound;
             continue;
         }
