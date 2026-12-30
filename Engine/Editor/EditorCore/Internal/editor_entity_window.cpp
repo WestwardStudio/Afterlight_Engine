@@ -1557,7 +1557,7 @@ void Editor::TickEntitySimulation(const double deltaSeconds, const bool allowInp
         });
         static_cast<void>(Scene::UpdateRagdoll3DObjects(entityManager, dtFloat, /*editorPreviewOnly=*/false,
                                                         /*fallbackFloorPlaneY=*/0.0F));
-        static_cast<void>(Scene::SyncBoneAttachment3DObjects(entityManager, sceneGraph, dtFloat));
+        static_cast<void>(Scene::SyncBoneAttachment3DObjects(entityManager, sceneGraph, dtFloat, resolveClip));
         Scene::UpdateBoneChildCameraGimbals(entityManager, dtFloat, Scene::ResolvePossessedPlayer(entityManager));
         static_cast<void>(Scene::UpdateSpringBoneSimulator3DObjects(entityManager, dtFloat));
         sceneGraph.Update(entityManager);
@@ -1590,7 +1590,18 @@ void Editor::TickEntityPosePreview(const double deltaSeconds) {
     }
     // The graph or sequencer has already written this preview frame's pose. Ordinary and held
     // poses also need to resolve attachment edits, including on the first (zero-delta) frame.
-    const auto attachments = Scene::SyncBoneAttachment3DObjects(entities, sceneGraph, static_cast<float>(deltaSeconds));
+    // Keep preview handles alive until every rig has sampled its selected turn.
+    std::unordered_map<std::uint64_t, Asset::AssetHandle<Asset::AnimationClipAsset>> previews;
+    const Scene::TurnClipResolver clips = [&](Asset::AssetGuid guid) {
+        auto it = previews.find(guid.value);
+        if (it == previews.end()) {
+            it = previews.emplace(guid.value, m_services->GetAssetManager().Load<Asset::AnimationClipAsset>(
+                guid, m_services->GetAssetDatabase())).first;
+        }
+        return it->second.TryGet();
+    };
+    const auto attachments = Scene::SyncBoneAttachment3DObjects(
+        entities, sceneGraph, static_cast<float>(deltaSeconds), clips);
     const bool gimbalChanged = Scene::UpdateBoneChildCameraGimbals(entities, static_cast<float>(deltaSeconds));
     if (ragdollPreview || attachments.bound != 0U || gimbalChanged) sceneGraph.Update(entities);
 }

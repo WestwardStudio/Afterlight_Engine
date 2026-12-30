@@ -588,6 +588,10 @@ TEST_F(SceneSerializerTest, AimOffsetRemapsReferencesAndDropsFilterHistory) {
     aim.turnThreshold = 64.F;
     aim.stepBend = 17.F;
     aim.turn.active = true;
+    aim.turnMode = TurnMode::Animation;
+    aim.turnRight180.value = 109;
+    aim.turnRate = .77F;
+    aim.turn.clip.value = 77;
     entityManager.AddComponent<AimOffset3DComponent>(driver, aim);
     const auto snapshot = serializer.Capture(entityManager, {rig, camera, driver}, SceneAssetType::Scene);
     ASSERT_TRUE(snapshot.has_value());
@@ -610,6 +614,10 @@ TEST_F(SceneSerializerTest, AimOffsetRemapsReferencesAndDropsFilterHistory) {
         EXPECT_FLOAT_EQ(restored.turnThreshold, 64.F);
         EXPECT_FLOAT_EQ(restored.stepBend, 17.F);
         EXPECT_FALSE(restored.turn.active);
+        EXPECT_EQ(restored.turnMode, TurnMode::Animation);
+        EXPECT_EQ(restored.turnRight180.value, 109U);
+        EXPECT_FLOAT_EQ(restored.turnRate, .77F);
+        EXPECT_EQ(restored.turn.clip.value, 0U);
         return;
     }
     FAIL() << "Missing restored Aim Offset 3D";

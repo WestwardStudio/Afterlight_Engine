@@ -10,6 +10,7 @@
 
 
 #pragma once
+#include "bone_attachment_pass.h"
 
 #include "plugin_manager.h"
 #include <array>
@@ -716,6 +717,7 @@ private:
     /// lands on the bone in the same frame the pose arrives instead of a frame behind its own
     /// animation.
     void SyncBoneAttachment3DObjects();
+    [[nodiscard]] Scene::TurnClipResolver MakeClipResolver();
 
     /// Steps every ragdoll through Scene::UpdateRagdoll3DObjects() - that function owns the
     /// rules (which bodies, which limit, which contact, fixed-step clock, when to sleep) and writes

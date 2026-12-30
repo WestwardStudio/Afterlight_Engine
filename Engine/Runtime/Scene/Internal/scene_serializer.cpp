@@ -1555,6 +1555,22 @@ template <typename VectorT>
         {"stepAngle", value.stepAngle},
         {"stepBend", value.stepBend},
         {"stationarySpeed", value.stationarySpeed},
+        {"turnMode", static_cast<int>(value.turnMode)},
+        {"turnLeft45", value.turnLeft45.value},
+        {"turnLeft90", value.turnLeft90.value},
+        {"turnLeft180", value.turnLeft180.value},
+        {"turnRight45", value.turnRight45.value},
+        {"turnRight90", value.turnRight90.value},
+        {"turnRight180", value.turnRight180.value},
+        {"turnFallback", value.turnFallback},
+        {"warpTurn", value.warpTurn},
+        {"plantFeet", value.plantFeet},
+        {"turnRate", value.turnRate},
+        {"turnBlendIn", value.turnBlendIn},
+        {"turnBlendOut", value.turnBlendOut},
+        {"minStepSeconds", value.minStepSeconds},
+        {"turnDeadband", value.turnDeadband},
+        {"motionGrace", value.motionGrace},
         {"spineInfluence", value.spineInfluence},
         {"shoulderInfluence", value.shoulderInfluence},
         {"neckInfluence", value.neckInfluence},
@@ -1589,6 +1605,22 @@ template <typename VectorT>
     value.stepAngle = json.value("stepAngle", value.stepAngle);
     value.stepBend = json.value("stepBend", value.stepBend);
     value.stationarySpeed = json.value("stationarySpeed", value.stationarySpeed);
+    value.turnMode = static_cast<TurnMode>(json.value("turnMode", static_cast<int>(value.turnMode)));
+    value.turnLeft45.value = json.value("turnLeft45", std::uint64_t{0});
+    value.turnLeft90.value = json.value("turnLeft90", std::uint64_t{0});
+    value.turnLeft180.value = json.value("turnLeft180", std::uint64_t{0});
+    value.turnRight45.value = json.value("turnRight45", std::uint64_t{0});
+    value.turnRight90.value = json.value("turnRight90", std::uint64_t{0});
+    value.turnRight180.value = json.value("turnRight180", std::uint64_t{0});
+    value.turnFallback = json.value("turnFallback", value.turnFallback);
+    value.warpTurn = json.value("warpTurn", value.warpTurn);
+    value.plantFeet = json.value("plantFeet", value.plantFeet);
+    value.turnRate = json.value("turnRate", value.turnRate);
+    value.turnBlendIn = json.value("turnBlendIn", value.turnBlendIn);
+    value.turnBlendOut = json.value("turnBlendOut", value.turnBlendOut);
+    value.minStepSeconds = json.value("minStepSeconds", value.minStepSeconds);
+    value.turnDeadband = json.value("turnDeadband", value.turnDeadband);
+    value.motionGrace = json.value("motionGrace", value.motionGrace);
     value.spineInfluence = json.value("spineInfluence", value.spineInfluence);
     value.shoulderInfluence = json.value("shoulderInfluence", value.shoulderInfluence);
     value.neckInfluence = json.value("neckInfluence", value.neckInfluence);

@@ -1,11 +1,16 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #pragma once
 
+#include <array>
 #include <cmath>
+#include "asset_guid.h"
 #include "entity.h"
 #include "vector3.h"
+#include "quaternion.h"
 
 namespace AE::Scene {
+
+enum class TurnMode { Procedural, Animation, Hybrid };
 
 /// Authored angles are degrees. Influences are cumulative percentages of the corresponding view angle.
 struct AimOffset3DComponent final {
@@ -44,6 +49,26 @@ struct AimOffset3DComponent final {
     float stepBend = 28.0F;
     float stationarySpeed = 0.12F;
 
+    TurnMode turnMode = TurnMode::Hybrid;
+    Asset::AssetGuid turnLeft45{};
+    Asset::AssetGuid turnLeft90{};
+    Asset::AssetGuid turnLeft180{};
+    Asset::AssetGuid turnRight45{};
+    Asset::AssetGuid turnRight90{};
+    Asset::AssetGuid turnRight180{};
+    [[nodiscard]] std::array<Asset::AssetGuid, 6> TurnClips() const noexcept {
+        return {turnLeft45, turnLeft90, turnLeft180, turnRight45, turnRight90, turnRight180};
+    }
+    bool turnFallback = true;
+    bool warpTurn = true;
+    bool plantFeet = true;
+    float turnRate = 1.0F;
+    float turnBlendIn = 0.09F;
+    float turnBlendOut = 0.11F;
+    float minStepSeconds = 0.44F;
+    float turnDeadband = 3.0F;
+    float motionGrace = 0.08F;
+
     // Presentation history in world radians. Never serialize or feed it back into locomotion.
     struct TurnState {
         Math::Vector3 position{};
@@ -53,6 +78,13 @@ struct AimOffset3DComponent final {
         float progress = 0.F;
         bool active = false;
         bool initialized = false;
+        Asset::AssetGuid clip{};
+        float duration = 0.F;
+        float movingSeconds = 0.F;
+        float stride = 0.F;
+        int support = -1;
+        Math::Vector3 anchor{};
+        Math::Quaternion ankleRotation{};
     } turn;
 
     // Filter history belongs to this binding only and never enters a scene file.
@@ -79,6 +111,13 @@ struct AimOffset3DComponent final {
            a.stepAngle >= 1.F && a.stepAngle <= 120.F &&
            a.stepBend >= 0.F && a.stepBend <= 90.F &&
            a.stationarySpeed >= 0.F && a.stationarySpeed <= 5.F &&
+           a.turnMode >= TurnMode::Procedural && a.turnMode <= TurnMode::Hybrid &&
+           a.turnRate >= 0.1F && a.turnRate <= 4.0F &&
+           a.turnBlendIn >= 0.0F && a.turnBlendIn <= 2.0F &&
+           a.turnBlendOut >= 0.0F && a.turnBlendOut <= 2.0F &&
+           a.minStepSeconds >= 0.1F && a.minStepSeconds <= 2.0F &&
+           a.turnDeadband >= 0.0F && a.turnDeadband <= 30.0F &&
+           a.motionGrace >= 0.0F && a.motionGrace <= 1.0F &&
            a.turnResidual < a.turnThreshold &&
            bounded(a.spineInfluence, 100.F) && bounded(a.shoulderInfluence, 100.F) &&
            bounded(a.neckInfluence, 100.F) && bounded(a.headInfluence, 100.F) &&

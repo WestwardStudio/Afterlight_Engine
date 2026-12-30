@@ -3,10 +3,16 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
+#include "asset_guid.h"
 
 #include "entity.h"
 
+namespace AE::Asset { struct AnimationClipAsset; }
+
 namespace AE::Scene {
+
+using TurnClipResolver = std::function<const Asset::AnimationClipAsset*(Asset::AssetGuid)>;
 
 class IEntityManager;
 class ISceneGraph;
@@ -52,7 +58,8 @@ struct BoneAttachmentPassReport final {
 /// authored with, `bound` is cleared, and `resolvedBoneIndex` stays the sentinel.
 [[nodiscard]] BoneAttachmentPassReport SyncBoneAttachment3DObjects(IEntityManager& entityManager,
                                                                          const ISceneGraph& sceneGraph,
-                                                                         float deltaSeconds = -1.F);
+                                                                         float deltaSeconds = -1.F,
+                                                                         const TurnClipResolver& clips = {});
 
 
 /// Resolve a skeletal animation driver target from an object hierarchy.

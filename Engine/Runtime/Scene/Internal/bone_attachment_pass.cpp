@@ -5,6 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <limits>
+#include "animation_clip_asset.h"
+#include "animation_sequencer.h"
+#include "animation_graph_component.h"
+#include "animation_driver_component.h"
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -121,10 +126,90 @@ struct YawPose {
     float rightBend = 0.F;
 };
 
+std::string_view TurnName(std::string_view name) {
+    return name.substr(name.rfind(':') + 1U);
+}
+
+// Match only compatible leg tracks. Root motion and pelvis yaw have one owner,
+// even when the imported take includes a rotating root or PoseDrive owns the base.
+int LegSlot(std::string_view name) {
+    constexpr std::string_view canonical[]{"thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r"};
+    constexpr std::string_view aliases[]{"LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"};
+    for (int i = 0; i < 6; ++i) {
+        if (name == canonical[i] || name == aliases[i]) return i;
+    }
+    return -1;
+}
+
+bool SupportsTurn(const Asset::AnimationClipAsset& clip, const Skeleton3DComponent& rig) {
+    if (!std::isfinite(clip.durationSeconds) || clip.durationSeconds <= 0.) return false;
+    bool left = false, right = false;
+    for (const auto& track : clip.bones) {
+        const auto name = TurnName(track.bone);
+        const int slot = LegSlot(name);
+        if (slot < 0 || track.samples.size() < 2U) continue;
+        if (std::none_of(rig.bones.begin(), rig.bones.end(),
+                [&](const SkeletonBone& bone) { return TurnName(bone.name) == name; })) continue;
+        if (slot < 3) left = true;
+        else right = true;
+    }
+    return left && right;
+}
+
+bool BeginTurn(AimOffset3DComponent& a, float remaining, const Skeleton3DComponent& rig,
+               const TurnClipResolver& clips) {
+    auto& t = a.turn;
+    const float distance = std::abs(remaining);
+    const float requested = distance - a.turnResidual * kRad;
+    if (distance >= a.turnThreshold * kRad) t.active = true;
+    if (!t.active || requested <= std::min(a.turnDeadband * kRad, .5F * (a.turnThreshold - a.turnResidual) * kRad)) {
+        t.active = false;
+        return false;
+    }
+    t.support = -1;
+    t.clip = {};
+    if (clips && a.turnMode != TurnMode::Procedural) {
+        const auto ids = a.TurnClips();
+        constexpr float angles[]{45.F, 90.F, 180.F};
+        float best = std::numeric_limits<float>::max();
+        for (int i = 0; i < 3; ++i) {
+            const auto guid = ids[i + (remaining < 0.F ? 3 : 0)];
+            if (guid == Asset::kInvalidAssetGuid) continue;
+            const float nominal = angles[i] * kRad;
+            const float error = std::abs(distance - nominal);
+            // A fixed-size step must reduce the error, never oscillate across the goal.
+            if (error >= best || (!a.warpTurn && error >= distance)) continue;
+            const auto* clip = clips(guid);
+            if (!clip || !SupportsTurn(*clip, rig)) continue;
+            best = error;
+            t.clip = guid;
+            t.step = std::copysign(a.warpTurn ? requested : nominal, remaining);
+            t.duration = std::max(a.minStepSeconds, static_cast<float>(clip->durationSeconds) / a.turnRate);
+        }
+        if (t.clip != Asset::kInvalidAssetGuid) {
+            t.active = false;
+            return true;
+        }
+    }
+    if (a.turnMode == TurnMode::Animation || (a.turnMode == TurnMode::Hybrid && !a.turnFallback)) {
+        t.active = false;
+        return false;
+    }
+    // Split a long turn evenly instead of finishing it with a full-height
+    // knee lift in the last few milliseconds of a tiny remainder.
+    const float pairs = std::ceil(requested / (a.stepAngle * kRad));
+    t.step = std::copysign(requested / pairs, remaining);
+    t.active = pairs > 1.F;
+    t.duration = std::max(a.minStepSeconds, std::abs(t.step) / (a.turnSpeed * kRad));
+    t.stride = std::min(1.F, std::abs(t.step) / (a.stepAngle * kRad));
+    return true;
+}
+
 // Track world heading even when first-person input rotates the player root.
 // A step pair commits to its destination so reversing input can't teleport a planted foot.
 YawPose AdvanceYaw(AimOffset3DComponent& a, const ObjectWorldFrame& model,
-                   Math::Quaternion view, float dt, bool reset) {
+                   Math::Quaternion view, float dt, bool reset, bool graphTurn,
+                   const Skeleton3DComponent& rig, const TurnClipResolver& clips) {
     auto& t = a.turn;
     if (!a.yawEnabled) {
         t = {};
@@ -144,36 +229,28 @@ YawPose AdvanceYaw(AimOffset3DComponent& a, const ObjectWorldFrame& model,
     const bool moving = dt > 0.F && std::hypot(travel.x, travel.z) > a.stationarySpeed * dt;
     const float alpha = a.yawSmoothSeconds > 0.F ? -std::expm1(-dt / a.yawSmoothSeconds) : 1.F;
     t.aim = WrapAngle(t.aim + WrapAngle(target - t.aim) * alpha);
-    if (moving || !a.turnInPlace) {
+    if (moving) t.movingSeconds += dt;
+    else if (dt > 0.F) t.movingSeconds = 0.F;
+    if (graphTurn || !a.turnInPlace || (moving && t.movingSeconds >= a.motionGrace)) {
         t.heading = base;
         t.step = t.progress = 0.F;
+        t.clip = {};
         t.active = false;
     } else {
-        float budget = dt * a.turnSpeed * kRad;
-        // At most 180 one-degree steps are needed to consume the shortest arc.
+        float budget = dt;
         while (budget > 0.F) {
-            if (t.step == 0.F) {
-                const float remaining = WrapAngle(t.aim - t.heading);
-                const float distance = std::abs(remaining);
-                if (distance >= a.turnThreshold * kRad) t.active = true;
-                const float advance = distance - a.turnResidual * kRad;
-                if (!t.active || advance <= 1e-6F) {
-                    t.active = false;
-                    break;
-                }
-                t.step = std::copysign(std::min(advance, a.stepAngle * kRad), remaining);
-            }
-            const float needed = (1.F - t.progress) * std::abs(t.step);
+            if (t.step == 0.F && !BeginTurn(a, WrapAngle(t.aim - t.heading), rig, clips)) break;
+            const float needed = (1.F - t.progress) * t.duration;
             if (budget < needed) {
-                t.progress += budget / std::abs(t.step);
+                t.progress += budget / t.duration;
                 break;
             }
             budget -= needed;
             t.heading = WrapAngle(t.heading + t.step);
             t.step = t.progress = 0.F;
+            t.clip = {};
         }
     }
-
     const auto ease = [](float x) { return x * x * (3.F - 2.F * x); };
     const float first = std::min(2.F * t.progress, 1.F);
     const float second = std::max(2.F * t.progress - 1.F, 0.F);
@@ -189,15 +266,103 @@ YawPose AdvanceYaw(AimOffset3DComponent& a, const ObjectWorldFrame& model,
         const float s = std::sin(std::numbers::pi_v<float> * phase);
         return .5F * a.stepBend * kRad * s * s;
     };
-    pose.leftBend = lift(left);
-    pose.rightBend = lift(rightPhase);
+    if (t.clip == Asset::kInvalidAssetGuid) {
+        pose.leftBend = lift(left) * t.stride;
+        pose.rightBend = lift(rightPhase) * t.stride;
+    } else if (!a.plantFeet) {
+        pose.left = pose.right = pose.hips;
+    }
     return pose;
+}
+
+// Apply local deltas relative to the first key on top of the graph pose.
+// Ignore track translations and global rotation so root motion cannot turn the player twice.
+void ApplyTurnClip(Skeleton3DComponent& rig, const AimOffset3DComponent& settings,
+                   const Asset::AnimationClipAsset& clip, float weight) {
+    const auto& t = settings.turn;
+    const float phase = t.progress;
+    const auto ramp = [](float seconds, float fade) {
+        if (fade <= 0.F) return 1.F;
+        const float u = std::clamp(seconds / fade, 0.F, 1.F);
+        return u * u * (3.F - 2.F * u);
+    };
+    const float blend = weight * std::min(ramp(phase * t.duration, settings.turnBlendIn),
+                                          ramp((1.F - phase) * t.duration, settings.turnBlendOut));
+    if (blend <= 0.F) return;
+    for (const auto& track : clip.bones) {
+        const auto name = TurnName(track.bone);
+        const int slot = LegSlot(name);
+        if (slot < 0 || track.samples.empty()) continue;
+        const auto bone = std::find_if(rig.bones.begin(), rig.bones.end(),
+            [&](const SkeletonBone& b) { return TurnName(b.name) == name; });
+        if (bone == rig.bones.end()) continue;
+        const auto index = static_cast<std::uint32_t>(bone - rig.bones.begin());
+        const bool first = (slot < 3) == (t.step > 0.F);
+        const float swing = std::clamp(phase * 2.F - (first ? 0.F : 1.F), 0.F, 1.F);
+        // Keep the support leg on its original pose during the opposite half-step.
+        const float mask = settings.plantFeet ? std::sin(std::numbers::pi_v<float> * swing) : 1.F;
+        if (mask <= 0.F) continue;
+        const auto sample = SampleAnimationTrack(track.samples, phase * clip.durationSeconds);
+        const auto delta = Math::Multiply(sample.rotation, Math::Conjugate(track.samples.front().pose.rotation));
+        Math::Quaternion offset;
+        if (Math::TrySlerp({}, delta, blend * mask, offset)) {
+            const auto before = std::find_if(rig.aimOffsets.begin(), rig.aimOffsets.end(),
+                [index](const auto& entry) { return entry.bone == index; });
+            rig.aimOffsets.insert(before, {index, offset, false});
+        }
+    }
+}
+
+// Hold the planted ankle in world space while the opposite leg swings.
+// Store only the anchor, never a graph pose or a pointer into an asset cache.
+void PlantTurnFoot(Skeleton3DComponent& rig, AimOffset3DComponent& a, const ObjectWorldFrame& model) {
+    auto& t = a.turn;
+    if (!a.yawEnabled || !a.plantFeet || t.step == 0.F || rig.ragdollWeight > 0.F) {
+        t.support = -1;
+        return;
+    }
+    const bool left = (t.step > 0.F) == (t.progress >= .5F);
+    const int slot = left ? 2 : 5;
+    const auto foot = std::find_if(rig.bones.begin(), rig.bones.end(),
+        [&](const SkeletonBone& b) { return LegSlot(TurnName(b.name)) == slot; });
+    if (foot == rig.bones.end()) return;
+    const auto ankle = static_cast<std::uint32_t>(foot - rig.bones.begin());
+    const auto knee = static_cast<std::uint32_t>(foot->parentIndex);
+    if (knee >= ankle || LegSlot(TurnName(rig.bones[knee].name)) != slot - 1) return;
+    const auto hip = static_cast<std::uint32_t>(rig.bones[knee].parentIndex);
+    if (hip >= knee || LegSlot(TurnName(rig.bones[hip].name)) != slot - 2) return;
+    const auto pelvis = static_cast<std::uint32_t>(rig.bones[hip].parentIndex);
+    ObjectWorldFrame end, middle, root, parent;
+    if (pelvis >= hip || !TryResolvePresentedBoneWorldFrame(rig, ankle, model, end)) return;
+    if (t.support != slot) {
+        t.support = slot;
+        t.anchor = end.position;
+        t.ankleRotation = end.rotation;
+        return;
+    }
+    if (Math::LengthSquared(t.anchor - end.position) < 1e-10F ||
+        !TryResolvePresentedBoneWorldFrame(rig, knee, model, middle) ||
+        !TryResolvePresentedBoneWorldFrame(rig, hip, model, root) ||
+        !TryResolvePresentedBoneWorldFrame(rig, pelvis, model, parent)) return;
+    const auto solution = SolveTwoBoneIK({root.position, middle.position, end.position,
+        parent.rotation, root.rotation, middle.rotation}, t.anchor, {});
+    if (!solution) return;
+    const auto delta = [](Math::Quaternion parentQ, Math::Quaternion original, Math::Quaternion solved) {
+        return Math::Multiply(solved, Math::Conjugate(Math::Multiply(Math::Conjugate(parentQ), original)));
+    };
+    rig.aimOffsets.push_back({hip, delta(parent.rotation, root.rotation, solution->rootLocalRotation), false});
+    rig.aimOffsets.push_back({knee, delta(root.rotation, middle.rotation, solution->middleLocalRotation), false});
+    const auto shin = Math::Multiply(Math::Multiply(parent.rotation, solution->rootLocalRotation),
+                                     solution->middleLocalRotation);
+    const auto local = Math::Multiply(Math::Conjugate(shin), t.ankleRotation);
+    rig.aimOffsets.push_back({ankle, delta(middle.rotation, end.rotation, local), false});
 }
 
 // Pitch is measured from the camera's -Z forward. Convert the horizontal
 // right axis to each animated parent's space, including imported bone roll.
 void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
-                     const Math::Quaternion& camera, const AimOffset3DComponent& settings, float angle, const YawPose& yaw) {
+                     const Math::Quaternion& camera, const AimOffset3DComponent& settings, float angle,
+                     const YawPose& yaw, const TurnClipResolver& clips) {
     const auto forward = Math::RotateVector(camera, {0.F, 0.F, -1.F});
     auto right = Math::Cross(forward, {0.F, 1.F, 0.F});
     if (Math::LengthSquared(right) < 1e-10F) right = Math::RotateVector(camera, {1.F, 0.F, 0.F});
@@ -303,6 +468,9 @@ void BuildAimOffsets(Skeleton3DComponent& rig, const Math::Quaternion& model,
         }
         frames[i] = {Math::Multiply(parent.rotation, rotation), applied, share, heading, bend};
     }
+    if (settings.yawEnabled && clips && settings.turn.clip != Asset::kInvalidAssetGuid) {
+        if (const auto* clip = clips(settings.turn.clip)) ApplyTurnClip(rig, settings, *clip, weight);
+    }
     AlignSupportHand(rig, settings, weight);
 }
 
@@ -314,7 +482,7 @@ Entity ParentOf(IEntityManager& em, Entity e) {
 // A body can have several material meshes. Evaluate its skeleton once,
 // even on frames with no animation driver or no separate weapon entity.
 void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
-                   const ISceneGraph& graph, float dt) {
+                   const ISceneGraph& graph, float dt, const TurnClipResolver& clips) {
     struct Source { Entity mesh; Entity camera; };
     std::vector<Source> sources;
     em.ForEach<MeshComponent>([&](Entity mesh, const MeshComponent& part) {
@@ -330,6 +498,7 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
         Skeleton3DComponent* rig;
         Entity camera = kInvalidEntity;
         AimOffset3DComponent* settings = nullptr;
+        bool graphTurn = false;
     };
     std::vector<Binding> rigs;
     em.ForEach<Skeleton3DComponent>([&](Entity e, Skeleton3DComponent& rig) {
@@ -368,6 +537,43 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
         if (match && match->camera == kInvalidEntity) match->camera = camera;
     }
 
+    // PoseDrive and other external graph players own their active turn,
+    // including its outgoing blend. Never layer the same take on top of itself.
+    if (std::any_of(rigs.begin(), rigs.end(), [](const Binding& b) {
+            return b.rig && b.settings && b.settings->yawEnabled && b.settings->turnInPlace;
+        })) {
+        em.ForEach<AnimationGraphComponent>([&](Entity driver, const AnimationGraphComponent& tree) {
+            if (tree.nodeStates.empty()) return;
+            const auto mixer = em.HasComponent<AnimationDriverComponent>(driver)
+                ? em.GetComponent<AnimationDriverComponent>(driver) : AnimationDriverComponent{};
+            if (!mixer.active) return;
+            const Entity target = em.IsAlive(mixer.target) ? mixer.target : ParentOf(em, driver);
+            if (!em.IsAlive(target)) return;
+            for (auto& binding : rigs) {
+                if (!binding.rig || !binding.settings || !binding.settings->yawEnabled) continue;
+                const auto ids = binding.settings->TurnClips();
+                const auto assigned = [&](Asset::AssetGuid id) {
+                    return id != Asset::kInvalidAssetGuid && std::find(ids.begin(), ids.end(), id) != ids.end();
+                };
+                const bool playing = std::any_of(tree.nodeStates.begin(), tree.nodeStates.end(),
+                    [&](const auto& state) {
+                        return (state.externalStarted && assigned(state.externalClip)) ||
+                            (state.externalFadeSeconds > state.externalFadeElapsedSeconds &&
+                             assigned(state.externalFromClip));
+                    });
+                if (!playing) continue;
+                Entity node = binding.entity;
+                for (int depth = 0; depth < kMaximumHierarchyDepth && em.IsAlive(node); ++depth) {
+                    if (node == target) {
+                        binding.graphTurn = true;
+                        break;
+                    }
+                    node = ParentOf(em, node);
+                }
+            }
+        });
+    }
+
     // Existing FPS bindings keep the authored grip and original unrestricted response.
     AimOffset3DComponent legacy;
     legacy.weaponAlignment = legacy.leftHandIK = false;
@@ -394,7 +600,8 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
             YawPose yaw;
             if (aim) {
                 yaw = AdvanceYaw(*aim, model, view, dt,
-                    aim->previousCamera != camera || aim->previousSkeleton != binding.entity);
+                    aim->previousCamera != camera || aim->previousSkeleton != binding.entity,
+                    binding.graphTurn, *binding.rig, clips);
                 constexpr float radians = std::numbers::pi_v<float> / 180.F;
                 const auto clampPitch = [&](float v) {
                     return std::clamp(v, -aim->pitchDown * radians, aim->pitchUp * radians);
@@ -409,7 +616,8 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
                 aim->previousSkeleton = binding.entity;
                 aim->filteredPitch = pitch;
             }
-            BuildAimOffsets(*binding.rig, world, view, aim ? *aim : legacy, pitch, yaw);
+            BuildAimOffsets(*binding.rig, world, view, aim ? *aim : legacy, pitch, yaw, clips);
+            if (aim) PlantTurnFoot(*binding.rig, *aim, model);
         }
     }
 }
@@ -417,10 +625,11 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
 } // namespace
 
 BoneAttachmentPassReport SyncBoneAttachment3DObjects(IEntityManager& entityManager,
-                                                           const ISceneGraph& sceneGraph, float deltaSeconds) {
+                                                           const ISceneGraph& sceneGraph, float deltaSeconds,
+                                                           const TurnClipResolver& clips) {
     BoneAttachmentPassReport report{};
     std::unordered_set<Entity> cameraAnchors;
-    SyncBodyAim(entityManager, cameraAnchors, sceneGraph, deltaSeconds);
+    SyncBodyAim(entityManager, cameraAnchors, sceneGraph, deltaSeconds, clips);
 
     // Collected and ordered rather than iterated in place: two attachments can hang off one object,
     // and an author orders them the same way they order every other scene system - physicsPriority -

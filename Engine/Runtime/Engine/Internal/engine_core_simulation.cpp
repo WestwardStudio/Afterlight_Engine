@@ -246,6 +246,7 @@
 #include "world_transform_component.h"
 #include "entity_manager.h"
 #include "bone_attachment_pass.h"
+#include "aim_offset_3d.h"
 #include "two_bone_ik_pass.h"
 #include "prefab_system.h"
 #include "scene_graph.h"
@@ -642,14 +643,8 @@ void EngineCore::SyncVfxRuntime() {
     }
 }
 
-void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep, const ControllerAnimationSamples* samples) {
-    if (!(deltaSeconds >= 0.0F)) {
-        return;
-    }
-    // Clamping per-frame animation step delta prevents the playhead from leaping across
-    // multiple frames or producing sudden frame pops whenever an OS hitch occurs.
-    const float animDeltaSeconds = physicsStep ? deltaSeconds : std::min(deltaSeconds, 0.066F);
-    const Scene::AnimationClipResolver clipFor = [this](const Asset::AssetGuid guid)
+Scene::TurnClipResolver EngineCore::MakeClipResolver() {
+    return [this](const Asset::AssetGuid guid)
         -> const Asset::AnimationClipAsset* {
         if (guid == Asset::kInvalidAssetGuid) {
             return nullptr;
@@ -662,6 +657,16 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
         }
         return it->second.TryGet();
     };
+}
+
+void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep, const ControllerAnimationSamples* samples) {
+    if (!(deltaSeconds >= 0.0F)) {
+        return;
+    }
+    // Clamping per-frame animation step delta prevents the playhead from leaping across
+    // multiple frames or producing sudden frame pops whenever an OS hitch occurs.
+    const float animDeltaSeconds = physicsStep ? deltaSeconds : std::min(deltaSeconds, 0.066F);
+    const auto clipFor = MakeClipResolver();
     // The object an animation moves: its target when that is a live object with a transform, otherwise
     // its parent when that has one. A pure Object parent (the scene root) gives nothing to move.
     const auto resolveTarget = [this](const Scene::Entity self,
@@ -1925,6 +1930,12 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
     if (!physicsStep && m_animationClips.size() > 64U) {
         // Drop clips nothing references any more, so an unused clip does not stay loaded indefinitely.
         std::unordered_set<std::uint64_t> referenced;
+        m_entityManager->ForEach<Scene::AimOffset3DComponent>(
+            [&referenced](Scene::Entity, const Scene::AimOffset3DComponent& aim) {
+                for (const auto guid : aim.TurnClips()) {
+                    if (guid != Asset::kInvalidAssetGuid) referenced.insert(guid.value);
+                }
+            });
         m_entityManager->ForEach<Scene::AnimationSequencerComponent>(
             [&referenced](const Scene::Entity, const Scene::AnimationSequencerComponent& player) {
                 if (player.clip != Asset::kInvalidAssetGuid) {
@@ -2000,7 +2011,7 @@ void EngineCore::SyncBoneAttachment3DObjects() {
     // purpose - an attachment that could not resolve recorded why in its own runtime fields, which is
     // what the Inspector reads and what a test can pin.
     static_cast<void>(Scene::SyncBoneAttachment3DObjects(*m_entityManager, *m_sceneGraph,
-        static_cast<float>(m_frameStats.deltaTimeSeconds)));
+        static_cast<float>(m_frameStats.deltaTimeSeconds), MakeClipResolver()));
     static_cast<void>(Scene::UpdateSpringBoneSimulator3DObjects(
         *m_entityManager, static_cast<float>(m_frameStats.deltaTimeSeconds)));
 }

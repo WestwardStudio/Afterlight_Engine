@@ -3,6 +3,9 @@
 
 #include "bone_attachment_pass.h"
 #include "aim_offset_3d.h"
+#include "animation_clip_asset.h"
+#include "animation_graph_component.h"
+#include "animation_driver_component.h"
 
 #include <cmath>
 #include <vector>
@@ -102,12 +105,13 @@ TEST_F(BoneAttachmentPassTest, StationaryYawHoldsFeetThenStepsAndReleasesToLocom
     step(30, 30, .1F); // FPS rotates the root with the view.
     EXPECT_NEAR(heading(0), -30.F, .001F);
     EXPECT_NEAR(heading(3), 0.F, .001F);
-    step(0, 75, .25F);
-    EXPECT_NEAR(heading(0), 25.F, .001F);
-    EXPECT_NEAR(heading(4), 50.F, .001F);
+    // Two balanced 35-degree pairs replace a 50-degree step and a rushed 20-degree finish.
+    step(0, 75, .22F);
+    EXPECT_NEAR(heading(0), 17.5F, .001F);
+    EXPECT_NEAR(heading(4), 35.F, .001F);
     EXPECT_NEAR(heading(5), 0.F, .001F);
     EXPECT_NEAR(heading(3), 75.F, .001F);
-    step(0, 75, .6F);
+    step(0, 75, .7F);
     EXPECT_NEAR(heading(0), 70.F, .001F);
     step(0, -65, 2.F);
     EXPECT_NEAR(heading(0), -60.F, .001F);
@@ -159,6 +163,93 @@ TEST_F(BoneAttachmentPassTest, PlusZModelWrapsYawAndPreservesWeaponElevation) {
     EXPECT_NEAR(sample(-170.F, 0.F), -10.F, .001F);
     EXPECT_NEAR(sample(-170.F, .1F * std::log(2.F)), 0.F, .001F);
     EXPECT_NEAR(sample(-170.F, 2.F), 10.F, .001F);
+}
+
+TEST_F(BoneAttachmentPassTest, HybridSamplesOnlyLegsAndCommitsFallbackUntilLanding) {
+    const auto rig = MakeSkeleton(kInvalidEntity);
+    const auto camera = entityManager.CreateEntity();
+    sceneGraph.AttachTransform(entityManager, camera, {});
+    entityManager.AddComponent<CameraComponent>(camera);
+    const auto driver = entityManager.CreateEntity();
+    AimOffset3DComponent aim;
+    aim.skeleton = rig;
+    aim.camera = camera;
+    aim.yawEnabled = true;
+    aim.yawSmoothSeconds = 0.F;
+    aim.turnLeft90.value = 71;
+    aim.turnRight90.value = 72;
+    entityManager.AddComponent<AimOffset3DComponent>(driver, aim);
+    auto& a = entityManager.GetComponent<AimOffset3DComponent>(driver);
+    auto& sk = entityManager.GetComponent<Skeleton3DComponent>(rig);
+    sk.bones = {{"pelvis", -1}, {"spine_01", 0}, {"clavicle_r", 1}, {"hand_r", 2},
+                {"thigh_l", 0}, {"shin_l", 4}, {"thigh_r", 0}, {"shin_r", 6}};
+    sk.pose = GetSkeletonCurrentPose(sk);
+    ASSERT_TRUE(Math::TryMakeAxisAngle({0, 0, 1}, .2F, sk.pose[3].rotation));
+    const auto animated = sk.pose[3].rotation;
+    Asset::AnimationClipAsset clip;
+    clip.durationSeconds = 1.;
+    Asset::AnimationAssetSample mid;
+    mid.timeSeconds = .25;
+    ASSERT_TRUE(Math::TryMakeAxisAngle({1, 0, 0}, .4F, mid.pose.rotation));
+    for (const auto* bone : {"shin_l", "shin_r", "hand_r", "pelvis"}) {
+        clip.bones.push_back({bone, {{}, mid, {1., {}}}});
+    }
+    bool rightReady = false;
+    const TurnClipResolver resolve = [&](Asset::AssetGuid id) -> const Asset::AnimationClipAsset* {
+        return id.value == 71 || (rightReady && id.value == 72) ? &clip : nullptr;
+    };
+    const auto tick = [&](float degrees, float dt) {
+        TransformComponent view;
+        EXPECT_TRUE(Math::TryMakeAxisAngle({0, 1, 0}, degrees * .01745329252F, view.localRotation));
+        sceneGraph.SetLocalTransform(entityManager, camera, view);
+        (void)SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt, resolve);
+    };
+    tick(90.F, .25F);
+    EXPECT_EQ(a.turn.clip.value, 71U);
+    EXPECT_NEAR(a.turn.step, 82.F * .01745329252F, .001F);
+    const auto shown = GetSkeletonPresentationPose(sk);
+    EXPECT_NEAR(shown[5].rotation.x, std::sin(.2F), .001F);
+    EXPECT_NEAR(shown[7].rotation.x, 0.F, .001F);
+    EXPECT_NEAR(shown[0].rotation.x, 0.F, .001F);
+    EXPECT_EQ(sk.pose[3].rotation, animated);
+    EXPECT_EQ(sk.pose[5].rotation, Math::Quaternion{});
+    tick(90.F, .75F);
+    EXPECT_EQ(a.turn.clip.value, 0U);
+    tick(-15.F, .05F);
+    EXPECT_EQ(a.turn.clip.value, 0U);
+    EXPECT_LT(a.turn.step, 0.F);
+    EXPECT_GE(a.turn.duration, a.minStepSeconds);
+    rightReady = true;
+    tick(-15.F, .05F);
+    EXPECT_EQ(a.turn.clip.value, 0U);
+    EXPECT_EQ(sk.pose[3].rotation, animated);
+    a.turn = {};
+    a.turnMode = TurnMode::Animation;
+    rightReady = false;
+    tick(-90.F, .1F);
+    EXPECT_FLOAT_EQ(a.turn.step, 0.F);
+    a.turnMode = TurnMode::Hybrid;
+    a.turnFallback = false;
+    tick(-90.F, .1F);
+    EXPECT_FLOAT_EQ(a.turn.step, 0.F);
+    a.turnMode = TurnMode::Procedural;
+    // A PoseDrive external node already playing a registered turn owns the legs.
+    AnimationGraphComponent tree;
+    tree.nodes[1].externalType = "posedrive.pose_search";
+    tree.nodeStates.resize(tree.nodes.size());
+    tree.nodeStates[1].externalStarted = true;
+    tree.nodeStates[1].externalClip = a.turnLeft90;
+    const auto graphEntity = entityManager.CreateEntity();
+    AnimationDriverComponent mixer;
+    mixer.target = rig;
+    entityManager.AddComponent<AnimationDriverComponent>(graphEntity, mixer);
+    entityManager.AddComponent<AnimationGraphComponent>(graphEntity, tree);
+    tick(90.F, .1F);
+    EXPECT_FLOAT_EQ(a.turn.step, 0.F);
+    entityManager.GetComponent<AnimationGraphComponent>(graphEntity).nodeStates[1].externalClip = {};
+    tick(90.F, .1F);
+    EXPECT_GT(a.turn.step, 0.F);
+    EXPECT_EQ(a.turn.clip.value, 0U);
 }
 
 TEST(AimOffsetValidation, RejectsInvalidTurnSettings) {

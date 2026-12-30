@@ -1138,7 +1138,10 @@ TEST(SceneComponentMetadataTest, AimOffsetInspectorEditsAuthoredValuesOnly) {
     EXPECT_EQ(FindProperty(*entry, "turn"), nullptr);
     for (const auto* key : {"yawEnabled", "forwardYaw", "yawLeft", "yawRight", "yawSmoothSeconds",
                             "spineYaw", "shoulderYaw", "headYaw", "neckYaw", "weaponYaw", "turnInPlace",
-                            "turnThreshold", "turnResidual", "turnSpeed", "stepAngle", "stepBend", "stationarySpeed"}) {
+                            "turnThreshold", "turnResidual", "turnSpeed", "stepAngle", "stepBend", "stationarySpeed",
+                            "turnMode", "turnLeft45", "turnLeft90", "turnLeft180", "turnRight45",
+                            "turnRight90", "turnRight180", "turnFallback", "warpTurn", "plantFeet",
+                            "turnRate", "turnBlendIn", "turnBlendOut", "minStepSeconds", "turnDeadband", "motionGrace"}) {
         const auto* field = FindProperty(*entry, key);
         ASSERT_NE(field, nullptr) << key;
         EXPECT_NE(field->setValue, nullptr);
