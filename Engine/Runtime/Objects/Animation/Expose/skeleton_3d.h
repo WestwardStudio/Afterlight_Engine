@@ -77,6 +77,7 @@ struct Skeleton3DComponent final {
         bool rotatePosition;
     };
     std::vector<AimOffset> aimOffsets;
+    std::vector<SkeletonBonePose> socketPose;
 
     /// Authored data only: a playing skeleton equals its saved self.
     [[nodiscard]] bool operator==(const Skeleton3DComponent& other) const {

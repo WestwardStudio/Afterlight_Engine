@@ -247,6 +247,7 @@
 #include "entity_manager.h"
 #include "bone_attachment_pass.h"
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "two_bone_ik_pass.h"
 #include "prefab_system.h"
 #include "scene_graph.h"
@@ -1930,6 +1931,10 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
     if (!physicsStep && m_animationClips.size() > 64U) {
         // Drop clips nothing references any more, so an unused clip does not stay loaded indefinitely.
         std::unordered_set<std::uint64_t> referenced;
+        m_entityManager->ForEach<Scene::AnimationSocket3DComponent>(
+            [&referenced](Scene::Entity, const Scene::AnimationSocket3DComponent& socket) {
+                if (socket.clip != Asset::kInvalidAssetGuid) referenced.insert(socket.clip.value);
+            });
         m_entityManager->ForEach<Scene::AimOffset3DComponent>(
             [&referenced](Scene::Entity, const Scene::AimOffset3DComponent& aim) {
                 for (const auto guid : aim.TurnClips()) {

@@ -2,6 +2,7 @@
 
 
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "scene_serializer.h"
 #include "perception.h"
 #include "utility_ai.h"
@@ -1532,6 +1533,57 @@ template <typename VectorT>
 /// The three `*LocalId` keys are deliberately NOT written here - they are entity references, and
 /// only the save pass can turn one into a file-local id (see the reference pass in Save, which
 /// writes them from the component's resolved references for every saved chain).
+[[nodiscard]] nlohmann::json ToJson(const AnimationSocket3DComponent& value) {
+    return {{"enabled", value.enabled},
+            {"hostBone", value.hostBone},
+            {"propBone", value.propBone},
+            {"remap", value.remap},
+            {"autoMatch", value.autoMatch},
+            {"strict", value.strict},
+            {"clip", value.clip.value},
+            {"autoplay", value.autoplay},
+            {"loop", value.loop},
+            {"detachAtEnd", value.detachAtEnd},
+            {"startSeconds", value.startSeconds},
+            {"speed", value.speed},
+            {"weight", value.weight},
+            {"blendIn", value.blendIn},
+            {"blendOut", value.blendOut},
+            {"inheritPosition", value.inheritPosition},
+            {"inheritRotation", value.inheritRotation},
+            {"inheritScale", value.inheritScale},
+            {"offset", ToJson(value.offset)},
+            {"degrees", ToJson(value.degrees)},
+            {"scale", ToJson(value.scale)}};
+}
+
+[[nodiscard]] AnimationSocket3DComponent AnimationSocketFromJson(const nlohmann::json& json) {
+    AnimationSocket3DComponent value;
+    value.enabled = json.value("enabled", value.enabled);
+    value.hostBone = json.value("hostBone", value.hostBone);
+    value.propBone = json.value("propBone", value.propBone);
+    value.remap = json.value("remap", value.remap);
+    value.autoMatch = json.value("autoMatch", value.autoMatch);
+    value.strict = json.value("strict", value.strict);
+    value.clip.value = json.value("clip", value.clip.value);
+    value.autoplay = json.value("autoplay", value.autoplay);
+    value.loop = json.value("loop", value.loop);
+    value.detachAtEnd = json.value("detachAtEnd", value.detachAtEnd);
+    value.startSeconds = json.value("startSeconds", value.startSeconds);
+    value.speed = json.value("speed", value.speed);
+    value.weight = json.value("weight", value.weight);
+    value.blendIn = json.value("blendIn", value.blendIn);
+    value.blendOut = json.value("blendOut", value.blendOut);
+    value.inheritPosition = json.value("inheritPosition", value.inheritPosition);
+    value.inheritRotation = json.value("inheritRotation", value.inheritRotation);
+    value.inheritScale = json.value("inheritScale", value.inheritScale);
+    if (json.contains("offset")) value.offset = Vector3FromJson(json.at("offset"));
+    if (json.contains("degrees")) value.degrees = Vector3FromJson(json.at("degrees"));
+    if (json.contains("scale")) value.scale = Vector3FromJson(json.at("scale"));
+    if (!IsAnimationSocket3DValid(value)) throw std::runtime_error("Invalid animation socket");
+    return value;
+}
+
 [[nodiscard]] nlohmann::json ToJson(const AimOffset3DComponent& value) {
     return {
         {"enabled", value.enabled},
@@ -3368,6 +3420,8 @@ void ReadColliderPayload(const nlohmann::json& json, ColliderComponent& collider
             }, IsBoneAttachment3DObjectComponentValid));
         table.emplace("AimOffset3DComponent", MakeRegistration<AimOffset3DComponent>(
             AimOffsetFromJson, IsAimOffset3DValid));
+        table.emplace("AnimationSocket3DComponent", MakeRegistration<AnimationSocket3DComponent>(
+            AnimationSocketFromJson, IsAnimationSocket3DValid));
         table.emplace("TwoBoneIK3DComponent", MakeRegistration<TwoBoneIK3DComponent>(
             [](const nlohmann::json& json) {
                 const TwoBoneIK3DComponent value = TwoBoneIK3DObjectFromJson(json);
@@ -4097,6 +4151,15 @@ void EntityRefsToLocalIds(nlohmann::json& value, const std::unordered_map<Entity
                 save("skeletonLocalId", aim.skeleton);
                 save("cameraLocalId", aim.camera);
             }
+            if (type == std::type_index(typeid(AnimationSocket3DComponent))) {
+                const auto& socket = entityManager.GetComponent<AnimationSocket3DComponent>(entity);
+                const auto save = [&](const char* key, Entity target) {
+                    const auto found = entityToLocalId.find(target);
+                    if (found != entityToLocalId.end()) componentsJson[*name][key] = found->second;
+                };
+                save("skeletonLocalId", socket.skeleton);
+                save("propLocalId", socket.prop);
+            }
             if (type == std::type_index(typeid(TwoBoneIK3DComponent))) {
                 // A chain's skeleton, target and pole are entity references like an attachment's
                 // skeleton, written as file-local ids and resolved back on load.
@@ -4678,6 +4741,18 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
                     aim.skeleton = resolve("skeletonLocalId");
                     aim.camera = resolve("cameraLocalId");
                     entityManager.AddComponent<AimOffset3DComponent>(entity, aim);
+                    continue;
+                }
+                if (CanonicalComponentName(componentName) == "AnimationSocket3DComponent") {
+                    auto socket = AnimationSocketFromJson(componentJson);
+                    const auto resolve = [&](const char* key) {
+                        const auto id = componentJson.value(key, std::numeric_limits<std::uint32_t>::max());
+                        const auto found = localIdToEntity.find(id);
+                        return found == localIdToEntity.end() ? kInvalidEntity : found->second;
+                    };
+                    socket.skeleton = resolve("skeletonLocalId");
+                    socket.prop = resolve("propLocalId");
+                    entityManager.AddComponent<AnimationSocket3DComponent>(entity, socket);
                     continue;
                 }
                 if (CanonicalComponentName(componentName) == "TwoBoneIK3DComponent") {

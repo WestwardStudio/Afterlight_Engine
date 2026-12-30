@@ -78,6 +78,7 @@ enum class SceneObjectKind : std::uint8_t {
     /// kind's value moves.
     Ragdoll3D,
     AimOffset3D,
+    AnimationSocket3D,
 };
 
 struct SceneObjectDescriptor final {

@@ -3,6 +3,7 @@
 
 #include "bone_attachment_pass.h"
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "animation_clip_asset.h"
 #include "animation_graph_component.h"
 #include "animation_driver_component.h"
@@ -64,6 +65,77 @@ protected:
         return entity;
     }
 };
+
+TEST_F(BoneAttachmentPassTest, SocketRoutesOneClipAcrossTwoRigsWithoutWritingBackToTheGraph) {
+    const Entity host = MakeSkeleton(kInvalidEntity);
+    const Entity prop = MakeSkeleton(kInvalidEntity);
+    const Entity node = entityManager.CreateEntity();
+    AnimationSocket3DComponent socket;
+    socket.skeleton = host;
+    socket.prop = prop;
+    socket.hostBone = "hand";
+    socket.clip.value = 42;
+    socket.loop = false;
+    socket.strict = true;
+    socket.detachAtEnd = true;
+    entityManager.AddComponent<AnimationSocket3DComponent>(node, socket);
+    auto& control = entityManager.GetComponent<AnimationSocket3DComponent>(node);
+    auto& arms = entityManager.GetComponent<Skeleton3DComponent>(host);
+    auto& gun = entityManager.GetComponent<Skeleton3DComponent>(prop);
+    Asset::AnimationClipAsset clip;
+    clip.durationSeconds = 1.;
+    clip.bones.push_back({"hand", {{0., {{.5F, 0.F, 0.F}}}, {1., {{1.5F, 0.F, 0.F}}}}});
+    clip.bones.push_back({"bolt", {{0., {{0.F, 0.F, 0.F}}}, {1., {{0.F, 2.F, 0.F}}}}});
+    const auto tick = [&](float dt) {
+        return SyncBoneAttachment3DObjects(entityManager, sceneGraph, dt,
+            [&](Asset::AssetGuid id) { return id.value == 42 ? &clip : nullptr; });
+    };
+    EXPECT_EQ(tick(0).bound, 0U);
+    EXPECT_EQ(control.missingTracks, 2U);
+    EXPECT_TRUE(arms.socketPose.empty());
+    control.remap = "hand=host:hand;bolt=prop:root";
+    EXPECT_EQ(tick(.5F).bound, 1U);
+    ASSERT_TRUE(control.bound);
+    EXPECT_FLOAT_EQ(GetSkeletonPresentationPose(arms)[1].position.x, 1.F);
+    EXPECT_FLOAT_EQ(GetSkeletonPresentationPose(gun)[0].position.y, 1.F);
+    EXPECT_FLOAT_EQ(GetSkeletonCurrentPose(arms)[1].position.x, .5F);
+    // The prop's bind tag is half a metre from its root. Its animated root stays in the pose.
+    const auto& local = entityManager.GetComponent<TransformComponent>(prop);
+    EXPECT_NEAR(local.localPosition.x, .5F, kEpsilon);
+    EXPECT_NEAR(local.localPosition.y, 0.F, kEpsilon);
+    control.autoplay = false;
+    control.weight = .5F;
+    EXPECT_EQ(tick(.5F).bound, 1U);
+    EXPECT_FLOAT_EQ(GetSkeletonPresentationPose(arms)[1].position.x, .75F);
+    EXPECT_FLOAT_EQ(GetSkeletonPresentationPose(gun)[0].position.y, .5F);
+    control.autoplay = true;
+    EXPECT_EQ(tick(.5F).bound, 0U);
+    EXPECT_TRUE(arms.socketPose.empty());
+    EXPECT_TRUE(gun.socketPose.empty());
+}
+
+TEST_F(BoneAttachmentPassTest, SocketRejectsCyclesAndRebindsToAReplacementProp) {
+    const Entity host = MakeSkeleton(kInvalidEntity);
+    const Entity prop = MakeSkeleton(kInvalidEntity);
+    const Entity replacement = MakeSkeleton(kInvalidEntity);
+    const Entity node = entityManager.CreateEntity();
+    AnimationSocket3DComponent socket;
+    socket.skeleton = host;
+    socket.prop = prop;
+    socket.hostBone = "hand";
+    socket.propBone = "root";
+    socket.offset.x = .25F;
+    entityManager.AddComponent<AnimationSocket3DComponent>(node, socket);
+    auto& control = entityManager.GetComponent<AnimationSocket3DComponent>(node);
+    EXPECT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph).bound, 1U);
+    control.prop = replacement;
+    EXPECT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph).bound, 1U);
+    EXPECT_FLOAT_EQ(entityManager.GetComponent<TransformComponent>(replacement).localPosition.x, .75F);
+    sceneGraph.SetParent(entityManager, host, replacement);
+    EXPECT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph).bound, 0U);
+    control.prop = host;
+    EXPECT_EQ(SyncBoneAttachment3DObjects(entityManager, sceneGraph).bound, 0U);
+}
 
 TEST_F(BoneAttachmentPassTest, StationaryYawHoldsFeetThenStepsAndReleasesToLocomotion) {
     const auto rig = MakeSkeleton(kInvalidEntity);

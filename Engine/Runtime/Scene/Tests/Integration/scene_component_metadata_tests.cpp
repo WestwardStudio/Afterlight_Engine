@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "scene_component_metadata.h"
 
 #include <gtest/gtest.h>
@@ -1116,6 +1117,25 @@ TEST(SceneComponentMetadataTest, TheBoneAttachmentSectionDeclaresTheReferenceThe
     BoneAttachment3DComponent notFinite = valid;
     notFinite.localPosition.x = std::numeric_limits<float>::infinity();
     EXPECT_FALSE(entry->isInstanceValid(&notFinite));
+}
+
+TEST(SceneComponentMetadataTest, SocketInspectorExposesOnlyAuthoredSettings) {
+    const auto* entry = FindSceneComponentMetadata(std::type_index(typeid(AnimationSocket3DComponent)));
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->displayName, "Animation Socket 3D");
+    for (const auto* name : {"skeleton", "prop"}) {
+        const auto* reference = FindProperty(*entry, name);
+        ASSERT_NE(reference, nullptr);
+        EXPECT_TRUE(reference->flags.Has(TypeMetadataPropertyFlags::EntityReference));
+    }
+    for (const auto* name : {"hostBone", "propBone", "clip", "remap", "autoplay", "speed", "weight",
+                             "blendIn", "blendOut", "offset", "degrees", "scale", "strict", "detachAtEnd"}) {
+        const auto* field = FindProperty(*entry, name);
+        ASSERT_NE(field, nullptr) << name;
+        EXPECT_NE(field->setValue, nullptr);
+    }
+    EXPECT_EQ(FindProperty(*entry, "elapsed"), nullptr);
+    EXPECT_EQ(FindProperty(*entry, "bound"), nullptr);
 }
 
 TEST(SceneComponentMetadataTest, AimOffsetInspectorEditsAuthoredValuesOnly) {

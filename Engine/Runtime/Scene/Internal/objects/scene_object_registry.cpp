@@ -55,7 +55,8 @@ constexpr std::array<std::string_view, 1U> kSkyContracts{"Sky3DComponent"};
 constexpr std::array<std::string_view, 1U> kRagdoll3DContracts{"Ragdoll3DComponent"};
 
 constexpr std::array<std::string_view, 1U> kAimContracts{"AimOffset3DComponent"};
-constexpr std::array<SceneObjectDescriptor, 53U> kDescriptors{
+constexpr std::array<std::string_view, 1U> kSocketContracts{"AnimationSocket3DComponent"};
+constexpr std::array<SceneObjectDescriptor, 54U> kDescriptors{
     // The document's structural root: created by the document lifecycle (new document,
     // load-time migration), never through the Add-Object library - libraryCreatable is false.
     SceneObjectDescriptor{SceneObjectKind::SceneRoot, "scene_root", "SceneRoot", "Scene", "Scene/SceneRootObjectDefinition", kNoContracts, false},
@@ -72,6 +73,7 @@ constexpr std::array<SceneObjectDescriptor, 53U> kDescriptors{
     SceneObjectDescriptor{SceneObjectKind::Skeleton3D, "skeleton_3d", "Skeleton3D", "Animation", "Scene/Skeleton3DComponent", kSkeletonContracts, true},
     SceneObjectDescriptor{SceneObjectKind::BoneAttachment3D, "bone_attachment_3d", "BoneAttachment3D", "Animation", "Scene/BoneAttachment3DComponent", kBoneAttachmentContracts, true},
     SceneObjectDescriptor{SceneObjectKind::AimOffset3D, "aim_offset_3d", "Aim Offset 3D", "Animation", "Scene/AimOffset3DComponent", kAimContracts, true},
+    SceneObjectDescriptor{SceneObjectKind::AnimationSocket3D, "animation_socket_3d", "Animation Socket 3D", "Animation", "Scene/AnimationSocket3DComponent", kSocketContracts, true},
     SceneObjectDescriptor{SceneObjectKind::TwoBoneIK3D, "two_bone_ik_3d", "TwoBoneIK3D", "Animation", "Scene/TwoBoneIK3DComponent", kTwoBoneIKContracts, true},
     SceneObjectDescriptor{SceneObjectKind::SpringArm3D, "spring_arm_3d", "SpringArm3D", "Camera", "Physics/SpringArm", kSpringArmContracts, true},
     SceneObjectDescriptor{SceneObjectKind::Marker3D, "marker_3d", "Marker3D", "Scene", "Scene/Marker3DComponent", kMarkerContracts, true},
@@ -191,6 +193,7 @@ SceneObjectPlacement GetSceneObjectPlacement(const SceneObjectKind kind) noexcep
         case SceneObjectKind::AnimationGraph:
         case SceneObjectKind::Skeleton3D:
         case SceneObjectKind::AimOffset3D:
+        case SceneObjectKind::AnimationSocket3D:
         case SceneObjectKind::TwoBoneIK3D:
         case SceneObjectKind::BoneAttachment3D:
         case SceneObjectKind::Ragdoll3D:

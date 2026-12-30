@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "scene_component_metadata.h"
 
 #include <cstdint>
@@ -3611,6 +3612,40 @@ void DeclareObjectBases(std::vector<TypeMetadataEntry>& entries) {
             }));
 }
 
+void DeclareAnimationSocket(std::vector<TypeMetadataEntry>& entries) {
+    using A = AnimationSocket3DComponent;
+    const auto reference = [](TypeMetadataProperty property) {
+        property.flags = TypeMetadataPropertyFlags::EntityReference;
+        return property;
+    };
+    AddValidated<A, &IsAnimationSocket3DValid>(entries,
+        MakeEntry("component.animation_socket_3d", "AnimationSocket3DComponent", "Animation Socket 3D", kSectionOrderTypeSpecific, {
+            InGroup(reference(Declare<&A::skeleton>("skeleton", "Host Skeleton", kPropertyTypeEntity)), "Binding"),
+            InGroup(reference(Declare<&A::prop>("prop", "Prop Skeleton", kPropertyTypeEntity)), "Binding"),
+            InGroup(Declare<&A::enabled>("enabled", "Enabled", kPropertyTypeBool), "Binding"),
+            InGroup(Declare<&A::hostBone>("hostBone", "Host Tag", kPropertyTypeString), "Binding"),
+            InGroup(Declare<&A::propBone>("propBone", "Prop Tag (blank uses Host Tag)", kPropertyTypeString), "Binding"),
+            InGroup(WithTooltip(Declare<&A::remap>("remap", "Track Overrides", kPropertyTypeString), "Exact names, e.g. wrist=host:hand_r;bolt=prop:j_slide. Ambiguous matches need an override."), "Binding"),
+            InGroup(Declare<&A::autoMatch>("autoMatch", "Match By Name", kPropertyTypeBool), "Binding"),
+            InGroup(Declare<&A::strict>("strict", "Require All Tracks", kPropertyTypeBool), "Binding"),
+            InGroup(WithCustomDrawer(Declare<&A::clip>("clip", "Shared Clip", kPropertyTypeAssetGuid), "asset:animation"), "Playback"),
+            InGroup(Declare<&A::autoplay>("autoplay", "Auto Play", kPropertyTypeBool), "Playback"),
+            InGroup(Declare<&A::loop>("loop", "Loop", kPropertyTypeBool), "Playback"),
+            InGroup(Declare<&A::detachAtEnd>("detachAtEnd", "Detach At End", kPropertyTypeBool), "Playback"),
+            InGroup(Declare<&A::startSeconds>("startSeconds", "Start (s)", kPropertyTypeFloat), "Playback"),
+            InGroup(Declare<&A::speed>("speed", "Playback Rate", kPropertyTypeFloat), "Playback"),
+            InGroup(WithRange(Declare<&A::weight>("weight", "Weight", kPropertyTypeFloat), 0.0, 1.0, 0.01), "Playback"),
+            InGroup(Declare<&A::blendIn>("blendIn", "Blend In (s)", kPropertyTypeFloat), "Playback"),
+            InGroup(Declare<&A::blendOut>("blendOut", "Blend Out (s)", kPropertyTypeFloat), "Playback"),
+            InGroup(Declare<&A::inheritPosition>("inheritPosition", "Follow Position", kPropertyTypeBool), "Attachment"),
+            InGroup(Declare<&A::inheritRotation>("inheritRotation", "Follow Rotation", kPropertyTypeBool), "Attachment"),
+            InGroup(Declare<&A::inheritScale>("inheritScale", "Follow Scale", kPropertyTypeBool), "Attachment"),
+            InGroup(Declare<&A::offset>("offset", "Position Offset", kPropertyTypeVector3), "Attachment"),
+            InGroup(Declare<&A::degrees>("degrees", "Rotation Offset (deg)", kPropertyTypeVector3), "Attachment"),
+            InGroup(Declare<&A::scale>("scale", "Scale Offset", kPropertyTypeVector3), "Attachment"),
+        }));
+}
+
 void DeclareAimOffset(std::vector<TypeMetadataEntry>& entries) {
     using A = AimOffset3DComponent;
     const auto reference = [](TypeMetadataProperty property) {
@@ -4433,6 +4468,7 @@ void DeclareObjectCommon(std::vector<TypeMetadataEntry>& entries) {
     DeclareSkeleton(entries);
     DeclareBoneAttachment(entries);
     DeclareAimOffset(entries);
+    DeclareAnimationSocket(entries);
     DeclareTwoBoneIK(entries);
     DeclareRagdoll3D(entries);
     DeclareObjectCommon(entries);

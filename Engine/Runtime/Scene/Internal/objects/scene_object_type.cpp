@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "scene_object_type.h"
 
 #include "animation_sequencer_component.h"
@@ -106,6 +107,7 @@ Objects::SceneObjectKind InferSceneObjectKind(const IEntityManager& entityManage
                            OwnComponent<Skeleton3DComponent>{Kind::Skeleton3D},
                            OwnComponent<BoneAttachment3DComponent>{Kind::BoneAttachment3D},
                            OwnComponent<AimOffset3DComponent>{Kind::AimOffset3D},
+                           OwnComponent<AnimationSocket3DComponent>{Kind::AnimationSocket3D},
                            OwnComponent<TwoBoneIK3DComponent>{Kind::TwoBoneIK3D},
                            OwnComponent<Ragdoll3DComponent>{Kind::Ragdoll3D},
                            OwnComponent<SpringArm3DComponent>{Kind::SpringArm3D},

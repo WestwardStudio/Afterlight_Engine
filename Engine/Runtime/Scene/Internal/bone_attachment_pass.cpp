@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "two_bone_ik_3d.h"
 #include "camera_component.h"
 #include "mesh_component.h"
@@ -551,6 +552,8 @@ Entity ParentOf(IEntityManager& em, Entity e) {
         ? em.GetComponent<HierarchyComponent>(e).parent : kInvalidEntity;
 }
 
+#include "animation_socket_pass.inl"
+
 // A body can have several material meshes. Evaluate its skeleton once,
 // even on frames with no animation driver or no separate weapon entity.
 void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
@@ -575,6 +578,7 @@ void SyncBodyAim(IEntityManager& em, std::unordered_set<Entity>& cameraAnchors,
     std::vector<Binding> rigs;
     em.ForEach<Skeleton3DComponent>([&](Entity e, Skeleton3DComponent& rig) {
         rig.aimOffsets.clear();
+        rig.socketPose.clear();
         if (rig.enabled) rigs.push_back({e, ParentOf(em, e), &rig});
     });
     em.ForEach<AimOffset3DComponent>([&](Entity entity, AimOffset3DComponent& aim) {
@@ -703,6 +707,7 @@ BoneAttachmentPassReport SyncBoneAttachment3DObjects(IEntityManager& entityManag
     BoneAttachmentPassReport report{};
     std::unordered_set<Entity> cameraAnchors;
     SyncBodyAim(entityManager, cameraAnchors, sceneGraph, deltaSeconds, clips);
+    SyncAnimationSockets(report, entityManager, sceneGraph, deltaSeconds, clips);
 
     // Collected and ordered rather than iterated in place: two attachments can hang off one object,
     // and an author orders them the same way they order every other scene system - physicsPriority -

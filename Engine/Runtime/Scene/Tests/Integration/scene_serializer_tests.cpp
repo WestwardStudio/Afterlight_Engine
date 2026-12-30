@@ -3,6 +3,7 @@
 
 #include "scene_serializer.h"
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 
 #include <algorithm>
 #include <atomic>
@@ -567,6 +568,43 @@ TEST_F(SceneSerializerTest, CaptureThenRestore_AllRegisteredComponentTypes_Round
     EXPECT_TRUE(entityManager.HasComponent<VisibilityRegion3DComponent>(restored));
     EXPECT_TRUE(entityManager.HasComponent<WorldPartition3DComponent>(restored));
     EXPECT_TRUE(entityManager.HasComponent<WorldTransformComponent>(restored));
+}
+
+TEST_F(SceneSerializerTest, SocketRemapsBothRigsAndResetsPlayback) {
+    const Entity host = entityManager.CreateEntity();
+    const Entity prop = entityManager.CreateEntity();
+    const Entity node = entityManager.CreateEntity();
+    entityManager.AddComponent<Skeleton3DComponent>(host, Skeleton3DComponent{});
+    entityManager.AddComponent<Skeleton3DComponent>(prop, Skeleton3DComponent{});
+    AnimationSocket3DComponent socket;
+    socket.skeleton = host;
+    socket.prop = prop;
+    socket.propBone = "j_gun";
+    socket.clip.value = 87;
+    socket.remap = "bolt=prop:slide";
+    socket.elapsed = 1.;
+    socket.bound = true;
+    entityManager.AddComponent<AnimationSocket3DComponent>(node, socket);
+    const auto snapshot = serializer.Capture(entityManager, {host, prop, node}, SceneAssetType::Scene);
+    ASSERT_TRUE(snapshot.has_value());
+    EntityManager fresh{memoryManager.GetDefaultAllocator(), eventSystem};
+    static_cast<void>(fresh.CreateEntity());
+    const auto roots = serializer.Restore(fresh, *snapshot);
+    ASSERT_EQ(roots.size(), 3U);
+    for (const Entity entity : roots) {
+        if (!fresh.HasComponent<AnimationSocket3DComponent>(entity)) continue;
+        const auto& restored = fresh.GetComponent<AnimationSocket3DComponent>(entity);
+        EXPECT_NE(restored.skeleton, restored.prop);
+        EXPECT_TRUE(fresh.HasComponent<Skeleton3DComponent>(restored.skeleton));
+        EXPECT_TRUE(fresh.HasComponent<Skeleton3DComponent>(restored.prop));
+        EXPECT_EQ(restored.clip.value, 87U);
+        EXPECT_EQ(restored.propBone, "j_gun");
+        EXPECT_EQ(restored.remap, socket.remap);
+        EXPECT_EQ(restored.elapsed, 0.);
+        EXPECT_FALSE(restored.bound);
+        return;
+    }
+    FAIL() << "Socket missing after restore";
 }
 
 TEST_F(SceneSerializerTest, AimOffsetRemapsReferencesAndDropsFilterHistory) {

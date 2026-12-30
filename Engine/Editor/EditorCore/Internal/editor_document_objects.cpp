@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "aim_offset_3d.h"
+#include "animation_socket_3d.h"
 #include "montage_sequencer_component.h"
 #include "glfw_window_handle.h"
 #include "shell/editor_shell.h"
@@ -283,6 +284,9 @@ Scene::Entity Editor::CreateSceneObjectEntityInternal(const Scene::Objects::Scen
             break;
         case Scene::Objects::SceneObjectKind::AimOffset3D:
             entity = createObjectWithComponent(Scene::AimOffset3DComponent{});
+            break;
+        case Scene::Objects::SceneObjectKind::AnimationSocket3D:
+            entity = createObjectWithComponent(Scene::AnimationSocket3DComponent{});
             break;
         case Scene::Objects::SceneObjectKind::TwoBoneIK3D:
             entity = CreateObjectDefinitionEntityInternal(Scene::TwoBoneIK3DObjectDefinition{},
@@ -586,6 +590,16 @@ Scene::Entity Editor::CreateDocumentSceneObjectImpl(
             } else if (kind == Scene::Objects::SceneObjectKind::AimOffset3D &&
                        entityManager.HasComponent<Scene::AimOffset3DComponent>(entity)) {
                 entityManager.GetComponent<Scene::AimOffset3DComponent>(entity).skeleton = foundSkeleton;
+            } else if (kind == Scene::Objects::SceneObjectKind::AnimationSocket3D &&
+                       entityManager.HasComponent<Scene::AnimationSocket3DComponent>(entity)) {
+                auto& socket = entityManager.GetComponent<Scene::AnimationSocket3DComponent>(entity);
+                socket.skeleton = foundSkeleton;
+                std::uint32_t index{};
+                if (!m_selectedSkeletonBone.empty() &&
+                    Scene::TryFindSkeletonBoneIndex(entityManager.GetComponent<Scene::Skeleton3DComponent>(foundSkeleton),
+                                                    m_selectedSkeletonBone, index)) {
+                    socket.hostBone = m_selectedSkeletonBone;
+                }
             } else if (kind == Scene::Objects::SceneObjectKind::TwoBoneIK3D &&
                        entityManager.HasComponent<Scene::TwoBoneIK3DComponent>(entity)) {
                 Scene::TwoBoneIK3DComponent ik =

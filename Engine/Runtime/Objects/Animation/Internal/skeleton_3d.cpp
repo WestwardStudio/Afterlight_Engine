@@ -182,7 +182,7 @@ static void ApplyAimOffset(const Skeleton3DComponent::AimOffset& offset,
 }
 
 std::vector<SkeletonBonePose> GetSkeletonPresentationPose(const Skeleton3DComponent& skeleton) {
-    auto pose = GetSkeletonCurrentPose(skeleton);
+    auto pose = skeleton.socketPose.size() == skeleton.bones.size() ? skeleton.socketPose : GetSkeletonCurrentPose(skeleton);
     for (const auto& offset : skeleton.aimOffsets) {
         if (offset.bone >= pose.size()) continue;
         auto& bone = pose[offset.bone];
@@ -239,6 +239,12 @@ static bool ResolveSkeletonBoneFrame(const Skeleton3DComponent& skeleton, const 
         } else {
             GetBoneLocalTRS(skeleton, bone, localPosition, localRotation, localScale);
             if (presented) {
+                if (skeleton.socketPose.size() == skeleton.bones.size()) {
+                    const auto& pose = skeleton.socketPose[bone];
+                    localPosition = pose.position;
+                    localRotation = pose.rotation;
+                    localScale = pose.scale;
+                }
                 for (const auto& offset : skeleton.aimOffsets) {
                     if (offset.bone == bone) ApplyAimOffset(offset, localPosition, localRotation);
                 }
