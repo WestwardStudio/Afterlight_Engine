@@ -443,6 +443,7 @@ Renderer3D::~Renderer3D() {
     }
     for (const auto& [entity, skinned] : m_impl->skinnedMeshCache) {
         DestroyBufferIfValid(m_impl->renderDevice, skinned.resources.vertexBuffer);
+        DestroyBufferIfValid(m_impl->renderDevice, skinned.legs.indexBuffer);
     }
     for (const auto& [kind, meshResources] : m_impl->primitiveMeshCache) {
         DestroyBufferIfValid(m_impl->renderDevice, meshResources.vertexBuffer);

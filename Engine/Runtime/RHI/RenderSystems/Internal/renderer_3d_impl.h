@@ -42,6 +42,7 @@
 #include "ui_view_3d_component.h"
 #include "hierarchy_component.h"
 #include "mesh_component.h"
+#include "first_person_view.h"
 #include "primitive_mesh_component.h"
 #include "visibility_component.h"
 #include "world_transform_component.h"
@@ -271,6 +272,7 @@ struct PrimitiveRenderItem {
     /// The SurfaceInstance's Overlay pass: the same geometry drawn once more with the overlay material,
     /// blended over the base draw at equal depth, as the mesh path does.
     bool overlay = false;
+    bool firstPersonArms = false;
 };
 
 /// The material a primitive with no authored material is shaded with, and the same one an imported
@@ -2060,6 +2062,9 @@ struct Renderer3D::Impl {
     /// mesh's shared one. Entries an extraction did not touch are released at the next one.
     struct SkinnedMeshGpu final {
         MeshGpuResources resources;
+        // Only the index buffer is owned. Both passes read the same posed vertices.
+        MeshGpuResources legs;
+        std::vector<Asset::MeshSurface> legRanges;
         std::size_t vertexBytes = 0U;
         std::uint64_t frame = 0U;
         Asset::AssetGuid meshGuid = Asset::kInvalidAssetGuid;
@@ -3182,6 +3187,9 @@ struct Renderer3D::Impl {
         for (auto& [entityKey, skinned] : skinnedMeshCache) {
             static_cast<void>(entityKey);
             if (skinned.meshGuid == guid) {
+                DestroyBufferIfValid(renderDevice, skinned.legs.indexBuffer);
+                skinned.legs = {};
+                skinned.legRanges.clear();
                 skinned.lastLocals.clear();
             }
         }
@@ -4429,6 +4437,11 @@ struct Renderer3D::Impl {
         }
         const std::uint64_t key = (static_cast<std::uint64_t>(entity.generation) << 32U) | entity.index;
         SkinnedMeshGpu& entry = skinnedMeshCache[key];
+        if (entry.meshGuid != guid) {
+            DestroyBufferIfValid(renderDevice, entry.legs.indexBuffer);
+            entry.legs = {};
+            entry.legRanges.clear();
+        }
 
         // Hash bone names to detect rig edits without rebuilding SkeletonBoneLookup every frame.
         std::uint64_t nameHash = 1469598103934665603ULL;
@@ -4615,6 +4628,7 @@ struct Renderer3D::Impl {
     /// hierarchy-visibility and partition verdicts are separate systems and keep running.
     void ExtractUnmaterialedMeshItems(Scene::IEntityManager& entityManager, const Math::Frustum& frustum,
                                           const Math::Vector3& viewPosition, bool frustumCullingFrozen,
+                                          Scene::Entity viewCamera, const Math::Quaternion& viewRotation,
                                           const std::vector<Scene::Occluder3DSnapshot>& occluders,
                                           std::vector<PrimitiveRenderItem>& outItems) {
         static constexpr Math::Vector3 kUnmaterialedColor{0.72F, 0.72F, 0.74F};
@@ -4624,6 +4638,7 @@ struct Renderer3D::Impl {
             for (auto it = skinnedMeshCache.begin(); it != skinnedMeshCache.end();) {
                 if (it->second.frame != skinnedFrame) {
                     DestroyBufferIfValid(renderDevice, it->second.resources.vertexBuffer);
+                    DestroyBufferIfValid(renderDevice, it->second.legs.indexBuffer);
                     it = skinnedMeshCache.erase(it);
                 } else {
                     ++it;
@@ -4676,6 +4691,10 @@ struct Renderer3D::Impl {
                     return;
                 }
                 const bool isSkinned = mesh->IsSkinned();
+                const auto draw = isSkinned ? ResolveFirstPersonDraw(meshComponent, viewCamera)
+                                            : FirstPersonDraw::Full;
+                if (draw == FirstPersonDraw::Hidden) return;
+                const bool arms = draw == FirstPersonDraw::Arms;
                 if (!isSkinned) {
                     if (meshComponent.materialGuid != Asset::kInvalidAssetGuid) {
                         return;
@@ -4690,8 +4709,18 @@ struct Renderer3D::Impl {
                 if (!Math::TryNormalize(worldTransform.worldRotation, rotation)) {
                     return;
                 }
-                const Math::Matrix4x4 worldMatrix =
+                Math::Matrix4x4 worldMatrix =
                     Math::Matrix4x4::ComposeTrs(worldTransform.worldPosition, rotation, worldTransform.worldScale);
+                // Without a tag the authored transform (normally a camera child) is used.
+                if (arms) {
+                    for (const auto& joint : mesh->joints) {
+                        if (joint.name != "tag_camera") continue;
+                        const auto cameraWorld = Math::Matrix4x4::ComposeTrs(
+                            viewPosition, viewRotation, Math::Vector3{1.F, 1.F, 1.F});
+                        worldMatrix = FirstPersonArmWorld(cameraWorld, joint.inverseBindMatrix);
+                        break;
+                    }
+                }
                 if (!IsFiniteMatrix(worldMatrix)) {
                     return;
                 }
@@ -4700,6 +4729,26 @@ struct Renderer3D::Impl {
                     isSkinned
                         ? SkinForEntity(entityManager, entity, meshComponent.meshGuid, *mesh, localBounds)
                         : nullptr;
+                const SkinnedMeshGpu* legEntry = nullptr;
+                if (draw == FirstPersonDraw::Legs) {
+                    // Never expose the chest in the owner view while the rig is loading.
+                    if (skinned == nullptr) return;
+                    const auto key = (static_cast<std::uint64_t>(entity.generation) << 32U) | entity.index;
+                    auto& entry = skinnedMeshCache.at(key);
+                    if (entry.legRanges.empty()) {
+                        auto legs = BuildFirstPersonLegs(*mesh);
+                        if (!legs.indices.empty()) {
+                            const auto bytes = std::as_bytes(std::span<const std::uint32_t>(legs.indices));
+                            entry.legs.indexBuffer = renderDevice.CreateBuffer(BufferDesc{bytes.size(), BufferUsage::Index}, bytes);
+                            if (entry.legs.indexBuffer == kInvalidBufferHandle) return;
+                            entry.legs.indexCount = static_cast<std::uint32_t>(legs.indices.size());
+                        }
+                        entry.legRanges = std::move(legs.surfaces);
+                    }
+                    if (entry.legs.indexCount == 0U || entry.legRanges.size() != mesh->SurfaceCount()) return;
+                    entry.legs.vertexBuffer = skinned->vertexBuffer;
+                    legEntry = &entry;
+                }
                 if (skinned != nullptr && IsOrderedFiniteAabb(localBounds)) {
                     // The posed bounds, grown to keep the bind pose's: the culling box then never
                     // shrinks away from where the model was authored, whatever the pose does.
@@ -4744,11 +4793,11 @@ struct Renderer3D::Impl {
 
                 if (!IsOrderedFiniteAabb(worldBounds) ||
                     (!frustumCullingFrozen && !frustum.Intersects(worldBounds)) ||
-                    (!(surfaceInstance != nullptr && surfaceInstance->ignoreOcclusionCulling) &&
+                    (!arms && !(surfaceInstance != nullptr && surfaceInstance->ignoreOcclusionCulling) &&
                      Scene::IsOccluder3DAabbDrawHidden(occluders, viewPosition, worldBounds))) {
                     return;
                 }
-                if (!probeCaptureViewActive && !frustumCullingFrozen && hiZHistoryValid &&
+                if (!arms && !probeCaptureViewActive && !frustumCullingFrozen && hiZHistoryValid &&
                     hiZPyramid.IsValid() &&
                     !(surfaceInstance != nullptr && surfaceInstance->ignoreOcclusionCulling) &&
                     !hiZPyramid.TestWorldAabbVisible(worldBounds, previousHiZViewProjection)) {
@@ -4775,7 +4824,9 @@ struct Renderer3D::Impl {
 
                 const std::size_t surfaceCount = mesh->SurfaceCount();
                 for (std::size_t surfaceIndex = 0U; surfaceIndex < surfaceCount; ++surfaceIndex) {
-                    const Asset::MeshSurface surface = mesh->GetSurface(surfaceIndex);
+                    const Asset::MeshSurface surface = legEntry != nullptr ? legEntry->legRanges[surfaceIndex]
+                                                                         : mesh->GetSurface(surfaceIndex);
+                    if (surface.indexCount == 0U) continue;
                     Asset::AssetGuid materialGuid = objectMaterialGuid;
                     if (materialGuid == Asset::kInvalidAssetGuid && surfaceInstance != nullptr &&
                         surfaceIndex < surfaceInstance->surfaceMaterialOverridePaths.size() &&
@@ -4811,7 +4862,8 @@ struct Renderer3D::Impl {
                                                 sortDepth, opacity};
                     item.meshGuid = meshComponent.meshGuid;
                     item.mesh = mesh;
-                    item.skinned = skinned;
+                    item.skinned = legEntry != nullptr ? &legEntry->legs : skinned;
+                    item.firstPersonArms = arms;
                     item.materialGuid = materialGuid;
                     item.renderLayers = renderLayers;
                     item.firstIndex = surface.firstIndex;
@@ -5182,6 +5234,7 @@ struct Renderer3D::Impl {
                     return;
                 }
                 const bool isSkinned = mesh->IsSkinned();
+                if (isSkinned && !FirstPersonCastsShadow(meshComponent)) return;
                 if (!isSkinned) {
                     if (meshComponent.materialGuid != Asset::kInvalidAssetGuid) {
                         return;
@@ -6474,7 +6527,7 @@ struct Renderer3D::Impl {
     void BuildPrimitiveBatches(const std::vector<PrimitiveRenderItem>& items) {
         primitiveBatches.Clear();
         const auto sameRun = [](const PrimitiveRenderItem& lhs, const PrimitiveRenderItem& rhs) {
-            return lhs.kind == rhs.kind && lhs.materialGuid == rhs.materialGuid &&
+            return !lhs.firstPersonArms && !rhs.firstPersonArms && lhs.kind == rhs.kind && lhs.materialGuid == rhs.materialGuid &&
                    lhs.meshGuid == rhs.meshGuid && lhs.mesh == rhs.mesh && lhs.skinned == rhs.skinned &&
                    lhs.renderLayers == rhs.renderLayers && lhs.opacity == rhs.opacity &&
                    lhs.overlay == rhs.overlay && lhs.firstIndex == rhs.firstIndex && lhs.indexCount == rhs.indexCount &&
@@ -6501,6 +6554,7 @@ struct Renderer3D::Impl {
         const Asset::MaterialAsset* lastMaterial = nullptr;
         const MaterialGpuResources* lastMaterialResources = nullptr;
         bool lastBlendedVariant = false;
+        bool lastFirstPersonArms = false;
         BufferHandle lastVertexBuffer = kInvalidBufferHandle;
         BufferHandle lastIndexBuffer = kInvalidBufferHandle;
         std::uint32_t lastRenderLayers = 0U;
@@ -6582,7 +6636,7 @@ struct Renderer3D::Impl {
                 const bool overrideAlbedo = usesDefaultMaterial || materialResources == &defaultLitMaterialResources;
                 const Math::Vector3 effectiveAlbedo =
                     overrideAlbedo ? item.baseColor : Math::ToVector3(material->albedoColor);
-                const bool stateChanged = program != lastProgram || material != lastMaterial ||
+                const bool stateChanged = lastFirstPersonArms != item.firstPersonArms || program != lastProgram || material != lastMaterial ||
                                           materialResources != lastMaterialResources ||
                                           blendedVariant != lastBlendedVariant;
                 if (stateChanged) {
@@ -6591,7 +6645,8 @@ struct Renderer3D::Impl {
                     // the lit mesh path so the two cannot disagree under non-uniform scale.
                     program->SetMatrix3x3("uNormalMatrix", normalMatrix);
                     ApplyFrameAndMaterialUniforms(*program, *material, frameUniforms, blendedVariant);
-            ApplyGraphParameters(*program, *materialResources);
+                    ApplyGraphParameters(*program, *materialResources);
+                    if (item.firstPersonArms) program->SetInt("uDisableReceiveShadows", 1);
                     // Base Color is the DEFAULT material's albedo, so it only replaces that material's own
                     // (white) albedo. An assigned material owns the surface outright - tinting it here would
                     // mean a primitive could never show the material an author picked.
@@ -6612,6 +6667,7 @@ struct Renderer3D::Impl {
                     lastMaterial = material;
                     lastMaterialResources = materialResources;
                     lastBlendedVariant = blendedVariant;
+                    lastFirstPersonArms = item.firstPersonArms;
                     lastRenderLayers = item.renderLayers;
                     lastOpacity = item.opacity;
                     lastAlbedoColor = effectiveAlbedo;

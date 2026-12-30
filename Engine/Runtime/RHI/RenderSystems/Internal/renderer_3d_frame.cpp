@@ -386,7 +386,8 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     Scene::CollectOccluder3DSnapshots(entityManager, occluders);
     m_impl->ExtractPrimitiveItems(entityManager, frustum, viewPosition, frustumCullingFrozen, occluders,
                                      m_impl->primitiveItems);
-    m_impl->ExtractUnmaterialedMeshItems(entityManager, frustum, viewPosition, frustumCullingFrozen, occluders,
+    m_impl->ExtractUnmaterialedMeshItems(entityManager, frustum, viewPosition, frustumCullingFrozen,
+                                          capturingProbe ? Scene::kInvalidEntity : cameraEntity, viewRotation, occluders,
                                             m_impl->primitiveItems);
 
     // Foliage / MultiMeshInstance3D extraction with active wind zone sway.

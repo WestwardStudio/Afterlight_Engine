@@ -6,8 +6,12 @@
 #include <cstdint>
 
 #include "asset_guid.h"
+#include "entity.h"
 
 namespace AE::Scene {
+
+/// Runtime-only camera binding for animated character meshes.
+enum class FirstPersonPart : std::uint8_t { None, Body, Arms };
 
 inline constexpr std::uint32_t kDefaultMeshVisibilityLayerMask = 0x00000001U;
 inline constexpr std::uint32_t kMaximumMeshVisibilityLayerIndex = 31U;
@@ -27,7 +31,20 @@ struct MeshComponent final {
     /// single AND. A mesh on NO layers (0) is never managed by a region, which stays an
     /// authoring choice, not an error.
     std::uint32_t visibilityLayers = kDefaultMeshVisibilityLayerMask;
+    Entity firstPersonCamera = kInvalidEntity;
+    FirstPersonPart firstPersonPart = FirstPersonPart::None;
 };
+
+/// Bind the player's skinned meshes after spawning. Pitch the camera independently
+/// of the body. Arms without a tag_camera should be children of the camera.
+/// Clear both bindings by passing kInvalidEntity when removing first-person mode.
+[[nodiscard]] inline bool BindFirstPersonMeshes(Entity camera, MeshComponent& body, MeshComponent& arms) noexcept {
+    if (&body == &arms) return false;
+    body.firstPersonCamera = arms.firstPersonCamera = camera;
+    body.firstPersonPart = camera == kInvalidEntity ? FirstPersonPart::None : FirstPersonPart::Body;
+    arms.firstPersonPart = camera == kInvalidEntity ? FirstPersonPart::None : FirstPersonPart::Arms;
+    return true;
+}
 
 /// Validates the authored asset-reference pair without resolving assets. Unassigned, mesh only
 /// (drawn with the built-in lit shader until a material is chosen) and both are valid; a material
