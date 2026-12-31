@@ -106,8 +106,8 @@ private:
     int Spawn(const prism::BlueprintNodeSpec& spec, prism::Vec2 world);
 
     // ---- settings inside the nodes (editor_anim_graph_bodies.cpp) --------------------------
-    [[nodiscard]] static float BodyHeight(const Node& node, bool* hasSettings = nullptr);
-    [[nodiscard]] static std::string Summary(const Node& node);
+    [[nodiscard]] float BodyHeight(const Node& node, bool* hasSettings = nullptr) const;
+    [[nodiscard]] std::string Summary(const Node& node) const;
     [[nodiscard]] prism::Ref<prism::Widget> BuildBody(const Node& node);
     [[nodiscard]] prism::Ref<prism::Widget> BuildExternalSceneTarget(
         const Node& node, Scene::AnimationExternalPresentation::Target kind);

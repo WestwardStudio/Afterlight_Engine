@@ -85,10 +85,12 @@ struct ExternalLayout final {
     std::size_t rows = 1U;   // the first row says what the node is or what is wrong with it
 };
 
-[[nodiscard]] ExternalLayout LayoutOf(const Scene::AnimationGraphNode& node) {
+[[nodiscard]] ExternalLayout LayoutOf(const Scene::AnimationGraphNode& node,
+                                      const std::optional<Scene::AnimationGraphNode>& linked) {
     ExternalLayout layout;
-    layout.fields = Scene::DescribeAnimationExternalNode(node);
-    for (const Scene::AnimationExternalParameter& setting : node.externalParameters) {
+    const auto& effective=linked ? *linked : node;
+    layout.fields = Scene::DescribeAnimationExternalNode(effective);
+    for (const Scene::AnimationExternalParameter& setting : effective.externalParameters) {
         if (std::ranges::any_of(layout.fields, [&setting](const Scene::AnimationExternalField& f) { return f.name == setting.name; })) {
             continue;
         }
@@ -101,7 +103,7 @@ struct ExternalLayout final {
     }
     std::erase_if(layout.fields, [&](const Scene::AnimationExternalField& field) {
         return field.kind == Scene::AnimationExternalField::Kind::Hidden ||
-            (Scene::HasAnimationTrajectoryWire(node) && Scene::IsAnimationTrajectorySetting(field.name));
+            (Scene::HasAnimationTrajectoryWire(node) && Scene::IsAnimationTrajectoryOwnedSetting(node,field.name));
     });
     const auto registered = Scene::AnimationExternalNodes().Find(node.externalType);
     layout.rows += layout.fields.size() + (registered &&
@@ -182,8 +184,10 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildExternalSceneTarget(
     return picker;
 }
 
-float EditorAnimGraphPanel::BodyHeight(const Node& node, bool* hasSettings) {
-    std::size_t rows = node.kind == Kind::External ? LayoutOf(node).rows : BodyRows(node.kind);
+float EditorAnimGraphPanel::BodyHeight(const Node& node, bool* hasSettings) const {
+    const auto* graph=GraphPtr();
+    const auto linked=graph ? Scene::ResolveAnimationTrajectoryWire(node,graph->nodes) : std::nullopt;
+    std::size_t rows = node.kind == Kind::External ? LayoutOf(node,linked).rows : BodyRows(node.kind);
     if (node.kind == Kind::LookAt) {
         rows += std::clamp(node.bones.size(), std::size_t{1}, std::size_t{9});
     }
@@ -193,7 +197,7 @@ float EditorAnimGraphPanel::BodyHeight(const Node& node, bool* hasSettings) {
     return rows == 0U ? 0.0F : static_cast<float>(rows) * kRow + 8.0F;
 }
 
-std::string EditorAnimGraphPanel::Summary(const Node& node) {
+std::string EditorAnimGraphPanel::Summary(const Node& node) const {
     char text[96];
     switch (node.kind) {
         case Kind::Clip:
@@ -237,9 +241,12 @@ std::string EditorAnimGraphPanel::Summary(const Node& node) {
         case Kind::External: {
             // A collapsed card can show one visible choice from the plugin's schema
             // without knowing any plugin-specific setting keys.
-            for (const auto& field : LayoutOf(node).fields) {
+            const auto* graph=GraphPtr();
+            const auto linked=graph ? Scene::ResolveAnimationTrajectoryWire(node,graph->nodes) : std::nullopt;
+            const auto& effective=linked ? *linked : node;
+            for (const auto& field : LayoutOf(node,linked).fields) {
                 if (field.kind != Scene::AnimationExternalField::Kind::Choice || field.label.empty()) continue;
-                const auto value = Scene::AnimationExternalText(node, field);
+                const auto value = Scene::AnimationExternalText(effective, field);
                 if (!value.empty() && value != "(none)")
                     return field.label + ": " + field.ChoiceLabel(value);
             }
@@ -888,14 +895,16 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
         }
         case Kind::External: {
             const std::shared_ptr<const Scene::IAnimationExternalNodeType> type = Scene::AnimationExternalNodes().Find(node.externalType);
-            const ExternalLayout layout = LayoutOf(node);
             const auto linked=graph ? Scene::ResolveAnimationTrajectoryWire(node,graph->nodes) : std::nullopt;
+            const auto& effective=linked ? *linked : node;
+            const ExternalLayout layout = LayoutOf(node,linked);
             std::string status = !type ? "The plugin for " + node.externalType + " is not loaded."
-                : Scene::HasAnimationTrajectoryWire(node) && !linked ? "Connect a Trajectory source"
-                : Scene::ValidateAnimationExternalNode(linked ? *linked : node);
-            auto line = prism::make<prism::Label>(status.empty() ? node.externalType : status, prism::FontRole::Small);
+                : Scene::HasAnimationTrajectoryWire(node) && !linked ? "Connect a valid Trajectory source"
+                : Scene::ValidateAnimationExternalNode(effective);
+            const std::string validText=linked ? "Trajectory connected" : node.externalType;
+            auto line = prism::make<prism::Label>(status.empty() ? validText : status, prism::FontRole::Small);
             line->setColor(status.empty() ? prism::ThemeColor(&prism::Theme::textDim) : prism::ThemeColor(&prism::Theme::error));
-            line->setTooltip(status.empty() ? "The type of this node" : "What is wrong with the settings");
+            line->setTooltip(status.empty() ? (linked ? "Movement Input and trajectory settings follow the connected source. Disconnect to edit the saved source settings." : "The type of this node") : "What is wrong with the settings");
             body->add(line);
             const auto presentation = type ? type->Presentation() : Scene::AnimationExternalPresentation{};
             if (presentation.target != Scene::AnimationExternalPresentation::Target::None) {
@@ -909,7 +918,7 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
                     case Scene::AnimationExternalField::Kind::Hidden: break;
                     case Scene::AnimationExternalField::Kind::Number: {
                         const bool contact = type && type->WantsFootContact();
-                        auto number = prism::make<prism::NumberField>(Scene::AnimationExternalNumber(node, field),
+                        auto number = prism::make<prism::NumberField>(Scene::AnimationExternalNumber(effective, field),
                             field.step, contact && field.step < .01F ? 3 : 2);
                         number->setRange(field.minimum, field.maximum);
                         number->onChange = [this, id, field](const float v) {
@@ -920,7 +929,7 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
                         break;
                     }
                     case Scene::AnimationExternalField::Kind::Bool: {
-                        auto box = prism::make<prism::CheckBox>("", Scene::AnimationExternalNumber(node, field) >= 0.5F);
+                        auto box = prism::make<prism::CheckBox>("", Scene::AnimationExternalNumber(effective, field) >= 0.5F);
                         box->onChange = [this, id, field](const bool on) {
                             EditNode(id, [&field, on](Node& n) { Scene::SetAnimationExternalSetting(n, field, on ? 1.0F : 0.0F, {}); });
                         };
@@ -928,7 +937,7 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
                         break;
                     }
                     case Scene::AnimationExternalField::Kind::Text: {
-                        auto text = prism::make<prism::TextInput>(Scene::AnimationExternalText(node, field), label);
+                        auto text = prism::make<prism::TextInput>(Scene::AnimationExternalText(effective, field), label);
                         text->onCommit = [this, id, field](const std::string& to) {
                             EditNode(id, [&field, &to](Node& n) { Scene::SetAnimationExternalSetting(n, field, 0.0F, to); });
                         };
@@ -937,7 +946,7 @@ prism::Ref<prism::Widget> EditorAnimGraphPanel::BuildBody(const Node& node) {
                     }
                     case Scene::AnimationExternalField::Kind::Bone:
                     case Scene::AnimationExternalField::Kind::Choice: {
-                        const std::string current = Scene::AnimationExternalText(node, field);
+                        const std::string current = Scene::AnimationExternalText(effective, field);
                         std::vector<std::string> values{std::string{}};
                         std::vector<std::string> items{"(none)"};
                         int selected = 0;

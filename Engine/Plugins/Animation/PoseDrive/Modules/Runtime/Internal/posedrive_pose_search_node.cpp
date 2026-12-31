@@ -2168,6 +2168,7 @@ private:
         };
         auto staged=StagedSearch::Result{};
         bool directionExcluded = false;
+        bool steadyDirection = false;
         SearchOutcome outcome;
         if (swing && !traversal.active) {
             const auto read = [&](std::uint32_t row,std::span<float> values) {
@@ -2191,6 +2192,7 @@ private:
                 const auto actualSpeed = Speed(motion.actual);
                 const bool steady = actualSpeed >= .7 * wantedSpeed &&
                     actualSpeed <= 1.3 * wantedSpeed && SameHeading(motion.actual, motion.desired, kCommitHeadingCos);
+                steadyDirection = steady;
                 const bool fromRest = actualSpeed <= std::min<double>(m_settings.autoMinSpeed, .2*wantedSpeed);
                 const std::array<std::size_t,3> sampleSlots{0U,3U,4U};
                 std::array<std::uint32_t,6> indices{};
@@ -2223,9 +2225,19 @@ private:
             staged=StagedSearch::Search(database.SampleCount(),query,swing->slots,read,[](std::uint32_t){return 0.F;},priority);
             if (priority && playingRow >= 0 && staged.Winner()) {
                 std::vector<float> current(database.Dimensions());
-                directionExcluded = database.ReadRow(static_cast<std::uint32_t>(playingRow), current) &&
-                    priority(static_cast<std::uint32_t>(playingRow), current) > staged.priority;
-                if (directionExcluded) notes += "; continuing pose is in a weaker direction tier";
+                if (database.ReadRow(static_cast<std::uint32_t>(playingRow), current)) {
+                    const auto continuingPriority = priority(static_cast<std::uint32_t>(playingRow), current);
+                    const bool steadyLoopPrecisionPreference = steadyDirection &&
+                        database.Clips()[static_cast<std::uint32_t>(playingClip)].looping &&
+                        database.Clips()[database.Sample(staged.Winner()->row).clip].looping &&
+                        continuingPriority == 1U && staged.priority == 0U;
+                    // The steady loop precision tiers differ by the 15-degree boundary, not eligibility.
+                    // Do not let tiny input noise force alternating loops through the hard filter bypass.
+                    // Other direction or phase mismatches still take the immediate replacement path.
+                    directionExcluded = continuingPriority > staged.priority && !steadyLoopPrecisionPreference;
+                    if (directionExcluded) notes += "; continuing pose is in a weaker direction tier";
+                    else if (steadyLoopPrecisionPreference) notes += "; adjacent loop preference respects continuation";
+                }
             }
             outcome.code=SearchCode::Ok;
             outcome.stats.rowsEvaluated=database.SampleCount();

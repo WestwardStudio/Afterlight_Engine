@@ -3,6 +3,7 @@
 #include "posedrive_pose_search_node.h"
 
 #include <algorithm>
+#include <array>
 
 #include <filesystem>
 #include <fstream>
@@ -16,6 +17,7 @@
 
 #include "animation_external_node.h"
 #include "animation_graph_component.h"
+#include "animation_trajectory_link.h"
 #include "native_plugin_host.h"
 #include "plugin_services_runtime.h"
 
@@ -97,6 +99,43 @@ TEST(PoseDrivePluginTest, TheShippedLibraryLoadsThroughTheHostAndUnloads) {
     EXPECT_TRUE(type->Validate(node).empty());
     node.externalParameters.back().text = "jog_stop; StopDistance; 0:1, 1:1";
     EXPECT_NE(type->Validate(node).find("Stop entry"), std::string::npos);
+
+    // New advanced nodes use the same controller input as the compact Motion
+    // Matching entry point. Legacy saved nodes still expose their manual configuration.
+    Scene::AnimationGraphNode fresh;
+    ASSERT_TRUE(Scene::InitializeAnimationExternalNode(fresh,std::string(kPoseSearchNodeType)));
+    const auto& fields=fresh.externalParameters;
+    const auto mode=std::ranges::find(fields,"movement.input",&Scene::AnimationExternalParameter::name);
+    ASSERT_NE(mode,fields.end());
+    EXPECT_EQ(mode->text,"Auto (Player Controller)");
+    for (const auto* name : {"motion.context","history.controller","trajectory.swing"}) {
+        const auto field=std::ranges::find(fields,name,&Scene::AnimationExternalParameter::name);
+        ASSERT_NE(field,fields.end()) << name;
+        EXPECT_EQ(field->value,1.F) << name;
+    }
+    const auto dbField=std::ranges::find(fresh.externalParameters,"database",&Scene::AnimationExternalParameter::name);
+    ASSERT_NE(dbField,fresh.externalParameters.end());
+    dbField->text="moves";
+    EXPECT_EQ(type->Validate(fresh),"");
+    EXPECT_NE(type->Create(fresh),nullptr);
+
+    // The real registered plugin accepts the host's effective settings of an
+    // advanced trajectory wire; no synthetic "trajectory" option reaches its parser.
+    Scene::AnimationGraphNode source;
+    source.kind=Scene::AnimationGraphNodeKind::External;
+    source.id=2U;
+    source.externalType=Scene::kAnimationTrajectorySourceType;
+    fresh.id=1U;
+    fresh.inputs={2U};
+    for (const auto* choice : {"Player Controller","Graph Velocity"}) {
+        source.externalParameters={{"trajectory",Scene::AnimationExternalValueKind::Text,0.F,choice},
+                                   {"predict.velocity",Scene::AnimationExternalValueKind::Text,0.F,"Wanted"}};
+        const std::array nodes{fresh,source};
+        const auto linked=Scene::ResolveAnimationTrajectoryWire(fresh,nodes);
+        ASSERT_TRUE(linked);
+        EXPECT_EQ(Scene::ValidateAnimationExternalNode(*linked),"");
+        EXPECT_NE(type->Create(*linked),nullptr);
+    }
 
     EXPECT_TRUE(host.Unload(std::string(kPluginId)));
     EXPECT_EQ(Scene::AnimationExternalNodes().Find(std::string(kPoseSearchNodeType)), nullptr);

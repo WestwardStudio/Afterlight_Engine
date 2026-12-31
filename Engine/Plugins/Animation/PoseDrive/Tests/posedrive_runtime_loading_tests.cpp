@@ -6,6 +6,7 @@
 #include "animation_clip_asset.h"
 #include "animation_external_node.h"
 #include "animation_graph_component.h"
+#include "animation_trajectory_link.h"
 #include "animation_library_asset.h"
 #include "asset_database.h"
 #include "entity_manager.h"
@@ -36,6 +37,7 @@
 #include "transform_component.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -444,12 +446,21 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     }
     Scene::AnimationGraphNode fresh;
     ASSERT_TRUE(Scene::InitializeAnimationExternalNode(fresh, std::string(kPoseSearchNodeType)));
+    const auto freshFields=searchType->Fields(fresh);
     EXPECT_EQ(fresh.externalParameters.size(), static_cast<std::size_t>(std::ranges::count_if(
-        searchFields, [](const auto& field) { return field.kind != FieldKind::Hidden; })));
-    for (const auto& field : searchFields) {
+        freshFields, [](const auto& field) { return field.kind != FieldKind::Hidden; })));
+    for (const auto& field : freshFields) {
         const auto value = std::ranges::find(fresh.externalParameters, field.name,
                                              &Scene::AnimationExternalParameter::name);
         EXPECT_EQ(value != fresh.externalParameters.end(), field.kind != FieldKind::Hidden) << field.name;
+    }
+    const auto freshMode=std::ranges::find(fresh.externalParameters,"movement.input",&Scene::AnimationExternalParameter::name);
+    ASSERT_NE(freshMode,fresh.externalParameters.end());
+    EXPECT_EQ(freshMode->text,"Auto (Player Controller)");
+    for (const auto* name : {"motion.context","history.controller","trajectory.swing"}) {
+        const auto value=std::ranges::find(fresh.externalParameters,name,&Scene::AnimationExternalParameter::name);
+        ASSERT_NE(value,fresh.externalParameters.end()) << name;
+        EXPECT_EQ(value->value,1.F) << name;
     }
     EXPECT_NE(searchType->Validate(fresh).find("database"), std::string::npos);
     const auto chosen = std::ranges::find(fresh.externalParameters, "database",
@@ -461,8 +472,35 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
 
     ASSERT_NE(movementInput, searchFields.end());
 
+    // The linked source's effective node must validate and create through the actual
+    // registered plugin, even when the saved Movement Input says Manual.
+    Scene::AnimationGraphNode advanced=searchNode;
+    advanced.id=1U;
+    advanced.inputs={2U};
+    advanced.externalParameters={text("database","Moves"),text("movement.input","Manual")};
+    Scene::AnimationGraphNode trajectory;
+    trajectory.id=2U;
+    trajectory.kind=Scene::AnimationGraphNodeKind::External;
+    trajectory.externalType=Scene::kAnimationTrajectorySourceType;
+    trajectory.externalParameters={text("trajectory","Player Controller")};
+    for (const auto* mode : {"Player Controller","Graph Velocity"}) {
+        trajectory.externalParameters={text("trajectory",mode),text("predict.velocity","Wanted")};
+        const std::array nodes{advanced,trajectory};
+        const auto linked=Scene::ResolveAnimationTrajectoryWire(advanced,nodes);
+        ASSERT_TRUE(linked);
+        EXPECT_EQ(Scene::ValidateAnimationExternalNode(*linked),"");
+        EXPECT_NE(searchType->Create(*linked),nullptr);
+    }
     // A saved Manual graph retains its old parameter values when the controller-driven
-    // controls are exposed and authored. Switching back must restore their visibility.
+    // controls are exposed and authored. The new default is Auto, so first simulate an
+    // author explicitly choosing Manual and filling its visible defaults.
+    ASSERT_TRUE(Scene::SetAnimationExternalSetting(fresh, *movementInput, 0.0F, "Manual"));
+    for (const auto& field : searchType->Fields(fresh)) {
+        if (field.kind!=FieldKind::Hidden) {
+            EXPECT_TRUE(Scene::SetAnimationExternalSetting(fresh,field,Scene::AnimationExternalNumber(fresh,field),
+                                                            Scene::AnimationExternalText(fresh,field))) << field.name;
+        }
+    }
     ASSERT_TRUE(Scene::SetAnimationExternalSetting(fresh, *movementInput, 0.0F, "Auto (Player Controller)"));
     const auto controllerFields = searchType->Fields(fresh);
     for (const auto& field : controllerFields) {
