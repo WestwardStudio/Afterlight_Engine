@@ -16,11 +16,14 @@
 #include "posedrive_movement_turn.h"
 #include "../Modules/Runtime/Internal/posedrive_explicit_turn.h"
 #include "posedrive_test_clip.h"
+#include "animation_trajectory_link.h"
 #include "../Modules/Library/Internal/posedrive_live_trace.h"
 
 #include <algorithm>
 #include <map>
 #include <limits>
+#include <numbers>
+#include <cmath>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -502,6 +505,127 @@ struct AutoMovementFixture final {
     }
 };
 
+std::vector<NodeSetting> GraphSearchSettings(const Scene::AnimationGraphNode& node) {
+    std::vector<NodeSetting> result;
+    for (const auto& field : node.externalParameters) {
+        const auto kind=field.kind==Scene::AnimationExternalValueKind::Text ? SettingKind::Text :
+            field.kind==Scene::AnimationExternalValueKind::Bool ? SettingKind::Bool : SettingKind::Float;
+        result.push_back({field.name,kind,field.value,field.text});
+    }
+    return result;
+}
+
+TEST(PoseDriveAdvancedTrajectory, ResolvedGraphSourceDrivesOneBakedBankWithEitherInputMode) {
+    SKIP_WITHOUT_RUST();
+    auto schema=TrajectorySchema();
+    schema.channels.back().offsetsSeconds={.067F,.133F,.233F,.367F,.5F};
+    FeatureChannel facing;
+    facing.id="facing";
+    facing.kind=ChannelKind::TrajectoryFacing;
+    facing.offsetsSeconds=schema.channels.back().offsetsSeconds;
+    schema.channels.push_back(facing);
+    constexpr std::array<Math::Vector3,8> directions{{
+        {0,0,1},{1,0,1},{1,0,0},{1,0,-1},{0,0,-1},{-1,0,-1},{-1,0,0},{-1,0,1}}};
+    std::vector<std::shared_ptr<PlainClip>> sources;
+    std::vector<BuildClip> clips;
+    std::vector<LibraryClip> bindings;
+    const auto add=[&](const std::string& id,Math::Vector3 direction,ClipGuid guid) {
+        const float scale=3.F/std::max(1.F,std::hypot(direction.x,direction.z));
+        auto clip=MakeClip(id,direction.z*scale);
+        clip->bones.front().samples.back().pose.position.x=3.F*direction.x*scale;
+        sources.push_back(clip);
+        clips.push_back({clip.get(),true,0,{}});
+        bindings.push_back({id,guid});
+    };
+    add("rest",{},1U);
+    for (std::size_t i=0;i<directions.size();++i) add("loop "+std::to_string(i),directions[i],10U+i);
+    auto db=std::make_shared<PoseDatabase>();
+    ASSERT_TRUE(BuildPoseDatabase(schema,clips,BuildOptions{},*db).IsOk());
+    using Kind=Scene::AnimationGraphNodeKind;
+    using Value=Scene::AnimationExternalValueKind;
+    Scene::AnimationGraphNode advanced;
+    advanced.id=1U;
+    advanced.kind=Kind::External;
+    advanced.externalType=kPoseSearchNodeType;
+    advanced.inputs={2U};
+    advanced.externalParameters={{"database",Value::Text,0.F,"moves"},
+        {"movement.input",Value::Text,0.F,"Manual"},{"predict.velocity",Value::Text,0.F,"WrongOldVelocity"},
+        {"searchInterval",Value::Float,0.F,{}},{"minimumSwitch",Value::Float,.2F,{}}};
+    Scene::AnimationGraphNode trajectory;
+    trajectory.id=2U;
+    trajectory.kind=Kind::External;
+    trajectory.externalType=Scene::kAnimationTrajectorySourceType;
+    for (const bool controller : {true,false}) {
+        trajectory.externalParameters={{"trajectory",Value::Text,0.F,controller?"Player Controller":"Graph Velocity"},
+            {"predict.velocity",Value::Text,0.F,"InputVelocity"},{"predict.halflife",Value::Float,.30F,{}},
+            {"trajectory.swing",Value::Bool,1.F,{}}};
+        const std::array nodes{advanced,trajectory};
+        ASSERT_EQ(Scene::UsesControllerMotion(nodes),controller);
+        const auto resolved=Scene::ResolveAnimationTrajectoryWire(advanced,nodes);
+        ASSERT_TRUE(resolved);
+        for (std::size_t i=0;i<directions.size();++i) {
+            SCOPED_TRACE((controller?"Controller":"Graph velocity")+std::string(" direction ")+std::to_string(i));
+            AutoMovementFixture f;
+            ASSERT_TRUE(f.library->Add("moves",db,bindings).IsOk());
+            const auto settings=GraphSearchSettings(*resolved);
+            ASSERT_EQ(ValidatePoseSearchSettings(settings,*f.library,SearchSettings{}),"");
+            auto node=CreatePoseSearchNode(settings,f.library,SearchSettings{});
+            ASSERT_TRUE(node);
+            f.input.deltaSeconds=f.sample.seconds=1.F/60.F;
+            f.sample.source=42U; f.sample.grounded=true; f.sample.forward={0,0,1}; f.sample.right={-1,0,0};
+            const float scale=3.F/std::hypot(directions[i].x,directions[i].z);
+            const Math::Vector3 wanted{scale*directions[i].x,0.F,scale*directions[i].z};
+            if (controller) {
+                // A live bare mean query must not start the wrong clip before its real motion sample.
+                EXPECT_FALSE(node->Step(f.input));
+                const auto initial=f.Step(*node,wanted,wanted);
+                ASSERT_TRUE(initial);
+                EXPECT_EQ(initial->clip,10U+i);
+                for (int frame=0;frame<30;++frame) {
+                    f.input.playingTimeSeconds=initial->timeSeconds+(frame+1)/60.F;
+                    EXPECT_FALSE(f.Step(*node,wanted,wanted));
+                }
+            } else {
+                f.input.vectorParameter=[&](const std::string& name,Math::Vector3& out) {
+                    if (name!="InputVelocity") return false;
+                    out=wanted; return true;
+                };
+                const auto initial=node->Step(f.input);
+                ASSERT_TRUE(initial);
+                EXPECT_EQ(initial->clip,10U+i);
+                f.input.playing=true;
+                f.input.playingClip=initial->clip;
+                for (int frame=0;frame<30;++frame) {
+                    f.input.playingTimeSeconds=initial->timeSeconds+(frame+1)/60.F;
+                    EXPECT_FALSE(node->Step(f.input));
+                }
+            }
+        }
+    }
+    // An explicitly bound schema channel is still preferred over the wire's prediction.
+    advanced.externalParameters.push_back({"bind.path",Value::Text,0.F,"AuthoredPath"});
+    const std::array boundNodes{advanced,trajectory};
+    const auto bound=Scene::ResolveAnimationTrajectoryWire(advanced,boundNodes);
+    ASSERT_TRUE(bound);
+    AutoMovementFixture f;
+    ASSERT_TRUE(f.library->Add("moves",db,bindings).IsOk());
+    auto node=CreatePoseSearchNode(GraphSearchSettings(*bound),f.library,SearchSettings{});
+    ASSERT_TRUE(node);
+    f.input.deltaSeconds=1.F/60.F;
+    f.input.vectorParameter=[&](const std::string& name,Math::Vector3& out) {
+        if (name=="InputVelocity") {out={0,0,-3};return true;}
+        for (std::size_t i=0;i<schema.channels.front().offsetsSeconds.size();++i) {
+            if (name=="AuthoredPath."+std::to_string(i)) {
+                out={0,0,3.F*schema.channels.front().offsetsSeconds[i]};return true;
+            }
+        }
+        return false;
+    };
+    const auto selected=node->Step(f.input);
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->clip,10U); // authored path wins over opposite Graph Velocity
+}
+
 TEST(PoseDriveAutoMovement, StockControllerAndCookedClipsAgreeOnLateralDirection) {
     SKIP_WITHOUT_RUST();
     auto left = MakeClip("authored left", 0.F), right = MakeClip("authored right", 0.F);
@@ -702,6 +826,26 @@ TEST(PoseDriveAutoMovement, SwingRanksEightDirectionsBeforeIdleOrOppositeTravel)
         }
     }
 }
+
+TEST(PoseDriveAutoMovement, TinyIntentNoiseDoesNotReplaceAPlayingLoop) {
+ SKIP_WITHOUT_RUST();
+ auto a=MakeClip("forward",3.F),b=MakeClip("adjacent",3.F*std::cos(std::numbers::pi_v<float>/6));
+ b->bones.front().samples.back().pose.position.x=4.5F;
+ auto schema=TrajectorySchema(); schema.channels.back().offsetsSeconds={.1F,.2F,.3F,.4F,.5F};
+ auto db=std::make_shared<PoseDatabase>(); ASSERT_TRUE(BuildPoseDatabase(schema,std::vector<BuildClip>{{a.get(),true,0,{}},{b.get(),true,0,{}}},BuildOptions{},*db).IsOk());
+ AutoMovementFixture f; ASSERT_TRUE(f.library->Add("bank",db,std::vector<LibraryClip>{{"forward",11U},{"adjacent",12U}}).IsOk());
+ f.input.deltaSeconds=f.sample.seconds=1.F/60.F; f.sample.source=42; f.sample.grounded=true; f.sample.forward={0,0,-1}; f.sample.right={1,0,0};
+ auto node=CreatePoseSearchNode({Text("database","bank"),Text("movement.input","Auto (Player Controller)"),NodeSetting{"motion.context",SettingKind::Bool,1.F,{}},NodeSetting{"trajectory.swing",SettingKind::Bool,1.F,{}},Number("searchInterval",0.F),Number("minimumSwitch",.2F)},f.library,SearchSettings{}); ASSERT_TRUE(node);
+ const auto world=[](float deg){float r=deg*std::numbers::pi_v<float>/180.F;return Math::Vector3{-3.F*std::sin(r),0,-3.F*std::cos(r)};};
+ auto initial=f.Step(*node,world(14.9F),world(14.9F)); ASSERT_TRUE(initial); EXPECT_EQ(initial->clip,11U);
+ unsigned switches=0;
+ for(int frame=0;frame<30;++frame){const float angle=(frame%2==0)?15.1F:14.9F; f.input.playingTimeSeconds=0.35F+frame/60.F; if(auto change=f.Step(*node,world(angle),world(angle))){++switches;}}
+ EXPECT_EQ(switches,0U);
+ unsigned deliberate=0;
+ for(int frame=0;frame<30;++frame){f.input.playingTimeSeconds=0.9F+frame/60.F;if(auto change=f.Step(*node,world(30.F),world(30.F))){if(change->clip==12U)++deliberate;}}
+ EXPECT_EQ(f.input.playingClip,12U); EXPECT_EQ(deliberate,1U);
+}
+
 
 TEST(PoseDriveAutoMovement, EndedSwingLeaderCannotHideAnEligibleClip) {
     SKIP_WITHOUT_RUST();
@@ -1267,6 +1411,65 @@ TEST(PoseDriveAutoMovement, SelectsStartAndStopWithoutGraphParametersAndFollowsD
     ASSERT_TRUE(renewed && renewed->rateOnly && renewed->speed == 1.F);
     const auto done = f.Step(*node,{2,0,0},{5,0,0});
     ASSERT_TRUE(done && done->clip == 10);
+}
+
+TEST(PoseDriveAutoMovement, RestingControllerLetsAnIdleLoopPlayThroughHipSway) {
+    SKIP_WITHOUT_RUST();
+    AutoMovementFixture f;
+    auto idle = MakeClip("idle", 0.F);
+    auto& samples = idle->bones.front().samples;
+    auto sway = samples.front();
+    sway.time = 1.;
+    sway.pose.position.x = .025F;
+    samples.insert(samples.begin() + 1, sway);
+    auto hold = sway;
+    hold.time = 2.;
+    samples.insert(samples.begin() + 2, hold);
+    auto db = std::make_shared<PoseDatabase>();
+    ASSERT_TRUE(BuildPoseDatabase(MoveSchema(), std::vector<BuildClip>{{idle.get(),true,0,{}}},
+                                 BuildOptions{}, *db).IsOk());
+    ASSERT_TRUE(f.library->Add("moves", db, std::vector<LibraryClip>{{"idle",10}}).IsOk());
+    auto node = CreatePoseSearchNode({Text("database","moves"), Text("movement.input","Auto (Player Controller)"),
+        NodeSetting{"motion.context",SettingKind::Bool,1.F,{}}, Number("minimumSwitch",0.F),
+        Number("searchInterval",0.F)}, f.library, SearchSettings{});
+    ASSERT_TRUE(node);
+    f.input.deltaSeconds = f.sample.seconds = .02F;
+    f.sample.source = 42;
+    f.sample.grounded = true;
+    f.sample.forward = {0,0,1};
+    f.sample.right = {1,0,0};
+    ASSERT_TRUE(f.Step(*node, {}, {}));
+    f.input.playingTimeSeconds = .5;
+    EXPECT_FALSE(f.Step(*node, {}, {}));
+    EXPECT_EQ(node->Searches(), 2U);
+}
+
+TEST(PoseDriveAutoMovement, LoopingInPlaceGaitsWaitForInputAndRespectSpeedBands) {
+    SKIP_WITHOUT_RUST();
+    AutoMovementFixture f;
+    auto walk = MakeClip("walk", 0.F), idle = MakeClip("idle", 0.F);
+    auto db = std::make_shared<PoseDatabase>();
+    ASSERT_TRUE(BuildPoseDatabase(MoveSchema(), std::vector<BuildClip>{
+        {walk.get(),true,0,{}}, {idle.get(),true,0,{}}}, BuildOptions{}, *db).IsOk());
+    ASSERT_TRUE(f.library->Add("moves", db, std::vector<LibraryClip>{
+        {"walk",11,{"motion.speed=0.5..10"}}, {"idle",10,{"motion.speed=0..0.5"}}}).IsOk());
+    auto node = CreatePoseSearchNode({Text("database","moves"), Text("movement.input","Auto (Player Controller)"),
+        NodeSetting{"motion.context",SettingKind::Bool,1.F,{}}, Number("searchInterval",0.F)},
+        f.library, SearchSettings{});
+    ASSERT_TRUE(node);
+    f.input.deltaSeconds = f.sample.seconds = .02F;
+    f.sample.source = 42;
+    f.sample.grounded = true;
+    f.sample.forward = {0,0,1};
+    f.sample.right = {1,0,0};
+    EXPECT_FALSE(node->Step(f.input));
+    EXPECT_EQ(node->Searches(), 0U);
+    ASSERT_TRUE(f.Step(*node, {}, {}));
+    EXPECT_EQ(f.input.playingClip, 10U);
+    ASSERT_TRUE(f.Step(*node, {0,0,.5F}, {0,0,.5F}));
+    EXPECT_EQ(f.input.playingClip, 11U);
+    ASSERT_TRUE(f.Step(*node, {}, {}));
+    EXPECT_EQ(f.input.playingClip, 10U);
 }
 
 TEST(PoseDriveAutoMovement, UsesWorldSampleBasisForMirroredCutsAndRejectsBlockedOrStaleInput) {
@@ -2602,6 +2805,37 @@ protected:
         return settings;
     }
 };
+
+TEST_F(PredictedPathTest, FutureRootVelocityRespondsToIntentWhileStillAtRest) {
+    fixture.schema.channels.front().offsetsSeconds = {0.5F};
+    fixture.slow = MakeClip("slow", 0.F);
+    ASSERT_TRUE(fixture.Build());
+    Load();
+    MakeNode(Predicting({Text("predict.current", "now"), Number("predict.halflife", 0.1F)}));
+    current = {};
+    SetMove(0.F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+    SetMove(2.F);
+    for (int i = 0; i < 5; ++i) ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kFastGuid);
+}
+
+TEST_F(PredictedPathTest, GraphVelocityLeavesIdleWithOnlyRootVelocityInTheDatabase) {
+    fixture.slow = MakeClip("slow", 0.F);
+    ASSERT_TRUE(fixture.Build());
+    Load();
+    MakeNode(Predicting());
+    SetMove(0.F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+    SetMove(2.F);
+    for (int i = 0; i < 5; ++i) ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kFastGuid);
+    SetMove(0.F);
+    for (int i = 0; i < 5; ++i) ASSERT_TRUE(Step());
+    EXPECT_EQ(playingClip, kSlowGuid);
+}
 
 TEST_F(PredictedPathTest, TheCharacterLooksForTheClipThatLeadsWhereThePlayerIsGoing) {
     LoadTrajectoryDatabase();

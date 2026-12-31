@@ -20,6 +20,7 @@
 #include "platform.h"
 #include "hierarchy_component.h"
 #include "world_transform_component.h"
+#include "scene_world_frame.h"
 #include "entity_enabled.h"
 
 namespace AE::Scene {
@@ -498,7 +499,7 @@ void SceneGraph::Update(IEntityManager& entityManager) {
             // Object: there is no parent transform to compose from. Distinct from hasParent because
             // both still ARE children - visibility and the modes still inherit, and the pass state
             // is still keyed off the real parent - so only the transform chain is cut.
-            const bool composesFromParent = hasParent && !item.local->topLevel && parentIt->second.spatial;
+            const bool composesFromParent = hasParent && item.local->InheritsAnyTransform() && parentIt->second.spatial;
 
             WorldTransformComponent& world = *item.world;
             // `composesFromParent`, not `hasParent`: an entity that does not read its parent's
@@ -537,7 +538,7 @@ void SceneGraph::Update(IEntityManager& entityManager) {
             const bool shouldRecompute = world.dirty || parentWasRecomputed;
             bool publishedValid = IsWorldTransformComponentValid(world);
             if (shouldRecompute) {
-                const TransformComponent& local = *item.local;
+                const TransformComponent local = ResolveEvaluatedLocalTransform(entityManager, item.entity, *item.local);
                 WorldTransformComponent candidate =
                     !composesFromParent
                         ? MakeWorldTransformFromLocal(local, world.dirty)

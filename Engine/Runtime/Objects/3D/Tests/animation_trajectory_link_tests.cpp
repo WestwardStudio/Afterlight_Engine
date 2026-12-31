@@ -2,6 +2,8 @@
 
 #include "animation_trajectory_link.h"
 
+#include <algorithm>
+
 #include <gtest/gtest.h>
 
 namespace AE::Scene {
@@ -49,6 +51,23 @@ AnimationGraphComponent LinkedGraph() {
     return graph;
 }
 
+TEST(AnimationTrajectoryLinkTest, ControllerClockFollowsEffectiveTrajectorySource) {
+    auto graph = LinkedGraph();
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    graph.nodes[2].externalParameters.clear();
+    EXPECT_TRUE(UsesControllerMotion(graph.nodes));
+    auto& matching = graph.nodes[1];
+    matching.inputs.clear();
+    EXPECT_TRUE(UsesControllerMotion(graph.nodes));
+    matching.externalParameters[1].text = "Graph Velocity";
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    matching.externalType = "posedrive.pose_search";
+    matching.externalParameters = {{"movement.input", ValueKind::Text, 0.F, "Manual"}};
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    matching.externalParameters.front().text = "Auto (Player Controller)";
+    EXPECT_TRUE(UsesControllerMotion(graph.nodes));
+}
+
 TEST(AnimationTrajectoryLinkTest, LinkedSourceOverridesOnlyTrajectorySettings) {
     const AnimationGraphComponent graph = LinkedGraph();
     ASSERT_EQ(DescribeAnimationGraphProblem(graph), "");
@@ -83,6 +102,101 @@ TEST(AnimationTrajectoryLinkTest, MissingWireLeavesLegacySettingsAlone) {
     }
 }
 
+TEST(AnimationTrajectoryLinkTest, AdvancedControllerWireOwnsSourceWithoutMutatingManualAuthoring) {
+    auto graph=LinkedGraph();
+    auto& search=graph.nodes[1];
+    search.externalType=kAnimationTrajectoryPoseSearchType;
+    search.externalParameters={
+        {"database",ValueKind::Text,0.F,"Moves"},
+        {"movement.input",ValueKind::Text,0.F,"Manual"},
+        {"predict.velocity",ValueKind::Text,0.F,"SavedVelocity"},
+        {"bind.foot",ValueKind::Text,0.F,"MyFoot"},
+        {"minimumSwitch",ValueKind::Float,.4F,{}},
+        {"history.position",ValueKind::Text,0.F,"ActualHistory"},
+        {"motion.context",ValueKind::Bool,0.F,{}},
+    };
+    auto& source=graph.nodes[2];
+    source.externalParameters={
+        {"trajectory",ValueKind::Text,0.F,"Player Controller"},
+        {"predict.velocity",ValueKind::Text,0.F,"HiddenOldVelocity"},
+        {"predict.halflife",ValueKind::Float,.17F,{}},
+        {"trajectory.swing",ValueKind::Bool,1.F,{}},
+    };
+    const auto saved=search.externalParameters;
+    ASSERT_EQ(DescribeAnimationGraphProblem(graph),"");
+    EXPECT_TRUE(UsesControllerMotion(graph.nodes));
+    EXPECT_TRUE(IsAnimationTrajectoryOwnedSetting(search,"movement.input"));
+    EXPECT_FALSE(IsAnimationTrajectoryOwnedSetting(search,"bind.foot"));
+    const auto resolved=ResolveAnimationTrajectoryWire(search,graph.nodes);
+    ASSERT_TRUE(resolved);
+    EXPECT_TRUE(resolved->inputs.empty());
+    EXPECT_EQ(resolved->externalParameters,(std::vector<AnimationExternalParameter>{
+        {"database",ValueKind::Text,0.F,"Moves"},
+        {"bind.foot",ValueKind::Text,0.F,"MyFoot"},
+        {"minimumSwitch",ValueKind::Float,.4F,{}},
+        {"history.position",ValueKind::Text,0.F,"ActualHistory"},
+        {"motion.context",ValueKind::Bool,0.F,{}},
+        {"predict.halflife",ValueKind::Float,.17F,{}},
+        {"trajectory.swing",ValueKind::Bool,1.F,{}},
+        {"movement.input",ValueKind::Text,0.F,"Auto (Player Controller)"},
+    }));
+    EXPECT_EQ(search.externalParameters,saved);
+    search.inputs={0U};
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    EXPECT_FALSE(ResolveAnimationTrajectoryWire(search,graph.nodes));
+    EXPECT_EQ(search.externalParameters,saved);
+    EXPECT_EQ(DescribeAnimationGraphProblem(graph),"");
+    // Pre-Auto graphs without a movement.input field still use their authored query.
+    std::erase_if(search.externalParameters,[](const auto& p){return p.name=="movement.input";});
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+}
+
+TEST(AnimationTrajectoryLinkTest, AdvancedGraphVelocityWireOverridesSavedControllerClock) {
+    auto graph=LinkedGraph();
+    auto& search=graph.nodes[1];
+    search.externalType=kAnimationTrajectoryPoseSearchType;
+    search.externalParameters={
+        {"database",ValueKind::Text,0.F,"Moves"},
+        {"movement.input",ValueKind::Text,0.F,"Auto (Player Controller)"},
+        {"history.controller",ValueKind::Bool,0.F,{}},
+        {"bind.foot",ValueKind::Text,0.F,"MyFoot"},
+    };
+    auto& source=graph.nodes[2];
+    ASSERT_EQ(DescribeAnimationGraphProblem(graph),"");
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    const auto resolved=ResolveAnimationTrajectoryWire(search,graph.nodes);
+    ASSERT_TRUE(resolved);
+    EXPECT_EQ(resolved->externalParameters,(std::vector<AnimationExternalParameter>{
+        {"database",ValueKind::Text,0.F,"Moves"},
+        {"history.controller",ValueKind::Bool,0.F,{}},
+        {"bind.foot",ValueKind::Text,0.F,"MyFoot"},
+        {"predict.velocity",ValueKind::Text,0.F,"DesiredVelocity"},
+        {"predict.halflife",ValueKind::Float,.25F,{}},
+        {"movement.input",ValueKind::Text,0.F,"Manual"},
+    }));
+    source.externalParameters[1].text.clear();
+    EXPECT_FALSE(ResolveAnimationTrajectoryWire(search,graph.nodes));
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    source.externalParameters.clear(); // default Player Controller
+    const auto controller=ResolveAnimationTrajectoryWire(search,graph.nodes);
+    ASSERT_TRUE(controller);
+    EXPECT_TRUE(UsesControllerMotion(graph.nodes));
+    EXPECT_EQ(controller->externalParameters,(std::vector<AnimationExternalParameter>{
+        {"database",ValueKind::Text,0.F,"Moves"},
+        {"history.controller",ValueKind::Bool,0.F,{}},
+        {"bind.foot",ValueKind::Text,0.F,"MyFoot"},
+        {"movement.input",ValueKind::Text,0.F,"Auto (Player Controller)"},
+        {"motion.context",ValueKind::Bool,1.F,{}},
+    }));
+    search.inputs.clear();
+    EXPECT_TRUE(UsesControllerMotion(graph.nodes)); // saved Auto resumes on disconnect
+    EXPECT_FALSE(ResolveAnimationTrajectoryWire(search,graph.nodes));
+    search.inputs={99U};
+    EXPECT_FALSE(UsesControllerMotion(graph.nodes));
+    EXPECT_FALSE(ResolveAnimationTrajectoryWire(search,graph.nodes));
+    EXPECT_NE(DescribeAnimationGraphProblem(graph).find("not connected"),std::string::npos);
+}
+
 TEST(AnimationTrajectoryLinkTest, PoseCannotDriveTrajectoryInput) {
     AnimationGraphComponent graph = LinkedGraph();
     graph.nodes[2] = AnimationGraphNode{};
@@ -90,14 +204,14 @@ TEST(AnimationTrajectoryLinkTest, PoseCannotDriveTrajectoryInput) {
     graph.nodes[2].kind = Kind::Clip;
     graph.nodes[2].name = "Clip";
     EXPECT_FALSE(ResolveAnimationTrajectoryWire(graph.nodes[1], graph.nodes));
-    EXPECT_NE(DescribeAnimationGraphProblem(graph).find("Motion Matching trajectory input"), std::string::npos);
+    EXPECT_NE(DescribeAnimationGraphProblem(graph).find("Motion Matching or Pose Search trajectory input"), std::string::npos);
 }
 
 TEST(AnimationTrajectoryLinkTest, TrajectoryCannotFeedPoseOutputOrTakeAClipInput) {
     AnimationGraphComponent graph = LinkedGraph();
     graph.nodes[0].inputs = {3U};
     graph.nodes[1].inputs.clear();
-    EXPECT_NE(DescribeAnimationGraphProblem(graph).find("Motion Matching trajectory input"), std::string::npos);
+    EXPECT_NE(DescribeAnimationGraphProblem(graph).find("Motion Matching or Pose Search trajectory input"), std::string::npos);
 
     graph = LinkedGraph();
     graph.nodes[2].inputs = {1U};

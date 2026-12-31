@@ -50,6 +50,7 @@
 #include "rect.h"
 #include "animation_driver_component.h"
 #include "animation_sequencer_component.h"
+#include "animation_sequencer.h"
 #include "animation_graph_component.h"
 #include "montage_sequencer_component.h"
 #include "area_component.h"
@@ -192,6 +193,9 @@ namespace {
         {"eulerOrder", static_cast<std::uint8_t>(component.eulerOrder)},
         {"rotationEditMode", static_cast<std::uint8_t>(component.rotationEditMode)},
         {"topLevel", component.topLevel},
+        {"absoluteLocation",component.absoluteLocation}, {"absoluteRotation",component.absoluteRotation}, {"absoluteScale",component.absoluteScale},
+        {"editorPivotOffset",ToJson(component.editorPivotOffset)},
+        {"editorLocationLocks",component.editorLocationLocks}, {"editorRotationLocks",component.editorRotationLocks}, {"editorScaleLocks",component.editorScaleLocks},
     };
 }
 
@@ -976,6 +980,18 @@ void ResolveParallelTargets(std::vector<Key>& keys, Entity Key::*member,
             object.areaMax = Math::Vector2{hi.x + marginX, hi.y + marginY};
         }
     }
+    // Remove the retired terminal pose-pass-through node from older serialized graphs.
+    // The numeric value is reserved; never reinterpret it as another animation node.
+    const auto retiredKind = static_cast<AnimationGraphNodeKind>(
+        static_cast<unsigned>(AnimationGraphNodeKind::External) + 1U);
+    for (const auto& retired : tree.nodes) {
+        if (retired.kind != retiredKind) continue;
+        const auto input = retired.inputs.empty() ? 0U : retired.inputs.front();
+        for (auto& node : tree.nodes) {
+            for (auto& id : node.inputs) if (id == retired.id) id = input;
+        }
+    }
+    std::erase_if(tree.nodes, [retiredKind](const auto& node) { return node.kind == retiredKind; });
     if (json.contains("comments") && json["comments"].is_array()) {
         for (const nlohmann::json& item : json["comments"]) {
             if (!item.is_object()) {
@@ -1519,29 +1535,6 @@ template <typename VectorT>
     return value;
 }
 
-[[nodiscard]] nlohmann::json ToJson(const LocalSocketBinding3DComponent& value) {
-    return {{"holderBone", value.holderBone}, {"sourceBone", value.sourceBone},
-            {"useSourceRestFrame", value.useSourceRestFrame}, {"holderMaskRoot", value.holderMaskRoot}, {"clip", value.clip.value},
-            {"enabled", value.enabled}, {"autoplay", value.autoplay}, {"loop", value.loop},
-            {"speed", value.speed}, {"offsetPosition", ToJson(value.offsetPosition)},
-            {"offsetRotation", ToJson(value.offsetRotation)}};
-}
-[[nodiscard]] LocalSocketBinding3DComponent LocalSocketBindingFromJson(const nlohmann::json& json) {
-    LocalSocketBinding3DComponent value;
-    value.holderBone = json.value("holderBone", std::string{});
-    value.sourceBone = json.value("sourceBone", std::string{});
-    value.useSourceRestFrame = json.value("useSourceRestFrame", false);
-    value.holderMaskRoot = json.value("holderMaskRoot", std::string{});
-    value.clip = Asset::AssetGuid{json.value("clip", std::uint64_t{0})};
-    value.enabled = json.value("enabled", true);
-    value.autoplay = json.value("autoplay", true);
-    value.loop = json.value("loop", true);
-    value.speed = json.value("speed", 1.0F);
-    if (json.contains("offsetPosition")) value.offsetPosition = Vector3FromJson(json.at("offsetPosition"));
-    if (json.contains("offsetRotation")) value.offsetRotation = QuaternionFromJson(json.at("offsetRotation"));
-    if (!IsLocalSocketBinding3DComponentValid(value)) throw std::runtime_error("Invalid LocalSocketBinding3DComponent payload");
-    return value;
-}
 
 /// The three `*LocalId` keys are deliberately NOT written here - they are entity references, and
 /// only the save pass can turn one into a file-local id (see the reference pass in Save, which
@@ -2961,6 +2954,18 @@ void ReadColliderPayload(const nlohmann::json& json, ColliderComponent& collider
                           // Absent in scenes written before the flag existed, and false is what
                           // they meant: every transform in them composed from its parent.
                           transform.topLevel = json.value("topLevel", false);
+                          transform.absoluteLocation = json.value("absoluteLocation",false);
+                          transform.absoluteRotation = json.value("absoluteRotation",false);
+                          transform.absoluteScale = json.value("absoluteScale",false);
+                          if (json.contains("editorPivotOffset")) transform.editorPivotOffset=Vector3FromJson(json.at("editorPivotOffset"));
+                          const auto readLocks=[&](const char* name) {
+                              const int mask=json.value(name,0);
+                              if(mask<0 || mask>7) throw std::runtime_error("Invalid editor axis lock mask");
+                              return static_cast<std::uint8_t>(mask);
+                          };
+                          transform.editorLocationLocks=readLocks("editorLocationLocks");
+                          transform.editorRotationLocks=readLocks("editorRotationLocks");
+                          transform.editorScaleLocks=readLocks("editorScaleLocks");
                           if (json.contains("localEulerRadians")) {
                               transform.localEulerRadians = Vector3FromJson(json.at("localEulerRadians"));
                               transform.eulerOrder = ReadEulerOrder(json);
@@ -3270,8 +3275,6 @@ void ReadColliderPayload(const nlohmann::json& json, ColliderComponent& collider
                 }
                 return value;
             }, IsSkeleton3DObjectComponentValid));
-        table.emplace("LocalSocketBinding3DComponent", MakeRegistration<LocalSocketBinding3DComponent>(
-            LocalSocketBindingFromJson, IsLocalSocketBinding3DComponentValid));
         table.emplace("BoneAttachment3DComponent", MakeRegistration<BoneAttachment3DComponent>(
             [](const nlohmann::json& json) {
                 const BoneAttachment3DComponent value = BoneAttachment3DObjectFromJson(json);
@@ -3851,9 +3854,7 @@ void EntityRefsToLocalIds(nlohmann::json& value, const std::unordered_map<Entity
 /// True when the entity's transform is still the untouched stand-in a failed transform load left.
 [[nodiscard]] bool IsUntouchedTransformPlaceholder(const TransformComponent& transform) {
     const TransformComponent fresh{};
-    return transform.localPosition == fresh.localPosition && transform.localRotation == fresh.localRotation &&
-           transform.localScale == fresh.localScale && transform.localEulerRadians == fresh.localEulerRadians &&
-           transform.rotationEditMode == fresh.rotationEditMode;
+    return transform == fresh;
 }
 
 [[nodiscard]] std::optional<std::vector<std::byte>> EncodeScenePayload(
@@ -3985,15 +3986,6 @@ void EntityRefsToLocalIds(nlohmann::json& value, const std::unordered_map<Entity
                 writePlayerRef("cameraRootLocalId", player.cameraRoot);
                 writePlayerRef("cameraLookTargetLocalId", player.cameraLookTarget);
                 writePlayerRef("cameraGimbalAnchorLocalId", player.cameraGimbalAnchor);
-            }
-            if (type == std::type_index(typeid(LocalSocketBinding3DComponent))) {
-                const auto& binding = entityManager.GetComponent<LocalSocketBinding3DComponent>(entity);
-                const auto localIdOf = [&](Entity ref) {
-                    const auto it = entityToLocalId.find(ref);
-                    return it == entityToLocalId.end() ? std::int64_t{-1} : static_cast<std::int64_t>(it->second);
-                };
-                componentsJson[*name]["holderLocalId"] = localIdOf(binding.holder);
-                componentsJson[*name]["sourceLocalId"] = localIdOf(binding.source);
             }
             if (type == std::type_index(typeid(BoneAttachment3DComponent))) {
                 // A bone attachment's skeleton is an entity reference too, written under the id key
@@ -4373,6 +4365,7 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
                     }
                     continue;
                 }
+                if (CanonicalComponentName(componentName) == "LocalSocketBinding3DComponent") continue; // Retired component.
                 if (GetRegistrationsByName().find(std::string{CanonicalComponentName(componentName)}) ==
                     GetRegistrationsByName().end()) {
                     if (!keepUnrestorable) {
@@ -4494,6 +4487,7 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
             for (const auto& [componentName, componentJson] : componentsJson.items()) {
               try {
                 const std::string_view canonicalKey = CanonicalComponentName(componentName);
+                if (canonicalKey == "LocalSocketBinding3DComponent") continue; // Retired component.
                 if (componentName == kUnresolvedWrapperKey) {
                     // A snapshot's parked components: restored as parked, ids turned back into handles.
                     for (const nlohmann::json& parked : componentJson.at("entries")) {
@@ -4572,20 +4566,6 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
                 if (CanonicalComponentName(componentName) == "Projectile3DComponent") {
                     entityManager.AddComponent<Projectile3DComponent>(
                         entity, Projectile3DComponentWithResolvedIgnore(componentJson, localIdToEntity));
-                    continue;
-                }
-                if (CanonicalComponentName(componentName) == "LocalSocketBinding3DComponent") {
-                    auto value = LocalSocketBindingFromJson(componentJson);
-                    const auto resolve = [&](const char* key) {
-                        const auto id = componentJson.value(key, std::int64_t{-1});
-                        if (id < 0 || id > std::numeric_limits<std::uint32_t>::max()) return kInvalidEntity;
-                        const auto it = localIdToEntity.find(static_cast<std::uint32_t>(id));
-                        return it == localIdToEntity.end() ? kInvalidEntity : it->second;
-                    };
-                    value.holder = resolve("holderLocalId");
-                    value.source = resolve("sourceLocalId");
-                    if (!IsLocalSocketBinding3DComponentValid(value)) throw std::runtime_error("Invalid local binding references");
-                    entityManager.AddComponent<LocalSocketBinding3DComponent>(entity, std::move(value));
                     continue;
                 }
                 if (CanonicalComponentName(componentName) == "BoneAttachment3DComponent") {

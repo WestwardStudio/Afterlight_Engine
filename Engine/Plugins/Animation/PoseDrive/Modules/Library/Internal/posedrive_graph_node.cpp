@@ -284,12 +284,16 @@ public:
         std::vector<ae::GraphField> fields;
         constexpr auto mode = "movement.input";
         constexpr auto stock = "Auto (Player Controller)";
-        auto input = ChoiceField(mode,"Movement Input","Use the stock Player Controller or existing graph parameters.",{"Manual",stock});
-        input.defaultText = "Manual";
-        std::string selected;
+        auto input = ChoiceField(mode,"Movement Input","Auto uses the Player Controller with one locomotion database; Manual keeps graph parameters, router and traversal authoring. A connected Trajectory overrides this choice.",{"Manual",stock});
         const bool hasControllerHost = ae::Plugin::Graph() &&
             ae::Plugin::Graph()->header.version >= AE_GRAPH_CONTROLLER_MOTION_VERSION;
-        const bool automatic = node.Text(mode, selected) && selected == stock;
+        // InitializeAnimationExternalNode asks Fields with an empty setting bag.
+        // Only these new nodes receive the drop-in controller defaults. Saved
+        // graphs with an absent or explicitly Manual mode keep their behaviour.
+        const bool freshAutomatic = hasControllerHost && node.SettingCount()==0U;
+        input.defaultText = freshAutomatic ? stock : "Manual";
+        std::string selected;
+        const bool automatic = node.Text(mode, selected) ? selected == stock : freshAutomatic;
         std::string pickedPreset;
         const bool usePreset=automatic && node.Text("turn.preset",pickedPreset) &&
             !pickedPreset.empty() && pickedPreset!=kLegacyTurnPreset;
@@ -308,6 +312,21 @@ public:
             if (source.name == "stop.entry") {
                 if (hasControllerHost || automatic) fields.push_back(std::move(input));
                 if (automatic) {
+                    const auto addSwitch = [&](const char* name,const char* label,const char* tooltip) {
+                        ae::GraphField field;
+                        field.kind=ae::GraphField::Kind::Bool;
+                        field.name=name;
+                        field.label=label;
+                        field.tooltip=tooltip;
+                        field.defaultNumber=freshAutomatic ? 1.0 : 0.0;
+                        fields.push_back(std::move(field));
+                    };
+                    addSwitch("motion.context","Database movement matching",
+                        "Select grounded movement phases and pace using the database's authored motion; keep continuity between searches.");
+                    addSwitch("history.controller","Controller trajectory history",
+                        "Record real past controller samples; switch off to use an explicit History position parameter.");
+                    addSwitch("trajectory.swing","Swing trajectory search",
+                        "Use five controller forecasts on a compatible schema. A connected Trajectory supplies this setting.");
                     std::string db;
                     static_cast<void>(node.Text("database",db));
                     std::vector<std::string> clips;
@@ -359,7 +378,8 @@ public:
                 } else {
                     for (const auto* key : {"auto.start","auto.startCurve","auto.stop","auto.stopCurve","auto.left","auto.right",
                            "auto.release","auto.minSpeed","auto.enter","auto.rearm","auto.maximum","auto.rate","auto.stopTolerance",
-                           "turn.preset","turn.walk","turn.run","turn.sprint","turn.rearSide","turn.seam","turn.rearm","turn.rate","turn.settle"})
+                           "turn.preset","turn.walk","turn.run","turn.sprint","turn.rearSide","turn.seam","turn.rearm","turn.rate","turn.settle",
+                           "motion.context","history.controller","trajectory.swing"})
                         hide(key);
                 }
             }
@@ -427,7 +447,7 @@ public:
 
 };
 
-// A connected Motion Matching node reads this source's settings through the
+// A connected Motion Matching or advanced Pose Search node reads this source's settings through the
 // graph host. The source owns no playback instance and emits no animation pose.
 class TrajectoryNodeType final : public ae::GraphNodeType {
 public:

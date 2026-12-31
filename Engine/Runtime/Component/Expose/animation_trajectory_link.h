@@ -9,10 +9,14 @@
 namespace AE::Scene {
 inline constexpr std::string_view kAnimationTrajectorySourceType="posedrive.trajectory";
 inline constexpr std::string_view kAnimationTrajectoryConsumerType="posedrive.motion_matching";
+inline constexpr std::string_view kAnimationTrajectoryPoseSearchType="posedrive.pose_search";
 [[nodiscard]] bool IsAnimationTrajectorySource(const AnimationGraphNode& node) noexcept;
 [[nodiscard]] bool IsAnimationTrajectoryConsumer(const AnimationGraphNode& node) noexcept;
 [[nodiscard]] bool HasAnimationTrajectoryWire(const AnimationGraphNode& node) noexcept;
 [[nodiscard]] bool IsAnimationTrajectorySetting(std::string_view name) noexcept;
+// The connected source owns these controls in the effective node, not the saved values.
+[[nodiscard]] bool IsAnimationTrajectoryOwnedSetting(const AnimationGraphNode& consumer,std::string_view name) noexcept;
+[[nodiscard]] bool UsesControllerMotion(std::span<const AnimationGraphNode> nodes) noexcept;
 // Null means no valid link. No simulation or evaluation of the source occurs here.
 [[nodiscard]] std::optional<AnimationGraphNode> ResolveAnimationTrajectoryWire(
     const AnimationGraphNode& consumer,std::span<const AnimationGraphNode> nodes);

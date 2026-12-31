@@ -21,6 +21,7 @@
 #include "prism/ColorPicker.h"
 #include "prism/Containers.h"
 #include "prism/Controls.h"
+#include "prism/Cards.h"
 #include "prism/EngineView.h"
 #include "prism/Layouts.h"
 #include "prism/Menu.h"
@@ -1032,6 +1033,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     m_compileTable->addColumn(prism::TableColumn{"emitter", "Emitter", 120.0F});
     m_compileTable->addColumn(prism::TableColumn{"module", "Module ID", 80.0F});
     m_compileTable->addColumn(prism::TableColumn{"msg", "Message", 420.0F, 120.0F, true, true});
+    m_compileTable->setFitColumns(true);
     m_compileTable->cellText = [this](const int row, const int col) -> std::string {
         const Editor::VfxEditSession* const session = m_editor.VfxEditSessionPtr();
         if (session == nullptr || row < 0 || static_cast<std::size_t>(row) >= session->compileMessages.size()) {
@@ -1199,7 +1201,7 @@ prism::Ref<prism::Widget> EditorVfxEditor::BuildCentreColumn() {
     m_attributeTable->setRowCount(0);
     m_attributeTable->setVisible(false);
 
-    m_particleDetailsLabel = prism::make<prism::Label>(
+    m_particleDetailsLabel = prism::make<prism::TextBlock>(
         "Select a particle to inspect its live attributes.", prism::FontRole::Small);
     m_particleDetailsLabel->setColor(prism::ThemeColor(&prism::Theme::textDim));
     m_particleDetailsLabel->setVisible(false);

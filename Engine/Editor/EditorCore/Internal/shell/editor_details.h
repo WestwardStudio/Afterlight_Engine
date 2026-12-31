@@ -9,6 +9,7 @@
 
 #include "prism/Widget.h"
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,7 @@ class Widget;
 } // namespace prism
 
 namespace AE::Editor {
+class AssetThumbnail;
 
 /// The Details panel (#17-#22) drawn with PRISM widgets. Everything it shows and edits is the
 /// engine's: the selected entity's components and their declared properties come from the scene
@@ -87,6 +89,10 @@ private:
     };
     [[nodiscard]] static PickerSpec PickerSpecFor(const std::vector<std::string>& extensions);
     void ShowPicker(const PickerSpec& spec, PickerActions actions, prism::Rect anchor);
+    prism::Ref<prism::Widget> BuildAssetReference(
+        prism::Ref<AssetThumbnail> thumbnail, prism::Ref<prism::Button> picker,
+        PickerSpec spec, std::function<void(const std::filesystem::path&)> assign,
+        std::function<void()> clear);
     /// The asset a picked file becomes for a slot: a model source its typed .asset Mesh, an image its typed .asset Texture.
     [[nodiscard]] Asset::AssetGuid PublishPicked(const std::filesystem::path& absolute);
     /// A native material, or a Shader Material wrapper for an authored graph. Binary shaders
@@ -122,6 +128,7 @@ private:
     void AddBonePicker(int category, const Entry& entry, const Property& property, const void* instance,
                           bool writable);
     void AddTransform(int category, Scene::Entity entity);
+    void AddAdvancedTransform(Scene::Entity entity);
     /// The material file at `absolutePath`, edited in place (editor_details_material.cpp).
     void AddMaterialSection(const std::filesystem::path& absolutePath, const std::string& slotLabel);
     void AddProperty(int category, const Entry& entry, const Property& property, const void* instance,
@@ -140,6 +147,8 @@ private:
     std::weak_ptr<prism::Button> m_scaleLockButton;
     /// Scale lock: on, a change to one axis of Scale takes the other two with it (in proportion).
     bool m_scaleLocked = false;
+    // Inspector editing space only: never changes the authored hierarchy or inheritance.
+    std::array<bool, 3> m_transformWorld{};
     std::vector<std::shared_ptr<Row>> m_rows;
     Scene::Entity m_entity = Scene::kInvalidEntity;
     std::uint64_t m_signature = 0;

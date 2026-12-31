@@ -11,6 +11,7 @@
 
 
 #include "engine_core.h"
+#include "animation_trajectory_link.h"
 
 #include "blueprint_asset.h"
 #include "blueprint_graph_lowering.h"
@@ -800,7 +801,7 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
         const Scene::Entity parent = m_entityManager->HasComponent<Scene::HierarchyComponent>(movedEntity)
                                             ? m_entityManager->GetComponent<Scene::HierarchyComponent>(movedEntity).parent
                                             : Scene::kInvalidEntity;
-        const Frame parentFrame = worldFrameOf(parent);
+        const Frame parentFrame = moved->InheritsLocation() ? worldFrameOf(parent) : Frame{};
         Math::Quaternion inverse{};
         if (!Math::TryInverse(parentFrame.rotation, inverse)) {
             inverse = Math::Quaternion{};
@@ -1179,15 +1180,6 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
                             Scene::AnimationGraphSlotPose slot;
                             slot.slot = montage->slot;
                             slot.weight = frame.weight;
-                            if (std::ranges::any_of(graph.nodes, [](const auto& node) {
-                                return node.kind == Scene::AnimationGraphNodeKind::SocketBinding;
-                            })) {
-                                if (auto tracks = Scene::SampleMontageSocketTracks(*montage, player.playback.time,
-                                    clipFor, m_entityManager->GetComponent<Scene::Skeleton3DComponent>(skeletonEntity))) {
-                                    slot.socketTrackProvenance = true;
-                                    slot.socketTracks = std::move(*tracks);
-                                }
-                            }
                             for (const Scene::SkeletonBonePose& bone : frame.pose) {
                                 slot.bones.push_back(Scene::AnimationGraphSlotBone{bone.position, bone.rotation, bone.scale});
                             }
@@ -1322,13 +1314,17 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
             !m_entityManager->HasComponent<Scene::AnimationGraphComponent>(entity)) {
             continue;
         }
-        const Scene::AnimationDriverComponent mixer = mixerOf(entity);
-        if (mixer.processCallback != callback) {
-            continue;
-        }
-        Scene::AnimationGraphComponent& tree = m_entityManager->GetComponent<Scene::AnimationGraphComponent>(entity);
+        auto mixer = mixerOf(entity);
+        auto& tree = m_entityManager->GetComponent<Scene::AnimationGraphComponent>(entity);
         const Scene::Entity liveOwner = m_simulationExecutionMode == SimulationExecutionMode::Running
                                             ? entity : Scene::kInvalidEntity;
+        // Controller samples live for one fixed step. Choose the same clock on both passes
+        // so the frame pass cannot step the graph again with a missing sample.
+        if (liveOwner != Scene::kInvalidEntity && mixer.processCallback == Scene::AnimationProcessCallback::Frame &&
+            mixer.rootMotion != Scene::AnimationRootMotionMode::ApplyToTarget && Scene::UsesControllerMotion(tree.nodes)) {
+            mixer.processCallback = Scene::AnimationProcessCallback::Physics;
+        }
+        if (mixer.processCallback != callback) continue;
         // Parameters fed from the character: the Character Controller on the tree's target or an
         // object above the tree (the character it sits in), searched up.
         const Scene::CharacterAnimationMotion* controllerMotion = nullptr;
@@ -1701,7 +1697,6 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
                 }
                 const bool posed = Scene::StepSkeletalAnimationGraph(tree,clipFor,
                     poseStep.deltaSeconds,skeleton,traversalMixer,liveOwner,resolvePrimitive);
-                if (posed && !tree.socketTracks.empty()) tree.socketSource = skeletonEntity;
                 if (posed && !tree.adaptivePoseChannels.empty()) tree.adaptivePoseSource = skeletonEntity;
                 if (posed && usingMantle && !v.mantleRoute.empty() && v.mantleRootBone < skeleton.pose.size()) {
                     // The checked capsule route already consumed this channel.
@@ -1811,12 +1806,11 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
             const auto* rigRotation = groundFrame ? &groundFrame->rotation : rigFrame ? &rigFrame->worldRotation : nullptr;
             if (liveOwner != Scene::kInvalidEntity) {
                 Scene::BindPlayerCameraLookParameter(*m_entityManager,
-                    Scene::ResolvePossessedPlayer(*m_entityManager), skeletonEntity, tree);
+                    Scene::ResolvePossessedPlayer(*m_entityManager), skeletonEntity, tree, m_sceneGraph.get());
             }
             Scene::ResolveAnimationGraphObjectTargets(*m_entityManager, skeletonEntity, tree);
             const bool posed = Scene::StepControllerAnimationGraph(tree, clipFor, animDeltaSeconds * mixer.speedScale,
                 skeleton, mixer, liveOwner, resolvePrimitive, groundFrame ? &*groundFrame : nullptr, controllerMotion, rigRotation);
-            if (posed && !tree.socketTracks.empty()) tree.socketSource = skeletonEntity;
             if (posed && !tree.adaptivePoseChannels.empty()) tree.adaptivePoseSource = skeletonEntity;
             if (posed && posedSkeletonSet.insert(skeletonEntity).second) {
                 posedSkeletons.push_back(skeletonEntity);

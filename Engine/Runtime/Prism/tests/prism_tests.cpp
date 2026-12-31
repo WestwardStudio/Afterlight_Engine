@@ -11,6 +11,7 @@
 #include <prism/Frames.h>
 #include <prism/Controls.h>
 #include <prism/EditorSurface.h>
+#include <prism/InspectorControls.h>
 #include <prism/EngineView.h>
 #include <prism/Tabs.h>
 #include <prism/RenderBackend.h>
@@ -1760,6 +1761,250 @@ static void testSharedEditorSurfaces() {
 
   editor_surface::setEnabled(false);
   CHECK(grid->measure({320, 96}).y == compact.y);
+}
+
+static void testInspectorTransformAndAssetLayout(Application& app) {
+  SECTION("inspector_transform_and_asset_layout");
+  const auto previous=app.windowSize();
+  const auto old=theme();
+  themeMutable().adoptStyle(Theme::editorDark());
+  editor_surface::setEnabled(true);
+  auto grid=make<PropertyGrid>(); grid->setStackNarrow(true); grid->setSectionCards(true);
+  const auto cat=grid->addCategory("Transform");
+  auto location=makeTransformRowControls(.01f,false,false,false,false);
+  auto rotation=makeTransformRowControls(.5f,true,false,false,false);
+  auto scale=makeTransformRowControls(.01f,false,true,false,false);
+  location.field->setValue(1,2,3);rotation.field->setValue(5,10,15);scale.field->setValue(1,2,1);
+  grid->addStackedRow(cat,"Location",location.field,"Location",location.header);
+  grid->addStackedRow(cat,"Rotation",rotation.field,"Rotation",rotation.header);
+  grid->addStackedRow(cat,"Scale",scale.field,"Scale",scale.header);
+  auto preview=make<Label>("Empty");preview->setFixedWidth(48);preview->setFixedHeight(48);
+  auto picker=make<Button>("Empty",Icon::ChevronDown);
+  std::array<Ref<Button>,3> actions{make<Button>("",Icon::ChevronLeft,ButtonStyle::Flat),make<Button>("",Icon::Search,ButtonStyle::Flat),make<Button>("",Icon::Undo,ButtonStyle::Flat)};
+  auto slot=make<CompactAssetReference>(preview,picker,actions);
+  grid->addRow(grid->addCategory("BoxMesh3D"),"Material",slot);
+  for(auto density:{Density::Compact,Density::Touch}) {
+    themeMutable().setDensity(density);
+    for(float width:{260.f,350.f,420.f,620.f}) {
+      grid->measure({width,1000});grid->arrange({0,0,width,grid->desired().y});
+      for(auto* row:{&location,&rotation,&scale}) {
+        CHECK(row->field->rect().w>=width-25.f);
+        CHECK(row->mode->rect().bottom()<=row->field->rect().y);
+        CHECK(row->reset->rect().right()<=width);
+        CHECK(row->header->rect().bottom()<=row->field->rect().y);
+        CHECK(row->mode->rect().h>=theme().minTarget);
+      }
+      CHECK(location.mode->rect().x==scale.mode->rect().x);
+      CHECK(rotation.mode->rect().x==scale.mode->rect().x);
+      for(const auto& a:actions) {
+        CHECK(a->rect().x>=slot->rect().x);
+        CHECK(a->rect().right()<=slot->rect().right()+.1f);
+        CHECK(a->rect().bottom()<=slot->rect().bottom()+.1f);
+        CHECK(a->rect().y>=picker->rect().bottom()-0.1f);
+      }
+      // A matte ordinary row still has exactly one visible name/value seam, while the
+      // explicit Transform rows use their full-width field without the divider.
+      Canvas canvas;canvas.resize(static_cast<int>(width),static_cast<int>(grid->desired().y)+2);
+      canvas.clear(theme().panel);grid->paint(canvas);
+      const int seam=static_cast<int>(std::floor(width*.40f));
+      const int middle=static_cast<int>(slot->rect().center().y);
+      CHECK(canvas.pixels()[middle*canvas.width()+seam]==theme().borderSoft.argb());
+      CHECK(canvas.pixels()[middle*canvas.width()+seam-1]!=theme().borderSoft.argb());
+      const float nameBoundary=slot->rect().x;
+      MouseEvent drag;drag.button=MouseButton::Left;drag.pos={float(seam),slot->rect().center().y};
+      CHECK(grid->onMouseDown(drag));drag.pos.x+=12.f;CHECK(grid->onMouseMove(drag));grid->onMouseUp(drag);
+      grid->measure({width,1000});grid->arrange({0,0,width,grid->desired().y});CHECK(slot->rect().x>nameBoundary);
+      // Return to the original divider ratio before the next width/density case.
+      drag.pos={std::floor(width*.40f)+12.f,slot->rect().center().y};CHECK(grid->onMouseDown(drag));drag.pos.x=std::floor(width*.40f);CHECK(grid->onMouseMove(drag));grid->onMouseUp(drag);
+      grid->measure({width,1000});grid->arrange({0,0,width,grid->desired().y});
+      CHECK(slot->children().size()==5); // preview, picker, three actions, no duplicate type label
+      CHECK(location.field->get(0)==1.f);
+      CHECK(scale.field->get(1)==2.f);
+    }
+  }
+  int changed=0;location.mode->onChange=[&](int mode){changed=mode;};
+  location.mode->setSelected(1,true);CHECK(changed==1);CHECK(rotation.mode->selected()==0);CHECK(scale.mode->selected()==0);
+  int clicked=0;for(auto& a:actions)a->onClick=[&]{++clicked;};
+  app.setRoot(grid); app.hostResize(420,700); app.tick();
+  for(const auto& a:actions) { auto pos=a->rect().center();app.hostMouseMove(pos);app.hostMouseButton(pos,MouseButton::Left,true);app.hostMouseButton(pos,MouseButton::Left,false);app.tick(); }
+  CHECK(clicked==3);
+  grid->setAllExpanded(false);CHECK(!location.field->visible());CHECK(!location.header->visible());
+  grid->setAllExpanded(true);CHECK(location.field->visible());CHECK(location.header->visible());CHECK(location.mode->selected()==1);
+  app.setRoot(make<Spacer>());themeMutable().adoptStyle(old);editor_surface::setEnabled(false);
+  app.hostResize(static_cast<int>(previous.x),static_cast<int>(previous.y));
+}
+
+static void testEditorSearchField(Application& app) {
+  SECTION("editor_search_field");
+  const auto previous=app.windowSize();const auto old=theme();
+  themeMutable().adoptStyle(Theme::editorDark());editor_surface::setEnabled(true);
+  auto search=makeSearchField("Search properties");auto options=makeInspectorSearchOptionsButton();
+  auto grid=make<PropertyGrid>();grid->setSectionCards(true);grid->setStackNarrow(true);
+  int root=grid->addCategory("Transform");auto location=makeTransformRowControls(.01f,false,false,false,false);
+  grid->addStackedRow(root,"Location",location.field,"",location.header);
+  auto controls=addAdvancedTransformControls(*grid,grid->addCategory("Transform / Advanced",false));
+  int changes=0;search->onChanged=[&](const std::string& text){++changes;grid->setFilter(text);};
+  auto tools=hbox(6.f);tools->add(search,Slot{1.f,{}});tools->add(options);
+  auto page=vbox(6.f);page->add(tools);page->add(grid);
+  app.setRoot(page);app.hostResize(350,740);app.tick();app.render();
+  const auto click=[&](Vec2 p){app.hostMouseMove(p);app.hostMouseButton(p,MouseButton::Left,true);app.hostMouseButton(p,MouseButton::Left,false);app.tick();};
+  click(search->rect().center());app.hostText("Absolute Location");app.tick();
+  CHECK(search->text()=="Absolute Location");CHECK(changes==1);CHECK(controls.absolute[0]->visible());CHECK(!controls.absolute[1]->visible());CHECK(!location.field->visible());
+  // The visible clear affordance works at rest (touch need not hover first), and clears through the ordinary filter callback.
+  app.hostMouseLeave();app.setFocus(nullptr);app.tick();app.render();
+  const auto point=Vec2{search->rect().right()-14.f,search->rect().center().y};
+  CHECK(search->tooltipAt(point)=="Clear search");click(point);
+  CHECK(search->text().empty());CHECK(changes==2);CHECK(location.field->visible());CHECK(!controls.absolute[0]->visible());
+  app.hostText("Pivot Offset");app.tick();CHECK(controls.pivot->visible());CHECK(changes==3);
+  app.hostKey(Key::Escape,0);app.tick();CHECK(search->text().empty());CHECK(changes==4);CHECK(!controls.pivot->visible());
+  // Read-only text never exposes a destructive clear action.
+  search->setText("Locked",true);search->setReadOnly(true);click(point);CHECK(search->text()=="Locked");
+  search->setReadOnly(false);search->setText("",true);
+  for(auto density:{Density::Compact,Density::Touch}) {
+    themeMutable().setDensity(density);for(float width:{160.f,350.f}) {
+      tools->measure({width,200});tools->arrange({0,0,width,tools->desired().y});
+      CHECK(search->rect().right()<=options->rect().x);CHECK(options->rect().right()<=width);
+      CHECK(search->rect().h>=theme().minTarget);
+    }
+  }
+  // The runtime's normal textbox/search policy stays unchanged.
+  editor_surface::setEnabled(false);search->setText("Runtime");app.setFocus(search.get());app.hostKey(Key::Escape,0);CHECK(search->text()=="Runtime");
+  app.setRoot(make<Spacer>());app.hostResize(static_cast<int>(previous.x),static_cast<int>(previous.y));themeMutable().adoptStyle(old);
+}
+
+static void testAdvancedTransformControls(Application& app) {
+  SECTION("advanced_transform_controls");
+  const auto previous=app.windowSize();const auto style=theme();
+  themeMutable().adoptStyle(Theme::editorDark());editor_surface::setEnabled(true);
+  auto grid=make<PropertyGrid>();grid->setStackNarrow(true);grid->setSectionCards(true);
+  int root=grid->addCategory("Transform");
+  auto loc=makeTransformRowControls(.01f,false,false,false,false);
+  grid->addStackedRow(root,"Location",loc.field,"",loc.header);
+  int child=grid->addCategory("Transform / Advanced",false);
+  auto controls=addAdvancedTransformControls(*grid,child);
+  CHECK(!controls.topLevel->visible());CHECK(!controls.pivot->visible());CHECK(!controls.actions->visible());
+  CHECK(loc.field->visible());
+  grid->setAllExpanded(true);CHECK(controls.topLevel->visible());CHECK(controls.pivot->visible());
+  for(auto density:{Density::Compact,Density::Touch}) {
+    themeMutable().setDensity(density);
+    for(float w:{260.f,370.f,600.f}) {
+      grid->measure({w,1e4f});grid->arrange({0,0,w,grid->desired().y});
+      CHECK(controls.rotationMode->rect().right()<=w);CHECK(controls.pivot->rect().right()<=w);
+      for(const auto& field:controls.quaternion)CHECK(field->rect().right()<=w);
+      for(const auto& locks:controls.locks)for(const auto& lock:locks)CHECK(lock->rect().right()<=w);
+    }
+  }
+  bool inherited=false;controls.absolute[0]->onChange=[&](bool checked){inherited=checked;};
+  bool locked=false;controls.locks[2][1]->onChange=[&](bool checked){locked=checked;};
+  app.setRoot(grid);app.hostResize(370,1150);app.tick();
+  for(auto widget:{controls.absolute[0],controls.locks[2][1]}){
+    auto pos=widget->rect().center();app.hostMouseMove(pos);app.hostMouseButton(pos,MouseButton::Left,true);app.hostMouseButton(pos,MouseButton::Left,false);app.tick();}
+  CHECK(inherited);CHECK(locked);
+  grid->setAllExpanded(false);grid->setAllExpanded(true);CHECK(controls.absolute[0]->checked());CHECK(controls.locks[2][1]->checked());
+  app.setRoot(make<Spacer>());themeMutable().adoptStyle(style);editor_surface::setEnabled(false);
+  app.hostResize(static_cast<int>(previous.x),static_cast<int>(previous.y));
+}
+
+static void testRecoveredPrismStudio(Application& app) {
+  SECTION("recovered_prism_studio");
+  Theme old=theme();
+  auto restored=Theme::editorDark();
+  CHECK(restored.gloss==0.f);
+  CHECK(restored.accent==Color::hex(0x0070e0));
+  CHECK(restored.panel==Color::hex(0x242424));
+  // Runtime styling remains the original preset.
+  CHECK(Theme::dark().accent!=restored.accent);
+  themeMutable().adoptStyle(restored);
+  editor_surface::setEnabled(true);
+  auto grid=make<PropertyGrid>();
+  grid->setExpansionScope("actor-a");
+  int root=grid->addCategory("Collider");
+  int child=grid->addCategory("Collider / Shape / Nested");
+  auto entry=make<TextInput>("Capsule");
+  grid->addRow(child,"Collision Radius",entry);
+  CHECK(entry->visible());
+  grid->setAllExpanded(false);
+  CHECK(!entry->visible());
+  CHECK(!grid->categoryExpanded(root));
+  grid->setFilter("collision radius");
+  CHECK(entry->visible());
+  grid->measure({320,600});
+  grid->arrange({0,0,320,600});
+  MouseEvent filteredClick;
+  filteredClick.button = MouseButton::Left;
+  filteredClick.pos = {16.f, 14.f};
+  CHECK(grid->onMouseDown(filteredClick));
+  CHECK(!grid->categoryExpanded(root));
+  CHECK(entry->visible());
+  grid->setFilter("");
+  CHECK(!entry->visible());
+  grid->clear();
+  root=grid->addCategory("Collider");
+  child=grid->addCategory("Collider / Shape / Nested");
+  auto another=make<TextInput>("Sphere");
+  grid->addRow(child,"Collision Radius",another);
+  CHECK(!another->visible());
+  CHECK(!grid->categoryExpanded(root));
+  grid->setExpansionScope("actor-b");
+  CHECK(another->visible());
+  grid->measure({320,600});
+  grid->arrange({0,0,320,600});
+  CHECK(another->rect().right()<=320.f);
+  Canvas c;c.resize(360,600);
+  grid->paint(c);
+  CHECK(another->text()=="Sphere");
+  auto tree=make<TreeView>();
+  tree->setObjectColumns(true);
+  auto node=tree->addNode(nullptr,"Floor",Icon::Cube,42);
+  int toggled=0;
+  tree->onVisibilityToggle=[&](TreeNode* item){CHECK(item==node);++toggled;};
+  tree->arrange({0,0,300,100});
+  MouseEvent e;e.button=MouseButton::Left;e.pos={13,10};
+  CHECK(tree->onMouseDown(e));
+  CHECK(toggled==1 && !node->visible);
+  tree->paint(c);
+  auto graph=make<BlueprintGraph>();graph->setPreset(BlueprintGraphPreset::AnimationGraph);
+  const auto previous=graph->serialize();
+  graph->setLivePoseFlow({{10,.7f},{20,0.f},{21,2.f}},1.2,true);
+  CHECK(near(graph->livePoseWeight(10),.7f));
+  CHECK(graph->livePoseWeight(20)==0.f);
+  CHECK(graph->livePoseWeight(21)==1.f);
+  CHECK(graph->serialize()==previous);
+  graph->setLivePoseFlow({},0,false);
+  CHECK(graph->livePoseWeight(10)==0.f);
+  auto home=make<TabView>();
+  DockSpace dock("recovery-studio");
+  dock.attach(*home);
+  auto pane=make<Spacer>();
+  home->addTab("Inspector",Icon::Properties,pane,true);
+  // A floating tab keeps its own one-strip content on desktop and returns to the original dock.
+  auto floating=dock.floatPage(home->takeTab(0),{120,120},home.get());
+  app.tick();
+  CHECK(floating!=nullptr && floating->count()==1);
+  CHECK(floating->indexOf("Inspector")==0);
+  app.closeAllPopups();app.tick();
+  CHECK(home->count()==1);
+  bool selected=false;
+  std::vector<MenuItem> catalogue;
+  catalogue.push_back(MenuItem::Item("Create Level",[&]{selected=true;}));
+  showSearchMenu(std::move(catalogue),{40,30,100,20},PopupPlacement::Below,"Search",true,"Add Assets");
+  app.tick();
+  if(auto* popup=app.topPopup()) {
+    const Rect before=popup->rect();
+    const Vec2 grip=before.pos()+Vec2{18.f,12.f};
+    app.injectMouseButton(grip,MouseButton::Left,true);
+    app.injectMouseMove(grip+Vec2{50.f,36.f});
+    app.injectMouseButton(grip+Vec2{50.f,36.f},MouseButton::Left,false);
+    app.tick();
+    CHECK(!selected);
+    const Rect moved=popup->rect();
+    CHECK(moved.x>before.x || moved.y>before.y);
+    CHECK(moved.x>=0.f && moved.y>=0.f);
+    CHECK(moved.right()<=app.windowSize().x+1.f && moved.bottom()<=app.windowSize().y+1.f);
+  } else CHECK(false);
+  app.closeAllPopups();app.tick();
+  editor_surface::setEnabled(false);
+  themeMutable().adoptStyle(old);
 }
 
 static void testUtilityPanelDocking(Application& app, TestPlatform& plat) {
@@ -5755,6 +6000,10 @@ int main(int argc, char** argv) {
   testPropertyReflection();
   testDockEdgeSplitting(app);
   testSharedEditorSurfaces();
+  testRecoveredPrismStudio(app);
+  testInspectorTransformAndAssetLayout(app);
+  testAdvancedTransformControls(app);
+  testEditorSearchField(app);
   testAdaptiveDockAllocation(app);
   testUtilityPanelDocking(app, *plat);
   testExternalDockLauncher(app);

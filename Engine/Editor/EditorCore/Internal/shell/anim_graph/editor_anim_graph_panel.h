@@ -106,8 +106,8 @@ private:
     int Spawn(const prism::BlueprintNodeSpec& spec, prism::Vec2 world);
 
     // ---- settings inside the nodes (editor_anim_graph_bodies.cpp) --------------------------
-    [[nodiscard]] static float BodyHeight(const Node& node, bool* hasSettings = nullptr);
-    [[nodiscard]] static std::string Summary(const Node& node);
+    [[nodiscard]] float BodyHeight(const Node& node, bool* hasSettings = nullptr) const;
+    [[nodiscard]] std::string Summary(const Node& node) const;
     [[nodiscard]] prism::Ref<prism::Widget> BuildBody(const Node& node);
     [[nodiscard]] prism::Ref<prism::Widget> BuildExternalSceneTarget(
         const Node& node, Scene::AnimationExternalPresentation::Target kind);
@@ -193,6 +193,8 @@ private:
     int m_shownPickedState = -1;
     int m_shownPickedTransition = -1;
     std::shared_ptr<prism::ScrollBox> m_side;
+    std::shared_ptr<prism::PropertyGrid> m_liveInspectorGrid;
+    std::string m_inspectorSearch;
     std::shared_ptr<prism::Widget> m_sidePanel;
     std::shared_ptr<prism::Button> m_graphButton;
     std::shared_ptr<prism::Button> m_previewButton;
