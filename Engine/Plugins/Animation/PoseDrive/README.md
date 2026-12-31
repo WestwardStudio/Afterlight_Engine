@@ -203,10 +203,22 @@ so earlier events are not skipped by a seek.
 
 ### Movement Auto Setup
 
-On a Pose Search node, select one locomotion **Pose database** and set
-**Movement Input → Auto (Player Controller)**. Pick one or more non-looping,
-in-place movement clips in that database. This does not require a Blueprint
-or graph parameters to drive the three movement actions.
+For a new advanced **Pose Search** node on a controller-capable host, select one
+locomotion **Pose database**; **Movement Input → Auto (Player Controller)** is
+initialized along with database movement matching, controller trajectory history
+and Swing. Existing saved graphs are unchanged: select Auto explicitly to use the
+controller, or retain Manual for graph bindings, routers and traversal searches.
+
+The existing **Trajectory** source can connect to either Motion Matching or
+Pose Search. Its Player Controller source supplies Auto; Graph Velocity supplies
+the named local-space Vector3 velocity to the manual predictor. While connected,
+its source settings replace the effective movement input; disconnect to restore
+the saved settings. Explicit `bind.<channel>` values remain authoritative.
+Enable **Swing trajectory search** on the source for a compatible five-sample schema.
+
+Optional non-looping, in-place start, stop and pivot clips may be selected in the
+same database for distance-matched actions. Ordinary locomotion search does not
+require those special clips or a Blueprint.
 
 - **Movement Start** matches its clip to distance actually travelled in the
   initial requested direction. Supply an increasing source-time-to-metres
@@ -221,8 +233,9 @@ or graph parameters to drive the three movement actions.
 During gameplay, Motion Matching with Player Controller input and Pose Search Auto run on the physics clock even when the driver is set to Frame. This applies to the whole graph. Use the stock Player rig with gameplay movement active and root motion not applied to the controller. Auto targets
 flat static ground. A missing controller sample, airborne/blocked movement,
 or a discontinuity won't start an Auto clip. Custom controllers may continue
-using **Manual**. Existing graphs stay in Manual until explicitly switched;
-switching back restores their saved manual settings. The node shows invalid
+using **Manual**. Existing Manual graphs remain Manual unless explicitly switched
+or connected to a controller Trajectory; disconnecting or switching back restores
+their saved manual settings. The node shows invalid
 clip/curve settings and reports the controller status while playing.
 The Auto input needs a Graph v9 engine and matching PoseDrive plugin.
 

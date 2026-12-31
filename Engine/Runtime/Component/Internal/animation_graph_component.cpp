@@ -182,7 +182,7 @@ std::string DescribeAnimationGraphProblem(const AnimationGraphComponent& compone
                 return label + ": the Output node cannot feed another node";
             }
             if (IsAnimationTrajectorySource(nodes[found->second]) != IsAnimationTrajectoryConsumer(node)) {
-                return label + ": connect Trajectory only to the Motion Matching trajectory input";
+                return label + ": connect Trajectory only to a Motion Matching or Pose Search trajectory input";
             }
             if (!used.insert(input).second) {
                 return label + ": a node feeds more than one input";
