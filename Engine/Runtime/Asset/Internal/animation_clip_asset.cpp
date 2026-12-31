@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "animation_clip_asset.h"
+#include "animation_clip_compression.h"
+
+#include <fstream>
 #include "model_animations.h"
 
 // The morph-track weight cap IS the mesh shape cap: a clip may not carry more weights per key than
@@ -170,7 +173,8 @@ constexpr std::string_view kAnimationSchemaV1 = "ae-animation-v1";
     for (std::size_t index = 0U; index < tracks.size(); ++index) {
         const AnimationAssetMorphTrack& track = tracks[index];
         if (track.node.empty() || track.node.size() > kMaximumAnimationAssetIdentifierBytes ||
-            track.node.contains('\0') || track.samples.empty()) {
+            track.node.contains('\0') || track.samples.empty() ||
+            track.samples.size() > kMaximumAnimationAssetSamples) {
             return false;
         }
         const std::size_t targetCount = track.samples.front().weights.size();
@@ -217,6 +221,18 @@ bool IsAnimationClipAssetValid(const AnimationClipAsset& clip) noexcept {
             track.bone.contains('\0') || !AreSamplesValid(track.samples, clip.durationSeconds)) {
             return false;
         }
+        if (!track.rotationKeys.empty()) {
+            if (track.samples.size() != 1 || track.rotationKeys.size() > kMaximumAnimationAssetSamples ||
+                track.rotationKeys.front().timeSeconds != track.samples.front().timeSeconds ||
+                track.rotationKeys.front().rotation != track.samples.front().pose.rotation) return false;
+            double previous = 0;
+            for (const auto& key : track.rotationKeys) {
+                Math::Quaternion normalized;
+                if (!std::isfinite(key.timeSeconds) || key.timeSeconds < previous ||
+                    key.timeSeconds > clip.durationSeconds || !Math::TryNormalize(key.rotation, normalized)) return false;
+                previous = key.timeSeconds;
+            }
+        }
         for (std::size_t other = 0U; other < index; ++other) {
             if (clip.bones[other].bone == track.bone) {
                 return false; // one track per bone
@@ -229,6 +245,7 @@ bool IsAnimationClipAssetValid(const AnimationClipAsset& clip) noexcept {
     }
     for (std::size_t index = 0U; index < clip.objects.size(); ++index) {
         const AnimationAssetBoneTrack& track = clip.objects[index];
+        if (!track.rotationKeys.empty()) return false;
         if (track.bone.empty() || track.bone.size() > kMaximumAnimationAssetIdentifierBytes ||
             track.bone.contains('\0') || !AreSamplesValid(track.samples, clip.durationSeconds)) {
             return false;
@@ -262,6 +279,7 @@ bool SerializeAnimationClipPayload(const AnimationClipAsset& clip, std::vector<s
     if (!IsAnimationClipAssetValid(clip)) {
         return false;
     }
+    if (HasAnimationRotationKeys(clip)) return SerializeAnimationClipPayload(ExpandAnimationRotationKeys(clip), outPayload);
     // The schema is the union of what the clip needs: v4 only when it carries blend shapes, v3 only
     // when it carries a rest skeleton or has been conformed, v2 otherwise. An older engine reads
     // exactly what it always read.
@@ -541,6 +559,7 @@ AnimationClipSummary InspectAnimationClipSummary(const std::span<const std::byte
     if (payload.empty() || payload.size() > kMaximumAnimationAssetPayloadBytes) {
         return summary;
     }
+    if (IsCookedAnimationPayload(payload)) return InspectCookedAnimationHeader(payload, payload.size());
     AnimationClipSummarySax sax;
     const auto* const begin = reinterpret_cast<const char*>(payload.data());
     const auto* const end = begin + payload.size();
@@ -570,12 +589,18 @@ AnimationClipSummary InspectAnimationClipFileSummary(const std::filesystem::path
     if (SplitEmbeddedClipPath(path, model, take)) {
         return InspectModelAnimationSummary(model, take);
     }
-    const std::optional<std::pair<AeFileHeader, std::vector<std::byte>>> file = ReadAeFile(path);
-    if (!file.has_value() || file->first.assetType != AssetKind::Animation || file->second.empty() ||
-        file->second.size() > kMaximumAnimationAssetPayloadBytes) {
-        return {};
-    }
-    return InspectAnimationClipSummary(file->second);
+    std::ifstream stream(path, std::ios::binary);
+    std::uint64_t total = 0;
+    const auto header = ReadAeFileHeader(stream, total);
+    if (!header || header->assetType != AssetKind::Animation || total == 0 ||
+        total > kMaximumAnimationAssetPayloadBytes) return {};
+    const auto prefix = std::min<std::size_t>(total, kCookedAnimationHeaderLimit);
+    std::vector<std::byte> bytes(prefix);
+    if (!stream.read(reinterpret_cast<char*>(bytes.data()), prefix)) return {};
+    if (IsCookedAnimationPayload(bytes)) return InspectCookedAnimationHeader(bytes, total);
+    bytes.resize(total);
+    if (!stream.read(reinterpret_cast<char*>(bytes.data() + prefix), total - prefix)) return {};
+    return InspectAnimationClipSummary(bytes);
 }
 
 bool LoadAnimationClipAsset(const std::filesystem::path& path, AnimationClipAsset& outClip) {
@@ -598,6 +623,7 @@ bool ParseAnimationClipPayload(const std::vector<std::byte>& payload, AnimationC
     if (payload.empty() || payload.size() > kMaximumAnimationAssetPayloadBytes) {
         return false;
     }
+    if (IsCookedAnimationPayload(payload)) return ParseCookedAnimationClipPayload(payload, outClip);
     try {
         const auto* first = reinterpret_cast<const char*>(payload.data());
         const Json document = Json::parse(first, first + payload.size());

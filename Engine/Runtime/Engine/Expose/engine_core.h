@@ -36,6 +36,7 @@
 #include "i_asset_importer.h"
 #include "i_asset_import_queue.h"
 #include "i_asset_manager.h"
+#include "animation_playback_cache.h"
 #include "i_derived_artifact_cache.h"
 #include "i_file_system.h"
 #include "i_hot_reload.h"
@@ -1168,7 +1169,7 @@ private:
     /// Clips the animation objects play, by asset guid. Declared after m_assetManager so the handles
     /// release before the manager is destroyed; clips no object references any more are dropped
     /// each frame.
-    std::unordered_map<std::uint64_t, Asset::AssetHandle<Asset::AnimationClipAsset>> m_animationClips;
+    Asset::AnimationPlaybackCache m_animationClips;
     /// The Motion Montages MontageSequencers play, by asset guid; reread when the file changes (the
     /// Motion Montage Editor saves while the game runs in the editor).
     struct MontageCacheEntry final {

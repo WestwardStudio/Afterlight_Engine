@@ -520,14 +520,17 @@ std::optional<GltfAnimationSource> ParseGltfAnimationSource(std::string_view jso
     } catch (const nlohmann::json::exception&) {
         return std::nullopt;
     }
-    if (!document.is_object()) {
-        return std::nullopt;
-    }
+    return ParseGltfAnimationDocument(document, buffer, 0);
+}
+
+std::optional<GltfAnimationSource> ParseGltfAnimationDocument(
+    const nlohmann::json& document, const std::vector<std::byte>& buffer, std::size_t animationIndex) {
+    if (!document.is_object()) return std::nullopt;
     const auto animationsIt = document.find("animations");
-    if (animationsIt == document.end() || !animationsIt->is_array() || animationsIt->empty()) {
+    if (animationsIt == document.end() || !animationsIt->is_array() || animationIndex >= animationsIt->size()) {
         return std::nullopt;
     }
-    const nlohmann::json& animation = animationsIt->at(0U);
+    const nlohmann::json& animation = animationsIt->at(animationIndex);
     if (!animation.is_object()) {
         return std::nullopt;
     }
@@ -548,7 +551,7 @@ std::optional<GltfAnimationSource> ParseGltfAnimationSource(std::string_view jso
     // a lip-sync-only export lands, so that alone is not an error - it becomes one below, when the
     // animation turns out to hold no weights channel either.
     const std::optional<GltfSkeleton> skeleton =
-        ParseGltfSkeleton(json, kMaximumSkeletonAssetJoints);
+        ParseGltfSkeletonDocument(document, kMaximumSkeletonAssetJoints);
     if (!skeleton.has_value() && document.contains("skins")) {
         return std::nullopt;
     }

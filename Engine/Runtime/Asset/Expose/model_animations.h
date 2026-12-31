@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,21 @@ struct ModelAnimationEntry final {
 /// `sourceStamp` records which version of the model's source the takes came from (0: unknown).
 [[nodiscard]] bool SaveModelAnimations(const std::filesystem::path& model, const std::vector<AnimationClipAsset>& clips,
                                           std::uint64_t sourceStamp = 0U);
+
+/// Preserve the editor's source revision marker for generated, lossless binary takes.
+[[nodiscard]] std::uint64_t ModelTakeStamp(std::filesystem::file_time_type time) noexcept;
+[[nodiscard]] bool SaveImportedModelAnimations(const std::filesystem::path& model,
+                                                const std::vector<AnimationClipAsset>& clips,
+                                                std::uint64_t sourceStamp);
+/// Shared FBX take naming for the background editor worker and the registry importer.
+[[nodiscard]] bool IsGenericTakeName(std::string_view name);
+[[nodiscard]] std::vector<AnimationClipAsset> SelectFbxTakes(std::vector<AnimationClipAsset> raw,
+                                                            const std::string& stem, bool embedded);
+
+/// Writes into a fresh cook stage. Reads and converts one take at a time, preserving geometry,
+/// names, duration, source stamp and model#take reference paths. Invalid takes fail the cook.
+[[nodiscard]] bool CookModelAnimations(const std::filesystem::path& source,
+                                       const std::filesystem::path& destination);
 
 /// The stamp the takes were saved with (0 when there are none or it was not given).
 [[nodiscard]] std::uint64_t ReadModelAnimationStamp(const std::filesystem::path& model);

@@ -98,6 +98,13 @@ bool PoseSkeletonAtTime(const Asset::AnimationClipAsset& clip, double timeSecond
 [[nodiscard]] Core::TransformPose SampleAnimationClipAsset(const Asset::AnimationClipAsset& clip,
                                                                 double timeSeconds) noexcept;
 
+/// True only when each bone can use the track at the same index, without a name map.
+[[nodiscard]] bool AnimationTracksMatchSkeleton(const Asset::AnimationClipAsset& clip,
+                                                const Skeleton3DComponent& skeleton) noexcept;
+/// Samples editable keys or compact rotation keys with the same spherical interpolation.
+[[nodiscard]] Core::TransformPose SampleAnimationBoneTrack(const Asset::AnimationAssetBoneTrack& track,
+                                                           double timeSeconds) noexcept;
+
 /// One track's pose at `timeSeconds`: linear position and scale, spherical rotation, clamped to the
 /// first and last sample. `samples` must not be empty.
 [[nodiscard]] Core::TransformPose SampleAnimationTrack(const std::vector<Asset::AnimationAssetSample>& samples,

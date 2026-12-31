@@ -353,7 +353,7 @@ public:
             if (!track) return result;
             const auto conformed = PlanConformedPlaybackFor(*clip,*m_skeleton);
             const auto at = [&](double time) {
-                const auto p = conformed.Position(rootName,SampleAnimationTrack(track->samples,time).position,{});
+                const auto p = conformed.Position(rootName,SampleAnimationBoneTrack(*track,time).position,{});
                 return Math::Vector2{p.x,p.z};
             };
             auto& warp = result.warp;
@@ -990,13 +990,16 @@ private:
             result.pose = Channels{SampleAnimationClipAsset(*clip, time)};
             return result;
         }
-        const auto& tracks = TracksOf(*clip);
+        const auto* tracks = AnimationTracksMatchSkeleton(*clip, *m_skeleton) ? nullptr : &TracksOf(*clip);
+        const auto trackFor = [&](std::size_t bone) {
+            return tracks ? FindTrackForBone(*tracks, m_skeleton->bones[bone].name) : &clip->bones[bone];
+        };
         const Retarget::ConformedPlayback conformed = PlanConformedPlaybackFor(*clip, *m_skeleton);
         Channels pose(m_skeleton->bones.size());
         for (std::size_t bone = 0U; bone < pose.size(); ++bone) {
             const SkeletonBone& rest = m_skeleton->bones[bone];
-            const auto* track = FindTrackForBone(tracks, rest.name);
-            pose[bone] = track != nullptr ? SampleAnimationTrack(track->samples, time)
+            const auto* track = trackFor(bone);
+            pose[bone] = track != nullptr ? SampleAnimationBoneTrack(*track, time)
                                           : Pose{rest.localPosition, rest.localRotation, rest.localScale};
             if (track != nullptr) {
                 pose[bone].position = conformed.Position(rest.name, pose[bone].position, rest.localPosition);
@@ -1007,11 +1010,10 @@ private:
         // this step - across a loop's wrap too - is handed up to be mixed like the pose.
         if (m_mixer.rootMotion != AnimationRootMotionMode::Off && m_mixer.animatePosition) {
             if (const std::optional<std::size_t> root = ResolveRootMotionBone(*m_skeleton, *clip, m_mixer.rootMotionBone)) {
-                if (const auto* rootTrack = FindTrackForBone(tracks, m_skeleton->bones[*root].name); rootTrack != nullptr) {
-                    const auto& samples = rootTrack->samples;
+                if (const auto* rootTrack = trackFor(*root); rootTrack != nullptr) {
                     const std::string& rootName = m_skeleton->bones[*root].name;
                     const auto at = [&](const double t) {
-                        return conformed.Position(rootName, SampleAnimationTrack(samples, t).position, Math::Vector3{});
+                        return conformed.Position(rootName, SampleAnimationBoneTrack(*rootTrack, t).position, Math::Vector3{});
                     };
                     const Math::Vector3 first = at(0.0);
                     Math::Vector3 travel = at(time) - at(before);

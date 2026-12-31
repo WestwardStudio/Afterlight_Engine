@@ -12,6 +12,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <map>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -345,12 +347,14 @@ private:
     [[nodiscard]] AssetGuid ResolveImage(const std::size_t imageIndex,
                                                const TextureAssetColorSpace colorSpace,
                                                const TextureUsage usage, const char* slotName) {
-        const auto cached = m_textureByImage.find(imageIndex);
+        // The same image can be color data in one slot and a linear normal map in another.
+        const auto key = std::make_tuple(imageIndex, colorSpace, usage);
+        const auto cached = m_textureByImage.find(key);
         if (cached != m_textureByImage.end()) {
             return cached->second;
         }
         AssetGuid guid = ImportImage(imageIndex, colorSpace, usage, slotName);
-        m_textureByImage.emplace(imageIndex, guid);
+        m_textureByImage.emplace(key, guid);
         return guid;
     }
 
@@ -443,7 +447,7 @@ private:
     std::filesystem::path m_destinationPath;
     IAssetDatabase& m_assetDatabase;
     ModelTextureImportOptions m_options;
-    std::unordered_map<std::size_t, AssetGuid> m_textureByImage;
+    std::map<std::tuple<std::size_t, TextureAssetColorSpace, TextureUsage>, AssetGuid> m_textureByImage;
     std::vector<std::string> m_usedMaterialStems;
     std::vector<std::string> m_usedTextureStems;
 };

@@ -1,8 +1,13 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 
+#include "model_import_batch.h"
+#include "model_animations.h"
 #include "gltf_importer.h"
 #include "gltf_skeleton.h"
+#include "gltf_animation_converter.h"
+#include "skeleton_asset.h"
+#include <unordered_set>
 
 #include <algorithm>
 #include <cctype>
@@ -490,10 +495,34 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
                 mesh.surfaces[surfaceIndex].materialSlot = slot->second;
             }
         }
-        return Detail::PublishAssetAtomically(destinationPath, kGltfImporterName, kGltfTemporarySuffix,
-                                                 [&mesh](const std::filesystem::path& temporaryPath) {
-                                                     return SaveMeshAsset(mesh, temporaryPath);
-                                                 });
+        if (!Detail::PublishAssetAtomically(destinationPath, kGltfImporterName, kGltfTemporarySuffix,
+                [&mesh](const auto& temporaryPath) { return SaveMeshAsset(mesh, temporaryPath); })) return false;
+
+        const auto animations = document.find("animations");
+        if (animations == document.end()) return true;
+        if (!animations->is_array()) return false;
+        SkeletonAsset skeleton;
+        if (const auto skin = ParseGltfSkeletonDocument(document, kMaximumSkeletonAssetJoints)) {
+            skeleton = MakeSkeletonAsset(*skin, "skin");
+        }
+        std::unordered_set<std::string> names;
+        std::vector<AnimationClipAsset> clips;
+        for (std::size_t i = 0; i < animations->size(); ++i) {
+            const auto take = ParseGltfAnimationDocument(document, buffer, i);
+            AnimationClipAsset clip;
+            if (!take || !ConvertGltfAnimation(*take, skeleton, clip)) {
+                AE_ERROR("GltfImporter: could not convert animation {} of {}", i, sourcePath.string());
+                return false;
+            }
+            for (auto& ch : clip.clipId) {
+                if (ch == '/' || ch == '\\' || ch == '#') ch = '_';
+            }
+            const auto base = clip.clipId;
+            for (unsigned n = 2; !names.insert(clip.clipId).second; ++n) clip.clipId = base + "_" + std::to_string(n);
+            clips.push_back(std::move(clip));
+        }
+        return clips.empty() || SaveImportedModelAnimations(destinationPath, clips,
+            ModelTakeStamp(std::filesystem::last_write_time(sourcePath)));
     } catch (const std::bad_alloc&) {
         return false;
     }
@@ -502,10 +531,13 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
 } // namespace
 
 void RegisterGltfImporter(IAssetImporter& importer) {
+    const auto import = [](const auto& source, const auto& destination, auto& db, const auto& settings) {
+        return Detail::ImportModelBatch(source, destination, db, settings, &ImportGltfSource);
+    };
     // Database-aware: the importer publishes the primitive's material and its textures beside the
     // model and needs their GUIDs before it writes the .asset that references them.
-    importer.RegisterDatabaseAwareImporter("gltf", &ImportGltfSource);
-    importer.RegisterDatabaseAwareImporter("glb", &ImportGltfSource);
+    importer.RegisterDatabaseAwareImporter("gltf", import);
+    importer.RegisterDatabaseAwareImporter("glb", import);
 }
 
 } // namespace AE::Asset

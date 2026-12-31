@@ -852,11 +852,10 @@ std::optional<GltfSkeleton> ReadFbxSkeleton(const std::span<const std::byte> sou
     return ReadFbxSkeletonFromScene(scene.get(), maximumJoints, overflow, outDroppedBones);
 }
 
-std::vector<AnimationClipAsset> ReadFbxAnimations(const std::span<const std::byte> source,
-                                                        const std::size_t maximumBones) {
+static std::vector<AnimationClipAsset> ReadFbxAnimationsFromScene(const ufbx_scene* scene,
+                                                                  const std::size_t maximumBones) {
     std::vector<AnimationClipAsset> clips;
     try {
-        const ScenePtr scene = LoadScene(source, false, true);
         if (!scene) {
             return clips;
         }
@@ -974,6 +973,12 @@ std::vector<AnimationClipAsset> ReadFbxAnimations(const std::span<const std::byt
         clips.clear();
     }
     return clips;
+}
+
+std::vector<AnimationClipAsset> ReadFbxAnimations(const std::span<const std::byte> source,
+                                                        const std::size_t maximumBones) {
+    const ScenePtr scene = LoadScene(source, false, true);
+    return ReadFbxAnimationsFromScene(scene.get(), maximumBones);
 }
 
 namespace {
@@ -1187,7 +1192,7 @@ std::optional<std::vector<FbxMaterial>> ReadFbxMaterials(const std::span<const s
 bool ExtractFbxImportBundle(const std::span<const std::byte> source, FbxSceneImportBundle& outBundle,
                                const std::size_t maximumJoints) {
     outBundle = FbxSceneImportBundle{};
-    const ScenePtr scene = LoadScene(source, /*geometry=*/true, /*animation=*/false);
+    const ScenePtr scene = LoadScene(source, /*geometry=*/true, /*animation=*/true);
     if (!scene) {
         return false;
     }
@@ -1195,6 +1200,9 @@ bool ExtractFbxImportBundle(const std::span<const std::byte> source, FbxSceneImp
     if (!ConvertFbxMeshFromScene(scene.get(), bundle.mergedMesh, &bundle.surfaceRanges, maximumJoints,
                                     kAllFbxMeshes)) {
         return false;
+    }
+    if (scene->anim_stacks.count != 0) {
+        bundle.animations = ReadFbxAnimationsFromScene(scene.get(), kMaximumAnimationAssetBones);
     }
     bundle.materials = ReadFbxMaterialsFromScene(scene.get());
     if (!bundle.materials.has_value()) {

@@ -370,7 +370,7 @@ public:
           m_row(row) {}
 
     prism::Vec2 measure(prism::Vec2) override { return m_desired = constrain(m_size); }
-    void setTexturePath(const std::filesystem::path& path) { m_texturePath = path; }
+    void setThumbnailPath(const std::filesystem::path& path) { m_thumbnailPath = path; }
     void setSelected(const bool selected) {
         if (selected != m_selected) {
             m_selected = selected;
@@ -421,18 +421,27 @@ public:
         record.thumbnailW = m_previewW;
         record.thumbnailH = m_previewH;
         record.thumbnailScale = m_previewScale;
-        if (!m_texturePath.empty()) {
+        if (!m_thumbnailPath.empty()) {
             const auto clip = c.clip();
             if (r.x + r.w < clip.x - 1 || r.y + r.h < clip.y - 1 ||
                 r.x > clip.x + clip.w + 1 || r.y > clip.y + clip.h + 1) return;
             // The editor cache owns the pixels for the duration of painting.
             // PRISM copies them to the DrawList before this call returns.
-            const auto image = m_owner.m_editor.GetTextureThumbnail(m_texturePath);
-            if (image.pixels) {
-                record.thumbnail = image.pixels->data();
-                record.thumbnailW = image.width;
-                record.thumbnailH = image.height;
-                record.thumbnailScale = 1.0F;
+            if (m_type == ItemType::Animation) {
+                if (const auto* icon = m_owner.m_editor.GetAnimationIcon(m_owner.m_contentRoot / m_thumbnailPath)) {
+                    record.thumbnail = icon->sharedPixels->data();
+                    record.thumbnailW = icon->width;
+                    record.thumbnailH = icon->height;
+                    record.thumbnailScale = 1.0F;
+                }
+            } else {
+                const auto image = m_owner.m_editor.GetTextureThumbnail(m_thumbnailPath);
+                if (image.pixels) {
+                    record.thumbnail = image.pixels->data();
+                    record.thumbnailW = image.width;
+                    record.thumbnailH = image.height;
+                    record.thumbnailScale = 1.0F;
+                }
             }
         }
         prism::paintAssetTile(c, r, record, m_selected, m_hot);
@@ -496,7 +505,7 @@ private:
     bool m_hot = false;
     bool m_pressed = false;
     prism::Vec2 m_pressPos{0.0F, 0.0F};
-    std::filesystem::path m_texturePath;
+    std::filesystem::path m_thumbnailPath;
     const std::uint32_t* m_preview = nullptr;
     int m_previewW = 0;
     int m_previewH = 0;
@@ -1103,8 +1112,9 @@ void EditorAssetTable::RebuildItems() {
         if (m_editor.m_animationIconGeneration != m_iconGenerationShown && now - m_iconGenerationAt > std::chrono::milliseconds(300)) {
             m_iconGenerationShown = m_editor.m_animationIconGeneration;
             m_iconGenerationAt = now;
+            m_itemsHost->invalidate();
         }
-        Hash(h, m_iconGenerationShown);
+
     }
     Hash(h, m_editor.m_materialThumbnailGeneration);
     Hash(h, m_editor.m_meshThumbnailGeneration);   // a model finishing its import redraws its tile
@@ -1387,8 +1397,8 @@ void EditorAssetTable::BuildTiles(const Asset::ProjectFileSnapshot& snapshot) {
             }
         }
         auto tile = prism::make<Tile>(*this, i, DisplayName(entry), type, selected, pixels, pw, ph, scale, size, rows);
-        if (!rows && type == ItemType::Texture) {
-            tile->setTexturePath(entry.relativePath);
+        if (!rows && (type == ItemType::Texture || type == ItemType::Animation)) {
+            tile->setThumbnailPath(entry.relativePath);
         }
         std::string tooltip = entry.relativePath.filename().string() + "\nType: " + m_facts[n].type;
         if (type == ItemType::Folder) {
@@ -1695,7 +1705,7 @@ void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) 
                                                                   : static_cast<std::size_t>(found - snapshot.entries.begin());
         auto tile = prism::make<Tile>(*this, index, DisplayName(entry), type, true, pixels, pw, ph, scale,
                                       prism::Vec2(160.0F, 198.0F), false);
-        if (type == ItemType::Texture) tile->setTexturePath(entry.relativePath);
+        if (type == ItemType::Texture || type == ItemType::Animation) tile->setThumbnailPath(entry.relativePath);
         preview->add(tile, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Top});
         const ContentFileFacts disk = m_editor.GetContentFileFacts(snapshot.contentRoot, entry, snapshot.refreshGeneration);
         for (const std::string& line : {std::string("Type: ") + Editor::GetAssetTableItemTypeLabel(type),
@@ -2900,26 +2910,9 @@ const EditorAssetTable::Preview* EditorAssetTable::PreviewFor(
             texture = m_editor.GetVfxThumbnail(entry.relativePath);
             renderTarget = false;
             break;
-        case ItemType::Animation: {
-            // A clip's icon is drawn on the CPU already: copied as it is (again when it is redrawn).
-            // The content root kept from the last listing: a snapshot copy per tile would cost a
-            // whole project listing for each of thousands of clips.
-            const std::filesystem::path absolute = m_contentRoot / entry.relativePath;
-            const Editor::AnimationIcon* const icon = m_editor.GetAnimationIcon(absolute);
-            if (icon == nullptr) {
-                return nullptr;
-            }
-            Preview& preview = m_previews[entry.relativePath.generic_string()];
-            const std::uint64_t generation = icon->serial | (std::uint64_t{1} << 63U);
-            if (preview.generation != generation || preview.pixels.empty()) {
-                preview.pixels = icon->pixels;
-                preview.width = icon->width;
-                preview.height = icon->height;
-                preview.texture = 0U;
-                preview.generation = generation;
-            }
-            return &preview;
-        }
+        case ItemType::Animation:
+            // Visible tiles request their own icon at paint time, like texture thumbnails.
+            return nullptr;
         case ItemType::Entity:
         case ItemType::Prefab:
             // An entity's own look: its models and primitives through the thumbnail's camera.

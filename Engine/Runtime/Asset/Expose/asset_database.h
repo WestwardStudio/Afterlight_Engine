@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <span>
 
 #include "i_asset_database.h"
 
@@ -45,6 +47,10 @@ public:
     bool Save(const std::filesystem::path& path) override;
 
     [[nodiscard]] AssetGuid Register(const std::filesystem::path& assetPath) override;
+    [[nodiscard]] AssetGuid FindRegisteredGuid(const std::filesystem::path& path) const;
+    /// Validate and reserve new identities before publishing. The callback must not reenter the
+    /// database. On failure it must restore the previous files before returning false.
+    bool CommitImport(std::span<const AssetRecord> records, const std::function<bool()>& publish);
     bool Relocate(AssetGuid guid, const std::filesystem::path& newPath) override;
     [[nodiscard]] std::filesystem::path Resolve(AssetGuid guid) const override;
     [[nodiscard]] bool HasGuid(AssetGuid guid) const override;

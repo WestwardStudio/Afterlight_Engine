@@ -2,6 +2,7 @@
 
 
 #include "asset_manager.h"
+#include "animation_playback_cache.h"
 
 #include <algorithm>
 #include <atomic>
@@ -485,6 +486,41 @@ TEST_F(AssetManagerTest, LoadCompletion_PublishesAssetLoadCompletedEvent) {
     EXPECT_TRUE(receivedSuccess.load());
 
     std::filesystem::remove(path);
+}
+
+TEST(AnimationPlaybackCacheTest, PlaybackPinsSurviveBlendsAndReleaseAfterIdleEvenInSmallLibraries) {
+    Threading::ThreadPool pool{2};
+    Events::EventSystem events;
+    AssetDatabase db;
+    AssetManager manager(pool, events);
+    std::atomic_int loads{0};
+    manager.RegisterLoader<AnimationClipAsset>(
+        [&](const auto&, auto&) { ++loads; return true; },
+        [](const auto& clip) { return AssetResidentBytes(clip); });
+    manager.SetResidentBudget(1024 * 1024);
+    AnimationPlaybackCache cache;
+    const auto from = db.Register("fade-source.acast");
+    const auto to = db.Register("fade-target.acast");
+    const auto idle = db.Register("idle.acast");
+    for (auto id : {from, to, idle}) {
+        cache.Resolve(id, manager, db);
+        auto handle = manager.Load<AnimationClipAsset>(id, db);
+        ASSERT_TRUE(WaitForTerminalState(handle));
+        ASSERT_NE(cache.Resolve(id, manager, db), nullptr);
+    }
+    for (int frame = 0; frame < 90; ++frame) {
+        cache.Keep(from);
+        for (int i = 0; i < 32; ++i) ASSERT_NE(cache.Resolve(to, manager, db), nullptr);
+        cache.EndFrame();
+        manager.CollectGarbage();
+    }
+    EXPECT_EQ(loads.load(), 3);
+    EXPECT_EQ(manager.GetLoadedAssetCount(), 2U);
+    EXPECT_EQ(manager.GetLoadState(from), AssetLoadState::Loaded);
+    EXPECT_EQ(manager.GetLoadState(idle), AssetLoadState::NotLoaded);
+    for (int frame = 0; frame < 60; ++frame) cache.EndFrame();
+    manager.CollectGarbage();
+    EXPECT_EQ(manager.GetResidentBytes(), 0U);
 }
 
 } // namespace
