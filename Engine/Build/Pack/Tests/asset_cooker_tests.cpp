@@ -10,6 +10,7 @@
 #include "mesh_asset.h"
 #include "model_animations.h"
 #include "animation_clip_asset.h"
+#include "animation_clip_compression.h"
 #include "texture_asset.h"
 #include "texture_compression.h"
 #include "ae_file_envelope.h"
@@ -67,6 +68,34 @@ TEST_F(AssetCookerTest, CopiedAuthoringCatalogCooksWithOriginalProjectStillAvail
     ASSERT_TRUE(shipped.RootPaths(output));
     EXPECT_EQ(shipped.Resolve(guid), std::filesystem::canonical(output / "content/hero.asset"));
     EXPECT_TRUE(std::filesystem::is_regular_file(root / "content/hero.asset"));
+}
+
+TEST_F(AssetCookerTest, CooksLooseClipWithoutChangingSourceOrGuid) {
+    const auto path = std::filesystem::path("content/move.acast");
+    Asset::AnimationClipAsset clip;
+    clip.clipId = "motion";
+    clip.durationSeconds = 1;
+    clip.events = {{0.15, "step"}};
+    clip.samples = {{0, {}}, {1, {}}};
+    ASSERT_TRUE(Asset::SaveAnimationClipAsset(clip, root / path));
+    Asset::AssetDatabase db;
+    ASSERT_TRUE(db.Load(root / ".aeassetdb"));
+    const auto id = db.Register(path);
+    ASSERT_TRUE(db.Save());
+    const auto result = CookProjectAssets(root / "game.aeproject", output, CookTarget::Android);
+    ASSERT_TRUE(result.success) << result.message;
+    const auto source = Asset::ReadAeFile(root / path);
+    ASSERT_TRUE(source);
+    EXPECT_FALSE(Asset::IsCookedAnimationPayload(source->second));
+    Asset::AssetDatabase shipped;
+    ASSERT_TRUE(shipped.Load(output / ".aeassetdb") && shipped.RootPaths(output));
+    const auto binary = Asset::ReadAeFile(shipped.Resolve(id));
+    ASSERT_TRUE(binary);
+    EXPECT_TRUE(Asset::IsCookedAnimationPayload(binary->second));
+    Asset::AnimationClipAsset runtime;
+    ASSERT_TRUE(Asset::LoadAnimationClipForPlayback(shipped.Resolve(id), runtime));
+    EXPECT_EQ(runtime.events, clip.events);
+    EXPECT_EQ(runtime.samples, clip.samples);
 }
 
 TEST_F(AssetCookerTest, RegisteredDerivedModelAndNamedTakeSurviveSourceRemoval) {

@@ -243,8 +243,8 @@ namespace {
         DrawClipIcon(canvas, clip);
         icon.width = kIconW;
         icon.height = kIconH;
-        icon.pixels.assign(canvas.pixels(), canvas.pixels() + static_cast<std::size_t>(kIconW) * static_cast<std::size_t>(kIconH));
-        icon.sharedPixels = std::make_shared<const std::vector<std::uint32_t>>(icon.pixels);
+        icon.sharedPixels = std::make_shared<const std::vector<std::uint32_t>>(
+            canvas.pixels(), canvas.pixels() + static_cast<std::size_t>(kIconW) * static_cast<std::size_t>(kIconH));
         icon.durationSeconds = clip.durationSeconds;
         std::size_t frames = 0U;
         for (const Asset::AnimationAssetBoneTrack& track : clip.bones) {
@@ -297,13 +297,12 @@ constexpr std::uint32_t kCacheVersion = 4U;
         h != kIconH) {
         return false;
     }
-    out.pixels.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
-    in.read(reinterpret_cast<char*>(out.pixels.data()), static_cast<std::streamsize>(out.pixels.size() * sizeof(std::uint32_t)));
+    auto pixels = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    in.read(reinterpret_cast<char*>(pixels->data()), static_cast<std::streamsize>(pixels->size() * sizeof(std::uint32_t)));
     if (!in) {
-        out.pixels.clear();
         return false;
     }
-    out.sharedPixels = std::make_shared<const std::vector<std::uint32_t>>(out.pixels);
+    out.sharedPixels = std::move(pixels);
     out.written = written;
     out.width = w;
     out.height = h;
@@ -314,7 +313,7 @@ constexpr std::uint32_t kCacheVersion = 4U;
 }
 
 void WriteCache(const std::filesystem::path& file, const Editor::AnimationIcon& icon) {
-    if (icon.pixels.empty() || file.empty()) {
+    if (!icon.sharedPixels || file.empty()) {
         return;
     }
     std::error_code error;
@@ -342,7 +341,7 @@ void WriteCache(const std::filesystem::path& file, const Editor::AnimationIcon& 
         out.write(reinterpret_cast<const char*>(&duration), sizeof(duration));
         out.write(reinterpret_cast<const char*>(&frames), sizeof(frames));
         out.write(reinterpret_cast<const char*>(&bones), sizeof(bones));
-        out.write(reinterpret_cast<const char*>(icon.pixels.data()), static_cast<std::streamsize>(icon.pixels.size() * sizeof(std::uint32_t)));
+        out.write(reinterpret_cast<const char*>(icon.sharedPixels->data()), static_cast<std::streamsize>(icon.sharedPixels->size() * sizeof(std::uint32_t)));
     }
     std::filesystem::rename(temporary, file, error);
 }
@@ -411,7 +410,7 @@ const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::pat
     if (found != m_animationIcons.end() && found->second.written == written) {
         TouchAnimationIconLru(key);
         const auto refreshed = m_animationIcons.find(key);
-        return refreshed != m_animationIcons.end() && !refreshed->second.pixels.empty()
+        return refreshed != m_animationIcons.end() && refreshed->second.sharedPixels
                    ? &refreshed->second
                    : nullptr;
     }
@@ -445,7 +444,7 @@ const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::pat
                     if (cancellation.IsCancellationRequested()) {
                         return;
                     }
-                    if (!payload->pixels.empty()) {
+                    if (payload->sharedPixels) {
                         progress.Report(EditorLoadStage::Processing, 0.85F, "Drawing animation icon");
                         WriteCache(cacheFile, *payload);
                     }
@@ -487,7 +486,7 @@ const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::pat
     }
 
     // A changed file keeps its last picture until the new one is ready.
-    if (found != m_animationIcons.end() && !found->second.pixels.empty()) {
+    if (found != m_animationIcons.end() && found->second.sharedPixels) {
         TouchAnimationIconLru(key);
         const auto refreshed = m_animationIcons.find(key);
         return refreshed != m_animationIcons.end() ? &refreshed->second : nullptr;
@@ -521,7 +520,7 @@ const Editor::AnimationIcon* Editor::GetAnimationIconNow(const std::filesystem::
     WriteCache(CacheFile(m_animationIconCacheDir, key), stored);
     TouchAnimationIconLru(key);
     const auto refreshed = m_animationIcons.find(key);
-    return refreshed != m_animationIcons.end() && !refreshed->second.pixels.empty() ? &refreshed->second : nullptr;
+    return refreshed != m_animationIcons.end() && refreshed->second.sharedPixels ? &refreshed->second : nullptr;
 }
 
 } // namespace AE::Editor

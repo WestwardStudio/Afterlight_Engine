@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "model_animations.h"
+#include "animation_clip_compression.h"
 #include "motion_montage_asset.h"
 #include "asset_cooker.h"
 #include <algorithm>
@@ -167,14 +168,14 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
             return Asset::CompileMaterialGraphToGlsl(graph).ok;
         }
     }
-    auto envelope = Asset::ReadAeFile(path);
+    const auto envelope = Asset::ReadAeFileHeader(path);
     if (!envelope) return false;
     const auto expectedKind = Asset::ExpectedAssetKindForPath(path);
     if (!expectedKind.has_value() || !Asset::IsCookableNativeEnvelopeExtension(extension) ||
-        *expectedKind != envelope->first.assetType) {
+        *expectedKind != envelope->assetType) {
         return false;
     }
-    switch (envelope->first.assetType) {
+    switch (envelope->assetType) {
     case Asset::AssetKind::Texture: { Asset::TextureAsset v; return Asset::LoadTextureAsset(path,v); }
     case Asset::AssetKind::Mesh: {
         Asset::MeshAsset v;
@@ -245,7 +246,9 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
         return Asset::LoadPoseTakedownAsset(path,v);
     }
     case Asset::AssetKind::PoseSchema: {
-        const auto& bytes = envelope->second;
+        const auto file = Asset::ReadAeFile(path);
+        if (!file || file->first.assetType != envelope->assetType) return false;
+        const auto& bytes = file->second;
         try {
             const Json document = Json::parse(reinterpret_cast<const char*>(bytes.data()),
                 reinterpret_cast<const char*>(bytes.data()) + bytes.size());
@@ -273,7 +276,9 @@ bool Validate(const std::filesystem::path& path, Asset::AssetDatabase& db, const
     }
     case Asset::AssetKind::Scene:
     case Asset::AssetKind::Prefab: {
-        const auto& bytes = envelope->second;
+        const auto file = Asset::ReadAeFile(path);
+        if (!file || file->first.assetType != envelope->assetType) return false;
+        const auto& bytes = file->second;
         const auto json = Json::parse(reinterpret_cast<const char*>(bytes.data()),
             reinterpret_cast<const char*>(bytes.data()) + bytes.size());
         CheckJsonGuids(json,db);
@@ -450,10 +455,20 @@ AssetCookResult CookProjectAssets(const std::filesystem::path& projectFile,
             std::filesystem::create_directories(dest.parent_path());
             const auto extension = Extension(source);
             if (Asset::IsCookableRuntimeExtension(extension) && !Validate(source,db,contentPrefix)) throw std::runtime_error("Corrupt native content: " + source.string());
-            const auto cookedEnvelope = poseSidecars.contains(relative) ? std::nullopt : Asset::ReadAeFile(source);
-            if (cookedEnvelope && cookedEnvelope->first.assetType == Asset::AssetKind::Texture)
+            const auto header = poseSidecars.contains(relative) ? std::nullopt : Asset::ReadAeFileHeader(source);
+            if (header && header->assetType == Asset::AssetKind::Texture) {
                 CookTexture(source,dest,textureSizeLimit);
-            else std::filesystem::copy_file(source,dest);
+            } else if (header && header->assetType == Asset::AssetKind::Animation) {
+                Asset::AnimationClipAsset clip;
+                std::vector<std::byte> bytes;
+                if (!Asset::LoadAnimationClipAsset(source, clip) ||
+                    !Asset::SerializeCookedAnimationClipPayload(clip, bytes) ||
+                    !Asset::WriteAeFile(dest, Asset::AssetKind::Animation, bytes))
+                    throw std::runtime_error("Cannot cook animation: " + source.string());
+            } else if (header && header->assetType == Asset::AssetKind::Mesh) {
+                if (!Asset::CookModelAnimations(source, dest))
+                    throw std::runtime_error("Cannot cook model takes: " + source.string());
+            } else std::filesystem::copy_file(source,dest);
             result.sourceBytes += std::filesystem::file_size(source);
             result.cookedBytes += std::filesystem::file_size(dest);
             ++result.fileCount;

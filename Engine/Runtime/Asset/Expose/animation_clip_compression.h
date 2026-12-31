@@ -11,6 +11,20 @@
 
 namespace AE::Asset {
 
+/// Lossless cooked payload. Authoring keeps the JSON schema. Tool reads expand constant
+/// channels, playback may store their rotation keys separately. Times always stay binary64.
+inline constexpr std::size_t kCookedAnimationHeaderLimit = 52U + kMaximumAnimationAssetIdentifierBytes;
+[[nodiscard]] bool HasConstantPositionAndScale(std::span<const AnimationAssetSample> samples) noexcept;
+[[nodiscard]] bool IsCookedAnimationPayload(std::span<const std::byte> data) noexcept;
+[[nodiscard]] AnimationClipSummary InspectCookedAnimationHeader(std::span<const std::byte> prefix,
+                                                                 std::size_t total);
+[[nodiscard]] bool SerializeCookedAnimationClipPayload(const AnimationClipAsset& clip, std::vector<std::byte>& out);
+[[nodiscard]] bool ParseCookedAnimationClipPayload(const std::vector<std::byte>& bytes, AnimationClipAsset& out);
+
+/// Restore editable samples once when a playback-only clip is explicitly saved.
+[[nodiscard]] AnimationClipAsset ExpandAnimationRotationKeys(const AnimationClipAsset& clip);
+[[nodiscard]] bool HasAnimationRotationKeys(const AnimationClipAsset& clip) noexcept;
+
 /// Error tolerances for `AnimationClipCompression`. Every field is the TOTAL bound the
 /// compressed clip is designed to honour against the uncompressed samples, measured the same way
 /// `MeasureAnimationCompressionError` measures it: worst-case over probe times, position and
@@ -83,6 +97,9 @@ struct CompressedAnimationClip final {
     std::vector<AnimationAssetEvent> events;
     std::vector<AnimationAssetRestBone> rest;
 
+    // Auxiliary channels are lossless. Dropping one changes the meaning of a composite clip.
+    std::vector<AnimationAssetBoneTrack> objects{};
+    std::vector<AnimationAssetMorphTrack> morphWeights{};
     [[nodiscard]] bool operator==(const CompressedAnimationClip&) const = default;
 };
 

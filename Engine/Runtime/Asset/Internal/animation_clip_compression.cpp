@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -577,6 +578,52 @@ struct TrackReductionBudget final {
 // Public surface
 // ---------------------------------------------------------------------------
 
+bool HasAnimationRotationKeys(const AnimationClipAsset& clip) noexcept {
+    return std::ranges::any_of(clip.bones, [](const auto& track) { return !track.rotationKeys.empty(); });
+}
+
+AnimationClipAsset ExpandAnimationRotationKeys(const AnimationClipAsset& clip) {
+    auto editable = clip;
+    for (auto& track : editable.bones) {
+        if (track.rotationKeys.empty() || track.samples.empty()) continue;
+        auto pose = track.samples.front().pose;
+        track.samples.clear();
+        track.samples.reserve(track.rotationKeys.size());
+        for (const auto& key : track.rotationKeys) {
+            pose.rotation = key.rotation;
+            track.samples.push_back({key.timeSeconds, pose});
+        }
+        track.rotationKeys.clear();
+    }
+    return editable;
+}
+
+bool LoadAnimationClipForPlayback(const std::filesystem::path& path, AnimationClipAsset& outClip) {
+    AnimationClipAsset clip;
+    if (!LoadAnimationClipAsset(path, clip)) return false;
+    for (auto& track : clip.bones) {
+        if (track.samples.size() < 4 || !HasConstantPositionAndScale(track.samples)) continue;
+        track.rotationKeys.reserve(track.samples.size());
+        for (const auto& key : track.samples) track.rotationKeys.push_back({key.timeSeconds, key.pose.rotation});
+        std::vector<AnimationAssetSample>{track.samples.front()}.swap(track.samples);
+    }
+    outClip = std::move(clip);
+    return true;
+}
+
+bool HasConstantPositionAndScale(std::span<const AnimationAssetSample> samples) noexcept {
+    if (samples.size() < 2) return false;
+    const auto equal = [](const Math::Vector3& a, const Math::Vector3& b) {
+        return std::bit_cast<std::uint32_t>(a.x) == std::bit_cast<std::uint32_t>(b.x) &&
+               std::bit_cast<std::uint32_t>(a.y) == std::bit_cast<std::uint32_t>(b.y) &&
+               std::bit_cast<std::uint32_t>(a.z) == std::bit_cast<std::uint32_t>(b.z);
+    };
+    const auto& first = samples.front().pose;
+    return std::ranges::all_of(samples.subspan(1), [&](const auto& key) {
+        return equal(key.pose.position, first.position) && equal(key.pose.scale, first.scale);
+    });
+}
+
 std::size_t CompressedAnimationTrack::KeyStrideBytes() const noexcept {
     const std::size_t positionBytes = ComponentBytes(positionComponentBits);
     const std::size_t scaleBytes = ComponentBytes(scaleComponentBits);
@@ -681,12 +728,16 @@ bool CompressAnimationClipAsset(const AnimationClipAsset& clip,
     if (!IsAnimationClipAssetValid(clip) || !IsAnimationCompressionSettingsValid(settings)) {
         return false;
     }
+    if (HasAnimationRotationKeys(clip))
+        return CompressAnimationClipAsset(ExpandAnimationRotationKeys(clip), settings, outCompressed);
     CompressedAnimationClip compressed;
     compressed.clipId = clip.clipId;
     compressed.durationSeconds = clip.durationSeconds;
     compressed.conformed = clip.conformed;
     compressed.events = clip.events;
     compressed.rest = clip.rest;
+    compressed.objects = clip.objects;
+    compressed.morphWeights = clip.morphWeights;
     if (!CompressTrack({}, clip.samples, settings, clip.durationSeconds, compressed.object)) {
         return false;
     }
@@ -783,6 +834,8 @@ bool TryDecompressAnimationClipAsset(const CompressedAnimationClip& compressed,
     clip.conformed = compressed.conformed;
     clip.events = compressed.events;
     clip.rest = compressed.rest;
+    clip.objects = compressed.objects;
+    clip.morphWeights = compressed.morphWeights;
     const auto decodeTrack = [&compressed](const CompressedAnimationTrack& track,
                                            std::vector<AnimationAssetSample>& outSamples) {
         const std::size_t keyCount = track.KeyCount();
@@ -882,6 +935,9 @@ std::size_t GetAnimationClipAssetSampleByteSize(const AnimationClipAsset& clip) 
     for (const AnimationAssetBoneTrack& track : clip.bones) {
         total += track.samples.size() * kSampleBytes;
     }
+    for (const auto& track : clip.objects) total += track.samples.size() * kSampleBytes;
+    for (const auto& track : clip.morphWeights)
+        for (const auto& key : track.samples) total += sizeof(double) + key.weights.size() * sizeof(float);
     return total;
 }
 
@@ -889,6 +945,11 @@ std::size_t GetCompressedAnimationClipByteSize(const CompressedAnimationClip& cl
     std::size_t total = clip.object.keyData.size();
     for (const CompressedAnimationTrack& track : clip.bones) {
         total += track.keyData.size();
+    }
+    for (const auto& track : clip.objects) total += track.samples.size() * sizeof(AnimationAssetSample);
+    for (const auto& track : clip.morphWeights) {
+        total += track.samples.size() * sizeof(AnimationAssetMorphWeightSample);
+        for (const auto& key : track.samples) total += key.weights.size() * sizeof(float);
     }
     total += clip.events.size() * (sizeof(double) + sizeof(std::string));
     total += clip.rest.size() * (sizeof(AnimationAssetRestBone));

@@ -232,6 +232,7 @@ struct FbxSceneImportBundle final {
     std::vector<FbxMeshPart> parts;
     bool hierarchyKnown = false;
     std::vector<FbxHierarchyEntry> hierarchy;
+    std::vector<AnimationClipAsset> animations;
 };
 
 /// Parses `source` once with ufbx and extracts merged mesh, materials, skeleton (if skinned),

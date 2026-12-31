@@ -1,8 +1,14 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "asset_import_queue.h"
+#include "ae_file_envelope.h"
+#include "asset_database.h"
+#include "material_asset.h"
+#include "mesh_asset.h"
+#include "model_animations.h"
 
 #include <algorithm>
+#include <cctype>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -53,6 +59,35 @@ namespace {
             std::error_code existsError;
             if (!std::filesystem::is_regular_file(hierarchyPath, existsError)) {
                 return false;
+            }
+        }
+    }
+
+    // A model cache hit must not hide a missing native dependency. Validate the
+    // shared catalog identities and companion headers without decoding texture pixels.
+    std::string sourceExtension = request.sourcePath.extension().string();
+    std::transform(sourceExtension.begin(), sourceExtension.end(), sourceExtension.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (sourceExtension == ".fbx" || sourceExtension == ".gltf" || sourceExtension == ".glb") {
+        const auto header = ReadAeFileHeader(request.destinationPath);
+        if (!header || header->assetType != AssetKind::Mesh) return false;
+        MeshAsset mesh;
+        if (!LoadMeshAsset(request.destinationPath, mesh)) return false;
+        for (const auto materialGuid : mesh.materialGuids) {
+            MaterialAsset material;
+            if (!LoadMaterialAsset(assetDatabase.Resolve(materialGuid), material)) return false;
+            for (const auto textureGuid : {material.albedoTexture, material.normalTexture,
+                    material.aoTexture, material.metallicRoughnessTexture, material.emissiveTexture,
+                    material.metallicTexture, material.roughnessTexture, material.heightTexture}) {
+                if (textureGuid == kInvalidAssetGuid) continue;
+                const auto texture = ReadAeFileHeader(assetDatabase.Resolve(textureGuid));
+                if (!texture || texture->assetType != AssetKind::Texture) return false;
+            }
+        }
+        if (const auto* concrete = dynamic_cast<const AssetDatabase*>(&assetDatabase)) {
+            for (const auto& take : ListModelAnimations(request.destinationPath)) {
+                if (concrete->FindRegisteredGuid(MakeEmbeddedClipPath(request.destinationPath, take.name)) ==
+                    kInvalidAssetGuid) return false;
             }
         }
     }

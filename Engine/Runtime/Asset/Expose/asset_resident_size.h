@@ -20,7 +20,7 @@ inline std::size_t AssetResidentBytes(const TextureAsset& v) {
 }
 inline std::size_t AssetResidentBytes(const MeshAsset& v) {
     auto n = sizeof(v) + AssetCapacityBytes(v.vertices) + AssetCapacityBytes(v.indices)
-        + AssetCapacityBytes(v.skinningInfluences) + AssetCapacityBytes(v.joints)
+        + AssetCapacityBytes(v.skinningInfluences) + AssetCapacityBytes(v.joints) + AssetCapacityBytes(v.authoredJointRest)
         + AssetCapacityBytes(v.materialGuids) + AssetCapacityBytes(v.surfaces)
         + AssetCapacityBytes(v.morphTargets) + AssetCapacityBytes(v.defaultMorphWeights);
     for (const auto& j : v.joints) n += j.name.capacity() + 1;
@@ -36,10 +36,12 @@ inline std::size_t AssetResidentBytes(const AudioAsset& v) {
 }
 inline std::size_t AssetResidentBytes(const AnimationClipAsset& v) {
     auto n = sizeof(v) + v.clipId.capacity() + 1 + AssetCapacityBytes(v.samples)
-        + AssetCapacityBytes(v.events) + AssetCapacityBytes(v.bones)
+        + AssetCapacityBytes(v.events) + AssetCapacityBytes(v.bones) + AssetCapacityBytes(v.objects)
         + AssetCapacityBytes(v.rest) + AssetCapacityBytes(v.morphWeights);
     for (const auto& e : v.events) n += e.eventId.capacity() + 1;
-    for (const auto& b : v.bones) n += b.bone.capacity() + 1 + AssetCapacityBytes(b.samples);
+    for (const auto& b : v.bones)
+        n += b.bone.capacity() + 1 + AssetCapacityBytes(b.samples) + AssetCapacityBytes(b.rotationKeys);
+    for (const auto& b : v.objects) n += b.bone.capacity() + 1 + AssetCapacityBytes(b.samples);
     for (const auto& b : v.rest) n += b.bone.capacity() + 1;
     for (const auto& t : v.morphWeights) {
         n += t.node.capacity() + 1 + AssetCapacityBytes(t.samples);

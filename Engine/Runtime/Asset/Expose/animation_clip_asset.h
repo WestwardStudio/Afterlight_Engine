@@ -46,11 +46,21 @@ struct AnimationAssetEvent final {
     [[nodiscard]] bool operator==(const AnimationAssetEvent&) const noexcept = default;
 };
 
+/// Lossless playback specialization for bones whose position and scale never change.
+struct AnimationRotationKey final {
+    double timeSeconds = 0;
+    Math::Quaternion rotation;
+    [[nodiscard]] bool operator==(const AnimationRotationKey&) const noexcept = default;
+};
+
 /// One bone's motion: its local pose (relative to its parent bone, in the engine's metres and +Y
 /// up) over time. Matched to a skeleton by name, so a clip plays on any skeleton with those bones.
 struct AnimationAssetBoneTrack final {
     std::string bone;
     std::vector<AnimationAssetSample> samples;
+    /// Playback loader only. When present, samples contains the first pose with the common
+    /// position and scale. All rotation times (including the first) are in rotationKeys.
+    std::vector<AnimationRotationKey> rotationKeys{};
     [[nodiscard]] bool operator==(const AnimationAssetBoneTrack&) const noexcept = default;
 };
 
@@ -119,13 +129,16 @@ struct AnimationClipAsset final {
 /// Validates the bounded serialized animation payload without performing runtime sampling.
 [[nodiscard]] bool IsAnimationClipAssetValid(const AnimationClipAsset& clip) noexcept;
 
-/// Loads a `.acast` envelope: the `ae-animation-v3` JSON payload (v2 plus the rest skeleton and
+/// Loads a cooked binary animation or a JSON envelope: v4 (morph weights), v3 (v2 plus the rest skeleton and
 /// the conformed flag), the `ae-animation-v2` one, or the older `ae-animation-v1` (an object track
 /// with no bones). Saving writes v3 only when the clip has a rest skeleton or is conformed, so a
 /// clip with neither is byte-for-byte what it always was.
 /// Output is published only after envelope, schema, bounds, and finite-pose validation succeed.
 [[nodiscard]] bool LoadAnimationClipAsset(const std::filesystem::path& path,
                                               AnimationClipAsset& outClip);
+
+/// Used by registered runtime and plugin loaders. Tool loads keep ordinary editable samples.
+[[nodiscard]] bool LoadAnimationClipForPlayback(const std::filesystem::path& path, AnimationClipAsset& outClip);
 
 /// Saves a validated animation clip as an AssetKind::Animation envelope.
 [[nodiscard]] bool SaveAnimationClipAsset(const AnimationClipAsset& clip,
@@ -147,7 +160,8 @@ struct AnimationClipSummary final {
     std::size_t morphTrackCount = 0U;
 };
 
-/// Inspects a serialized clip payload via streaming SAX without allocating DOM nodes or keyframe arrays.
+/// Reads a cooked metadata prefix or scans JSON via SAX. A summary does not certify key data
+/// integrity. Use LoadAnimationClipAsset to validate all keys and the cooked checksum.
 [[nodiscard]] AnimationClipSummary InspectAnimationClipSummary(std::span<const std::byte> payload);
 /// Inspects a `.acast` file or `<model>.asset#<take>` path without parsing keyframe curves.
 [[nodiscard]] AnimationClipSummary InspectAnimationClipFileSummary(const std::filesystem::path& path);

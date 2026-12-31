@@ -267,23 +267,6 @@ bool Editor::IsRiggedModelSource(const std::filesystem::path& relativeSource) co
 }
 
 namespace {
-
-[[nodiscard]] bool IsGenericTakeName(const std::string_view name) noexcept {
-    std::string clean;
-    clean.reserve(name.size());
-    for (const char c : name) {
-        if (c != ' ' && c != '_' && c != '-' && c != '|' && c != ':') {
-            clean.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        }
-    }
-    return clean == "take001" || clean == "take1" || clean == "take" ||
-           clean == "defaulttake" || clean == "baseanimation" || clean == "scene" ||
-           clean == "mixamocom" || clean == "armature" || clean == "unnamed";
-}
-
-} // namespace
-
-namespace {
 /// A loose take an earlier import reduced (its original is in the project's animation backup):
 /// it is written again from its source, every frame as the source has it.
 [[nodiscard]] bool WasReducedEarlier(const std::filesystem::path& contentRoot, const std::filesystem::path& clip) {
@@ -363,8 +346,7 @@ struct ExtractedModelAnimations final {
 
     // The version of the import is part of the stamp: takes kept by an earlier import (when they
     // were reduced as they came in) are taken again from the source, every frame as it has them.
-    constexpr std::uint64_t kTakesImportVersion = 0x7A00000000000000ULL;
-    const auto stamp = static_cast<std::uint64_t>(sourceTime.time_since_epoch().count()) ^ kTakesImportVersion;
+    const auto stamp = Asset::ModelTakeStamp(sourceTime);
     if (keepInModel) {
         std::error_code modelError;
         if (!std::filesystem::is_regular_file(importedModel, modelError)) {
@@ -402,31 +384,7 @@ struct ExtractedModelAnimations final {
         }
     }
     const std::string stem = absoluteSource.stem().string();
-    const std::string prefix = stem + "_";
-    const std::filesystem::path primaryDestination =
-        absoluteSource.parent_path() / (stem + ".acast");
-    const std::filesystem::file_time_type existingPrimary = std::filesystem::last_write_time(primaryDestination, error);
-    if (!keepInModel && !error && existingPrimary >= sourceTime) {
-        return result; // fast-path: primary clip already imported since FBX last changed
-    }
-    error.clear();
-    for (const std::filesystem::directory_entry& entry :
-         std::filesystem::directory_iterator(absoluteSource.parent_path(), error)) {
-        if (keepInModel) {
-            break;
-        }
-        if (!entry.is_regular_file() || (entry.path().extension() != ".acast" && entry.path().extension() != ".acast")) {
-            continue;
-        }
-        const std::string entryStem = entry.path().stem().string();
-        if (entryStem == stem || entryStem.starts_with(prefix)) {
-            std::error_code entryErr;
-            const auto entryTime = std::filesystem::last_write_time(entry.path(), entryErr);
-            if (!entryErr && entryTime >= sourceTime) {
-                return result; // fast-path: multi-take clip already imported since FBX last changed
-            }
-        }
-    }
+    // A loose clip with the same prefix cannot establish that every take was published.
     error.clear();
     std::ifstream file(absoluteSource, std::ios::binary);
     const std::uintmax_t size = std::filesystem::file_size(absoluteSource, error);
@@ -437,81 +395,17 @@ struct ExtractedModelAnimations final {
     if (size > 0U && !file.read(bytes.data(), static_cast<std::streamsize>(size))) {
         return result;
     }
-    const std::vector<Asset::AnimationClipAsset> rawTakes =
-        Asset::ReadFbxAnimations(std::as_bytes(std::span<const char>(bytes)), Asset::kMaximumAnimationAssetBones);
-
-    // Suppress generic exporter takes (e.g. "Take 001") if named takes exist in the FBX.
-    // If only generic takes exist ("Take 001" + "mixamo.com"), keep only one, the first that moves,
-    // to avoid duplicate files.
-    std::vector<Asset::AnimationClipAsset> takes;
-    bool hasNonGeneric = false;
-    for (const auto& take : rawTakes) {
-        const std::size_t bar = take.clipId.find_last_of('|');
-        const std::string id = bar == std::string::npos ? take.clipId : take.clipId.substr(bar + 1U);
-        if (!IsGenericTakeName(id)) {
-            hasNonGeneric = true;
-            break;
-        }
-    }
-    for (const auto& take : rawTakes) {
-        const std::size_t bar = take.clipId.find_last_of('|');
-        const std::string id = bar == std::string::npos ? take.clipId : take.clipId.substr(bar + 1U);
-        if (hasNonGeneric && !IsGenericTakeName(id)) {
-            takes.push_back(take); // generic "Take 001" beside named takes is redundant
-        }
-    }
-    if (takes.empty() && !rawTakes.empty()) {
-        const auto moving = std::ranges::find_if(rawTakes, [](const Asset::AnimationClipAsset& take) {
-            return take.durationSeconds > 0.0 &&
-                   (!take.samples.empty() ||
-                    std::ranges::any_of(take.bones, [](const Asset::AnimationAssetBoneTrack& bone) {
-                        return !bone.samples.empty();
-                    }));
-        });
-        takes.push_back(moving != rawTakes.end() ? *moving : rawTakes.front());
-    }
-
+    auto takes = Asset::SelectFbxTakes(
+        Asset::ReadFbxAnimations(std::as_bytes(std::span<const char>(bytes)), Asset::kMaximumAnimationAssetBones),
+        stem, keepInModel);
+    if (takes.empty()) return result;
     if (keepInModel) {
-        std::vector<Asset::AnimationClipAsset> kept;
-        std::vector<std::string> names;
-        for (Asset::AnimationClipAsset clip : takes) {
-            const std::size_t bar = clip.clipId.find_last_of('|');
-            std::string take = bar == std::string::npos ? clip.clipId : clip.clipId.substr(bar + 1U);
-            if (takes.size() == 1U || IsGenericTakeName(take)) {
-                take = stem;
-            }
-            for (char& character : take) {
-                const bool keep = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
-                                  (character >= '0' && character <= '9') || character == '-' || character == '_' || character == ' ';
-                character = keep ? character : '_';
-            }
-            if (std::ranges::find(names, take) != names.end()) {
-                continue;
-            }
-            clip.clipId = take;
-            names.push_back(take);
-            kept.push_back(std::move(clip));
-        }
-        if (!Asset::SaveModelAnimations(importedModel, kept, stamp)) {
+        if (!Asset::SaveImportedModelAnimations(importedModel, takes, stamp)) {
             AE_WARNING("Editor: could not keep the animations of {} in its model", absoluteSource.string());
             return result;
         }
-        result.embeddedTakes = std::move(names);
+        for (const auto& clip : takes) result.embeddedTakes.push_back(clip.clipId);
         return result;
-    }
-
-    // Clean up any stale duplicate take001 files that might have been created previously
-    {
-        const std::filesystem::path p1 = absoluteSource.parent_path() / "take001.acast";
-        const std::filesystem::path p2 = absoluteSource.parent_path() / "Take 001.acast";
-        const std::filesystem::path p3 = absoluteSource.parent_path() / (absoluteSource.stem().string() + "_Take 001.acast");
-        const std::filesystem::path p4 = absoluteSource.parent_path() / (absoluteSource.stem().string() + "_take001.acast");
-        for (const auto& stale : {p1, p2, p3, p4}) {
-            std::error_code rmErr;
-            if (std::filesystem::exists(stale, rmErr)) {
-                std::filesystem::remove(stale, rmErr);
-            }
-        }
     }
 
     // The animation is named after its file, everywhere: one take is "<FBX>.acast"; several are
@@ -523,7 +417,7 @@ struct ExtractedModelAnimations final {
         }
         const std::size_t bar = clipId.find_last_of('|');
         const std::string take = bar == std::string::npos ? clipId : clipId.substr(bar + 1U);
-        if (IsGenericTakeName(take)) {
+        if (Asset::IsGenericTakeName(take)) {
             return absoluteSource.parent_path() / (absoluteSource.stem().string() + ".acast");
         }
         std::string safe;
@@ -536,7 +430,7 @@ struct ExtractedModelAnimations final {
         return absoluteSource.parent_path() / (absoluteSource.stem().string() + "_" + safe + ".acast");
     };
     std::vector<std::filesystem::path> allDestinations;
-    for (Asset::AnimationClipAsset clip : takes) {
+    for (auto& clip : takes) {
         const std::filesystem::path destination = clipPath(clip.clipId);
         clip.clipId = destination.stem().string();
         const std::filesystem::file_time_type existing = std::filesystem::last_write_time(destination, error);
@@ -552,7 +446,7 @@ struct ExtractedModelAnimations final {
             AE_WARNING("Editor: could not write animation {}", destination.string());
         }
     }
-    {
+    if (allDestinations.size() == takes.size()) {
         std::lock_guard<std::mutex> lock(s_importedAnimCacheMutex);
         s_importedAnimCache[cacheKey] = CachedAnimationImport{sourceTime, std::move(allDestinations)};
     }
@@ -560,8 +454,8 @@ struct ExtractedModelAnimations final {
 }
 
 [[nodiscard]] std::vector<std::filesystem::path> RegisterExtractedModelAnimations(
-    Asset::IAssetDatabase& database, const std::filesystem::path& absoluteSource,
-    const std::filesystem::path& contentRoot, const std::filesystem::path& importedModel, const bool keepInModel,
+    Asset::IAssetDatabase& database, const std::filesystem::path&,
+    const std::filesystem::path&, const std::filesystem::path& importedModel, const bool keepInModel,
     const std::vector<std::string>& embeddedTakes, const std::vector<std::filesystem::path>& writtenLooseFiles,
     const bool saveDatabase) {
     std::vector<std::filesystem::path> written;
@@ -569,31 +463,10 @@ struct ExtractedModelAnimations final {
         if (embeddedTakes.empty()) {
             return written;
         }
-        const std::string stem = absoluteSource.stem().string();
-        const std::filesystem::path backup = contentRoot.parent_path() / ".aecache" / "animation-backup" / "moved-into-models";
+        // Existing loose clips can be authored and referenced independently.
         for (const std::string& take : embeddedTakes) {
-            const std::filesystem::path embedded = Asset::MakeEmbeddedClipPath(importedModel, take);
-            const std::string looseStem = take == stem ? stem : stem + "_" + take;
-            std::filesystem::path loose = absoluteSource.parent_path() / (looseStem + ".acast");
-            std::error_code looseError;
-            if (!std::filesystem::is_regular_file(loose, looseError)) {
-                loose = absoluteSource.parent_path() / (looseStem + ".acast");
-                looseError.clear();
-            }
-            if (std::filesystem::is_regular_file(loose, looseError)) {
-                const Asset::AssetGuid guid = database.Register(loose);
-                static_cast<void>(database.Relocate(guid, embedded));
-                std::filesystem::create_directories(backup, looseError);
-                std::filesystem::rename(loose, backup / loose.filename(), looseError);
-                if (looseError) {
-                    looseError.clear();
-                    std::filesystem::copy_file(loose, backup / loose.filename(),
-                                               std::filesystem::copy_options::overwrite_existing, looseError);
-                    std::filesystem::remove(loose, looseError);
-                }
-            } else {
-                static_cast<void>(database.Register(embedded));
-            }
+            const auto embedded = Asset::MakeEmbeddedClipPath(importedModel, take);
+            if (database.Register(embedded) == Asset::kInvalidAssetGuid) continue;
             written.push_back(embedded);
         }
         if (saveDatabase) {
@@ -1613,6 +1486,9 @@ Asset::AssetGuid Editor::RegisterImportedModelArtifacts(const std::filesystem::p
         return Asset::kInvalidAssetGuid;
     }
     const Asset::AssetGuid meshGuid = database.Register(importedModel);
+    for (const auto& take : Asset::ListModelAnimations(importedModel)) {
+        static_cast<void>(database.Register(Asset::MakeEmbeddedClipPath(importedModel, take.name)));
+    }
     const std::filesystem::path directory = importedModel.parent_path();
     std::filesystem::directory_iterator it(directory, error);
     if (error) {

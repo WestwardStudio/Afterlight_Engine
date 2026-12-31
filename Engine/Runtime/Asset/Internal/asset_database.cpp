@@ -334,6 +334,39 @@ AssetGuid AssetDatabase::Register(const std::filesystem::path& assetPath) {
     return guid;
 }
 
+AssetGuid AssetDatabase::FindRegisteredGuid(const std::filesystem::path& path) const {
+    const std::lock_guard<std::mutex> lock(m_impl->mutex);
+    const auto key = AssetPathIdentityKey(NormalizeAssetPathIdentity(path, m_impl->authoringRoot));
+    const auto it = m_impl->pathToGuid.find(key);
+    return it == m_impl->pathToGuid.end() ? kInvalidAssetGuid : it->second;
+}
+
+bool AssetDatabase::CommitImport(std::span<const AssetRecord> records, const std::function<bool()>& publish) {
+    const std::lock_guard<std::mutex> lock(m_impl->mutex);
+    // Stage only new identities. A concurrent rename or import must not silently change a
+    // material GUID between conversion and publication. No callback into the database here.
+    decltype(m_impl->pathToGuid) newPaths;
+    decltype(m_impl->guidToPath) newIds;
+    for (const auto& record : records) {
+        if (record.path.empty() || record.guid == kInvalidAssetGuid) return false;
+        const auto path = NormalizeAssetPathIdentity(record.path, m_impl->authoringRoot);
+        const auto key = AssetPathIdentityKey(path);
+        if (auto it = m_impl->pathToGuid.find(key); it != m_impl->pathToGuid.end()) {
+            if (it->second != record.guid) return false;
+            continue;
+        }
+        if (m_impl->guidToPath.contains(record.guid) || !newPaths.emplace(key, record.guid).second ||
+            !newIds.emplace(record.guid, path).second) return false;
+    }
+    m_impl->guidToPath.reserve(m_impl->guidToPath.size() + newIds.size());
+    m_impl->pathToGuid.reserve(m_impl->pathToGuid.size() + newPaths.size());
+    if (!publish()) return false;
+    m_impl->guidToPath.merge(newIds);
+    m_impl->pathToGuid.merge(newPaths);
+    return true;
+}
+
+
 bool AssetDatabase::Relocate(const AssetGuid guid, const std::filesystem::path& newPath) {
     const std::lock_guard<std::mutex> lock(m_impl->mutex);
     const auto record = m_impl->guidToPath.find(guid);

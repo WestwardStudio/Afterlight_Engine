@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
+#include "asset_type_registry.h"
+#include "model_import_batch.h"
+#include "model_animations.h"
 #include "fbx_importer.h"
 
 #include <algorithm>
@@ -74,8 +77,13 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                            const std::string& materialStem, const std::string_view materialName,
                            const std::string_view slotName, const TextureImportSettings& settings,
                            IAssetDatabase& assetDatabase, AssetGuid& slot) {
-    const std::filesystem::path texturePath =
-        destinationPath.parent_path() / (materialStem + "_" + std::string{slotName} + (".asset"));
+    const auto base = materialStem + "_" + std::string{slotName};
+    auto texturePath = destinationPath.parent_path() / (base + ".atext");
+    const auto legacy = destinationPath.parent_path() / (base + ".asset");
+    const auto original = Detail::ModelPublicationPath(legacy, assetDatabase);
+    if (std::filesystem::is_regular_file(original) && ExpectedAssetKindForPath(original) == AssetKind::Texture) {
+        texturePath = legacy;
+    }
     const auto publish = [&](const std::vector<std::byte>& bytes, const std::string_view describe) {
         if (!Detail::PublishEmbeddedTexture(texturePath, bytes, settings, kFbxImporterName, describe)) {
             return false;
@@ -251,6 +259,12 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
         return false;
     }
 
+    if (!bundle.animations.empty()) {
+        const auto clips = SelectFbxTakes(std::move(bundle.animations), sourceStem, true);
+        if (!SaveImportedModelAnimations(destinationPath, clips, ModelTakeStamp(std::filesystem::last_write_time(sourcePath))))
+            return false;
+    }
+
     // The mesh already owns its skinning and named joints. Do not create or overwrite a
     // separate skeleton here: existing .arig references remain untouched, and Retarget
     // can read the embedded rig when no explicitly authored sibling exists.
@@ -323,6 +337,7 @@ merged model still draws it",
             }
         }
     }
+    if (!allPartsPublished && !bundle.parts.empty()) return false;
     // The file's own object hierarchy (`Geo` > `Soldier_head`, `Soldier_body`), written beside the model so a scene is
     // built from what the DCC tool authored instead of from a shape the engine makes up. Written only when
     // every part it names exists; otherwise the stale one, if any, goes.
@@ -351,6 +366,7 @@ merged model still draws it",
                                                })) {
             AE_WARNING("FbxImporter: the object hierarchy of \"{}\" could not be written; scenes fall back to the mesh list",
                         sourcePath.string());
+            return false;
         }
     } else {
         std::error_code removeError;
@@ -362,7 +378,10 @@ merged model still draws it",
 } // namespace
 
 void RegisterFbxImporter(IAssetImporter& importer) {
-    importer.RegisterDatabaseAwareImporter("fbx", &ImportFbxSource);
+    const auto import = [](const auto& source, const auto& destination, auto& db, const auto& settings) {
+        return Detail::ImportModelBatch(source, destination, db, settings, &ImportFbxSource);
+    };
+    importer.RegisterDatabaseAwareImporter("fbx", import);
 }
 
 } // namespace AE::Asset
