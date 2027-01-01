@@ -157,6 +157,7 @@ public:
         AeGraphStep step{};
         step.structSize = sizeof(step);
         step.playbackCapabilities = AE_GRAPH_PLAYBACK_RATE_ONLY | AE_GRAPH_PLAYBACK_CANCEL_PENDING;
+        if(context.supportsIdleTurn)step.playbackCapabilities |= AE_GRAPH_PLAYBACK_IDLE_TURN;
         step.deltaSeconds = context.deltaSeconds;
         step.playingClip = context.playingClip.value;
         step.playingTimeSeconds = context.playingTimeSeconds;
@@ -223,14 +224,17 @@ public:
             return std::nullopt;
         if (out.structSize >= offsetof(AeGraphPlayback, flags) + sizeof(out.flags)) {
             constexpr auto known = AE_GRAPH_PLAYBACK_RATE_ONLY | AE_GRAPH_PLAYBACK_POSE_SETTLE |
-                AE_GRAPH_PLAYBACK_PLANTED_SETTLE | AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING | AE_GRAPH_PLAYBACK_CANCEL_PENDING;
+                AE_GRAPH_PLAYBACK_PLANTED_SETTLE | AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING | AE_GRAPH_PLAYBACK_CANCEL_PENDING | AE_GRAPH_PLAYBACK_IDLE_TURN;
             if ((out.flags & ~known) != 0U) return std::nullopt;
             playback.rateOnly = (out.flags & AE_GRAPH_PLAYBACK_RATE_ONLY) != 0U;
             playback.poseSettle = (out.flags & AE_GRAPH_PLAYBACK_POSE_SETTLE) != 0U;
             playback.plantedSettle = (out.flags & AE_GRAPH_PLAYBACK_PLANTED_SETTLE) != 0U;
             playback.keepSettleFacing = (out.flags & AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING) != 0U;
             playback.cancelPending = (out.flags & AE_GRAPH_PLAYBACK_CANCEL_PENDING) != 0U;
-            if ((playback.cancelPending && (out.flags != AE_GRAPH_PLAYBACK_CANCEL_PENDING || !playback.clip.value)) ||
+            playback.idleTurn = (out.flags & AE_GRAPH_PLAYBACK_IDLE_TURN) != 0U;
+            if ((playback.idleTurn && (!context.supportsIdleTurn || playback.loop || playback.rateOnly ||
+                    playback.cancelPending || playback.plantedSettle || playback.keepSettleFacing || !playback.clip.value)) ||
+                (playback.cancelPending && (out.flags != AE_GRAPH_PLAYBACK_CANCEL_PENDING || !playback.clip.value)) ||
                 (playback.rateOnly && playback.poseSettle) ||
                 ((playback.plantedSettle || playback.keepSettleFacing) && !playback.poseSettle))
                 return std::nullopt;

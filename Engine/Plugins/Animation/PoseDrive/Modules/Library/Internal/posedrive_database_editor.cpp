@@ -1942,13 +1942,13 @@ void DatabaseEditor::EditMotionRules(std::vector<std::size_t> clips) {
         const auto condition=ParseRequirement(text);
         if (!condition.problem.empty()) continue;
         const auto& c=condition.condition;
-        if (c.parameter=="motion.phase" && c.min==c.max && c.min>=4.F && c.min<=6.F)
+        if (c.parameter=="motion.phase" && c.min==c.max && c.min>=4.F && c.min<=7.F)
             firstPhase=static_cast<int>(c.min)-3;
         else if (c.parameter=="motion.speed") firstSpeed=text.substr(eq+1);
         else if (c.parameter=="motion.entry") firstEntry=text.substr(eq+1);
         else if (c.parameter=="motion.angle") firstAngle=text.substr(eq+1);
     }
-    const auto phase=ae::Combo({"None / locomotion","Movement start","Movement stop","Moving pivot"},firstPhase);
+    const auto phase=ae::Combo({"None / locomotion","Movement start","Movement stop","Moving pivot","Turn in place"},firstPhase);
     const auto speed=ae::TextInput(firstSpeed,"Optional min..max m/s");
     const auto entry=ae::TextInput(firstEntry,"Optional start..end, e.g. 0..0.12");
     const auto angle=ae::TextInput(firstAngle,"Signed degrees, e.g. -180..-60");
@@ -1958,11 +1958,11 @@ void DatabaseEditor::EditMotionRules(std::vector<std::size_t> clips) {
     content.Add(ae::Label("Motion phase")); content.Add(phase);
     content.Add(ae::Label("Speed band (m/s, upper limit excluded)")); content.Add(speed);
     content.Add(ae::Label("Searchable entry window (clip seconds)")); content.Add(entry);
-    content.Add(ae::Label("Pivot angle (− left, + right)")); content.Add(angle);
+    content.Add(ae::Label("Signed turn angle (controller / authored facing)")); content.Add(angle);
     ae::ShowDialog("Motion Matching · Motion Rule",content,{{"Cancel",false,{}},
         {"Apply",true,Guard(weak_from_this(),[guids,phase,speed,entry,angle](DatabaseEditor& self) {
             const auto choice=phase.SelectedIndex();
-            if (choice<0 || choice>3) return;
+            if (choice<0 || choice>4) return;
             const auto selected=choice==0 ? 0 : choice+3;
             std::vector<std::string> rules;
             if (selected) rules.emplace_back("motion.phase="+std::to_string(selected));
@@ -1979,12 +1979,12 @@ void DatabaseEditor::EditMotionRules(std::vector<std::size_t> clips) {
                 self.SetStatus("Use an increasing nonnegative min..max band in the units shown.",true);
                 return;
             }
-            if (selected==6) {
+            if (selected==6 || selected==7) {
                 const std::string text="motion.angle="+angle.GetText();
                 const auto span=ParseRequirement(text);
                 if (!span.problem.empty() || span.condition.min< -180.F || span.condition.max>180.F ||
                     span.condition.max<=span.condition.min) {
-                    self.SetStatus("Use a signed pivot range, for example -180..-60 or 60..180.",true);
+                    self.SetStatus("Use a signed turn range, for example -180..-60 or 60..180.",true);
                     return;
                 }
                 rules.push_back(text);

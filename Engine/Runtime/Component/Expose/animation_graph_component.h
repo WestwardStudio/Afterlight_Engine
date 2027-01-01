@@ -520,6 +520,7 @@ struct AnimationExternalPlayback final {
     bool plantedSettle = false;
     bool keepSettleFacing = false;
     bool cancelPending = false;
+    bool idleTurn = false;
     [[nodiscard]] bool operator==(const AnimationExternalPlayback&) const = default;
 };
 
@@ -611,6 +612,12 @@ struct AnimationGraphNodeState final {
     bool externalPlantedSettle = false;
     float externalFadeElapsedSeconds = 0.0F;
     float externalFadeSeconds = 0.0F;
+    struct TurnRebase final {
+        std::size_t root = std::numeric_limits<std::size_t>::max();
+        Math::Quaternion rotation{};
+        [[nodiscard]] bool operator==(const TurnRebase&) const = default;
+    };
+    TurnRebase externalTurnRebase{}, externalFromTurnRebase{};
 
     AnimationLookAtSteeringState lookAtSteering;
     std::vector<AnimationStabilizedBoneState> stabilizedBones;

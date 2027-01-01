@@ -297,6 +297,7 @@ public:
                 state.externalPendingSeconds = 0.0F;
                 state.externalUnavailableClip = {};
                 state.externalFromClip = {};
+                state.externalTurnRebase={};state.externalFromTurnRebase={};
                 state.externalPlantedSettle = false;
                 state.blendAtSet = false;
                 state.externalFadeSeconds = 0.0F;
@@ -446,6 +447,8 @@ public:
             if (remaining > 0.0 && remaining <= .2) context.preloadClip = &preload;
         }
         if (m_liveOwner != kInvalidEntity) context.controllerMotion = m_controllerMotion;
+        context.supportsIdleTurn=m_skeleton && m_rigWorldRotation && context.controllerMotion &&
+            m_mixer.rootMotion!=AnimationRootMotionMode::ApplyToTarget && !m_skeleton->ragdollWeight;
         if (linked && m_controllerMotion && m_controllerMotion->grounded && m_liveOwner != kInvalidEntity) {
             context.publishTrajectory = [&](const auto& samples,const auto& past,std::uint32_t count,const auto& stages) {
                 const auto& motion=*m_controllerMotion;
@@ -464,9 +467,17 @@ public:
                 for (std::size_t i=0;i<floor.pastCount;++i) floor.past[i]={past[i].x,motion.floorY,past[i].z};
             };
         }
-        const auto sample = [&](Asset::AssetGuid clip, float speed, bool loop, double at) {
+        using TurnRebase=AnimationGraphNodeState::TurnRebase;
+        const auto applyRebase=[](Result& r,const TurnRebase& rebase){
+            if(r.pose && rebase.root<r.pose->size())
+                (*r.pose)[rebase.root].rotation=Math::Multiply(rebase.rotation,(*r.pose)[rebase.root].rotation);
+        };
+        const auto sample = [&](Asset::AssetGuid clip, float speed, bool loop, double at,
+                                const TurnRebase& rebase=TurnRebase{}) {
             bool started = true;
-            return PlayClip(clip, speed, loop, at, started, 0.0F, 0.0F, std::nullopt);
+            auto result=PlayClip(clip, speed, loop, at, started, 0.0F, 0.0F, std::nullopt);
+            applyRebase(result,rebase);
+            return result;
         };
         // Queue external requests until their asset is playable. A duplicate request
         // for the pending GUID does not reset its entry time or timeout.
@@ -480,6 +491,9 @@ public:
                     state.externalPending.reset();
                     state.externalPendingSeconds = 0.0F;
                 }
+            } else if (command->idleTurn && (!context.supportsIdleTurn || command->loop || command->rateOnly ||
+                                              command->plantedSettle || command->keepSettleFacing)) {
+                // Unsupported/ambiguous commands must never apply a second body yaw.
             } else if (command->rateOnly) {
                 if (state.externalPending && command->clip == state.externalPending->clip && command->speed >= 0.F)
                     state.externalPending->speed = command->speed;
@@ -503,7 +517,10 @@ public:
         std::optional<AnimationExternalPlayback> ready;
         if (state.externalPending) {
             const auto* incoming = assetFor(state.externalPending->clip);
-            if (!state.externalPending->clip.value || playable(incoming)) {
+            if (state.externalPending->idleTurn && !context.supportsIdleTurn) {
+                state.externalPending.reset();
+                state.externalPendingSeconds=0.F;
+            } else if (!state.externalPending->clip.value || playable(incoming)) {
                 ready = std::exchange(state.externalPending, std::nullopt);
                 state.externalPendingSeconds = 0.0F;
             } else {
@@ -525,34 +542,65 @@ public:
                 }
             } else {
                 const bool hadAnimation = state.externalStarted || state.externalClip.value != 0U;
+                TurnRebase nextRebase{};
+                if(next->idleTurn && context.supportsIdleTurn && !next->loop) {
+                    const auto* asset=assetFor(next->clip);
+                    if(playable(asset)) {
+                        // A pure yaw track may have no planar translation.
+                        // Prefer the configured root, otherwise a unique root.
+                        auto bone=ResolveRootMotionBone(*m_skeleton,*asset,m_mixer.rootMotionBone);
+                        if(!bone && m_mixer.rootMotionBone.empty()) {
+                            for(std::size_t i=0;i<m_skeleton->bones.size();++i)
+                                if(m_skeleton->bones[i].parentIndex<0) {
+                                    if(bone){bone.reset();break;}
+                                    bone=i;
+                                }
+                        }
+                        const auto first=sample(next->clip,next->speed,false,0.);
+                        const auto last=sample(next->clip,next->speed,false,asset->durationSeconds);
+                        if(bone && first.pose && last.pose) {
+                            std::size_t top1=0,top2=0;
+                            const auto a=SettledHeading(*first.pose,*bone,top1),b=SettledHeading(*last.pose,*bone,top2);
+                            if(a && b && top1==top2) {
+                                constexpr Math::Vector3 up{0,1,0};
+                                const float angle=std::atan2(Math::Dot(up,Math::Cross(*a,*b)),Math::Dot(*a,*b));
+                                const auto localUp=Math::RotateVector(InverseOrIdentity(*m_rigWorldRotation),up);
+                                if(Math::TryMakeAxisAngle(localUp,-angle,nextRebase.rotation))nextRebase.root=top1;
+                            }
+                        }
+                    }
+                }
                 Result showing;
                 if (hadAnimation && next->fadeSeconds > 0.0F &&
                     (next->poseSettle || state.externalFadeSeconds > 0.0F || state.inertialSeconds > 0.0F)) {
                     // A second switch must start from the visible composite, not
                     // the raw destination of the interrupted blend. Sample at the
                     // previous clocks without advancing either clip or firing events.
-                    showing = sample(state.externalClip, state.externalSpeed, state.externalLoop, state.externalTimeSeconds);
+                    showing = sample(state.externalClip, state.externalSpeed, state.externalLoop, state.externalTimeSeconds,state.externalTurnRebase);
                     if (state.inertialSeconds > 0.0F) {
                         ApplyInertial(state, showing, 0.0F);
                         if (state.externalPlantedSettle)
                             ApplyPlantedSettle(state, showing, state.externalFadeElapsedSeconds, state.fadeElapsedSeconds, sample);
                     } else if (state.externalFadeSeconds > 0.0F && state.externalFromClip.value != 0U) {
                         showing = Mix(sample(state.externalFromClip, state.externalFromSpeed, state.externalFromLoop,
-                                             state.externalFromTimeSeconds), showing,
+                                             state.externalFromTimeSeconds,state.externalFromTurnRebase), showing,
                                       state.externalFadeElapsedSeconds / state.externalFadeSeconds);
                     }
                 }
+                if (next->idleTurn) state.blendAtSet=false;
                 if (next->keepSettleFacing && showing.pose) CaptureSettleFacing(state, *showing.pose, next->fadeSeconds);
                 ClearInertial(state);
                 state.externalPlantedSettle = false;
                 if (showing.pose && next->clip.value != 0U) {
                     double at = std::max(0.0, next->timeSeconds);
                     bool started = true;
-                    const auto fresh = PlayClip(next->clip, next->speed, next->loop, at, started, 0.0F, 0.0F, std::nullopt);
+                    auto fresh = PlayClip(next->clip, next->speed, next->loop, at, started, 0.0F, 0.0F, std::nullopt);
+                    applyRebase(fresh,nextRebase);
                     CaptureInertial(state, showing, fresh, next->fadeSeconds);
                 }
                 if (hadAnimation && next->fadeSeconds > 0.0F && state.externalClip.value != 0U) {
                     state.externalFromClip = state.externalClip;
+                    state.externalFromTurnRebase=state.externalTurnRebase;
                     state.externalFromTimeSeconds = state.externalTimeSeconds;
                     state.timeSeconds = state.externalTimeSeconds;
                     state.fadeElapsedSeconds = deltaSeconds; // sample interval for this External handoff
@@ -567,6 +615,7 @@ public:
                     state.externalFromClip = {};
                 }
                 state.externalClip = next->clip;
+                state.externalTurnRebase=nextRebase;
                 state.externalTimeSeconds = std::max(0.0, next->timeSeconds);
                 state.externalSpeed = next->speed;
                 state.externalLoop = next->loop;
@@ -578,12 +627,14 @@ public:
         }
         Result current = PlayClip(state.externalClip, state.externalSpeed, state.externalLoop, state.externalTimeSeconds,
                                   state.externalStarted, deltaSeconds, weight, std::nullopt);
+        applyRebase(current,state.externalTurnRebase);
         if (state.externalFadeSeconds > 0.0F && state.externalFromClip.value != 0U) {
             state.externalFadeElapsedSeconds += deltaSeconds;
             const float progress = std::clamp(state.externalFadeElapsedSeconds / state.externalFadeSeconds, 0.0F, 1.0F);
-            const Result leaving = PlayClip(state.externalFromClip, state.externalFromSpeed, state.externalFromLoop,
+            Result leaving = PlayClip(state.externalFromClip, state.externalFromSpeed, state.externalFromLoop,
                                             state.externalFromTimeSeconds, state.externalFromStarted, deltaSeconds, 0.0F,
                                             std::nullopt);
+            applyRebase(leaving,state.externalFromTurnRebase);
             Result mixed = Mix(leaving, current, progress);
             if (state.inertialSeconds > 0.0F) {
                 // Only repair the visual pose. Preserve established root travel,

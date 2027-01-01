@@ -618,6 +618,39 @@ TEST_F(AnimationExternalNodeTest, CancelPendingPreservesActiveClockAndIgnoresSta
     EXPECT_EQ(state.externalClip.value,7U);
 }
 
+TEST_F(AnimationExternalNodeTest, IdleTurnRebasesAuthoredFinalYawWithoutRotatingController) {
+    // The controller has already yawed +90 degrees; the turn clip carries
+    // the same authored +90. Its final relative yaw must be zero.
+    Math::Quaternion quarter{};
+    ASSERT_TRUE(Math::TryMakeAxisAngle({0,1,0},1.57079632679F,quarter));
+    high.bones[0].samples.back().pose.rotation=quarter;
+    Register([](int step,const AnimationExternalContext& c)->std::optional<AnimationExternalPlayback>{
+        if(step==0) {
+            EXPECT_TRUE(c.supportsIdleTurn);
+            AnimationExternalPlayback cmd{Asset::AssetGuid{8},0.,1.F,false,0.F};
+            cmd.idleTurn=true;return cmd;
+        }
+        return std::nullopt;
+    });
+    CharacterAnimationMotion motion;
+    motion.source=Entity{1,1};motion.grounded=true;motion.braking=true;
+    motion.forward={-1,0,0};motion.right={0,0,-1};motion.seconds=.1F;
+    AnimationDriverComponent mixer;mixer.rootMotion=AnimationRootMotionMode::InPlace;mixer.rootMotionBone="Shoulder";
+    mixer.processCallback=AnimationProcessCallback::Physics;
+    const auto tick=[&]{
+        ++motion.sequence;
+        return StepControllerAnimationGraph(graph,clipFor,.1F,skeleton,mixer,Entity{1,1},{},nullptr,&motion,&quarter);
+    };
+    ASSERT_TRUE(tick());
+    const auto first=Math::RotateVector(skeleton.pose[0].rotation,{0,0,-1});
+    EXPECT_GT(first.x,.9F); // starts towards old world facing
+    for(int i=0;i<10;++i)ASSERT_TRUE(tick());
+    const auto final=Math::RotateVector(skeleton.pose[0].rotation,{0,0,-1});
+    EXPECT_NEAR(final.x,0.F,1.e-4F);EXPECT_NEAR(final.z,-1.F,1.e-4F);
+    EXPECT_EQ(graph.rootMotionDelta,Math::Vector3{});
+    EXPECT_EQ(motion.forward,(Math::Vector3{-1,0,0}));
+}
+
 TEST_F(AnimationExternalNodeTest, TailHintWarmsOnlyAndUsesActualPlaybackRate) {
     unsigned requested = 0;
     bool resident = false;

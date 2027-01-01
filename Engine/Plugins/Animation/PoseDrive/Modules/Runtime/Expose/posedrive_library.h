@@ -76,6 +76,11 @@ struct LibraryEntry final {
         std::uint32_t clip{}, tags{};
     };
     std::vector<LoopTravel> loops;
+    // Measured nonloop stationary turns. Sign is the schema root's facing
+    // delta, in degrees. No clip names or rig-specific mappings.
+    struct StationaryTurn { std::uint32_t clip{}; float degrees{}, endSeconds{}; };
+    std::vector<StationaryTurn> stationaryTurns;
+    std::vector<std::uint8_t> stationaryTurnMask;
     std::vector<std::uint8_t> playable;
     // Immutable normalized [min...,max...] per clip for large Float32 banks.
     // An empty table always uses the original exhaustive staged scan.

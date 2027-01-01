@@ -1784,6 +1784,102 @@ TEST(PoseDriveAutoMovement, SelectsStartAndStopWithoutGraphParametersAndFollowsD
     ASSERT_TRUE(done && done->clip == 10);
 }
 
+TEST(PoseDriveAutoMovement, GenuineIdleCyclesRotateEligibleAssetsOnlyAtHostWrap) {
+    SKIP_WITHOUT_RUST();
+    for(bool swing:{false,true}) {
+        AutoMovementFixture f;
+        auto a=MakeClip("a",0.F), b=MakeClip("b",0.F), c=MakeClip("c",0.F), walk=MakeClip("d",2.F);
+        auto schema=TrajectorySchema();
+        schema.channels.back().offsetsSeconds={.1F,.2F,.3F,.4F,.5F};
+        auto facing=schema.channels.back();facing.kind=ChannelKind::TrajectoryFacing;facing.id="facing";schema.channels.push_back(facing);
+        auto db=std::make_shared<PoseDatabase>();
+        ASSERT_TRUE(BuildPoseDatabase(schema,std::vector<BuildClip>{{a.get(),true,0,{}},{b.get(),true,0,{}},
+            {c.get(),true,0,{}},{walk.get(),true,0,{}}},BuildOptions{},*db).IsOk());
+        ASSERT_TRUE(f.library->Add("bank",db,std::vector<LibraryClip>{{"a",10},{"b",11},{"c",12},{"d",13}}).IsOk());
+        auto n=CreatePoseSearchNode({Text("database","bank"),Text("movement.input","Auto (Player Controller)"),
+            NodeSetting{"motion.context",SettingKind::Bool,1.F,{}},NodeSetting{"trajectory.swing",SettingKind::Bool,swing?1.F:0.F,{}},
+            Number("searchInterval",.1F)},f.library,{});
+        ASSERT_TRUE(n);
+        f.input.deltaSeconds=f.sample.seconds=1.F/60;f.sample.source=42;f.sample.grounded=true;f.sample.forward={0,0,-1};f.sample.right={1,0,0};
+        f.input.hasPlaybackStatus=true;f.input.playingDurationSeconds=3.;
+        auto initial=f.Step(*n,{},{});
+        ASSERT_TRUE(initial);ASSERT_LE(initial->clip,12U);
+        std::set<ClipGuid> visited{initial->clip};
+        int wraps=0,switches=0;
+        for(int frame=0;frame<720;++frame) {
+            auto next=f.input.playingTimeSeconds+f.input.deltaSeconds;
+            const bool wrapped=next>=3.;if(wrapped){next-=3.;++wraps;}
+            f.input.playingTimeSeconds=next;
+            const auto cmd=f.Step(*n,{},{});
+            if(cmd){EXPECT_TRUE(wrapped);EXPECT_FALSE(cmd->rateOnly||cmd->cancelPending);
+                EXPECT_LE(cmd->clip,12U);visited.insert(cmd->clip);++switches;}
+        }
+        EXPECT_GE(wraps,3);EXPECT_EQ(switches,wraps);EXPECT_EQ(visited.size(),3U);
+        std::optional<Playback> move;
+        for(int i=0;i<10 && !move;++i) {
+            f.input.playingTimeSeconds=std::fmod(f.input.playingTimeSeconds+f.input.deltaSeconds,3.);
+            move=f.Step(*n,{0,0,-2},{0,0,-2});
+        }
+        ASSERT_TRUE(move);EXPECT_EQ(move->clip,13U);
+    }
+}
+
+TEST(PoseDriveAutoMovement, StationaryControllerYawSelectsSignedTurnAndPlaysToSourceEnd) {
+    SKIP_WITHOUT_RUST();
+    for (bool swing:{false,true}) for(float side:{-1.F,1.F}) {
+        AutoMovementFixture f;
+        auto idle=MakeClip("a",0.F), left=MakeClip("b",0.F), right=MakeClip("c",0.F),
+            walk=MakeClip("d",2.F), jump=MakeClip("e",0.F);
+        const auto rotate=[](auto& clip,float degrees) {
+            const auto radians=degrees*std::numbers::pi_v<float>/360.F;
+            clip->bones.front().samples.back().pose.rotation={0,std::sin(radians),0,std::cos(radians)};
+        };
+        rotate(left,-90.F);rotate(right,90.F);rotate(jump,90.F);
+        auto mid=jump->bones.front().samples.front();mid.time=1.5;mid.pose.position.y+=3.F;
+        jump->bones.front().samples.insert(jump->bones.front().samples.begin()+1,mid);
+        auto schema=TrajectorySchema();
+        schema.channels.back().offsetsSeconds={.1F,.2F,.3F,.4F,.5F};
+        auto face=schema.channels.back();face.kind=ChannelKind::TrajectoryFacing;face.id="facing";schema.channels.push_back(face);
+        FeatureChannel root;root.id="velocity";root.kind=ChannelKind::RootVelocity;schema.channels.push_back(root);
+        auto db=std::make_shared<PoseDatabase>();
+        ASSERT_TRUE(BuildPoseDatabase(schema,std::vector<BuildClip>{{idle.get(),true,0,{}},{left.get(),false,0,{}},
+            {right.get(),false,0,{}},{walk.get(),true,0,{}},{jump.get(),false,0,{}}},BuildOptions{},*db).IsOk());
+        ASSERT_TRUE(f.library->Add("bank",db,std::vector<LibraryClip>{{"a",10},{"b",11},{"c",12},{"d",13},{"e",14}}).IsOk());
+        const auto bank=f.library->Find("bank");ASSERT_EQ(bank->stationaryTurns.size(),2U);
+        auto n=CreatePoseSearchNode({Text("database","bank"),Text("movement.input","Auto (Player Controller)"),
+            NodeSetting{"motion.context",SettingKind::Bool,1.F,{}},NodeSetting{"trajectory.swing",SettingKind::Bool,swing?1.F:0.F,{}},
+            Number("searchInterval",.1F)},f.library,{});
+        ASSERT_TRUE(n);
+        f.input.deltaSeconds=f.sample.seconds=1.F/60;f.sample.source=42;f.sample.grounded=true;
+        f.sample.forward={0,0,-1};f.sample.right={1,0,0};
+        f.input.hasPlaybackStatus=true;f.input.supportsCancelPending=true;f.input.supportsIdleTurn=true;f.input.playingDurationSeconds=3.;
+        auto initial=f.Step(*n,{},{});
+        ASSERT_TRUE(initial);ASSERT_EQ(initial->clip,10U);
+        for(int i=0;i<10;++i){f.input.playingTimeSeconds+=f.input.deltaSeconds;EXPECT_FALSE(f.Step(*n,{},{}));}
+        // Yaw with zero velocity: this is body rotation, not movement pivot.
+        std::optional<Playback> turn;
+        for(int degrees=5;degrees<=90 && !turn;degrees+=5) {
+            const auto rad=side*static_cast<float>(degrees)*std::numbers::pi_v<float>/180.F;
+            f.sample.forward={-std::sin(rad),0,-std::cos(rad)};
+            f.sample.right={-f.sample.forward.z,0,f.sample.forward.x};
+            turn=f.Step(*n,{},{});
+        }
+        // In the sparse 90-degree-only bank, wait until the accumulated
+        // yaw is close enough instead of selecting an unrelated clip.
+        ASSERT_TRUE(turn);EXPECT_EQ(turn->clip,side>0?12U:11U);EXPECT_FALSE(turn->loop);
+        EXPECT_EQ(n->LastDecision().reason,PoseSearchReason::MovementTurn);
+        for(int i=0;i<120;++i){f.input.playingTimeSeconds+=f.input.deltaSeconds;EXPECT_FALSE(f.Step(*n,{},{}));}
+        f.input.playingTimeSeconds=3.;f.input.playingAtEnd=true;
+        auto done=f.Step(*n,{},{});ASSERT_TRUE(done);EXPECT_EQ(done->clip,10U);
+        f.input.playingAtEnd=false;
+        for(int i=0;i<10;++i){f.input.playingTimeSeconds+=f.input.deltaSeconds;EXPECT_FALSE(f.Step(*n,{},{}));}
+        f.sample.forward={0,0,-1};f.sample.right={1,0,0};
+        auto second=f.Step(*n,{},{});ASSERT_TRUE(second);EXPECT_EQ(second->clip,side>0?11U:12U);
+        // Immediate movement should not be trapped in a stationary turn.
+        auto move=f.Step(*n,{0,0,-2},{0,0,-2});ASSERT_TRUE(move);EXPECT_EQ(move->clip,13U);
+    }
+}
+
 TEST(PoseDriveAutoMovement, RestingControllerLetsAnIdleLoopPlayThroughHipSway) {
     SKIP_WITHOUT_RUST();
     AutoMovementFixture f;

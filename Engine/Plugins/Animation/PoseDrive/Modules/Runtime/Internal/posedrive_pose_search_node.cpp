@@ -1252,7 +1252,7 @@ private:
     // Conditions live on the database's clip rules. Transition candidates are never
     // available to the normal locomotion search; use the same frame scorer only
     // after Player Controller supplies a trustworthy motion phase or motion edge.
-    enum class ContextPhase { Start = 4, Stop = 5, Pivot = 6 };
+    enum class ContextPhase { Start = 4, Stop = 5, Pivot = 6, IdleTurn = 7 };
     struct GroundContextClock final {
         ClipGuid clip = 0U;
         ContextPhase phase = ContextPhase::Start;
@@ -1262,6 +1262,19 @@ private:
         float wait = 0.F;
         bool played = false;
     } m_groundContext;
+    struct StationaryState final {
+        double yaw=0.,attemptYaw=0.;
+        float retry=0.F, quiet=0.F;
+        ClipGuid last=0;
+        double time=0.;
+        bool wrap=false;
+        std::unordered_map<ClipGuid,std::uint64_t> visited;
+        std::vector<std::uint8_t> mask;
+    } m_stationary;
+    void ClearStationaryMotion() {
+        m_stationary.yaw=0.;m_stationary.attemptYaw=0.;m_stationary.retry=0.F;m_stationary.quiet=0.F;
+        m_stationary.last=0;m_stationary.wrap=false;
+    }
     bool m_contextPivotArmed = true;
     double m_contextPivotRearm = 0.;
     bool m_contextSettle = false;
@@ -1592,6 +1605,128 @@ private:
         return std::nullopt;
     }
 
+    // A body yaw request is independent of movement intent. Select only
+    // authored stationary turns (phase 7) or conservative baked yaw profiles.
+    std::optional<Playback> MatchIdleTurn(const StepInput& context,const LibraryEntry& entry,double angle) {
+        const auto& db=*entry.database;
+        const auto signMatches=[&](double candidate) {
+            return candidate*angle>0. && std::abs(candidate-angle)<=std::max(30.,.5*std::abs(angle));
+        };
+        std::int64_t continuing=-1;
+        const auto before=entry.ClipOf(context.playingClip);
+        std::vector<float> query(db.Dimensions()),row(db.Dimensions());
+        if (before>=0 && std::isfinite(context.playingTimeSeconds)) {
+            continuing=entry.NearestRow(static_cast<std::uint32_t>(before),
+                context.playingTimeSeconds/db.Clips()[before].speed);
+            if (continuing>=0 && !db.ReadRow(static_cast<std::uint32_t>(continuing),query)) return {};
+        } else FillStationaryBoot(entry,query);
+        std::string notes;
+        FillBound(entry,context,query,notes);
+        // Future facing comes from the accumulated real controller yaw, not
+        // from travel velocity. Keep manually bound channels authoritative.
+        for(const auto& span:entry.spans) {
+            if (span.kind!=ChannelKind::TrajectoryFacing || span.dimensions!=2U ||
+                std::ranges::any_of(m_settings.bindings,[&](const auto& b){return b.first==span.channelId;})) continue;
+            const auto c=std::ranges::find(db.Schema().channels,span.channelId,&FeatureChannel::id);
+            if (c==db.Schema().channels.end() || c->offsetsSeconds[span.offsetIndex]<=0.F) continue;
+            const float a=static_cast<float>(angle*std::numbers::pi/180.*std::min(1.F,c->offsetsSeconds[span.offsetIndex]/.35F));
+            const std::array<float,2> raw{std::sin(a),std::cos(a)};
+            for(std::uint32_t d=0;d<2;++d) {
+                const auto dim=db.Dimension(span.firstDimension+d);
+                query[span.firstDimension+d]=(raw[d]-dim.mean)/dim.std*dim.weight;
+            }
+        }
+        std::int64_t best=-1;
+        bool bestAuthored=false;
+        double bestAngle=std::numeric_limits<double>::infinity();
+        float bestCost=std::numeric_limits<float>::infinity();
+        double endTime=0.;
+        std::uint32_t rows=0;
+        for (std::uint32_t i=0;i<db.Clips().size();++i) {
+            const auto& clip=db.Clips()[i];
+            const auto guid=entry.clipGuids[i];
+            if (!guid || guid==context.unavailableClip || clip.looping || clip.mirrored || IsAutoClip(clip.id) ||
+                (m_settings.movementPivot && m_settings.movementPivot->IsPivot(clip.id)) ||
+                std::ranges::any_of(m_settings.explicitTurnProfiles,[&](const auto& p){return p.HasClip(clip.id);})) continue;
+            bool authored=false, angleRule=false, eligible=true;
+            double error=0.,lo=0.,hi=.15;
+            for(const auto& requirement:entry.clipRequirements[i]) {
+                const auto& name=requirement.parameter;
+                if (name=="motion.phase") {
+                    if (requirement.min!=7.F || requirement.max!=7.F) {eligible=false;break;}
+                    authored=true;
+                } else if(name=="motion.angle") {
+                    if(angle<requirement.min || angle>requirement.max) {eligible=false;break;}
+                    angleRule=true;
+                    error=std::abs(angle-(requirement.min+requirement.max)*.5);
+                } else if(name=="motion.entry") {
+                    lo=std::max(lo,static_cast<double>(requirement.min));
+                    hi=static_cast<double>(requirement.max);
+                } else if(name=="motion.speed" || name=="motion.actualSpeed" || name=="motion.intent") {
+                    if(requirement.min>0.F || requirement.max<0.F ||
+                        (requirement.min<requirement.max && requirement.max==0.F && name!="motion.intent")) {eligible=false;break;}
+                } else {
+                    double value=0.;
+                    if(!context.numberParameter || !context.numberParameter(name,value) ||
+                       !std::isfinite(value) || value<requirement.min || value>requirement.max) {eligible=false;break;}
+                }
+            }
+            if (!eligible || hi<lo) continue;
+            const auto first=entry.clipFirstRow[i],last=entry.clipEndRow[i];
+            if(last<=first+1)continue;
+            double end=0.;
+            if (authored) {
+                if(!angleRule)continue; // never guess a side for an explicit rule
+                end=db.Sample(last-1).time*clip.speed;
+            } else {
+                if(angleRule || entry.stationaryTurnMask.empty() || !entry.stationaryTurnMask[i]) continue;
+                const auto profile=std::ranges::find(entry.stationaryTurns,i,&LibraryEntry::StationaryTurn::clip);
+                if(profile==entry.stationaryTurns.end() || !signMatches(profile->degrees))continue;
+                error=std::abs(angle-profile->degrees);end=profile->endSeconds;
+            }
+            if (best>=0 && ((bestAuthored && !authored) ||
+                (bestAuthored==authored && error>bestAngle+1.e-6))) continue;
+            // Allow the first indexed frame when a negative history offset
+            // trims the literal clip start. No seeking into a turn's tail.
+            if(lo==0.)hi=std::max(hi,db.Sample(first).time*static_cast<double>(clip.speed)+.15);
+            for(auto at=first;at<last-1;++at) {
+                const auto sample=db.Sample(at);
+                const double time=sample.time*clip.speed;
+                if(time>hi+1.e-6)break;
+                if(time+1.e-6<lo || (sample.tags&m_filter.requireAll)!=m_filter.requireAll ||
+                   (m_filter.requireAny && !(sample.tags&m_filter.requireAny)) || (sample.tags&m_filter.forbid) ||
+                   !db.ReadRow(at,row))continue;
+                float cost=0.F;
+                for(std::size_t d=0;d<row.size();++d){const float delta=row[d]-query[d];cost+=delta*delta;}
+                ++rows;
+                if(best<0 || (authored && !bestAuthored) ||
+                    (authored==bestAuthored && (error<bestAngle-1.e-6 ||
+                    (std::abs(error-bestAngle)<=1.e-6 && cost<bestCost)))){
+                    best=at;bestAuthored=authored;bestAngle=error;bestCost=cost;endTime=end;
+                }
+            }
+        }
+        ++m_searches;
+        if(best<0)return {};
+        const auto sample=db.Sample(static_cast<std::uint32_t>(best));
+        const auto& clip=db.Clips()[sample.clip];
+        const auto guid=entry.clipGuids[sample.clip];
+        m_groundContext={guid,ContextPhase::IdleTurn,endTime,{},{}};
+        m_stationary.yaw=0.;m_stationary.wrap=false;m_stationary.last=0;
+        m_chosenClip=static_cast<std::int32_t>(sample.clip);m_sinceSwitch=0.F;
+        PoseSearchDecision decision;
+        decision.reason=PoseSearchReason::MovementTurn;decision.row=best;decision.timeSeconds=sample.time;
+        decision.candidateCost=bestCost;decision.rowsEvaluated=rows;decision.candidatesConsidered=1;
+        decision.switched=true;decision.clipId=clip.id;
+        decision.message="stationary controller yaw turn";
+        PublishDecision(std::move(decision),continuing,best,true,query);
+        Playback result{guid,sample.time*clip.speed,m_settings.playbackSpeed*clip.speed,false,
+            context.playingClip?m_settings.blend:0.F};
+        result.poseSettle=context.supportsPoseSettle && result.fadeSeconds>0.F;
+        result.idleTurn=true;
+        return result;
+    }
+
     double ContextPivotAngle(const Math::Vector3& approach,const ControllerMotion& motion) const noexcept {
         const auto from=Local(motion,approach), to=Local(motion,motion.desired);
         const double angle=TurnSignedAngle(from.x,from.z,to.x,to.z);
@@ -1606,6 +1741,11 @@ private:
         const auto& motion=m_auto.previous;
         if (!m_auto.valid || !m_auto.turnContinuous || !motion.grounded || motion.blocked) {
             m_contextPivotArmed=true;
+            if(m_groundContext.clip && m_groundContext.phase==ContextPhase::IdleTurn &&
+                context.pendingClip==m_groundContext.clip && context.supportsCancelPending) {
+                Playback cancel; cancel.clip=m_groundContext.clip;cancel.cancelPending=true;
+                command=cancel;ClearGroundContext();return true;
+            }
             ClearGroundContext();
             return false;
         }
@@ -1615,6 +1755,21 @@ private:
         if (m_groundContext.clip) {
             const auto phase=m_groundContext.phase;
             const bool current=context.playingClip==m_groundContext.clip && std::isfinite(context.playingTimeSeconds);
+            if (phase==ContextPhase::IdleTurn) {
+                const bool resting=Speed(motion.actual)<=.05 && Speed(motion.desired)<=.05;
+                if(resting && context.pendingClip==m_groundContext.clip) return true;
+                if(!resting && context.pendingClip==m_groundContext.clip && context.supportsCancelPending) {
+                    Playback cancel;cancel.clip=m_groundContext.clip;cancel.cancelPending=true;
+                    command=cancel;ClearGroundContext();return true;
+                }
+                if(resting && current && context.playing) {
+                    m_groundContext.played=true;
+                    const bool ended=context.hasPlaybackStatus && context.playingDurationSeconds>0.
+                        ? context.playingAtEnd : context.playingTimeSeconds>=m_groundContext.end;
+                    if(!ended)return true;
+                }
+                ClearGroundContext();
+            }
             const bool stillWanted=phase==ContextPhase::Stop ? !intent :
                 intent && DotXZ(motion.desired,m_groundContext.exit)>0. &&
                 !(phase==ContextPhase::Start && m_direction.ready);
@@ -1672,6 +1827,20 @@ private:
         }
         if (!command && m_auto.enteringStart)
             command=MatchContext(context,entry,ContextPhase::Start);
+        if (!command && context.supportsIdleTurn && m_stationary.quiet>=.05F &&
+            std::abs(m_stationary.yaw)>=25. &&
+            (m_stationary.retry<=0.F || std::abs(m_stationary.yaw-m_stationary.attemptYaw)>=15.) &&
+            Speed(motion.actual)<=.05 && Speed(motion.desired)<=.05) {
+            const auto currentClip=entry.ClipOf(context.playingClip);
+            const bool ordinaryOneShot=context.playing && currentClip>=0 &&
+                !entry.database->Clips()[currentClip].looping && !context.playingAtEnd;
+            if(!ordinaryOneShot) {
+                const auto request=m_stationary.yaw;
+                command=MatchIdleTurn(context,entry,request);
+                m_stationary.attemptYaw=command?0.:request;
+                m_stationary.retry=.25F;
+            }
+        }
         return command.has_value();
     }
 
@@ -1723,6 +1892,7 @@ private:
         if (!valid) {
             m_swingState={};
             m_direction={};
+            ClearStationaryMotion();
             ClearGroundContext();
             m_contextPivotArmed=true;
             if (m_settings.controllerHistory && m_history) m_history->Clear();
@@ -1800,6 +1970,15 @@ private:
             m_settings.predictFacing.empty() && Speed(m.desired) <= .05;
         m_auto.turnContinuous = beforeSafe && safe;
         if (!m_auto.turnContinuous) m_direction={};
+        if(m_settings.databaseMotion && m_auto.turnContinuous && Speed(m.actual)<=.05 && Speed(m.desired)<=.05 &&
+            Speed(m_auto.previous.actual)<=.05 && Speed(m_auto.previous.desired)<=.05) {
+            const auto& a=m_auto.previous.forward;const auto& b=m.forward;
+            const double yaw=std::atan2(static_cast<double>(a.z)*b.x-static_cast<double>(a.x)*b.z,DotXZ(a,b))*
+                180./std::numbers::pi;
+            m_stationary.yaw=std::clamp(m_stationary.yaw+yaw,-180.,180.);
+            m_stationary.quiet=std::min(1.F,m_stationary.quiet+m.seconds);
+            m_stationary.retry=std::max(0.F,m_stationary.retry-m.seconds);
+        } else ClearStationaryMotion();
         TrackDirection(m,m_auto.turnContinuous);
         m_auto.previous = m;
         m_auto.valid = true;
@@ -2179,6 +2358,7 @@ private:
             m_entry = entry;
             m_chosenClip = -1;
             m_pendingStart = {};
+            m_stationary={};
             m_cache.Clear();
             m_hintSource = 0;
             m_loopKey.reset();
@@ -2302,6 +2482,21 @@ private:
                 }
             }
         }
+        const bool resting=m_settings.databaseMotion && m_auto.valid && m_auto.previous.grounded &&
+            !m_auto.previous.blocked && Speed(m_auto.previous.actual)<=.05 && Speed(m_auto.previous.desired)<=.05;
+        if(resting && context.playing && playingRow>=0 && database.Clips()[playingClip].looping &&
+            context.hasPlaybackStatus && context.playingDurationSeconds>0. && std::isfinite(context.playingDurationSeconds)) {
+            const auto duration=context.playingDurationSeconds;
+            const auto seam=std::min(duration*.25,std::max(.10,3.*context.deltaSeconds*m_settings.playbackSpeed*database.Clips()[playingClip].speed));
+            if(context.playingClip==m_stationary.last && m_stationary.time>=duration-seam &&
+                context.playingTimeSeconds<=seam && context.playingTimeSeconds<m_stationary.time)
+                m_stationary.wrap=true;
+            if(context.playingClip!=m_stationary.last) {
+                m_stationary.visited[context.playingClip]=m_frame;
+                m_stationary.wrap=false;
+            }
+            m_stationary.last=context.playingClip;m_stationary.time=context.playingTimeSeconds;
+        } else {m_stationary.last=0;m_stationary.wrap=false;}
         const bool urgentDirection = m_direction.ready && context.playing && playingRow>=0;
         // The host offers a borrowed slot only in the last 200 ms of live
         // forward playback. Never make a hint into a pending command.
@@ -2315,7 +2510,7 @@ private:
             std::isfinite(context.playingDurationSeconds) && context.playingTimeSeconds>=0. &&
             context.playingTimeSeconds<context.playingDurationSeconds;
         auto swing = PrepareSwing(*entry, urgentDirection);
-        const bool mustSearch = !context.playing || playingRow < 0 || clipEnded || urgentDirection;
+        const bool mustSearch = !context.playing || playingRow < 0 || clipEnded || urgentDirection || m_stationary.wrap;
         if (urgentDirection) ConsumeDirection();
         if (!mustSearch && m_sinceSearch < m_settings.searchInterval) {
             return std::nullopt;
@@ -2418,7 +2613,8 @@ private:
             if (clip >= entry->clipGuids.size() || entry->clipGuids[clip] == 0U ||
                 (context.hasPlaybackStatus && context.unavailableClip && entry->clipGuids[clip] == context.unavailableClip))
                 return false;
-            if ((m_settings.databaseMotion && IsContextClip(*entry,clip)) || IsAutoClip(database.Clips()[clip].id) ||
+            if ((m_settings.databaseMotion && (IsContextClip(*entry,clip) ||
+                (!entry->stationaryTurnMask.empty() && entry->stationaryTurnMask[clip]))) || IsAutoClip(database.Clips()[clip].id) ||
                 (m_settings.movementPivot && m_settings.movementPivot->IsPivot(database.Clips()[clip].id))) return false;
             if (std::ranges::any_of(m_settings.explicitTurnProfiles, [&](const auto& p) {
                     return p.HasClip(database.Clips()[clip].id);
@@ -2464,6 +2660,7 @@ private:
         // Clips whose requirements do not hold here never reach the search, so they cannot crowd out the ones that do.
         std::uint32_t infeasible = 0U;
         if (entry->hasRequirements || entry->hasMirrored || traversal.active || m_settings.movementPivot ||
+            (m_settings.databaseMotion && !entry->stationaryTurnMask.empty()) ||
             (context.hasPlaybackStatus && context.unavailableClip != 0U) ||
             !m_settings.explicitTurnProfiles.empty() ||
             (m_settings.automatic && (m_settings.startDistance || m_settings.stopEntry || !m_settings.turnProfiles.empty() ||
@@ -2537,10 +2734,41 @@ private:
                         // Preserve the host clock across cycles instead of jumping
                         // to a different phase of the same sustained loop.
                         if (playingAllowed) neighborhood = std::numeric_limits<float>::max();
+                        if(stationaryLive && playingAllowed && database.Clips()[playingClip].looping &&
+                           !context.pendingClip && resting) {
+                            // Preserve the active genuine idle until its host
+                            // wraps; then search the least recently observed
+                            // eligible alternatives with the same pose costs.
+                            m_stationary.mask.assign(m_preferred.size(),0U);
+                            std::uint64_t oldest=std::numeric_limits<std::uint64_t>::max();
+                            if(m_stationary.wrap && m_sinceSwitch>=std::max(.5F,m_settings.minimumSwitch)) {
+                                for(std::size_t i=0;i<m_preferred.size();++i) {
+                                    if(!m_preferred[i] || entry->clipGuids[i]==context.playingClip)continue;
+                                    const auto seen=m_stationary.visited.find(entry->clipGuids[i]);
+                                    oldest=std::min(oldest,seen==m_stationary.visited.end()?0U:seen->second);
+                                }
+                            }
+                            if(oldest!=std::numeric_limits<std::uint64_t>::max()) {
+                                for(std::size_t i=0;i<m_preferred.size();++i) {
+                                    const auto guid=entry->clipGuids[i];
+                                    if(!m_preferred[i] || guid==context.playingClip)continue;
+                                    const auto seen=m_stationary.visited.find(guid);
+                                    if((seen==m_stationary.visited.end()?0U:seen->second)==oldest)
+                                        m_stationary.mask[i]=1U;
+                                }
+                                playingAllowed=false;
+                                notes+="; idle cycle continuation";
+                            } else {
+                                for(std::size_t i=0;i<m_preferred.size();++i)
+                                    if(m_preferred[i] && entry->clipGuids[i]==context.playingClip) m_stationary.mask[i]=1U;
+                            }
+                            request.filter.allowedClips=m_stationary.mask;
+                        }
                     }
                 }
             }
         }
+        m_stationary.wrap=false;
         request.normalized = true;
         const auto isNearby = [&](const DatabaseSample& sample) {
             return IsContinuingSample(*entry, sample, playingClip, playingRowTime, neighborhood);

@@ -271,6 +271,7 @@ struct StepInput final {
     bool playingAtEnd = false;
     ClipGuid* preloadClip = nullptr; // optional, borrowed for Step only
     bool supportsCancelPending = false; // individually negotiated by the host
+    bool supportsIdleTurn = false; // host can rebase authored root yaw
 };
 
 /// What the node asks the graph to play.
@@ -284,6 +285,7 @@ struct Playback final {
     bool poseSettle = false;
     bool plantedSettle = false;
     bool cancelPending = false; // clear only the pending request for clip; do not seek
+    bool idleTurn = false;
 };
 
 /// One node of the type. It decides, the graph plays.

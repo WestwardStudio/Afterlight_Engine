@@ -99,6 +99,8 @@ public:
             step.structSize >= offsetof(AeGraphStep, playbackCapabilities) + sizeof(step.playbackCapabilities) &&
             (step.playbackCapabilities & AE_GRAPH_PLAYBACK_CANCEL_PENDING) != 0U &&
             out.structSize >= offsetof(AeGraphPlayback, flags) + sizeof(out.flags);
+        input.supportsIdleTurn = input.supportsRateOnly &&
+            (step.playbackCapabilities & AE_GRAPH_PLAYBACK_IDLE_TURN)!=0U;
         input.supportsPoseSettle = input.supportsRateOnly &&
             ae::Plugin::Graph()->header.version >= AE_GRAPH_POSE_SETTLE_VERSION;
         if (ae::Plugin::Graph()->header.version >= AE_GRAPH_CONTROLLER_MOTION_VERSION &&
@@ -173,15 +175,17 @@ public:
         }
         if (change->rateOnly && !input.supportsRateOnly) return false;
         if (change->cancelPending && !input.supportsCancelPending) return false;
+        if (change->idleTurn && !input.supportsIdleTurn) return false;
         if (input.supportsRateOnly || input.supportsCancelPending)
             out.flags = change->cancelPending ? AE_GRAPH_PLAYBACK_CANCEL_PENDING :
                 change->rateOnly ? AE_GRAPH_PLAYBACK_RATE_ONLY : 0U;
         if (input.supportsPoseSettle && change->poseSettle) {
             out.flags |= AE_GRAPH_PLAYBACK_POSE_SETTLE;
             if (change->plantedSettle) out.flags |= AE_GRAPH_PLAYBACK_PLANTED_SETTLE;
-            if (ae::Plugin::Graph()->header.version >= AE_GRAPH_SETTLE_FACING_VERSION)
+            if (!change->idleTurn && ae::Plugin::Graph()->header.version >= AE_GRAPH_SETTLE_FACING_VERSION)
                 out.flags |= AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING;
         }
+        if(change->idleTurn)out.flags |= AE_GRAPH_PLAYBACK_IDLE_TURN;
         out.clip = change->clip;
         out.timeSeconds = change->timeSeconds;
         out.speed = change->speed;

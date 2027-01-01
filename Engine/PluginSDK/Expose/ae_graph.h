@@ -133,6 +133,10 @@ typedef struct AeGraphStep {
  * the active pose, clock, rate, fade or cache. Exclusive of all other flags. */
 #define AE_GRAPH_PLAYBACK_CANCEL_PENDING 16u
 
+/* Optional: play a nonloop stationary turn with its authored final yaw rebased
+ * to the already-rotated controller. Visual root only; never rotate the actor. */
+#define AE_GRAPH_PLAYBACK_IDLE_TURN 32u
+
 /* What a type asks the node to play. */
 typedef struct AeGraphPlayback {
     uint32_t structSize;
