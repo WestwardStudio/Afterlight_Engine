@@ -349,12 +349,12 @@ TEST(EngineCoreTest, InvalidCommandLineSettingFallsBackToPlatformValue) {
 TEST(EngineCoreTest, ProjectSettings_DeclareEngineDefaultsAndNeedARestart) {
     Config::SettingsRegistry registry;
     ASSERT_TRUE(RegisterEngineProjectSettings(registry));
-    // 176 settings declared in the GetEngineProjectSettings() table plus the default-player entity
+    // 177 settings declared in the GetEngineProjectSettings() table plus the default-player entity
     // registered on its own; the 4 * kLayerCount layer-name settings (Physics, Render, Navigation,
     // Avoidance) are added on top of this. Spelled out because the number silently drifts every time a
     // setting is added or removed - this assertion is the drift detector, so update it deliberately
     // when the table changes (most recently removing the 6 pure-2D settings and LayerSet::Physics2D).
-    EXPECT_EQ(registry.GetCount(), 177U + (4U * kLayerCount));
+    EXPECT_EQ(registry.GetCount(), 178U + (4U * kLayerCount));
     namespace Id = EngineProjectSettingId;
     ASSERT_NE(registry.Find(Id::kDefaultPlayerEntity), nullptr);
     ASSERT_NE(registry.Find(Id::kShaderProgramCacheDirectory), nullptr);
@@ -363,6 +363,12 @@ TEST(EngineCoreTest, ProjectSettings_DeclareEngineDefaultsAndNeedARestart) {
                     ->HasFlag(Config::kSettingFlagPerPlatform));
     EXPECT_EQ(registry.Find(Id::kDefaultPlayerEntity)->type, Config::SettingType::FilePath);
     const EngineConfig defaults{};
+    constexpr std::string_view idleMeshSetting = "rendering.lod.releaseIdleMeshBuffers";
+    ASSERT_NE(registry.Find(idleMeshSetting), nullptr);
+    EXPECT_EQ(registry.Find(idleMeshSetting)->type, Config::SettingType::Bool);
+    EXPECT_TRUE(registry.Find(idleMeshSetting)->HasFlag(Config::kSettingFlagPerPlatform));
+    EXPECT_TRUE(registry.Find(idleMeshSetting)->HasFlag(Config::kSettingFlagRestartRequired));
+    EXPECT_EQ(registry.GetBool(Config::ConfigManager{}, idleMeshSetting), defaults.releaseIdleMeshBuffers);
     EXPECT_DOUBLE_EQ(registry.GetFloat(Config::ConfigManager{}, Id::kPhysicsTicksPerSecond),
                      defaults.fixedUpdateFps);
     EXPECT_EQ(registry.GetInt(Config::ConfigManager{}, Id::kShadowMapResolution),
@@ -7716,7 +7722,10 @@ TEST(EngineCoreTest, SyncAnimation_RetainsBlendSpaceClipsBeyondGcThreshold) {
     baseClip.durationSeconds = 0.5;
     Asset::AnimationAssetSample s0;
     s0.pose.position = Math::Vector3{0.0F, 1.0F, 0.0F};
-    baseClip.bones = {Asset::AnimationAssetBoneTrack{"Hips", {s0}}};
+    Asset::AnimationAssetSample s1 = s0;
+    s1.timeSeconds = 0.5;
+    s1.pose.position.y = 2.0F;
+    baseClip.bones = {Asset::AnimationAssetBoneTrack{"Hips", {s0, s1}}};
 
     const std::filesystem::path blendPath = dir / "blend_kept.aeanim";
     ASSERT_TRUE(Asset::SaveAnimationClipAsset(baseClip, blendPath));
@@ -7725,6 +7734,7 @@ TEST(EngineCoreTest, SyncAnimation_RetainsBlendSpaceClipsBeyondGcThreshold) {
     // Load blendGuid via a temporary sequencer first so it sits in m_animationClips alongside the
     // 66 filler clips (> 64U GC threshold), while referenced ONLY by the AnimationGraph BlendSpace1D.
     std::vector<Scene::Entity> fillerEntities;
+    std::vector<Asset::AssetGuid> fillerGuids;
     for (int i = 0; i < 66; ++i) {
         const std::filesystem::path p = dir / ("filler_" + std::to_string(i) + ".aeanim");
         ASSERT_TRUE(Asset::SaveAnimationClipAsset(baseClip, p));
@@ -7734,6 +7744,7 @@ TEST(EngineCoreTest, SyncAnimation_RetainsBlendSpaceClipsBeyondGcThreshold) {
         seq.clip = g;
         entityManager.AddComponent<Scene::AnimationSequencerComponent>(e, seq);
         fillerEntities.push_back(e);
+        fillerGuids.push_back(g);
     }
     const Scene::Entity tempHolder = entityManager.CreateEntity();
     {
@@ -7776,6 +7787,63 @@ TEST(EngineCoreTest, SyncAnimation_RetainsBlendSpaceClipsBeyondGcThreshold) {
     engine.TickFrame();
     assetManager.CollectGarbage();
     EXPECT_EQ(assetManager.GetLoadState(blendGuid), Asset::AssetLoadState::Loaded);
+    EXPECT_LE(1 + std::count_if(fillerGuids.begin(), fillerGuids.end(), [&](Asset::AssetGuid guid) {
+        return assetManager.GetLoadState(guid) == Asset::AssetLoadState::Loaded;
+    }), 64);
+
+    // Also bind the graph to a real two-bone skeleton and verify animation
+    // samples survive a second burst. The old unbound authored-reference
+    // assertion above remains a separate contract; the warm cap is not relaxed.
+    const Scene::Entity skeletonEntity = entityManager.CreateEntity();
+    auto& sceneGraph = engine.GetServices().GetSceneGraph();
+    sceneGraph.AttachTransform(entityManager, skeletonEntity, Scene::TransformComponent{});
+    Scene::Skeleton3DComponent skeleton;
+    skeleton.bones = {Scene::SkeletonBone{"root", -1, {}, {}, {1.F, 1.F, 1.F}},
+                      Scene::SkeletonBone{"Hips", 0, {}, {}, {1.F, 1.F, 1.F}}};
+    entityManager.AddComponent<Scene::Skeleton3DComponent>(skeletonEntity, skeleton);
+    Scene::AnimationDriverComponent driver{};
+    driver.target = skeletonEntity;
+    entityManager.AddComponent<Scene::AnimationDriverComponent>(graphEntity, driver);
+    fillerEntities.clear();
+    for (const auto guid : fillerGuids) {
+        const Scene::Entity e = entityManager.CreateEntity();
+        Scene::AnimationSequencerComponent seq{};
+        seq.clip = guid;
+        entityManager.AddComponent<Scene::AnimationSequencerComponent>(e, seq);
+        fillerEntities.push_back(e);
+    }
+    const auto liveWait = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - liveWait < std::chrono::seconds(5) &&
+           assetManager.GetLoadedAssetCount() < 67U) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        engine.TickFrame();
+    }
+    ASSERT_GE(assetManager.GetLoadedAssetCount(), 67U);
+    for (const auto entity : fillerEntities) entityManager.DestroyEntity(entity);
+    float minY = 3.F, maxY = 0.F;
+    for (int frame = 0; frame < 48; ++frame) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        engine.TickFrame();
+        assetManager.CollectGarbage();
+        ASSERT_EQ(assetManager.GetLoadState(blendGuid), Asset::AssetLoadState::Loaded);
+        const auto& pose = entityManager.GetComponent<Scene::Skeleton3DComponent>(skeletonEntity).pose;
+        ASSERT_EQ(pose.size(), 2U);
+        EXPECT_GE(pose[1].position.y, 0.99F);
+        EXPECT_LE(pose[1].position.y, 2.01F);
+        minY = std::min(minY, pose[1].position.y);
+        maxY = std::max(maxY, pose[1].position.y);
+    }
+    EXPECT_GT(maxY - minY, 0.05F);
+    for (const auto guid : fillerGuids)
+        EXPECT_EQ(assetManager.GetLoadState(guid), Asset::AssetLoadState::NotLoaded);
+    // Dormant driver must release that very same asset, despite the authored
+    // reference still existing; this guards the low-RAM requirement.
+    entityManager.GetComponent<Scene::AnimationDriverComponent>(graphEntity).active = false;
+    for (int frame = 0; frame < 48; ++frame) {
+        engine.TickFrame();
+        assetManager.CollectGarbage();
+    }
+    EXPECT_EQ(assetManager.GetLoadState(blendGuid), Asset::AssetLoadState::NotLoaded);
 
     engine.Shutdown();
     std::filesystem::remove_all(dir);

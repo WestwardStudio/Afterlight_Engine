@@ -594,6 +594,47 @@ TEST(AnimationPlaybackCacheTest, DefaultWarmEntryLimitBoundsBurstOfSmallClips) {
     EXPECT_EQ(manager.GetResidentBytes(),0U);
 }
 
+TEST(AnimationPlaybackCacheTest, AuthoredWarmPreferenceDoesNotLoadOrPinPastBudgetOrAge) {
+    Threading::ThreadPool pool{2};
+    Events::EventSystem events;
+    AssetDatabase db;
+    AssetManager manager(pool, events);
+    std::atomic_uint loads{0};
+    manager.RegisterLoader<AnimationClipAsset>([&](const auto&, auto& clip) {
+        ++loads; clip.samples.resize(16); return true;
+    }, [](const auto& clip){ return AssetResidentBytes(clip); });
+    AnimationPlaybackCache cache;
+    std::vector<AssetGuid> clips;
+    for (unsigned i = 0; i < 67; ++i) {
+        const auto guid = db.Register("authored-warm-" + std::to_string(i));
+        clips.push_back(guid);
+        cache.Resolve(guid, manager, db);
+        auto handle = manager.Load<AnimationClipAsset>(guid, db);
+        ASSERT_TRUE(WaitForTerminalState(handle));
+        ASSERT_NE(cache.Resolve(guid, manager, db), nullptr);
+    }
+    const auto highest = *std::max_element(clips.begin(), clips.end(),
+        [](AssetGuid a, AssetGuid b){ return a.value < b.value; });
+    const auto missing = db.Register("never-sampled-point");
+    cache.EndFrame();
+    cache.PreferWarm(highest);
+    cache.PreferWarm(missing);
+    cache.EndFrame();
+    manager.CollectGarbage();
+    EXPECT_EQ(manager.GetLoadedAssetCount(), 64U);
+    EXPECT_EQ(manager.GetLoadState(highest), AssetLoadState::Loaded);
+    EXPECT_EQ(manager.GetLoadState(missing), AssetLoadState::NotLoaded);
+    EXPECT_EQ(loads.load(), 67U);
+    // The preference must not preserve an inactive clip forever.
+    for (int frame = 0; frame < 32; ++frame) {
+        cache.PreferWarm(highest);
+        cache.EndFrame();
+        manager.CollectGarbage();
+    }
+    EXPECT_EQ(manager.GetLoadedAssetCount(), 0U);
+    EXPECT_EQ(loads.load(), 67U);
+}
+
 TEST(AnimationPlaybackCacheTest, AdmissionPressureReleasesIdleBeforeNextFrameRetry) {
     Threading::ThreadPool pool{2};
     Events::EventSystem events;
