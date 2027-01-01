@@ -70,6 +70,16 @@ struct LibraryEntry final {
     /// Every block of the schema, in row order.
     std::vector<ChannelSpan> spans;
     std::vector<TurnPreset> turnPresets;
+    // Shared by every node using this immutable database generation.
+    struct LoopTravel {
+        float x{}, z{}, pace{};
+        std::uint32_t clip{}, tags{};
+    };
+    std::vector<LoopTravel> loops;
+    std::vector<std::uint8_t> playable;
+    // Immutable normalized [min...,max...] per clip for large Float32 banks.
+    // An empty table always uses the original exhaustive staged scan.
+    std::vector<float> travelBounds;
 
     /// The database clip a guid is, or -1.
     [[nodiscard]] std::int32_t ClipOf(ClipGuid guid) const noexcept;

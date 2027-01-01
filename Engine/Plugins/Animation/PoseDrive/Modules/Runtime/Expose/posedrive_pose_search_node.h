@@ -83,6 +83,10 @@ namespace AE::PoseDrive {
 //   movement.speedMargin Float  m/s a velocity may leave the current category before it changes (default 0.1)
 //   movement.directionMargin Float  the same in degrees (default 10)
 //   movement.parameterMargin Float  the same for param ranges (default 0)
+//   swing.weight1..5   Float  positive runtime cost multipliers for five positive-position samples (default 1).
+//   swing.continuity   Float  multiplier for other schema costs, including history (default 1).
+//   swing.velocity     Float  additional root velocity multiplier (default 1).
+//   swing.responseScale Float multiplier for effective Swing prediction response (default 1; urgent cap retained).
 //   searchInterval       Float  seconds between searches while a clip plays (default 0.1)
 //   minimumImprovement   Float  how much better (0..1, a fraction of the continuing pose's cost) a candidate must be
 //                               to switch (default 0.1)
@@ -208,6 +212,7 @@ struct PoseSearchTraceFrame final {
     ClipGuid pendingClip = 0U, unavailableClip = 0U;
     double playingDurationSeconds = 0.0;
     bool playingAtEnd = false;
+    std::shared_ptr<const struct DecisionTrial> trial;
     bool operator==(const PoseSearchTraceFrame&) const = default;
 };
 
@@ -264,6 +269,8 @@ struct StepInput final {
     ClipGuid pendingClip = 0U, unavailableClip = 0U;
     double playingDurationSeconds = 0.0;
     bool playingAtEnd = false;
+    ClipGuid* preloadClip = nullptr; // optional, borrowed for Step only
+    bool supportsCancelPending = false; // individually negotiated by the host
 };
 
 /// What the node asks the graph to play.
@@ -276,6 +283,7 @@ struct Playback final {
     bool rateOnly = false;
     bool poseSettle = false;
     bool plantedSettle = false;
+    bool cancelPending = false; // clear only the pending request for clip; do not seek
 };
 
 /// One node of the type. It decides, the graph plays.
@@ -290,6 +298,7 @@ public:
     /// Opt-in, per-instance capture; call on the same thread as Step. Disabling releases its history.
     /// Clones start unarmed and the snapshot is an independent copy.
     virtual void SetTraceCapture(bool enabled) = 0;
+    virtual void ArmDecision() { SetTraceCapture(true); }
     [[nodiscard]] virtual PoseSearchTraceSnapshot TraceSnapshot() const = 0;
     /// Borrowed on the Step thread only; invalidated by the next Step or capture change.
     [[nodiscard]] virtual const PoseSearchTraceFrame* LastTraceFrame() const noexcept = 0;

@@ -552,6 +552,18 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     for (auto& setting : simple.externalParameters) if (setting.name=="database") setting.text="Moves";
     EXPECT_EQ(matching->Validate(simple),"");
     EXPECT_NE(matching->Create(simple),nullptr);
+    // All Trace-editable numeric fields must reach the solver, not just the saved node.
+    for (const auto* name : {"minimumSwitch", "minimumImprovement","swing.weight1","swing.weight2",
+         "swing.weight3","swing.weight4","swing.weight5","swing.continuity","swing.velocity","swing.responseScale"}) {
+        auto value = std::ranges::find(simple.externalParameters, name, &Scene::AnimationExternalParameter::name);
+        ASSERT_NE(value, simple.externalParameters.end());
+        const auto original = value->value;
+        value->value = -1.0F;
+        EXPECT_NE(matching->Validate(simple), "") << name;
+        EXPECT_EQ(matching->Create(simple), nullptr) << name;
+        value->value = original;
+        EXPECT_EQ(matching->Validate(simple), "") << name;
+    }
     Scene::AnimationGraphNode made;
     ASSERT_TRUE(Scene::InitializeAnimationExternalNode(made, std::string(kTakedownRoleNodeType)));
     EXPECT_EQ(made.externalParameters.size(), 1U) << "every described setting is there";

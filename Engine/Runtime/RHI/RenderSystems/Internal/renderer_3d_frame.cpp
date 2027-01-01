@@ -120,6 +120,8 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     if (!capturingProbe) {
         CaptureDueReflectionProbes(entityManager, cameraEntity);
         m_impl->lastFrameDiagnostics = Renderer3DFrameDiagnostics{};
+        m_impl->SweepDormantTextureCache();
+        m_impl->SweepDormantMeshCache();
         m_impl->deferredMeshesThisFrame.clear();
         m_impl->shadowInstancedDrawCallsThisFrame = 0U;
         m_impl->indirectInstancedDrawCallsThisFrame = 0U;
@@ -886,33 +888,71 @@ void Renderer3D::RenderFrame(Scene::IEntityManager& entityManager, Scene::Entity
     m_impl->visibilitySet.frustumTestsDisabled = frustumCullingFrozen;
     m_impl->meshRenderer.CullVisibilitySetInto(m_impl->visibilitySet, frustum, queue);
 
-    if (!capturingProbe && !m_impl->textureResidency.empty()) {
-        std::vector<Asset::AssetGuid> residencyGuids;
-        std::vector<TextureResidencyRequest> residencyRequests;
-        residencyGuids.reserve(m_impl->textureResidency.size());
-        residencyRequests.reserve(m_impl->textureResidency.size());
-        for (const auto& [texGuid, entry] : m_impl->textureResidency) {
-            if (!m_impl->textureCache.contains(texGuid)) {
-                continue;
+    // Sample the actual visible static-mesh queue, rather than giving every cached
+    // texture the entire viewport as its "coverage". This remains a diagnostic estimate:
+    // primitives, skinned meshes, graph slots, decals, UI, VFX and reflection/shadow
+    // consumers are not all represented by this queue. Never reallocate a mip from it.
+    const auto coveragePresent = m_impl->renderDevice.GetPresentEpoch();
+    if (!capturingProbe && m_impl->textureCacheRetentionEnabled && !m_impl->textureResidency.empty() &&
+        (m_impl->lastTextureCoveragePresent == std::numeric_limits<std::uint64_t>::max() ||
+         (coveragePresent >= m_impl->lastTextureCoveragePresent &&
+          coveragePresent - m_impl->lastTextureCoveragePresent >= 30U))) {
+        m_impl->lastTextureCoveragePresent = coveragePresent;
+        auto& coverage = m_impl->textureCoverageScratch;
+        coverage.clear();
+        const auto sampleItems = [&](const auto& items) {
+            for (const auto& item : items) {
+                const auto* mesh = item.meshHandle.TryGet();
+                const auto* material = item.materialHandle.TryGet();
+                if (!mesh || !material) continue;
+                const std::array textures{material->albedoTexture, material->normalTexture,
+                    material->aoTexture, material->metallicRoughnessTexture, material->emissiveTexture,
+                    material->metallicTexture, material->roughnessTexture, material->heightTexture};
+                const bool simple = !mesh->IsSkinned() && !mesh->HasMorphTargets() &&
+                    material->kind != Asset::MaterialKind::Shader &&
+                    !Asset::MaterialHasRawShaderPair(*material) && !Asset::MaterialUsesShaderGraph(*material) &&
+                    !material->useCustomShaderCode && !material->triplanarEnabled && !material->uv2Triplanar &&
+                    material->billboardMode == Asset::MaterialBillboardMode::Disabled &&
+                    material->parentMaterial == Asset::kInvalidAssetGuid &&
+                    material->nextPassMaterial == Asset::kInvalidAssetGuid;
+                const auto pixels = simple ? EstimateProjectedBoundsPixels(
+                    mesh->localBounds, viewProjection * item.worldMatrix, m_impl->targetWidth, m_impl->targetHeight)
+                    : std::nullopt;
+                for (const auto texGuid : textures) {
+                    const auto found = m_impl->textureResidency.find(texGuid);
+                    if (found == m_impl->textureResidency.end()) continue;
+                    // Unknown bounds get full detail; a shared texture takes its largest receiver.
+                    // Even a known size does not cover UV tiling or use outside the static queue.
+                    const float estimate = pixels.value_or(static_cast<float>(
+                        std::max(found->second.width, found->second.height)));
+                    auto [sample, inserted] = coverage.try_emplace(texGuid, estimate);
+                    if (!inserted) sample->second = std::max(sample->second, estimate);
+                }
             }
+        };
+        sampleItems(queue.opaqueItems);
+        sampleItems(queue.transparentItems);
+        auto& residencyGuids = m_impl->textureCoverageGuids;
+        auto& residencyRequests = m_impl->textureCoverageRequests;
+        residencyGuids.clear();
+        residencyRequests.clear();
+        residencyGuids.reserve(coverage.size());
+        residencyRequests.reserve(coverage.size());
+        for (const auto& [texGuid, pixels] : coverage) {
+            auto& entry = m_impl->textureResidency.at(texGuid);
+            entry.screenSizePixels = pixels;
             residencyGuids.push_back(texGuid);
-            TextureResidencyRequest req{};
-            req.width = entry.width;
-            req.height = entry.height;
-            req.mipLevels = entry.mipLevels;
-            req.currentResidentMip = entry.residentMip;
-            req.screenSizePixels = static_cast<float>(std::max(m_impl->targetWidth, m_impl->targetHeight));
-            req.importance = 1.0F;
-            residencyRequests.push_back(req);
+            residencyRequests.push_back(TextureResidencyRequest{
+                entry.width, entry.height, entry.mipLevels, pixels, 1.0F, entry.plannedMip});
         }
+        m_impl->lastFrameDiagnostics.residencyCoverageSamples = coverage.size();
         if (!residencyRequests.empty()) {
-            const std::vector<std::uint32_t> plannedMips =
-                PlanTextureResidency(residencyRequests, TextureResidencyConfig{});
+            const auto plannedMips = PlanTextureResidency(residencyRequests, TextureResidencyConfig{});
             for (std::size_t idx = 0U; idx < plannedMips.size(); ++idx) {
-                auto& entry = m_impl->textureResidency[residencyGuids[idx]];
-                if (plannedMips[idx] != entry.residentMip) {
-                    entry.residentMip = plannedMips[idx];
-                    ++m_impl->lastFrameDiagnostics.residencyMipUpdates;
+                auto& entry = m_impl->textureResidency.at(residencyGuids[idx]);
+                if (plannedMips[idx] != entry.plannedMip) {
+                    entry.plannedMip = plannedMips[idx];
+                    ++m_impl->lastFrameDiagnostics.residencyMipPlans;
                 }
             }
         }

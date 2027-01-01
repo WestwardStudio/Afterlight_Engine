@@ -95,7 +95,7 @@ std::uint64_t Editor::RenderWidgetPreview(const WidgetPreviewRequest& request, c
         if (!request.assetPath.empty()) {
             absolute = m_services->GetFileSystem().ResolveRealPath(request.assetPath);
             if (absolute.empty() || !std::filesystem::is_regular_file(absolute, error)) {
-                absolute = m_services->GetProjectFileIndex().GetSnapshot().contentRoot.parent_path() / request.assetPath;
+                absolute = m_services->GetProjectFileIndex().GetContentRoot().parent_path() / request.assetPath;
             }
         }
         if (!request.assetPath.empty() && std::filesystem::is_regular_file(absolute, error)) {

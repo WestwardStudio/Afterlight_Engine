@@ -625,6 +625,35 @@ struct TextureMipExtent {
     return initialData.empty() || initialData.size() == static_cast<std::size_t>(expectedBytes);
 }
 
+/// Select the exact suffix of a packed, sampleable 2D mip chain. The new base image has
+/// the selected mip's dimensions, so creating a texture with this descriptor allocates only
+/// the resident tail (unlike changing sampler LOD on the original allocation).
+/// No resampling or format change; outputs remain unchanged on invalid input.
+[[nodiscard]] inline bool SelectTextureMipTailUpload(const TextureDesc& full,
+    std::span<const std::byte> packed, std::uint32_t firstMip, TextureDesc& outDesc,
+    std::span<const std::byte>& outData) noexcept {
+    if (full.type != TextureType::Texture2D || IsDepthFormat(full.format) || packed.empty() ||
+        firstMip >= full.mipLevels || !ValidateTextureUpload(full, packed)) return false;
+    std::uint64_t offset = 0U;
+    for (std::uint32_t i = 0U; i < firstMip; ++i) {
+        const auto extent = GetTextureMipExtent(full.width, full.height, i);
+        std::uint64_t bytes = 0U;
+        if (!CalculateTextureMipByteCount(full.format, extent.width, extent.height, bytes) ||
+            bytes > packed.size() - offset) return false;
+        offset += bytes;
+    }
+    const auto extent = GetTextureMipExtent(full.width, full.height, firstMip);
+    auto tail = full;
+    tail.width = extent.width;
+    tail.height = extent.height;
+    tail.mipLevels -= firstMip;
+    const auto data = packed.subspan(static_cast<std::size_t>(offset));
+    if (!ValidateTextureUpload(tail, data)) return false;
+    outDesc = tail;
+    outData = data;
+    return true;
+}
+
 /// Which programmable stage a ShaderDesc belongs to. `Compute` is real since the M5a
 /// compute slice: CreateShader accepts compute-stage shaders and CreateComputePipeline
 /// links exactly one of them. `Geometry` can be attached through PipelineDesc's optional

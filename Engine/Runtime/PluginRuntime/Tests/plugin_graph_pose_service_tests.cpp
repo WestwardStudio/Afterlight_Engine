@@ -99,7 +99,7 @@ TEST(PluginGraphPoseService, PlaybackRateFlagUsesSizeGateAndRejectsUnknownFlags)
     descriptor.user = &mode;
     descriptor.step = [](void* user, void*, const AeGraphStepContext*, const AeGraphStep* step, AeGraphPlayback* out) -> int32_t {
         EXPECT_GE(step->structSize, offsetof(AeGraphStep, playbackCapabilities) + sizeof(step->playbackCapabilities));
-        EXPECT_EQ(step->playbackCapabilities, AE_GRAPH_PLAYBACK_RATE_ONLY);
+        EXPECT_EQ(step->playbackCapabilities, AE_GRAPH_PLAYBACK_RATE_ONLY | AE_GRAPH_PLAYBACK_CANCEL_PENDING);
         const auto mode = *static_cast<const std::uint32_t*>(user);
         out->clip = 8;
         out->speed = 0.5F;
@@ -144,10 +144,11 @@ TEST(PluginGraphPoseService, PlaybackRateFlagUsesExtendedGraphService) {
         out->clip = 8;
         out->speed = 0.5F;
         if (mode == 0) out->structSize = offsetof(AeGraphPlayback, flags);
-        const std::uint32_t flags[] = {AE_GRAPH_PLAYBACK_RATE_ONLY, AE_GRAPH_PLAYBACK_RATE_ONLY, 16U,
+        const std::uint32_t flags[] = {AE_GRAPH_PLAYBACK_RATE_ONLY, AE_GRAPH_PLAYBACK_RATE_ONLY, 32U,
             AE_GRAPH_PLAYBACK_POSE_SETTLE | AE_GRAPH_PLAYBACK_PLANTED_SETTLE | AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING,
             AE_GRAPH_PLAYBACK_PLANTED_SETTLE, AE_GRAPH_PLAYBACK_RATE_ONLY | AE_GRAPH_PLAYBACK_POSE_SETTLE,
-            AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING};
+            AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING, AE_GRAPH_PLAYBACK_CANCEL_PENDING,
+            AE_GRAPH_PLAYBACK_CANCEL_PENDING | AE_GRAPH_PLAYBACK_RATE_ONLY};
         out->flags = flags[mode];
         return 1;
     };
@@ -182,6 +183,11 @@ TEST(PluginGraphPoseService, PlaybackRateFlagUsesExtendedGraphService) {
     mode = 5;
     EXPECT_FALSE(instance->Step(context));
     mode = 6;
+    EXPECT_FALSE(instance->Step(context));
+    mode = 7;
+    const auto cancel=instance->Step(context);
+    ASSERT_TRUE(cancel); EXPECT_TRUE(cancel->cancelPending); EXPECT_FALSE(cancel->rateOnly);
+    mode = 8;
     EXPECT_FALSE(instance->Step(context));
     host.RunUnload();
 }

@@ -103,7 +103,13 @@ namespace {
 
 } // namespace
 
-struct AssetDatabase::Impl {
+struct AssetDatabase::Impl final : AssetRegistryReader {
+    [[nodiscard]] std::vector<AssetRecord> ReadRecords() const override;
+    bool TryPublish(std::uint64_t expected, const std::function<bool()>& publish) const override {
+        const std::unique_lock lock(mutex, std::try_to_lock);
+        return lock.owns_lock() && Revision() == expected && publish && publish();
+    }
+    void WillChange() { ++revision; }
     mutable std::mutex mutex;
     std::unordered_map<AssetGuid, std::filesystem::path> guidToPath;
     std::unordered_map<std::string, AssetGuid> pathToGuid;
@@ -111,7 +117,7 @@ struct AssetDatabase::Impl {
     std::filesystem::path authoringRoot;
 };
 
-AssetDatabase::AssetDatabase() : m_impl(std::make_unique<Impl>()) {}
+AssetDatabase::AssetDatabase() : m_impl(std::make_shared<Impl>()) {}
 
 AssetDatabase::~AssetDatabase() = default;
 
@@ -130,6 +136,7 @@ bool AssetDatabase::BindAuthoringRoot(const std::filesystem::path& root) {
     if (normalized != normalized.root_path() && normalized.filename().empty()) {
         normalized = normalized.parent_path();
     }
+    m_impl->WillChange();
     m_impl->authoringRoot = std::move(normalized);
     return true;
 }
@@ -143,6 +150,7 @@ bool AssetDatabase::Load(const std::filesystem::path& path) {
                     "empty registry",
                     path.string());
         m_impl->loadedPath = path;
+        m_impl->WillChange();
         m_impl->guidToPath.clear();
         m_impl->pathToGuid.clear();
         return false;
@@ -169,6 +177,7 @@ bool AssetDatabase::Load(const std::filesystem::path& path) {
                 pathToGuid.insert_or_assign(pathKey, guid);
             }
         }
+        m_impl->WillChange();
         m_impl->guidToPath = std::move(guidToPath);
         m_impl->pathToGuid = std::move(pathToGuid);
         m_impl->loadedPath = path;
@@ -241,6 +250,7 @@ std::size_t AssetDatabase::RelocateMovedContent(const std::filesystem::path& con
         if (const auto it = m_impl->pathToGuid.find(oldKey); it != m_impl->pathToGuid.end() && it->second == guid) {
             m_impl->pathToGuid.erase(it);
         }
+        m_impl->WillChange();
         storedPath = candidate.lexically_normal();
         m_impl->pathToGuid.insert_or_assign(newKey, guid);
         ++moved;
@@ -283,6 +293,7 @@ bool AssetDatabase::RootPaths(const std::filesystem::path& root) {
         if (const auto it = reverse.find(key); it == reverse.end() || guid.value < it->second.value)
             reverse.insert_or_assign(key, guid);
     }
+    m_impl->WillChange();
     m_impl->guidToPath = std::move(candidate);
     m_impl->pathToGuid = std::move(reverse);
     return true;
@@ -329,6 +340,7 @@ AssetGuid AssetDatabase::Register(const std::filesystem::path& assetPath) {
         guid = GenerateAssetGuid(); // vanishingly unlikely, guarded anyway
     }
 
+    m_impl->WillChange();
     m_impl->guidToPath.emplace(guid, normalized);
     m_impl->pathToGuid.emplace(pathKey, guid);
     return guid;
@@ -360,6 +372,7 @@ bool AssetDatabase::CommitImport(std::span<const AssetRecord> records, const std
     }
     m_impl->guidToPath.reserve(m_impl->guidToPath.size() + newIds.size());
     m_impl->pathToGuid.reserve(m_impl->pathToGuid.size() + newPaths.size());
+    m_impl->WillChange();
     if (!publish()) return false;
     m_impl->guidToPath.merge(newIds);
     m_impl->pathToGuid.merge(newPaths);
@@ -382,6 +395,7 @@ bool AssetDatabase::Relocate(const AssetGuid guid, const std::filesystem::path& 
     if (const auto old = m_impl->pathToGuid.find(oldKey); old != m_impl->pathToGuid.end() && old->second == guid) {
         m_impl->pathToGuid.erase(old);
     }
+    m_impl->WillChange();
     record->second = normalized;
     m_impl->pathToGuid.emplace(newKey, guid);
     return true;
@@ -402,17 +416,33 @@ bool AssetDatabase::HasGuid(AssetGuid guid) const {
 }
 
 std::vector<AssetRecord> AssetDatabase::GetRegisteredAssets() const {
-    const std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->ReadRecords();
+}
 
+std::shared_ptr<const AssetRegistryReader> AssetDatabase::AcquireReader() const {
+    return m_impl;
+}
+
+std::vector<AssetRecord> AssetDatabase::Impl::ReadRecords() const {
     std::vector<AssetRecord> records;
-    records.reserve(m_impl->guidToPath.size());
-    for (const auto& [guid, path] : m_impl->guidToPath) {
-        records.push_back(AssetRecord{.guid = guid, .path = path.lexically_normal()});
+    {
+        const std::lock_guard lock(mutex);
+        records.reserve(guidToPath.size());
+        for (const auto& [guid, path] : guidToPath) {
+            records.push_back(AssetRecord{.guid = guid, .path = path});
+        }
     }
+    for (auto& record : records) record.path = record.path.lexically_normal();
 
     std::sort(records.begin(), records.end(), [](const AssetRecord& lhs, const AssetRecord& rhs) {
+#ifdef _WIN32
         const std::string lhsPath = lhs.path.generic_string();
         const std::string rhsPath = rhs.path.generic_string();
+#else
+        // Paths above are lexically normalized. POSIX native separators are generic.
+        const auto& lhsPath = lhs.path.native();
+        const auto& rhsPath = rhs.path.native();
+#endif
         if (lhsPath != rhsPath) {
             return lhsPath < rhsPath;
         }

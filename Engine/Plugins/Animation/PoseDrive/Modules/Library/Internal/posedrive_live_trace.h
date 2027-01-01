@@ -9,6 +9,7 @@
 #include <atomic>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 
 namespace AE::PoseDrive {
@@ -16,8 +17,12 @@ namespace AE::PoseDrive {
 /// A single explicitly armed capture. Stopping or disconnecting freezes its history for inspection.
 class LivePoseTraceCapture final {
 public:
+    explicit LivePoseTraceCapture(bool single = false) : m_single(single) {}
+    bool Single() const { return m_single; }
     struct View final {
-        std::optional<PoseSearchTraceFrame> frame;
+        // The inspector and replay timeline pin the exact decision even after
+        // the recording ring wraps. Readers never copy its channel or path arrays.
+        std::shared_ptr<const PoseSearchTraceFrame> frame;
         std::uint64_t oldest = 0U, newest = 0U, displayed = 0U;
         bool recording = false, connected = false;
     };
@@ -38,10 +43,14 @@ public:
     void Record(const PoseSearchTraceFrame& frame) {
         std::lock_guard lock(m_mutex);
         if (!m_recording.load(std::memory_order_relaxed) ||
-            (!m_frames.empty() && m_frames.back().inputFrame == frame.inputFrame)) {
+            (!m_frames.empty() && m_frames.back()->inputFrame == frame.inputFrame)) {
             return;
         }
-        m_frames.push_back(frame);
+        if (m_single) {
+            m_frames.clear();
+            if (frame.trial) m_recording.store(false, std::memory_order_release);
+        }
+        m_frames.push_back(std::make_shared<const PoseSearchTraceFrame>(frame));
         if (m_frames.size() > kPoseSearchTraceCapacity) {
             m_frames.pop_front();
             ++m_dropped;
@@ -66,9 +75,10 @@ public:
 private:
     mutable std::mutex m_mutex;
     std::atomic<bool> m_recording{true};
+    const bool m_single;
     bool m_connected = true;
     std::uint64_t m_dropped = 0U;
-    std::deque<PoseSearchTraceFrame> m_frames;
+    std::deque<std::shared_ptr<const PoseSearchTraceFrame>> m_frames;
 };
 
 struct LivePoseTraceSource final {
@@ -98,12 +108,12 @@ public:
 
 private:
     friend class LivePoseTraceRegistry;
-    [[nodiscard]] std::shared_ptr<LivePoseTraceCapture> Start() {
+    [[nodiscard]] std::shared_ptr<LivePoseTraceCapture> Start(bool single = false) {
         std::lock_guard lock(m_mutex);
         if (auto active = m_capture.lock(); active && active->Recording()) {
             return {};
         }
-        auto capture = std::make_shared<LivePoseTraceCapture>();
+        auto capture = std::make_shared<LivePoseTraceCapture>(single);
         m_capture = capture;
         m_maybeRecording.store(true, std::memory_order_release);
         return capture;
@@ -151,10 +161,10 @@ public:
         return sources;
     }
 
-    [[nodiscard]] std::shared_ptr<LivePoseTraceCapture> Start(std::uint64_t token) {
+    [[nodiscard]] std::shared_ptr<LivePoseTraceCapture> Start(std::uint64_t token, bool single = false) {
         std::lock_guard lock(m_mutex);
         auto it = m_sources.find(token);
-        return it == m_sources.end() ? nullptr : it->second->Start();
+        return it == m_sources.end() ? nullptr : it->second->Start(single);
     }
 
 private:
@@ -190,7 +200,8 @@ public:
         if (capture != m_capture.lock()) {
             node.SetTraceCapture(false);
             if (capture) {
-                node.SetTraceCapture(true);
+                if (capture->Single()) node.ArmDecision();
+                else node.SetTraceCapture(true);
             }
             m_capture = capture;
         } else if (m_wasRecording && !capture) {

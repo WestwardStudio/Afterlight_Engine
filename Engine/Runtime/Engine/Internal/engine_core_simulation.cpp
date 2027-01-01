@@ -1926,13 +1926,15 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
         // the search provider, so it can be queued without querying or changing its index.
         unsigned prefetch = 2;
         m_entityManager->ForEach<Scene::AnimationGraphComponent>(
-            [this, &clipFor, &prefetch](const Scene::Entity, const Scene::AnimationGraphComponent& tree) {
+            [this, &clipFor, &prefetch, &mixerOf](const Scene::Entity entity, const Scene::AnimationGraphComponent& tree) {
+                if (!mixerOf(entity).active ||
+                    !Scene::IsTicking(ResolvedTickMode(*m_sceneGraph, entity), /*simulationPaused=*/false)) return;
                 Scene::VisitAnimationGraphRuntimeClips(tree, [this](Asset::AssetGuid guid) {
                     m_animationClips.Keep(guid);
                 });
                 for (const auto& state : tree.nodeStates) {
                     if (!prefetch) break;
-                    if (state.externalPending && state.externalPending->clip != Asset::kInvalidAssetGuid) {
+                    if (state.weight > 0.F && state.externalPending && state.externalPending->clip != Asset::kInvalidAssetGuid) {
                         clipFor(state.externalPending->clip);
                         --prefetch;
                     }

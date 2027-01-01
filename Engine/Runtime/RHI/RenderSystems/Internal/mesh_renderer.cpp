@@ -1109,7 +1109,7 @@ void MeshRenderer::CullVisibilitySetInto(const MeshVisibilitySet& visibilitySet,
     // Falls back to testing everything when the cluster list is empty, so a caller that populated
     // candidates without calling BuildSpatialClusters still gets correct output rather than an
     // empty frame. Correctness must not depend on the optimization having run.
-    const auto cullRange = [&](const std::size_t first, const std::size_t count) {
+    const auto cullRange = [&](const std::size_t first, const std::size_t count, bool skipPlanes) {
         for (std::size_t index = first; index < first + count; ++index) {
             const MeshVisibilityCandidate& candidate = visibilitySet.candidates[index];
             MeshRenderEligibility eligibility;
@@ -1121,7 +1121,7 @@ void MeshRenderer::CullVisibilitySetInto(const MeshVisibilitySet& visibilitySet,
                 continue;
             }
             if (!TestMeshRenderVisibility(candidate.placement, cullFrustum, eligibility,
-                                             visibilitySet.frustumTestsDisabled)) {
+                                             skipPlanes)) {
                 continue;
             }
 
@@ -1162,7 +1162,7 @@ void MeshRenderer::CullVisibilitySetInto(const MeshVisibilitySet& visibilitySet,
     };
 
     if (visibilitySet.clusters.empty()) {
-        cullRange(0U, visibilitySet.candidates.size());
+        cullRange(0U, visibilitySet.candidates.size(), visibilitySet.frustumTestsDisabled);
         return;
     }
     for (const MeshVisibilitySet::CandidateCluster& cluster : visibilitySet.clusters) {
@@ -1172,7 +1172,22 @@ void MeshRenderer::CullVisibilitySetInto(const MeshVisibilitySet& visibilitySet,
         if (!visibilitySet.frustumTestsDisabled && !cullFrustum.Intersects(cluster.bounds)) {
             continue;
         }
-        cullRange(cluster.first, cluster.count);
+        // Fully interior clusters need no per-item plane tests. Keep the regular
+        // candidate validation, pass filters, bounds, depth and ownership paths.
+        bool inside = visibilitySet.frustumTestsDisabled;
+        if (!inside && cluster.count >= 8U) {
+            const auto center = cluster.bounds.GetCenter();
+            const auto extent = cluster.bounds.GetExtents();
+            inside = std::ranges::all_of(cullFrustum.planes, [&](const auto& plane) {
+                const auto& n = plane.normal;
+                const auto radius = std::abs(n.x) * extent.x + std::abs(n.y) * extent.y + std::abs(n.z) * extent.z;
+                // Near a plane or with poorly conditioned world coordinates, fall back.
+                const auto scale = std::abs(n.x * center.x) + std::abs(n.y * center.y) +
+                    std::abs(n.z * center.z) + std::abs(plane.distance) + radius + 1.0F;
+                return plane.GetSignedDistance(center) > radius + 32.0F * std::numeric_limits<float>::epsilon() * scale;
+            });
+        }
+        cullRange(cluster.first, cluster.count, inside);
     }
 }
 

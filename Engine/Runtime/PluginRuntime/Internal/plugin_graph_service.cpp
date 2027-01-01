@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "plugin_runtime_internal.h"
+#include "plugin_services_runtime.h"
+#include <thread>
 
 #include "animation_external_node.h"
 #include "collider_component.h"
@@ -34,6 +36,14 @@ struct AeGraphStepContext {
 namespace AE::PluginRuntime {
 
 namespace {
+
+struct GraphAuthorBinding {
+    void* owner{};
+    GraphAuthorCallback callback{};
+    std::thread::id thread;
+};
+std::mutex g_authorMutex;
+GraphAuthorBinding g_author;
 
 std::uint32_t CopyOut(const std::string& text, char* buffer, const std::uint32_t capacity) {
     const std::uint32_t needed = static_cast<std::uint32_t>(text.size() + 1U);
@@ -74,6 +84,7 @@ Scene::Entity RouteEntity(uint64_t id) {
 struct Binding final {
     AeGraphNodeType type{};
     std::string name;
+    const Plugins::PluginHostContext* pluginOwner{};
     std::string displayName, category, sceneTargetLabel;
     Scene::AnimationExternalPresentation::Icon icon{};
     Scene::AnimationExternalPresentation::Target target{};
@@ -145,7 +156,7 @@ public:
         AeGraphStepContext view{&context.parameters};
         AeGraphStep step{};
         step.structSize = sizeof(step);
-        step.playbackCapabilities = AE_GRAPH_PLAYBACK_RATE_ONLY;
+        step.playbackCapabilities = AE_GRAPH_PLAYBACK_RATE_ONLY | AE_GRAPH_PLAYBACK_CANCEL_PENDING;
         step.deltaSeconds = context.deltaSeconds;
         step.playingClip = context.playingClip.value;
         step.playingTimeSeconds = context.playingTimeSeconds;
@@ -189,6 +200,7 @@ public:
                 ctx.publishTrajectory(query,past,trace->pastCount,stages);
             };
         }
+        step.preloadClip = context.preloadClip;
         AeGraphPlaybackStatus playbackStatus{};
         if (context.hasPlaybackStatus) {
             playbackStatus = {sizeof(playbackStatus), context.playingAtEnd ? 1U : 0U,
@@ -211,13 +223,15 @@ public:
             return std::nullopt;
         if (out.structSize >= offsetof(AeGraphPlayback, flags) + sizeof(out.flags)) {
             constexpr auto known = AE_GRAPH_PLAYBACK_RATE_ONLY | AE_GRAPH_PLAYBACK_POSE_SETTLE |
-                AE_GRAPH_PLAYBACK_PLANTED_SETTLE | AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING;
+                AE_GRAPH_PLAYBACK_PLANTED_SETTLE | AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING | AE_GRAPH_PLAYBACK_CANCEL_PENDING;
             if ((out.flags & ~known) != 0U) return std::nullopt;
             playback.rateOnly = (out.flags & AE_GRAPH_PLAYBACK_RATE_ONLY) != 0U;
             playback.poseSettle = (out.flags & AE_GRAPH_PLAYBACK_POSE_SETTLE) != 0U;
             playback.plantedSettle = (out.flags & AE_GRAPH_PLAYBACK_PLANTED_SETTLE) != 0U;
             playback.keepSettleFacing = (out.flags & AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING) != 0U;
-            if ((playback.rateOnly && playback.poseSettle) ||
+            playback.cancelPending = (out.flags & AE_GRAPH_PLAYBACK_CANCEL_PENDING) != 0U;
+            if ((playback.cancelPending && (out.flags != AE_GRAPH_PLAYBACK_CANCEL_PENDING || !playback.clip.value)) ||
+                (playback.rateOnly && playback.poseSettle) ||
                 ((playback.plantedSettle || playback.keepSettleFacing) && !playback.poseSettle))
                 return std::nullopt;
         }
@@ -431,6 +445,10 @@ constexpr std::uint32_t kRequiredTypeSize = static_cast<std::uint32_t>(offsetof(
 
 class NodeType final : public Scene::IAnimationExternalNodeType {
 public:
+    [[nodiscard]] bool OwnedBy(const Plugins::PluginHostContext* owner) const noexcept {
+        return m_binding->pluginOwner == owner && m_binding->alive.load();
+    }
+
     explicit NodeType(std::shared_ptr<Binding> binding) : m_binding(std::move(binding)) {}
 
     [[nodiscard]] bool IsPoseModifier() const noexcept override { return m_binding->type.modifyPose != nullptr; }
@@ -941,6 +959,7 @@ AeResult RegisterNodeType(const AeHost* host, const AeGraphNodeType* type) {
     if (type->structSize >= offsetof(AeGraphNodeType, jointGuides) + sizeof(type->jointGuides))
         binding->type.jointGuides = type->jointGuides;
     binding->name = type->typeName;
+    binding->pluginOwner = context;
     // Whatever the plugin passed by pointer stays its own; the name is ours.
     binding->type.typeName = binding->name.c_str();
     if (!Scene::AnimationExternalNodes().Register(std::make_shared<NodeType>(binding))) {
@@ -1057,8 +1076,30 @@ AeResult ParameterVector(const AeGraphStepContext* context, const char* name, fl
     return AE_OK;
 }
 
+AeResult Author(const AeHost* host, const AeGraphAuthorRequest* request, std::uint64_t* out) {
+    auto* context = Plugins::PluginHostContext::From(host);
+    if (!context || !context->HasCapability(AE_CAPABILITY_RUNTIME_GRAPH)) return AE_ERR_DENIED;
+    if (context->IsShuttingDown()) return AE_ERR_SHUTTING_DOWN;
+    if (out) *out = 0;
+    if (!request || request->structSize < sizeof(AeGraphAuthorRequest) || !request->typeName ||
+        !*request->typeName || !out || request->operation > AE_GRAPH_AUTHOR_REDO ||
+        request->count > AE_GRAPH_AUTHOR_MAX_NUMBERS || (request->count && !request->numbers)) return AE_ERR_INVALID_ARGUMENT;
+    const auto type = std::dynamic_pointer_cast<const NodeType>(
+        Scene::AnimationExternalNodes().Find(request->typeName));
+    if (!type || !type->OwnedBy(context)) return AE_ERR_DENIED;
+    GraphAuthorBinding binding;
+    {
+        std::lock_guard lock(g_authorMutex);
+        binding = g_author;
+    }
+    if (!binding.callback) return AE_ERR_UNSUPPORTED;
+    if (binding.thread != std::this_thread::get_id()) return AE_ERR_WRONG_THREAD;
+    try { return binding.callback(binding.owner, *request, out); }
+    catch (...) { return AE_ERR_FAILED; }
+}
+
 const AeGraphService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeGraphService)), AE_GRAPH_LABELED_CHOICES_VERSION},
+    {static_cast<std::uint32_t>(sizeof(AeGraphService)), AE_GRAPH_AUTHORING_VERSION},
     &RegisterNodeType,
     &SettingCount,
     &SettingName,
@@ -1068,9 +1109,19 @@ const AeGraphService kTable{
     &ParameterNumber,
     &ParameterVector,
     sizeof(AeGraphNodeType),
+    &Author,
 };
 
 } // namespace
+
+void BindGraphAuthoring(void* owner, GraphAuthorCallback callback) {
+    std::lock_guard lock(g_authorMutex);
+    g_author = {owner, callback, std::this_thread::get_id()};
+}
+void UnbindGraphAuthoring(const void* owner) {
+    std::lock_guard lock(g_authorMutex);
+    if (g_author.owner == owner) g_author = {};
+}
 
 const AeGraphService* GraphServiceTable() noexcept {
     return &kTable;

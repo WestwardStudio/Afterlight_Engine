@@ -43,6 +43,8 @@ typedef struct AeWindowDesc {
     void (*onFrame)(void* user);          /* once a frame while open */
     void (*onCloseRequested)(void* user); /* the close button or the header's X; the plugin decides (closeWindow) */
     void* user;
+    /* Optional tail. When unfocused, dispatch this in place of onFrame. */
+    void (*onBackgroundFrame)(void* user);
 } AeWindowDesc;
 
 typedef struct AeWorkspaceDesc {

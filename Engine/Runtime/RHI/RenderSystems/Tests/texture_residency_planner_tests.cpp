@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace AE::Render::Tests {
@@ -87,14 +88,14 @@ TEST(TextureResidencyPlannerTest, PositiveLodBiasDemotesSooner) {
 }
 
 TEST(TextureResidencyPlannerTest, BudgetDemotesLeastImportantTexturesFirst) {
-    // Two full-res 1024x1024 textures = 2,097,152 texels. Budget 1,572,864 forces exactly one
+    // Two full-res 1024x1024 mip tails = 2,796,202 texels. Budget 1,900,000 forces exactly one
     // demotion, and the less important texture must be the one that yields.
     std::vector<TextureResidencyRequest> requests{
         MakeRequest(1024U, 1024U, 11U, 1024.0F, 1.0F, 0U), // importance 1 (low)
         MakeRequest(1024U, 1024U, 11U, 1024.0F, 5.0F, 0U), // importance 5 (high)
     };
     TextureResidencyConfig config;
-    config.texelBudget = 1572864U;
+    config.texelBudget = 1900000U;
     const auto planned = PlanTextureResidency(requests, config);
     ASSERT_EQ(planned.size(), 2U);
     EXPECT_EQ(planned[0], 1U) << "the low-importance texture is demoted";
@@ -134,6 +135,63 @@ TEST(TextureResidencyPlannerTest, PlanningIsDeterministic) {
     const auto first = PlanTextureResidency(requests, config);
     const auto second = PlanTextureResidency(requests, config);
     EXPECT_EQ(first, second);
+}
+
+TEST(TextureResidencyPlannerTest, BudgetCountsEveryAllocatedMip) {
+    EXPECT_EQ(ResidentMipTailTexelCount(1024U, 1024U, 0U, 11U), 1398101U);
+    EXPECT_EQ(ResidentMipTailTexelCount(1024U, 1024U, 2U, 11U), 87381U);
+    EXPECT_EQ(ResidentMipTailTexelCount(7U, 3U, 0U, 3U), 25U);
+    TextureResidencyConfig config;
+    config.texelBudget = 1100000U;
+    auto planned = PlanTextureResidency(std::vector{MakeRequest(1024U, 1024U, 11U, 1024.0F)}, config);
+    EXPECT_EQ(planned[0], 1U); // Base alone would fit, but the tail would not.
+}
+
+TEST(TextureResidencyPlannerTest, PromotionRespondsBeforeTwofoldUndersampling) {
+    auto planned = PlanTextureResidency(std::vector{MakeRequest(1024U, 1024U, 11U, 350.0F, 1.0F, 2U)}, {});
+    EXPECT_EQ(planned[0], 1U);
+}
+
+TEST(TextureResidencyPlannerTest, InvalidPriorityAndLargeDimensionsRemainBounded) {
+    TextureResidencyConfig config;
+    config.texelBudget = 1U;
+    constexpr auto max = std::numeric_limits<std::uint32_t>::max();
+    const auto requests = std::vector{
+        MakeRequest(max, max, max, 1000.0F, 1.0F),
+        MakeRequest(512U, 512U, 10U, 1000.0F, std::numeric_limits<float>::quiet_NaN())};
+    auto planned = PlanTextureResidency(requests, config);
+    EXPECT_EQ(planned[0], 31U);
+    EXPECT_EQ(planned[1], 9U);
+    EXPECT_EQ(ResidentMipTailTexelCount(max, max, 0U, max), std::numeric_limits<std::uint64_t>::max());
+}
+
+TEST(TextureResidencyPlannerTest, OrthographicProjectionPreservesActualPixelExtent) {
+    const Math::Aabb box{{-0.25F, -0.5F, 0.2F}, {0.25F, 0.5F, 0.8F}};
+    auto estimate = EstimateProjectedBoundsPixels(box, Math::Matrix4x4::Identity(), 1000, 500);
+    ASSERT_TRUE(estimate);
+    EXPECT_FLOAT_EQ(*estimate, 250.0F);
+    const Math::Aabb huge{{-3.0F, -1.0F, 0.2F}, {3.0F, 1.0F, 0.8F}};
+    estimate = EstimateProjectedBoundsPixels(huge, Math::Matrix4x4::Identity(), 1000, 500);
+    ASSERT_TRUE(estimate);
+    EXPECT_FLOAT_EQ(*estimate, 3000.0F);
+}
+
+TEST(TextureResidencyPlannerTest, PerspectiveDistanceAndNearPlaneAreConservative) {
+    // Clip w = z, positive z is in front for this deliberately simple test projection.
+    auto projection = Math::Matrix4x4::Identity();
+    projection.m[3][2] = 1.0F;
+    projection.m[3][3] = 0.0F;
+    const Math::Aabb nearBox{{-1, -1, 2}, {1, 1, 3}};
+    const Math::Aabb farBox{{-1, -1, 8}, {1, 1, 9}};
+    const auto nearSize = EstimateProjectedBoundsPixels(nearBox, projection, 1000, 500);
+    const auto farSize = EstimateProjectedBoundsPixels(farBox, projection, 1000, 500);
+    ASSERT_TRUE(nearSize && farSize);
+    EXPECT_FLOAT_EQ(*nearSize, 500.0F);
+    EXPECT_FLOAT_EQ(*farSize, 125.0F);
+    EXPECT_FALSE(EstimateProjectedBoundsPixels(Math::Aabb{{-1,-1,-1},{1,1,2}}, projection, 1000, 500));
+    EXPECT_FALSE(EstimateProjectedBoundsPixels(farBox, projection, 0, 500));
+    projection.m[0][0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(EstimateProjectedBoundsPixels(farBox, projection, 1000, 500));
 }
 
 } // namespace AE::Render::Tests

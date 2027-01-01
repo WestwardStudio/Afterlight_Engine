@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_pose_search_node.h"
+#include "posedrive_decision_trial.h"
 
 #include "staged_trajectory_search.h"
 #include "swing_trajectory.h"
@@ -30,6 +31,231 @@
 #include <unordered_set>
 
 namespace AE::PoseDrive {
+
+namespace {
+float EffectiveSwingResponse(float base,float scale,bool urgent) {
+    const float response=base*scale;
+    return urgent?std::min(response,.06F):response;
+}
+std::array<float,3> PackSwingMotion(const SwingTrajectory::Motion& m) {
+    return {m.velocity.x,m.velocity.z,m.facingYaw};
+}
+SwingTrajectory::Motion UnpackSwingMotion(const std::array<float,3>& m) {
+    return {{m[0],m[1]},m[2]};
+}
+SwingTrajectory::Samples ReplaySwingPrediction(const SwingPredictionInput& p,float scale) {
+    SwingTrajectory::State state;
+    state.ready=p.ready;
+    for (std::size_t i=0;i<state.aim.size();++i) state.aim[i]=UnpackSwingMotion(p.aim[i]);
+    return SwingTrajectory::Predict(state,UnpackSwingMotion(p.current),UnpackSwingMotion(p.desired),p.seconds,
+        EffectiveSwingResponse(p.halflife,scale,p.urgent),p.dt);
+}
+using SwingPath=std::array<std::array<float,4>,5>;
+SwingPath WriteSwingFeatures(const PoseDatabase& database,const std::array<std::vector<std::uint32_t>,5>& slots,
+    const SwingTrajectory::Samples& samples,std::vector<float>& query) {
+    SwingPath trace{};
+    for (std::size_t i=0;i<samples.size();++i) {
+        const auto& p=samples[i];
+        const std::array<float,4> raw{-p.position.x,-p.position.z,-std::sin(p.facingYaw),std::cos(p.facingYaw)};
+        for (std::size_t j=0;j<slots[i].size();++j) {
+            const auto dim=slots[i][j];
+            const auto d=database.Dimension(dim);
+            query[dim]=((raw[j<2?j:2+(j-2)%2]-d.mean)/d.std)*d.weight;
+        }
+        trace[i]={p.seconds,raw[0],raw[1],p.facingYaw*180.F/std::numbers::pi_v<float>};
+    }
+    return trace;
+}
+struct SwingRankResult {
+    StagedSearch::Result staged;
+    std::optional<StagedSearch::Match> candidate;
+    bool directionExcluded{}, adjacentLoop{};
+    std::uint32_t rows{};
+};
+float SwingContinuingCost(const PoseDatabase& db, const SwingRankInput& in, std::span<const float> query,
+                           const SwingWeights& weights) {
+    if (in.playingRow < 0) return -1.F;
+    std::vector<float> values(db.Dimensions());
+    if (!db.ReadRow(static_cast<std::uint32_t>(in.playingRow),values)) return -1.F;
+    // Preserve the original accumulation order with default settings.
+    std::vector<float> scale;
+    if (weights.samples!=SwingWeights{}.samples || weights.continuity!=1.F || weights.velocity!=1.F) {
+        scale.assign(query.size(),weights.continuity);
+        for (auto d:in.velocityDims) scale[d]*=weights.velocity;
+        for (std::size_t slot=0;slot<in.slots.size();++slot)
+            for (auto d:in.slots[slot]) scale[d]=weights.samples[slot];
+    }
+    float sum=0.F;
+    for (std::size_t d=0;d<query.size();++d) {
+        const float delta=query[d]-values[d];
+        sum+=scale.empty()?delta*delta:delta*delta*scale[d];
+    }
+    return sum;
+}
+
+// One exact staged result per node. The playing clock, continuing priority,
+// challenge search and switch policy are always re-evaluated, including on hits.
+// Schema slots and normalization are immutable until the entry changes.
+struct SwingMemo {
+    std::vector<float> query;
+    std::vector<std::uint8_t> allowed;
+    Native::SearchFilter tags{};
+    SwingRankInput input;
+    SwingWeights weights;
+    StagedSearch::Result result;
+
+    bool Matches(const SwingRankInput& in, std::span<const float> features,
+                 Native::SearchFilter filter, const SwingWeights& tuning) const {
+        return !query.empty() && input.usePriority==in.usePriority &&
+            input.steady==in.steady && input.fromRest==in.fromRest &&
+            input.desiredX==in.desiredX && input.desiredZ==in.desiredZ &&
+            tags.requireAll==filter.requireAll && tags.requireAny==filter.requireAny &&
+            tags.forbid==filter.forbid && weights==tuning &&
+            query.size()==features.size() && std::memcmp(query.data(),features.data(),features.size_bytes())==0 &&
+            std::ranges::equal(allowed,filter.allowedClips) &&
+            input.slots==in.slots && input.velocityDims==in.velocityDims;
+    }
+};
+
+SwingRankResult RankSwing(const LibraryEntry& entry, const SwingRankInput& in, std::span<const float> query,
+                         Native::SearchFilter filter, const SwingWeights& weights, SwingMemo* memo = nullptr) {
+    const auto& db=*entry.database;
+    // The library validates contiguous runs, but does not require clip-id order.
+    // Walk in original row order for stable ties, jumping over rejected runs.
+    std::uint32_t visited = 0;
+    const auto nextRun = [&](std::uint32_t row) -> StagedSearch::RowRun {
+        while (row < db.SampleCount()) {
+            const auto clip = db.Sample(row).clip;
+            const auto end = entry.clipEndRow[clip];
+            if (end <= row) break;
+            if (filter.allowedClips.empty() ||
+                (clip < filter.allowedClips.size() && filter.allowedClips[clip])) {
+                const std::size_t width = 2U*db.Dimensions();
+                if (!entry.travelBounds.empty()) {
+                    // During steady travel even a precisely aligned one-shot
+                    // starts at tier two. This also applies to tail searches.
+                    const auto floor = in.usePriority && in.steady && !db.Clips()[clip].looping ? 2U : 0U;
+                    return {row,end,std::span<const float>(entry.travelBounds).subspan(clip*width,width),floor};
+                }
+                return {row,end};
+            }
+            row = end;
+        }
+        return {db.SampleCount(), db.SampleCount()};
+    };
+    const auto read=[&](std::uint32_t row,std::span<float> values) {
+        ++visited;
+        const auto sample=db.Sample(row);
+        if ((sample.tags & filter.requireAll)!=filter.requireAll ||
+            (filter.requireAny && !(sample.tags & filter.requireAny)) || (sample.tags & filter.forbid) ||
+            db.Clips()[sample.clip].mirrored || !entry.clipGuids[sample.clip] ||
+            (!filter.allowedClips.empty() && (sample.clip>=filter.allowedClips.size() || !filter.allowedClips[sample.clip]))) return false;
+        return db.ReadRow(row,values);
+    };
+    StagedSearch::RowPriority priority;
+    if (in.usePriority) priority=[&](std::uint32_t row,std::span<const float> values) {
+        const auto raw=[&](std::size_t i) {
+            const auto& dim=in.normalization[i];
+            return values[in.indices[i]]*dim.std/dim.weight+dim.mean;
+        };
+        const bool decelerating=in.fromRest && StagedSearch::DeceleratingEntry(raw(0),raw(1),in.nearSeconds,
+            raw(2),raw(3),raw(4),raw(5),in.tailSeconds,in.desiredX,in.desiredZ);
+        return StagedSearch::DirectionPriority(raw(4),raw(5),in.desiredX,in.desiredZ,in.steady,
+            db.Clips()[db.Sample(row).clip].looping,decelerating);
+    };
+    const StagedSearch::FootPenalty foot{};
+    SwingRankResult out;
+    if (memo && memo->Matches(in,query,filter,weights)) {
+        out.staged = memo->result;
+    } else {
+        out.staged=StagedSearch::Search(db.SampleCount(),query,in.slots,read,foot,priority,weights,in.velocityDims,nextRun);
+        if (memo) {
+            memo->input=in;
+            memo->weights=weights;
+            memo->tags={filter.requireAll,filter.requireAny,filter.forbid,{}};
+            memo->allowed.assign(filter.allowedClips.begin(),filter.allowedClips.end());
+            memo->query.assign(query.begin(),query.end());
+            memo->result=out.staged;
+        }
+    }
+    out.rows=visited;
+    if (!out.staged.Winner()) return out;
+    const auto winner=*out.staged.Winner();
+    if (priority && in.playingRow>=0) {
+        std::vector<float> current(db.Dimensions());
+        if (db.ReadRow(static_cast<std::uint32_t>(in.playingRow),current)) {
+            const auto continuingPriority=priority(static_cast<std::uint32_t>(in.playingRow),current);
+            out.adjacentLoop=in.steady && db.Clips()[static_cast<std::uint32_t>(in.playingClip)].looping &&
+                db.Clips()[db.Sample(winner.row).clip].looping && continuingPriority==1U && out.staged.priority==0U;
+            out.directionExcluded=continuingPriority>out.staged.priority && !out.adjacentLoop;
+        }
+    }
+    const auto nearby=[&](DatabaseSample sample) {
+        return IsContinuingSample(entry, sample, in.playingClip, in.playingTime, in.neighborhood);
+    };
+    const auto challenge=[&](DatabaseSample sample) {
+        const auto asset=entry.clipGuids[sample.clip];
+        return !nearby(sample) && (!in.clockAsset || asset!=in.clockAsset) &&
+            (!(in.clipEnded || !in.playingAllowed) || asset!=in.playingAsset);
+    };
+    out.candidate=winner;
+    if ((in.clipEnded || !in.playingAllowed || out.directionExcluded) && !challenge(db.Sample(winner.row))) {
+        const auto alternateRead=[&](std::uint32_t row,std::span<float> values){return challenge(db.Sample(row)) && read(row,values);};
+        const auto alternatives=StagedSearch::Search(db.SampleCount(),query,in.slots,alternateRead,foot,priority,weights,in.velocityDims,nextRun);
+        out.rows=visited;
+        if (const auto challenger=alternatives.Winner(); challenger &&
+            (in.clipEnded || !in.playingAllowed || alternatives.priority==out.staged.priority)) out.candidate=challenger;
+        else out.candidate.reset();
+    }
+    // Match the runtime's final neighbor exclusion.
+    if (out.candidate && nearby(db.Sample(out.candidate->row))) out.candidate.reset();
+    return out;
+}
+} // namespace
+
+std::optional<TrialEvaluation> DecisionTrial::EvaluateSwing(const PoseSearchTraceFrame& frame, SwitchSettings settings) const {
+    if (frame.trial.get()!=this || !swing || !entry || !entry->database || !settings.Valid()) return {};
+    const auto& db=*entry->database;
+    const auto& in=*swing;
+    const auto describe=[&](std::uint32_t row) {
+        const auto sample=db.Sample(row);
+        return PoseSearchTraceRow{row,entry->clipGuids[sample.clip],db.Clips()[sample.clip].id,sample.time};
+    };
+    const auto evaluate=[&](SwitchSettings tuning)->std::optional<TrialEvaluation> {
+        auto query=features;
+        TrialEvaluation result;
+        result.path=WriteSwingFeatures(db,in.slots,ReplaySwingPrediction(in.prediction,tuning.swing.response),query);
+        if (tuning.swing.response==original.swing.response && query!=features) return {};
+        const auto rank=RankSwing(*entry,in,query,{all,any,forbid,allowed},tuning.swing);
+        result.continuingCost=SwingContinuingCost(db,in,query,tuning.swing);
+        for (std::size_t i=0;i<rank.staged.stages.size();++i)
+            if (rank.staged.stages[i]) result.stages[4-i]=rank.staged.stages[i]->row;
+        if (!rank.candidate) {
+            if (in.playingRow<0) return {};
+            result.selected=frame.continuing;
+            result.selectedCost=result.continuingCost;
+            return result;
+        }
+        result.candidate=describe(rank.candidate->row);
+        result.candidateCost=rank.candidate->score;
+        const auto sample=db.Sample(rank.candidate->row);
+        bool take=in.playingRow<0 || in.clipEnded || !in.playingAllowed || rank.directionExcluded;
+        if (!take && !(in.restGuard && static_cast<std::int32_t>(sample.clip)==in.playingClip &&
+                      db.Clips()[sample.clip].looping)) {
+            take=tuning.Accept(elapsed,in.urgentDirection && static_cast<std::int32_t>(sample.clip)!=in.playingClip,
+                               result.candidateCost,result.continuingCost);
+        }
+        if (in.clockAsset && result.candidate.clip==in.clockAsset) take=false;
+        result.selected=take?result.candidate:frame.continuing;
+        result.selectedCost=take?result.candidateCost:result.continuingCost;
+        return result;
+    };
+    const auto baseline=evaluate(original);
+    if (!baseline || baseline->candidate!=frame.candidate || baseline->selected!=frame.selected ||
+        baseline->candidateCost!=frame.candidateCost || baseline->continuingCost!=frame.continuingCost) return {};
+    if (settings==original) return baseline;
+    return evaluate(settings);
+}
 
 namespace {
 
@@ -86,6 +312,7 @@ struct Settings final {
     std::string predictFacing;
     float predictHalflife = 0.3F;
     bool swingTrajectory = false;
+    SwingWeights swingWeights;
     /// Movement categories (data): with any, each search is limited to the poses tagged for the category the wanted
     /// velocity falls in. `movementVelocity` names the Vector3 parameter (it falls back to `predictVelocity`).
     MovementSelector movement;
@@ -345,6 +572,18 @@ struct Settings final {
         } else if (name == "trajectory.swing") {
             problem = isBool ? std::string{} : "trajectory.swing is a switch";
             settings.swingTrajectory = parameter.value >= .5F;
+        } else if (name == kSwingResponseName) {
+            problem=needFloat(.25F,4.F);
+            settings.swingWeights.response=parameter.value;
+        } else if (name == kSwingVelocityName) {
+            problem=needFloat(.1F,4.F);
+            settings.swingWeights.velocity=parameter.value;
+        } else if (name == kSwingContinuityName) {
+            problem=needFloat(.1F,4.F);
+            settings.swingWeights.continuity=parameter.value;
+        } else if (const auto found=std::ranges::find(kSwingWeightNames,name); found!=kSwingWeightNames.end()) {
+            problem=needFloat(.1F,4.F);
+            settings.swingWeights.samples[static_cast<std::size_t>(found-kSwingWeightNames.begin())]=parameter.value;
         } else if (name == "predict.halflife") {
             problem = needFloat(0.0F, 5.0F);
             settings.predictHalflife = parameter.value;
@@ -766,6 +1005,10 @@ public:
     [[nodiscard]] const PoseSearchDecision& LastDecision() const noexcept override {
         return m_decision;
     }
+    void ArmDecision() override {
+        m_trace = std::make_shared<TraceBuffer>();
+        m_trace->single = true;
+    }
     void SetTraceCapture(const bool enabled) override {
         if (enabled && !m_trace) {
             m_trace = std::make_shared<TraceBuffer>();
@@ -938,6 +1181,8 @@ private:
         ControllerMotion previous{};
         Math::Vector3 approach{}, brakeApproach{};
         bool turnContinuous = false;
+        bool holdFacing = false;
+        bool brakeDeferred = false;
         Math::Vector3 axis{};
         double startDistance = 0, elapsed = 0;
         AutoAction pending = AutoAction::None, active = AutoAction::None;
@@ -954,6 +1199,7 @@ private:
         SwingSlots slots;
         std::array<std::array<float,4>,5> trace{};
         SwingTrajectory::Samples samples{};
+        SwingPredictionInput prediction;
     };
     struct DirectionIntent final {
         Math::Vector3 reference{};
@@ -1032,7 +1278,7 @@ private:
     // from a backward-to-forward or lateral-to-lateral take. If the index
     // provides a moving entry, require it to approach from the same broad
     // direction. Do not guess from clip names or near-stationary entries.
-    bool PivotApproachMatches(const LibraryEntry& entry, std::size_t clip,
+    bool EntryApproachMatches(const LibraryEntry& entry, std::size_t clip,
                               std::span<float> scratch, const Math::Vector3& worldApproach) const {
         const auto& db = *entry.database;
         const auto approach = DatabaseLocal(m_auto.previous, worldApproach);
@@ -1055,6 +1301,31 @@ private:
                 DotXZ(authored, approach) < .5 * speed * approachSpeed) return false;
         }
         return true;
+    }
+
+    // The entry horizon can end before a take turns. Inspect the last full
+    // future-facing interval, decoded in the baked root frame. A missing
+    // channel is not evidence of a turn. Never rotate the animated rig here.
+    bool TurnsAtExit(const LibraryEntry& entry, std::size_t clip, std::span<float> scratch) const {
+        const auto& db = *entry.database;
+        const auto& channels = db.Schema().channels;
+        float horizon = 0.F;
+        std::uint32_t forward = 0;
+        for (const auto& span : entry.spans) {
+            if (span.kind != ChannelKind::TrajectoryFacing || span.dimensions != 2U) continue;
+            const auto channel = std::ranges::find(channels, span.channelId, &FeatureChannel::id);
+            if (channel == channels.end() || channel->weight <= 0.F ||
+                std::ranges::any_of(m_settings.bindings, [&](const auto& b){ return b.first == channel->id; })) continue;
+            const float time = channel->offsetsSeconds[span.offsetIndex];
+            if (time > horizon) { horizon = time; forward = span.firstDimension+1; }
+        }
+        if (horizon <= 0.F) return false;
+        const auto dim = db.Dimension(forward);
+        // Extraction already omits rows whose future samples run past the end.
+        // Subtracting the horizon again would miss the actual tail of a stop.
+        const auto row = entry.clipEndRow[clip]-1U;
+        return dim.weight > 0.F && db.ReadRow(row,scratch) &&
+            scratch[forward]*dim.std/dim.weight+dim.mean < .5F; // more than 60 degrees
     }
 
     struct StopContactSignal {
@@ -1127,8 +1398,9 @@ private:
         std::vector<std::uint8_t> allowed(db.Clips().size(),0U);
         bool haveCandidates=false;
         bool haveWindow=false;
+        bool turningStop=false;
         std::vector<std::optional<std::pair<double,double>>> entryWindows(allowed.size());
-        std::vector<float> entryMotion(phase==ContextPhase::Pivot ? db.Dimensions() : 0U);
+        std::vector<float> entryMotion(phase!=ContextPhase::Start ? db.Dimensions() : 0U);
         for (std::size_t i=0;i<allowed.size();++i) {
             const auto& clip=db.Clips()[i];
             if (!IsContextClip(entry,i) || !entry.clipGuids[i] || clip.mirrored ||
@@ -1172,9 +1444,16 @@ private:
                 const bool band=(c.parameter=="motion.speed" || c.parameter=="motion.actualSpeed") && c.min<c.max;
                 return std::isfinite(value) && value>=c.min && (band ? value<c.max : value<=c.max);
             });
-            if (accepts && (phase!=ContextPhase::Pivot || PivotApproachMatches(entry,i,entryMotion,approach))) {
-                allowed[i]=1U; haveCandidates=true; haveWindow|=entryWindows[i].has_value();
-            }
+            if (!accepts) continue;
+            if (phase==ContextPhase::Pivot && !EntryApproachMatches(entry,i,entryMotion,approach)) continue;
+            // Preserve authored eligibility and sparse fallback. Prefer a
+            // direction-compatible stop, then use contact and pose costs.
+            const bool mismatch = phase==ContextPhase::Stop && m_auto.holdFacing &&
+                (!EntryApproachMatches(entry,i,entryMotion,approach) || TurnsAtExit(entry,i,entryMotion));
+            allowed[i]=mismatch ? 2U : 1U;
+            turningStop|=mismatch;
+            haveCandidates=true;
+            haveWindow|=entryWindows[i].has_value();
         }
         if (!haveCandidates) return std::nullopt;
 
@@ -1213,7 +1492,7 @@ private:
         std::array<SearchHit,Native::kMaximumNeighbours> hits{};
         ++m_searches;
         SearchOutcome outcome;
-        if (!haveWindow && !matchStopContact) {
+        if (!haveWindow && !matchStopContact && !turningStop) {
             outcome=m_cache.Search(db,request,hits,m_frame);
         } else {
             // Contact entry windows are temporal, not clip-level filters. Only
@@ -1248,7 +1527,8 @@ private:
                         const float delta=query[k]-row[k];
                         distance+=delta*delta;
                     }
-                    int contactRank=0;
+                    // Two feet contribute at most four penalty points.
+                    int contactRank=allowed[i]==2U ? 5 : 0;
                     if (matchStopContact) {
                         const auto candidateContact=StopContactPhase(stopSignals,row);
                         for (std::size_t side=0;side<outgoingContact.size();++side) {
@@ -1463,8 +1743,7 @@ private:
             if (m_settings.databaseMotion && !context.preview && !context.playing) return std::nullopt;
             return Choose(context);
         }
-        const auto& m = *sample;
-        const bool intent = !m.braking;
+        auto m = *sample;
         const Math::Vector3 residual{m.position.x-m_auto.previous.position.x-m.travel.x,0.F,
                                      m.position.z-m_auto.previous.position.z-m.travel.z};
         const bool continuous = m_auto.valid && m.source == m_auto.previous.source &&
@@ -1475,6 +1754,13 @@ private:
         }
         const bool safe = m.grounded && !m.blocked;
         const bool beforeSafe = continuous && m_auto.previous.grounded && !m_auto.previous.blocked;
+        // A momentary braking flag during a steering cut is not a release.
+        if (m_settings.databaseMotion && safe && beforeSafe && m_auto.hasIntent &&
+            Speed(m.desired) > m_settings.autoMinSpeed && !m_auto.brakeDeferred && m.braking) {
+            m.braking = false;
+            m_auto.brakeDeferred = true;
+        } else m_auto.brakeDeferred = false;
+        const bool intent = !m.braking;
         const bool enteringStart = safe && intent && beforeSafe && !m_auto.hasIntent &&
             Speed(m_auto.previous.actual) <= m_settings.autoMinSpeed && Speed(m.desired) > m_settings.autoMinSpeed;
         const bool enteringStop = safe && !intent && beforeSafe && m_auto.hasIntent &&
@@ -1510,6 +1796,8 @@ private:
         if (intent) m_auto.brakeApproach = {};
         m_auto.enteringStart=enteringStart;
         m_auto.enteringStop=enteringStop;
+        m_auto.holdFacing=enteringStop && SameHeading(m_auto.previous.forward, m.forward, .99999) &&
+            m_settings.predictFacing.empty() && Speed(m.desired) <= .05;
         m_auto.turnContinuous = beforeSafe && safe;
         if (!m_auto.turnContinuous) m_direction={};
         TrackDirection(m,m_auto.turnContinuous);
@@ -1802,6 +2090,8 @@ private:
     [[nodiscard]] std::optional<Playback> Choose(const StepInput& context) {
         ++m_frame;
         if (m_trace) {
+            m_trace->trial.reset();
+            m_trace->costScale.clear();
             m_trace->requestedDatabase.clear();
             m_trace->playingClip = context.playing ? context.playingClip : 0U;
             m_trace->playingTimeSeconds = context.playing ? context.playingTimeSeconds : 0.0;
@@ -1890,6 +2180,9 @@ private:
             m_chosenClip = -1;
             m_pendingStart = {};
             m_cache.Clear();
+            m_hintSource = 0;
+            m_loopKey.reset();
+            m_swingMemo.query.clear();
             m_sinceSearch = m_settings.searchInterval;   // search at once against the new database
             if (std::string problem = Prepare(*entry); !problem.empty()) {
                 m_prepared = false;
@@ -1956,6 +2249,23 @@ private:
         // pose. Keep the original entry frame and fade through that window.
         // Explicit movement edges above may still supersede this selection.
         if (context.hasPlaybackStatus && m_pendingStart.clip && context.pendingClip == m_pendingStart.clip &&
+            context.supportsCancelPending && m_pendingStart.controller && m_auto.valid &&
+            m_auto.previous.source == m_pendingStart.source && m_auto.turnContinuous &&
+            (m_direction.ready || m_pendingStart.moving !=
+                (m_auto.hasIntent && Speed(m_auto.previous.desired) > m_settings.autoMinSpeed))) {
+            // The host may resolve the old request this very tick. Cancel it
+            // before that happens, without restarting the active animation.
+            const auto stale = m_pendingStart.clip;
+            m_chosenClip = m_pendingStart.previousChoice;
+            m_pendingStart = {};
+            m_sinceSearch = m_settings.searchInterval;
+            Decide(PoseSearchReason::KeepCurrent, "cancelled stale pending pose after controller intent changed");
+            Playback cancel;
+            cancel.clip = stale;
+            cancel.cancelPending = true;
+            return cancel;
+        }
+        if (context.hasPlaybackStatus && m_pendingStart.clip && context.pendingClip == m_pendingStart.clip &&
             !m_direction.ready) {
             if (m_trace || m_decision.reason != PoseSearchReason::KeepCurrent)
                 Decide(PoseSearchReason::KeepCurrent, "waiting for selected clip asset to become ready");
@@ -1993,6 +2303,17 @@ private:
             }
         }
         const bool urgentDirection = m_direction.ready && context.playing && playingRow>=0;
+        // The host offers a borrowed slot only in the last 200 ms of live
+        // forward playback. Never make a hint into a pending command.
+        if (!context.preloadClip || context.playingClip != m_hintSource || urgentDirection ||
+            context.playingTimeSeconds < m_hintTime || context.unavailableClip != m_hintUnavailable ||
+            (m_auto.valid && m_auto.hasIntent != m_hintIntent)) m_hintSource = 0;
+        const bool mayWarm = context.preloadClip && !m_hintSource && !context.preview &&
+            context.hasPlaybackStatus && !context.pendingClip && context.playing && playingRow>=0 &&
+            !database.Clips()[playingClip].looping && !clipEnded && !m_groundContext.clip && !m_clock.clip &&
+            !m_explicitTurn.clip && m_auto.active==AutoAction::None &&
+            std::isfinite(context.playingDurationSeconds) && context.playingTimeSeconds>=0. &&
+            context.playingTimeSeconds<context.playingDurationSeconds;
         auto swing = PrepareSwing(*entry, urgentDirection);
         const bool mustSearch = !context.playing || playingRow < 0 || clipEnded || urgentDirection;
         if (urgentDirection) ConsumeDirection();
@@ -2160,110 +2481,140 @@ private:
             }
             request.filter.allowedClips = m_allowedClips;
         }
-        request.normalized = true;
-        const auto isNearby = [&](const DatabaseSample& sample) {
-            return playingClip >= 0 && static_cast<std::int32_t>(sample.clip) == playingClip &&
-                   std::fabs(static_cast<double>(sample.time) - playingRowTime) <=
-                       static_cast<double>(m_settings.neighborhood);
-        };
-        auto staged=StagedSearch::Result{};
-        bool directionExcluded = false;
-        bool steadyDirection = false;
-        SearchOutcome outcome;
-        if (swing && !traversal.active) {
-            const auto read = [&](std::uint32_t row,std::span<float> values) {
-                const auto sample=database.Sample(row);
-                if ((sample.tags & request.filter.requireAll)!=request.filter.requireAll ||
-                    (request.filter.requireAny && !(sample.tags & request.filter.requireAny)) ||
-                    (sample.tags & request.filter.forbid) || !feasible(sample.clip) ||
-                    database.Clips()[sample.clip].mirrored || !entry->clipGuids[sample.clip]) return false;
-                if (!request.filter.allowedClips.empty() &&
-                    (sample.clip>=request.filter.allowedClips.size() || !request.filter.allowedClips[sample.clip]))
-                    return false;
-                return database.ReadRow(row,values);
-            };
-            StagedSearch::RowPriority priority;
-            const auto& motion = m_auto.previous;
-            const auto desired = DatabaseLocal(motion, motion.desired);
-            const auto wantedSpeed = Speed(desired);
-            // Direction is taken from authored feature data, never the clip name.
-            // The near samples can still preserve current momentum at a turn.
-            if (m_auto.hasIntent && !motion.blocked && wantedSpeed > m_settings.autoMinSpeed) {
-                const auto actualSpeed = Speed(motion.actual);
-                const bool steady = actualSpeed >= .7 * wantedSpeed &&
-                    actualSpeed <= 1.3 * wantedSpeed && SameHeading(motion.actual, motion.desired, kCommitHeadingCos);
-                steadyDirection = steady;
-                const bool fromRest = actualSpeed <= std::min<double>(m_settings.autoMinSpeed, .2*wantedSpeed);
-                const std::array<std::size_t,3> sampleSlots{0U,3U,4U};
-                std::array<std::uint32_t,6> indices{};
-                std::array<DatabaseDimension,6> normalization{};
-                bool usable = true;
-                for (std::size_t i=0; i<sampleSlots.size(); ++i) {
-                    for (std::size_t axis=0; axis<2; ++axis) {
-                        const auto at=i*2+axis;
-                        indices[at]=swing->slots[sampleSlots[i]][axis];
-                        normalization[at]=database.Dimension(indices[at]);
-                        usable=usable && normalization[at].weight>0.F;
+        else if (swing) request.filter.allowedClips = entry->playable;
+        float neighborhood = m_settings.neighborhood;
+        const auto& controller = m_auto.previous;
+        const auto& channels = database.Schema().channels;
+        const auto path = std::ranges::find(channels, ChannelKind::TrajectoryPosition, &FeatureChannel::kind);
+        if (m_auto.valid && controller.grounded && m_settings.predictVelocity.empty() &&
+            m_settings.pathTarget.empty() && path != channels.end() && path->weight > 0.F &&
+            std::ranges::none_of(m_settings.bindings, [&](const auto& b){ return b.first == path->id; })) {
+            if (m_settings.swingTrajectory && !swing) {
+                const auto count = std::ranges::count_if(path->offsetsSeconds, [](float t){ return t > 0.F; });
+                if (!notes.empty()) notes += "; ";
+                notes += "Swing requires 5 increasing positive trajectory position offsets (found " +
+                    std::to_string(count) + "). Using Standard. Save Schema and rebuild the database to enable Swing";
+            }
+            const auto desired = DatabaseLocal(controller, controller.desired);
+            const double speed = Speed(desired);
+            const double actual = Speed(controller.actual);
+            const bool moving = m_auto.hasIntent && speed > m_settings.autoMinSpeed &&
+                ((actual >= .7*speed && actual <= 1.3*speed &&
+                  SameHeading(controller.actual, controller.desired, kCommitHeadingCos)) ||
+                 (m_auto.turnContinuous && Speed(m_auto.approach) >= .7*speed &&
+                  DotXZ(m_auto.approach, controller.desired) >= 0.));
+            if (m_settings.databaseMotion && !controller.blocked && !traversal.active &&
+                m_settings.predictFacing.empty() && (moving || stationaryLive)) {
+                // Phase-specific starts, brakes and pivots have already had first refusal.
+                // Keep the original eligible set when the bank lacks a suitable loop.
+                const LoopMaskKey key{desired.x,desired.z,filter.requireAll,filter.requireAny,filter.forbid,
+                                      clipEnded ? context.playingClip : 0U,stationaryLive};
+                const auto base = request.filter.allowedClips;
+                // Dynamic conditions are still evaluated above. Reuse only if their
+                // complete result and every input to loop preference are unchanged.
+                if (m_loopKey != key || !std::ranges::equal(base,m_baseMask)) {
+                    m_baseMask.assign(base.begin(),base.end());
+                    m_preferred.assign(database.Clips().size(), 0U);
+                    m_haveLoop = false;
+                    for (const auto& v : entry->loops) {
+                        const auto i=v.clip;
+                        if (!entry->clipGuids[i] || (!base.empty() && !base[i]) ||
+                            entry->clipGuids[i] == key.ended) continue;
+                        if ((v.tags & key.all) != key.all || (key.any && !(v.tags & key.any)) ||
+                            (v.tags & key.forbid)) continue;
+                        if (stationaryLive ? v.pace > .05 : (v.pace < .55*speed || v.pace > 1.6*speed)) continue;
+                        if (!stationaryLive && StagedSearch::DirectionPriority(v.x,v.z,desired.x,desired.z,true,true)>=2U)
+                            continue;
+                        m_haveLoop = true;
+                        m_preferred[i] = 1U;
+                    }
+                    m_loopKey = key;
+                }
+                if (m_haveLoop) {
+                    request.filter.allowedClips = m_preferred;
+                    if (playingClip >= 0) {
+                        playingAllowed = playingAllowed && m_preferred[playingClip];
+                        // Preserve the host clock across cycles instead of jumping
+                        // to a different phase of the same sustained loop.
+                        if (playingAllowed) neighborhood = std::numeric_limits<float>::max();
                     }
                 }
-                if (usable) {
-                    const auto nearSeconds=swing->seconds.front();
-                    const auto tailSeconds=swing->seconds.back()-swing->seconds[3];
-                    priority = [&, indices, normalization, desired, steady, fromRest, nearSeconds, tailSeconds](
-                        std::uint32_t row, std::span<const float> values) {
-                        const auto raw=[&](std::size_t i) {
-                            const auto& dim=normalization[i];
-                            return values[indices[i]]*dim.std/dim.weight+dim.mean;
-                        };
-                        const bool decelerating=fromRest && StagedSearch::DeceleratingEntry(raw(0),raw(1),nearSeconds,
-                            raw(2),raw(3),raw(4),raw(5),tailSeconds,desired.x,desired.z);
-                        return StagedSearch::DirectionPriority(raw(4),raw(5),desired.x,desired.z,steady,
-                            database.Clips()[database.Sample(row).clip].looping,decelerating);
-                    };
-                }
             }
-            staged=StagedSearch::Search(database.SampleCount(),query,swing->slots,read,[](std::uint32_t){return 0.F;},priority);
-            if (priority && playingRow >= 0 && staged.Winner()) {
-                std::vector<float> current(database.Dimensions());
-                if (database.ReadRow(static_cast<std::uint32_t>(playingRow), current)) {
-                    const auto continuingPriority = priority(static_cast<std::uint32_t>(playingRow), current);
-                    const bool steadyLoopPrecisionPreference = steadyDirection &&
-                        database.Clips()[static_cast<std::uint32_t>(playingClip)].looping &&
-                        database.Clips()[database.Sample(staged.Winner()->row).clip].looping &&
-                        continuingPriority == 1U && staged.priority == 0U;
-                    // The steady loop precision tiers differ by the 15-degree boundary, not eligibility.
-                    // Do not let tiny input noise force alternating loops through the hard filter bypass.
-                    // Other direction or phase mismatches still take the immediate replacement path.
-                    directionExcluded = continuingPriority > staged.priority && !steadyLoopPrecisionPreference;
-                    if (directionExcluded) notes += "; continuing pose is in a weaker direction tier";
-                    else if (steadyLoopPrecisionPreference) notes += "; adjacent loop preference respects continuation";
+        }
+        request.normalized = true;
+        const auto isNearby = [&](const DatabaseSample& sample) {
+            return IsContinuingSample(*entry, sample, playingClip, playingRowTime, neighborhood);
+        };
+        std::vector<std::uint8_t> preferredLoops;
+        auto staged=StagedSearch::Result{};
+        bool directionExcluded = false;
+        std::optional<SwingRankInput> swingRank;
+
+        SearchOutcome outcome;
+        if (swing && !traversal.active) {
+            SwingRankInput in;
+            in.slots=std::move(swing->slots);
+            in.prediction=swing->prediction;
+            if (m_settings.swingWeights.velocity!=1.F || (m_trace && m_trace->single))
+            for (const auto& span:entry->spans) if (span.kind==ChannelKind::RootVelocity)
+                for (std::uint32_t d=0;d<span.dimensions;++d) in.velocityDims.push_back(span.firstDimension+d);
+
+            in.playingClip=playingClip; in.playingRow=playingRow; in.playingTime=playingRowTime;
+            in.neighborhood=neighborhood; in.playingAsset=context.playingClip;
+            in.clockAsset=m_clock.clip; in.clipEnded=clipEnded; in.playingAllowed=playingAllowed;
+            in.urgentDirection=urgentDirection;
+            in.blendSeconds=urgentDirection?std::min(m_settings.blend,.10F):m_settings.blend;
+            in.playbackRate=m_settings.playbackSpeed;
+            in.poseSettle=context.supportsPoseSettle &&
+                (urgentDirection || (m_settings.databaseMotion && m_auto.valid && m_auto.previous.grounded));
+            in.restGuard=m_settings.databaseMotion && m_auto.valid && m_auto.previous.grounded &&
+                m_auto.previous.braking && Speed(m_auto.previous.actual)<.01;
+            const auto& motion=m_auto.previous;
+            const auto desired=DatabaseLocal(motion,motion.desired);
+            const auto wantedSpeed=Speed(desired);
+            if (m_auto.hasIntent && !motion.blocked && wantedSpeed>m_settings.autoMinSpeed) {
+                const auto actualSpeed=Speed(motion.actual);
+                in.steady=actualSpeed>=.7*wantedSpeed && actualSpeed<=1.3*wantedSpeed &&
+                    SameHeading(motion.actual,motion.desired,kCommitHeadingCos);
+                in.fromRest=actualSpeed<=std::min<double>(m_settings.autoMinSpeed,.2*wantedSpeed);
+                in.desiredX=desired.x; in.desiredZ=desired.z;
+                const std::array<std::size_t,3> sampleSlots{0U,3U,4U};
+                in.usePriority=true;
+                for (std::size_t i=0;i<sampleSlots.size();++i) for (std::size_t axis=0;axis<2;++axis) {
+                    const auto at=i*2+axis;
+                    in.indices[at]=in.slots[sampleSlots[i]][axis];
+                    in.normalization[at]=database.Dimension(in.indices[at]);
+                    in.usePriority=in.usePriority && in.normalization[at].weight>0.F;
                 }
+                in.nearSeconds=swing->seconds.front();
+                in.tailSeconds=swing->seconds.back()-swing->seconds[3];
             }
+            // Resolve eligibility once per clip, not once per database row.
+            // The same immutable mask drives live ranking and a pinned replay.
+            const auto& swingFilter = request.filter;
+            const auto rank=RankSwing(*entry,in,query,swingFilter,m_settings.swingWeights,&m_swingMemo);
+            staged=rank.staged;
+            directionExcluded=rank.directionExcluded;
+            if (directionExcluded) notes+="; continuing pose is in a weaker direction tier";
+            else if (rank.adjacentLoop) notes+="; adjacent loop preference respects continuation";
+            const bool weighted=m_settings.swingWeights.samples!=SwingWeights{}.samples ||
+                m_settings.swingWeights.continuity!=1.F || m_settings.swingWeights.velocity!=1.F;
+            if (weighted) currentCost=SwingContinuingCost(database,in,query,m_settings.swingWeights);
             outcome.code=SearchCode::Ok;
-            outcome.stats.rowsEvaluated=database.SampleCount();
-            if (const auto winner=staged.Winner()) {
-                hits[0]={winner->row,winner->score};
-                outcome.found=1;
-                const auto canChallenge = [&](const DatabaseSample& sample) {
-                    const auto asset = entry->clipGuids[sample.clip];
-                    return !isNearby(sample) && (m_clock.clip == 0U || asset != m_clock.clip) &&
-                        (!(clipEnded || !playingAllowed) || asset != context.playingClip);
-                };
-                // The scored #1 trajectory leader is useful for inspection even when it
-                // cannot replace its own playback. Re-run only then, on legal challengers.
-                if ((clipEnded || !playingAllowed || directionExcluded) && !canChallenge(database.Sample(winner->row))) {
-                    const auto readChallenger = [&](std::uint32_t row,std::span<float> values) {
-                        return canChallenge(database.Sample(row)) && read(row,values);
-                    };
-                    const auto alternatives = StagedSearch::Search(database.SampleCount(),query,swing->slots,
-                        readChallenger,[](std::uint32_t){return 0.F;},priority);
-                    const auto challenger = alternatives.Winner();
-                    outcome.stats.rowsEvaluated += database.SampleCount();
-                    if (challenger && (clipEnded || !playingAllowed || alternatives.priority == staged.priority))
-                        hits[0]={challenger->row,challenger->score};
-                    else outcome.found=0;
-                }
+            outcome.stats.rowsEvaluated=rank.rows;
+            outcome.fromCache=rank.rows==0 && rank.staged.Winner().has_value();
+            if (rank.candidate) { hits[0]={rank.candidate->row,rank.candidate->score}; outcome.found=1; }
+            // Preserve the original AlreadyBest/neighbor handling on normal searches.
+            else if (auto leader=staged.Winner(); leader && !(in.clipEnded || !in.playingAllowed || directionExcluded)) {
+                hits[0]={leader->row,leader->score}; outcome.found=1;
             }
+            if (m_trace && weighted) {
+                m_trace->costScale.assign(query.size(),m_settings.swingWeights.continuity);
+                for (auto d:in.velocityDims) m_trace->costScale[d]*=m_settings.swingWeights.velocity;
+                for (std::size_t i=0;i<in.slots.size();++i)
+                    for (auto d:in.slots[i]) m_trace->costScale[d]=m_settings.swingWeights.samples[i];
+            }
+            if (mayWarm || (m_trace && m_trace->single)) swingRank=std::move(in);
             if (context.publishTrajectory) {
                 std::array<Math::Vector3,3> past{};
                 std::uint32_t count=0;
@@ -2284,7 +2635,8 @@ private:
         } else {
             // The source clock ended: old frames of that same one-shot cannot be
             // a continuation. Exclude them before ranking, not after a small top-K.
-            if (clipEnded && context.playingClip != 0U) {
+            if (clipEnded && context.playingClip != 0U &&
+                (request.filter.allowedClips.empty() || request.filter.allowedClips.data()!=m_preferred.data())) {
                 if (request.filter.allowedClips.empty())
                     m_allowedClips.assign(database.Clips().size(), 1U);
                 for (std::size_t clip = 0; clip < m_allowedClips.size(); ++clip)
@@ -2306,6 +2658,7 @@ private:
                     outcome = m_cache.Search(database, request, hits, m_frame);
                     request.filter.allowedClips = original;
                     if (outcome.IsOk() && outcome.found > 0U) {
+                        if (m_trace && m_trace->single) preferredLoops = loops;
                         notes += "; preferred eligible looping entry";
                     } else if (outcome.IsOk()) {
                         outcome = m_cache.Search(database, request, hits, m_frame);
@@ -2344,18 +2697,86 @@ private:
         }
         decision.message = notes;
         decision.route = m_route;
+        const SwitchSettings gate{m_settings.minimumSwitch, m_settings.minimumImprovement, m_settings.swingWeights};
+        // Only after an ordinary search elects to keep playing. The actual
+        // end will search afresh with current input, readiness and revision.
+        const auto warmAlternative = [&] {
+            if (!mayWarm || traversal.active) return;
+            m_hintSource=context.playingClip;
+            m_hintTime=context.playingTimeSeconds;
+            m_hintUnavailable=context.unavailableClip;
+            m_hintIntent=m_auto.hasIntent;
+            auto usable = [&](std::uint32_t clip) {
+                const auto guid=entry->clipGuids[clip];
+                return guid && guid!=context.playingClip && guid!=context.unavailableClip &&
+                    !database.Clips()[clip].mirrored;
+            };
+            // Reuse a ranked alternate when available. If the current take
+            // fills the shortlist, exclude its entire GUID before ranking.
+            for (std::uint32_t i=0;i<outcome.found;++i) {
+                const auto clip=database.Sample(hits[i].row).clip;
+                if (usable(clip)) { *context.preloadClip=entry->clipGuids[clip]; return; }
+            }
+            auto next=request;
+            std::vector<std::uint8_t> allowed(database.Clips().size());
+            for (std::size_t i=0;i<allowed.size();++i)
+                allowed[i]=usable(static_cast<std::uint32_t>(i)) &&
+                    (next.filter.allowedClips.empty() || next.filter.allowedClips[i]);
+            if (std::ranges::none_of(allowed,[](auto flag){return flag!=0;})) return;
+            next.filter.allowedClips=allowed;
+            if (swingRank) {
+                auto input=*swingRank;
+                input.clipEnded=true;
+                const auto alt=RankSwing(*entry,input,query,next.filter,m_settings.swingWeights);
+                if (alt.candidate) *context.preloadClip=entry->clipGuids[database.Sample(alt.candidate->row).clip];
+            } else {
+                std::array<SearchHit,1> alt{};
+                next.k=1;
+                const auto result=SearchPoseDatabase(database,next,alt);
+                if (result.IsOk() && result.found) *context.preloadClip=entry->clipGuids[database.Sample(alt[0].row).clip];
+            }
+        };
+        const auto captureTrial=[&](bool adjustable,bool urgentSwitch) {
+            if (!m_trace || !m_trace->single) return;
+            auto trial = std::make_shared<DecisionTrial>();
+            trial->entry = entry;
+            trial->features.assign(request.features.begin(), request.features.end());
+            const auto& mask = request.filter.allowedClips;
+            if (swingRank) {
+                trial->swing=std::move(swingRank);
+                trial->allowed.assign(mask.begin(), mask.end());
+            } else if (preferredLoops.empty()) trial->allowed.assign(mask.begin(), mask.end());
+            else trial->allowed = std::move(preferredLoops);
+            trial->all = request.filter.requireAll;
+            trial->any = request.filter.requireAny;
+            trial->forbid = request.filter.forbid;
+            trial->k = request.k;
+            trial->playingClip = playingClip;
+            trial->playingTime = playingRowTime;
+            trial->neighborhood = neighborhood;
+            trial->elapsed = m_sinceSwitch;
+            trial->urgent = urgentSwitch;
+            trial->original = gate;
+            trial->adjustable = adjustable;
+            m_trace->trial = std::move(trial);
+        };
         if (outcome.found == 0U) {
             decision.reason = PoseSearchReason::NoCandidate;
             PublishDecision(std::move(decision), playingRow, -1, true, query);
             return std::nullopt;
         }
         if (best == nullptr) {
+            warmAlternative();
             decision.reason = skippedNeighbor ? PoseSearchReason::AlreadyBest : PoseSearchReason::NoCandidate;
             decision.row = playingRow;
+            // A repeated current winner is precisely what an author may
+            // need to tune. Keep the immutable query even without a challenger.
+            if (skippedNeighbor && swingRank && playingRow>=0) captureTrial(false,false);
             PublishDecision(std::move(decision), playingRow, -1, true, query);
             return std::nullopt;
         }
         decision.candidateCost = best->distance;
+        bool gateApplies = false, urgentSwitch = false;
 
         bool take = false;
         if (!context.playing) {
@@ -2378,15 +2799,16 @@ private:
             // search. Let the host advance the loop instead of seeking back to it.
             decision.reason = PoseSearchReason::KeepCurrent;
             decision.row = playingRow;
-        } else if ((m_sinceSwitch >= m_settings.minimumSwitch ||
-                    (urgentDirection && database.Sample(best->row).clip != static_cast<std::uint32_t>(playingClip))) &&
-                   best->distance < currentCost * (1.0F - m_settings.minimumImprovement)) {
-            decision.reason = PoseSearchReason::BetterMatch;
-            take = true;
         } else {
-            decision.reason = PoseSearchReason::KeepCurrent;
-            decision.row = playingRow;
+            gateApplies = true;
+            urgentSwitch = urgentDirection && database.Sample(best->row).clip != static_cast<std::uint32_t>(playingClip);
+            take = gate.Accept(m_sinceSwitch, urgentSwitch, best->distance, currentCost);
+            decision.reason = take ? PoseSearchReason::BetterMatch : PoseSearchReason::KeepCurrent;
+            if (!take) decision.row = playingRow;
         }
+        if (!take) warmAlternative();
+        captureTrial(gateApplies && !(m_clock.clip != 0U &&
+            entry->clipGuids[database.Sample(best->row).clip] == m_clock.clip),urgentSwitch);
         if (take && m_clock.clip != 0U &&
             entry->clipGuids[database.Sample(best->row).clip] == m_clock.clip) {
             decision.row = playingRow;
@@ -2451,8 +2873,12 @@ private:
         PublishDecision(std::move(decision), playingRow, best->row, true, query);
         m_sinceSwitch = 0.0F;
         m_routeChanged = false;
+        const auto previousChoice = m_chosenClip;
         m_chosenClip = static_cast<std::int32_t>(sample.clip);
-        m_pendingStart={playback.clip,0.F};
+        m_pendingStart={playback.clip,0.F,
+            m_settings.databaseMotion && m_auto.valid && m_auto.previous.grounded && !m_auto.previous.blocked,
+            m_auto.hasIntent && Speed(m_auto.previous.desired) > m_settings.autoMinSpeed,
+            m_auto.previous.source,previousChoice};
         return settle(playback);
     }
 
@@ -2654,6 +3080,8 @@ private:
     }
 
     struct TraceBuffer final {
+        bool single = false;
+        std::shared_ptr<DecisionTrial> trial;
         std::deque<PoseSearchTraceFrame> frames;
         std::uint64_t dropped = 0U;
         std::string requestedDatabase;
@@ -2662,7 +3090,7 @@ private:
         ClipGuid pendingClip = 0U, unavailableClip = 0U;
         double playingDurationSeconds = 0.0;
         bool playingAtEnd = false;
-        std::vector<float> rowScratch;
+        std::vector<float> rowScratch, costScale;
     };
 
     [[nodiscard]] static SearchSettings MakeCacheSettings(const Settings& settings, const SearchSettings& defaults) {
@@ -2771,7 +3199,7 @@ private:
                     float& cost = playing ? channel.continuing : channel.candidate;
                     for (std::size_t i = first; i < first + width; ++i) {
                         const float delta = query[i] - row[i];
-                        cost += delta * delta;
+                        cost += m_trace->costScale.empty()?delta*delta:delta*delta*m_trace->costScale[i];
                     }
                 }
                 first += width;  // alignment padding belongs to no channel and contributes no distance
@@ -2792,6 +3220,10 @@ private:
             return;
         }
         PoseSearchTraceFrame frame;
+        if (m_trace->single) {
+            m_trace->frames.clear();
+            frame.trial = std::move(m_trace->trial);
+        }
         frame.inputFrame = m_frame;
         frame.reason = m_decision.reason;
         frame.message = m_decision.message;
@@ -3228,24 +3660,26 @@ private:
         const auto& motion=m_auto.previous;
         const auto desired=motion.blocked ? motion.actual : motion.desired;
         const float yaw=std::atan2(-motion.forward.x,-motion.forward.z);
-        result.samples=SwingTrajectory::Predict(m_swingState,
-            {{motion.actual.x,motion.actual.z},yaw},{{desired.x,desired.z},yaw},
-            result.seconds,urgentDirection ? std::min(m_settings.predictHalflife,.06F) : m_settings.predictHalflife,motion.seconds);
+        const SwingTrajectory::Motion current{{motion.actual.x,motion.actual.z},yaw};
+        const SwingTrajectory::Motion wanted{{desired.x,desired.z},yaw};
+        if (m_trace && m_trace->single) {
+            result.prediction.ready=m_swingState.ready;
+            for (std::size_t i=0;i<m_swingState.aim.size();++i)
+                result.prediction.aim[i]=PackSwingMotion(m_swingState.aim[i]);
+            result.prediction.current=PackSwingMotion(current);
+            result.prediction.desired=PackSwingMotion(wanted);
+            result.prediction.seconds=result.seconds;
+            result.prediction.halflife=m_settings.predictHalflife;
+            result.prediction.dt=motion.seconds;
+            result.prediction.urgent=urgentDirection;
+        }
+        result.samples=SwingTrajectory::Predict(m_swingState,current,wanted,result.seconds,
+            EffectiveSwingResponse(m_settings.predictHalflife,m_settings.swingWeights.response,urgentDirection),motion.seconds);
         return result;
     }
 
     static void FillSwing(const PoseDatabase& database,SwingQuery& swing,std::vector<float>& query) {
-        for (std::size_t i=0;i<swing.samples.size();++i) {
-            const auto& p=swing.samples[i];
-            // v3 uses +X physical-right and -Z forward. Baked feature rows use left and +forward.
-            const std::array<float,4> raw{-p.position.x,-p.position.z,-std::sin(p.facingYaw),std::cos(p.facingYaw)};
-            for (std::size_t j=0;j<swing.slots[i].size();++j) {
-                const auto dim=swing.slots[i][j];
-                const auto d=database.Dimension(dim);
-                query[dim]=((raw[j<2 ? j : 2+(j-2)%2]-d.mean)/d.std)*d.weight;
-            }
-            swing.trace[i]={p.seconds,raw[0],raw[1],p.facingYaw*180.F/std::numbers::pi_v<float>};
-        }
+        swing.trace=WriteSwingFeatures(database,swing.slots,swing.samples,query);
     }
 
     /// The trajectory channels nobody bound, from what the player asks for.
@@ -3345,13 +3779,34 @@ private:
     float m_pendingSeconds = 0.0F;
     bool m_routeChanged = false;
     SearchCache m_cache;
+    SwingMemo m_swingMemo;
+    ClipGuid m_hintSource{}, m_hintUnavailable{};
+    double m_hintTime{};
+    bool m_hintIntent{};
+    struct LoopMaskKey {
+        float x,z;
+        std::uint32_t all,any,forbid;
+        ClipGuid ended;
+        bool stationary;
+        bool operator==(const LoopMaskKey&) const = default;
+    };
+    std::optional<LoopMaskKey> m_loopKey;
+    bool m_haveLoop = false;
+    std::vector<std::uint8_t> m_baseMask;
+    std::vector<std::uint8_t> m_preferred;
     std::vector<std::uint8_t> m_allowedClips;
     std::shared_ptr<const LibraryEntry> m_entry;
     std::string m_turnPresetProblem;
     std::unordered_set<std::string> m_namedTransitionClips;
     /// The database clip (a copy, possibly time-warped) this node last asked the host to play; -1 before any.
     std::int32_t m_chosenClip = -1;
-    struct PendingStart { ClipGuid clip=0U; float wait=0.F; } m_pendingStart;
+    struct PendingStart {
+        ClipGuid clip=0U;
+        float wait=0.F;
+        bool controller=false, moving=false;
+        std::uint64_t source=0;
+        std::int32_t previousChoice=-1;
+    } m_pendingStart;
     Native::SearchFilter m_filter;
     std::vector<std::uint32_t> m_categoryMasks;
     /// The categories in force for the database being searched.

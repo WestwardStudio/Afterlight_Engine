@@ -16,6 +16,7 @@
 #include <cfloat>
 #include <iterator>
 #include <string_view>
+#include <stdexcept>
 #include <cmath>
 #include <optional>
 #include <numbers>
@@ -434,6 +435,16 @@ public:
                     ? state.externalTimeSeconds >= active->durationSeconds : state.externalTimeSeconds <= 0.0);
             }
         }
+        // A playback command starts as soon as its asset is ready. A cache
+        // hint must never enter that queue or alter clocks, fades or events.
+        std::uint64_t preload = 0;
+        if (m_liveOwner != kInvalidEntity && state.externalStarted && !state.externalLoop &&
+            !state.externalPending && !context.playingAtEnd && context.playingDurationSeconds > 0.0 &&
+            state.externalSpeed > 0.F && std::isfinite(state.externalSpeed) && deltaSeconds > 0.F &&
+            state.externalTimeSeconds >= 0.0) {
+            const double remaining = (context.playingDurationSeconds-state.externalTimeSeconds)/state.externalSpeed;
+            if (remaining > 0.0 && remaining <= .2) context.preloadClip = &preload;
+        }
         if (m_liveOwner != kInvalidEntity) context.controllerMotion = m_controllerMotion;
         if (linked && m_controllerMotion && m_controllerMotion->grounded && m_liveOwner != kInvalidEntity) {
             context.publishTrajectory = [&](const auto& samples,const auto& past,std::uint32_t count,const auto& stages) {
@@ -462,7 +473,14 @@ public:
         if (const auto command = instance->Step(context); command &&
             std::isfinite(command->timeSeconds) && command->timeSeconds >= 0.0 &&
             std::isfinite(command->speed) && std::isfinite(command->fadeSeconds) && command->fadeSeconds >= 0.F) {
-            if (command->rateOnly) {
+            if (command->cancelPending) {
+                if (!command->rateOnly && !command->poseSettle && !command->plantedSettle &&
+                    !command->keepSettleFacing && command->clip.value != 0U && state.externalPending &&
+                    state.externalPending->clip == command->clip) {
+                    state.externalPending.reset();
+                    state.externalPendingSeconds = 0.0F;
+                }
+            } else if (command->rateOnly) {
                 if (state.externalPending && command->clip == state.externalPending->clip && command->speed >= 0.F)
                     state.externalPending->speed = command->speed;
                 if (state.externalClip.value && command->clip == state.externalClip && command->speed >= 0.F)
@@ -470,6 +488,16 @@ public:
             } else if (!state.externalPending || state.externalPending->clip != command->clip) {
                 state.externalPending = *command;
                 state.externalPendingSeconds = 0.0F;
+            }
+        } else if (preload && preload != state.externalClip.value && preload != state.externalUnavailableClip.value &&
+                 !state.externalPending) {
+            // Live engine resolver is AnimationPlaybackCache::Resolve (async Load + TryGet).
+            // Drop any returned pointer immediately. Re-resolve at the actual handoff.
+            try {
+                static_cast<void>(assetFor(Asset::AssetGuid{preload}));
+            } catch (const std::invalid_argument&) {
+                // A stale GUID may now refer to a different asset type.
+                // Speculative failure must not interrupt the active pose.
             }
         }
         std::optional<AnimationExternalPlayback> ready;

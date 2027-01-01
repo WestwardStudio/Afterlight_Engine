@@ -10,6 +10,7 @@
 #include "prism/Controls.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -67,6 +68,7 @@ struct WindowRec final {
     prism::Ref<prism::Widget> toolbar;
     std::vector<prism::MenuItem> menus;
     void (*onFrame)(void*) = nullptr;
+    void (*onBackgroundFrame)(void*) = nullptr;
     void (*onCloseRequested)(void*) = nullptr;
     void* user = nullptr;
     int os = 0;
@@ -187,9 +189,11 @@ public:
                 host.App().runInWindow(window->os, [window] { AskToClose(*window); });
             }
             if (window->Live() && !window->closeNow && window->onFrame != nullptr) {
-                host.App().runInWindow(window->os, [window] {
+                const auto frame = window->onBackgroundFrame && !host.IsWindowFocused(window->os)
+                    ? window->onBackgroundFrame : window->onFrame;
+                host.App().runInWindow(window->os, [window, frame] {
                     if (window->Live()) {
-                        window->onFrame(window->user);
+                        frame(window->user);
                     }
                 });
             }
@@ -409,7 +413,7 @@ std::vector<prism::MenuItem> MenusOf(const AeUiMenuItem* menus, const std::uint3
 AeWindow CreateWindow(const AeHost* host, const AeWindowDesc* desc) {
     Plugins::PluginHostContext* context = nullptr;
     const auto plugin = PluginOf(host, context);
-    if (!plugin || !OnUiThread() || desc == nullptr || desc->structSize < sizeof(AeWindowDesc) || desc->title == nullptr) {
+    if (!plugin || !OnUiThread() || desc == nullptr || desc->structSize < offsetof(AeWindowDesc, onBackgroundFrame) || desc->title == nullptr) {
         return 0U;
     }
     const prism::Ref<prism::Widget> body = WidgetOfHandle(desc->body);
@@ -431,6 +435,7 @@ AeWindow CreateWindow(const AeHost* host, const AeWindowDesc* desc) {
     }
     window->menus = MenusOf(desc->menus, desc->menuCount, plugin->alive);
     window->onFrame = desc->onFrame;
+    if (desc->structSize >= sizeof(AeWindowDesc)) window->onBackgroundFrame = desc->onBackgroundFrame;
     window->onCloseRequested = desc->onCloseRequested;
     window->user = desc->user;
     Windows().push_back(window);

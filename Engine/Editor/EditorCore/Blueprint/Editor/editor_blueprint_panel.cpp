@@ -624,7 +624,7 @@ std::string EditorBlueprintPanel::ProjectPath(const std::filesystem::path& absol
             return relative.generic_string();
         }
     }
-    const std::filesystem::path content = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path content = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
     const std::filesystem::path relative = absolute.lexically_relative(content.parent_path());
     return relative.empty() || *relative.begin() == ".." ? absolute.filename().generic_string() : relative.generic_string();
 }
@@ -653,7 +653,7 @@ bool EditorBlueprintPanel::SaveLevelContentFiles(Editor& editor) {
     const auto root = editor.GetDocumentSceneRoot();
     if (!em.IsAlive(root) || !em.HasComponent<Scene::LevelBlueprintComponent>(root)) return true;
     const auto& level = em.GetComponent<Scene::LevelBlueprintComponent>(root);
-    const auto content = editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const auto content = editor.m_services->GetProjectFileIndex().GetContentRoot();
     for (std::size_t i = 0; i < level.GraphCount(); ++i) {
         if (level.ContentPath(i).empty()) continue; // old embedded-only levels
         const auto target = ResolveLevelContentFile(content, level.ContentPath(i));
@@ -1189,7 +1189,8 @@ std::vector<std::string> EditorBlueprintPanel::SavedLevelChoices() const {
     // Use the same project-relative path that the runtime and packager read.
     const auto& projectFile = m_editor.GetProjectFilePath();
     if (projectFile.empty()) return {};
-    const auto snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     if (snapshot.contentRoot.empty()) return {};
     std::error_code error;
     const auto projectRoot = std::filesystem::absolute(projectFile, error).lexically_normal().parent_path();

@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <atomic>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <vector>
 
 #include "asset_guid.h"
@@ -16,6 +19,22 @@ namespace AE::Asset {
 struct AssetRecord final {
     AssetGuid guid{};
     std::filesystem::path path{};
+};
+
+/// Lifetime-safe read lease for background catalogues. A writer advances the
+/// revision under the registry lock before changing any record. A reader that
+/// sees the new revision must still acquire the lock to copy the new records.
+class AssetRegistryReader {
+public:
+    virtual ~AssetRegistryReader() = default;
+    [[nodiscard]] virtual std::vector<AssetRecord> ReadRecords() const = 0;
+    [[nodiscard]] std::uint64_t Revision() const noexcept { return revision.load(); }
+    // Publish only while the registry is unchanged. Never wait on an importing writer.
+    // The callback must not call back into the registry.
+    virtual bool TryPublish(std::uint64_t expected, const std::function<bool()>& publish) const = 0;
+
+protected:
+    std::atomic<std::uint64_t> revision{};
 };
 
 /// IAssetDatabase is the minimal GUID-to-file-path registry the master spec requires scenes
@@ -72,6 +91,9 @@ public:
     /// first-run projects may return an empty list, and callers must not infer loading or file
     /// existence from an entry. Thread-safe.
     [[nodiscard]] virtual std::vector<AssetRecord> GetRegisteredAssets() const = 0;
+
+    /// Custom synchronous providers need not support worker access.
+    [[nodiscard]] virtual std::shared_ptr<const AssetRegistryReader> AcquireReader() const { return {}; }
 };
 
 } // namespace AE::Asset

@@ -16,6 +16,7 @@
 #include <exception>
 #include <limits>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -361,14 +362,17 @@ PoseDatabaseDocument::Snapshot PoseDatabaseDocument::Capture() const {
 }
 
 void PoseDatabaseDocument::Restore(Snapshot snapshot) {
+    m_mayDiffer = true;
     m_asset = std::move(snapshot.asset);
     m_schema = std::move(snapshot.schema);
+    ++m_clipGeneration;
     m_clips = std::move(snapshot.clips);
     Revalidate();
     static_cast<void>(RefreshSchemaAsset());
 }
 
 void PoseDatabaseDocument::Remember() {
+    m_mayDiffer = true;
     m_undo.push_back(Capture());
     if (m_undo.size() > kMaximumUndo) {
         m_undo.erase(m_undo.begin());
@@ -398,6 +402,24 @@ bool PoseDatabaseDocument::Redo() {
 
 namespace {
 
+void SetInspection(DocumentClip& clip, ClipFileState state, const ClipFileSummary& summary) {
+    clip.metadataPending = false;
+    clip.missing = state == ClipFileState::Missing;
+    clip.metadataValid = state == ClipFileState::Ready;
+    if (clip.metadataValid) {
+        clip.conformed = summary.conformed;
+        clip.hasRest = summary.hasRest;
+        clip.hasBones = summary.hasBones;
+        clip.durationSeconds = summary.durationSeconds;
+        clip.objectSampleCount = summary.objectSampleCount;
+        clip.eventCount = summary.eventCount;
+        clip.boneTrackCount = summary.boneTrackCount;
+        clip.objectTrackCount = summary.objectTrackCount;
+        clip.restBoneCount = summary.restBoneCount;
+        clip.morphTrackCount = summary.morphTrackCount;
+    }
+}
+
 [[nodiscard]] DocumentResult ReadClips(const AssetId libraryGuid, const std::filesystem::path& libraryPath, const DocumentIo& io,
                                        const PoseDatabaseFile& rules, std::vector<DocumentClip>& out) {
     std::vector<ClipName> entries;
@@ -407,12 +429,16 @@ namespace {
     }
     out.clear();
     out.reserve(entries.size());
+    // Keep library order and first-match semantics even for a legacy duplicate.
+    std::unordered_map<AssetId, const ClipRule*> byClip;
+    byClip.reserve(rules.clipRules.size());
+    for (const auto& rule : rules.clipRules) byClip.try_emplace(rule.clip, &rule);
     for (const ClipName& entry : entries) {
         DocumentClip clip;
         clip.clip = entry.clip;
         clip.name = entry.name;
-        if (const auto rule = std::ranges::find_if(rules.clipRules, [&](const ClipRule& r) { return r.clip == entry.clip; });
-            rule != rules.clipRules.end()) {
+        if (const auto found = byClip.find(entry.clip); found != byClip.end()) {
+            const auto* rule = found->second;
             clip.enabled = rule->enabled;
             clip.looping = rule->looping;
             clip.tags = rule->tags;
@@ -420,23 +446,13 @@ namespace {
             clip.mirrored = rule->mirrored;
             clip.timeWarps = rule->timeWarps;
         }
-        const std::string file = io.resolve ? io.resolve(entry.clip) : std::string{};
-        ClipFileSummary summary;
-        const auto state = file.empty() ? ClipFileState::Missing
-                                        : (io.inspectClip ? io.inspectClip(file, summary) : ClipFileState::Unreadable);
-        clip.missing = state == ClipFileState::Missing;
-        clip.metadataValid = state == ClipFileState::Ready;
-        if (clip.metadataValid) {
-            clip.conformed = summary.conformed;
-            clip.hasRest = summary.hasRest;
-            clip.hasBones = summary.hasBones;
-            clip.durationSeconds = summary.durationSeconds;
-            clip.objectSampleCount = summary.objectSampleCount;
-            clip.eventCount = summary.eventCount;
-            clip.boneTrackCount = summary.boneTrackCount;
-            clip.objectTrackCount = summary.objectTrackCount;
-            clip.restBoneCount = summary.restBoneCount;
-            clip.morphTrackCount = summary.morphTrackCount;
+        clip.metadataPending = io.deferClipInspection;
+        if (!clip.metadataPending) {
+            const std::string file = io.resolve ? io.resolve(entry.clip) : std::string{};
+            ClipFileSummary summary;
+            const auto state = file.empty() ? ClipFileState::Missing
+                                            : (io.inspectClip ? io.inspectClip(file, summary) : ClipFileState::Unreadable);
+            SetInspection(clip, state, summary);
         }
         out.push_back(std::move(clip));
     }
@@ -444,6 +460,14 @@ namespace {
 }
 
 } // namespace
+
+bool PoseDatabaseDocument::ApplyClipInspection(std::uint64_t generation, std::size_t row, AssetId guid,
+                                               ClipFileState state, const ClipFileSummary& summary) {
+    if (generation != m_clipGeneration || row >= m_clips.size() || m_clips[row].clip != guid ||
+        !m_clips[row].metadataPending) return false;
+    SetInspection(m_clips[row], state, summary);
+    return true;
+}
 
 DocumentResult PoseDatabaseDocument::Open(const std::filesystem::path& path) {
     PoseDatabaseFile asset;
@@ -476,7 +500,9 @@ DocumentResult PoseDatabaseDocument::Open(const std::filesystem::path& path) {
     m_path = path;
     m_asset = asset;
     m_saved = asset;
+    m_mayDiffer = false;
     m_schema = std::move(schema);
+    ++m_clipGeneration;
     m_clips = std::move(clips);
     m_undo.clear();
     m_redo.clear();
@@ -507,6 +533,7 @@ DocumentResult PoseDatabaseDocument::Save() {
         return Fail(DocumentCode::CannotWrite, "Could not write " + Utf8(m_path.filename()) + ".");
     }
     m_saved = m_asset;
+    m_mayDiffer = false;
     return {};
 }
 
@@ -573,6 +600,7 @@ DocumentResult PoseDatabaseDocument::SetAnimationLibrary(const AssetId guid, con
     }
     Remember();
     m_asset.animationLibrary = guid;
+    ++m_clipGeneration;
     m_clips = std::move(clips);
     StoreRules();
     return {};
@@ -584,6 +612,7 @@ void PoseDatabaseDocument::ClearAnimationLibrary() {
     }
     Remember();
     m_asset.animationLibrary = 0U;
+    ++m_clipGeneration;
     m_clips.clear();
     m_asset.clipRules.clear();
 }

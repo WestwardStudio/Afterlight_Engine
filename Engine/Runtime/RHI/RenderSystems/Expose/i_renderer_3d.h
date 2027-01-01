@@ -397,7 +397,14 @@ struct Renderer3DFrameDiagnostics final {
     std::size_t terrainDrawCallsRecorded = 0U;
     std::size_t waterDrawCallsRecorded = 0U;
     std::size_t hizCulledItems = 0U;
+    /// Actual mip allocations/uploads, separate from a planned choice.
     std::size_t residencyMipUpdates = 0U;
+    std::size_t residencyMipPlans = 0U;
+    /// Unique cached texture GUIDs observed during the periodic static-mesh coverage sample.
+    std::size_t residencyCoverageSamples = 0U;
+    std::size_t dormantMeshCacheEvictions = 0U;
+    std::size_t dormantMaterialCacheEvictions = 0U;
+    std::size_t dormantTextureCacheEvictions = 0U;
     std::size_t gpuSkinnedMeshes = 0U;
     std::size_t vfxRibbonDrawCallsRecorded = 0U;
     std::size_t vfxGpuIndirectDrawCallsRecorded = 0U;
@@ -578,6 +585,20 @@ public:
     /// Zero (the default) means no limit.
     virtual void SetMeshUploadBudget(std::size_t meshesPerFrame) noexcept {
         static_cast<void>(meshesPerFrame);
+    }
+
+    /// Release idle imported mesh GPU buffers; skinned shared index buffers are protected.
+    /// Does not change mesh geometry or LOD selection. Measured in successful presents.
+    virtual void SetMeshCacheRetention(bool enabled, std::uint64_t idlePresents = 600U) noexcept {
+        static_cast<void>(enabled);
+        static_cast<void>(idlePresents);
+    }
+
+    /// Retire unreferenced, dormant texture uploads after a grace period measured in presents.
+    /// This does not lower texture resolution or evict a texture referenced by a live material.
+    virtual void SetTextureCacheRetention(bool enabled, std::uint64_t idlePresents = 600U) noexcept {
+        static_cast<void>(enabled);
+        static_cast<void>(idlePresents);
     }
 
     /// Sets the rendering scalability / quality preset (0: Low, 1: Medium, 2: High/Ultra).

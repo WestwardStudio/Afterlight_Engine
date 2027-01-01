@@ -541,14 +541,15 @@ void EditorDetails::AddSkeletonSource(const int category, const Entry& entry, co
     std::weak_ptr<prism::Button> weak = button;
     button->onClick = [this, weak, current] {
         // Empty, the project's rigged models, then the usual Load / Import, and Reload Bones.
-        const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
         const auto bind = [this](const std::filesystem::path& relative) {
             if (!m_editor.RequestBindSelectedSkeletonSource(relative) && !m_editor.m_skeletonSourceStatus.empty()) {
                 m_editor.m_contentStatusMessage = m_editor.m_skeletonSourceStatus;
             }
         };
         const auto bindAbsolute = [this, bind](const std::filesystem::path& absolute) {
-            const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+            const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
             const auto contentRelative = [](const std::filesystem::path& path, const std::filesystem::path& base) {
                 // Both sides canonical: a symlinked or relative content root (Android /sdcard, "assets/")
                 // must not make a file inside the project look outside it.

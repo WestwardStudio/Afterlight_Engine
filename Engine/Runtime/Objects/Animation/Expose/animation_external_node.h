@@ -101,6 +101,8 @@ struct AnimationExternalContext final {
     double playingDurationSeconds = 0.0;
     bool playingAtEnd = false;
     bool hasPlaybackStatus = false;
+    /// Borrowed for one live Step. Host supplies storage only near a nonloop end.
+    std::uint64_t* preloadClip = nullptr;
 };
 
 /// One setting a type offers an author, so the editor can show a control for it instead of a bare name. A type that

@@ -136,6 +136,7 @@ constexpr std::array<const char*, 4> kIndexNames{"auto", "linear", "kd", "vp"};
 }
 
 [[nodiscard]] std::string MotionText(const DocumentClip& clip) {
+    if (clip.metadataPending) return "Reading…";
     if (!clip.metadataValid) {
         return clip.missing ? "Missing" : "Unknown";
     }
@@ -323,7 +324,7 @@ template <class F>
 
 } // namespace
 
-DatabaseEditor::DatabaseEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo()) {}
+DatabaseEditor::DatabaseEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo(true)) {}
 
 DatabaseEditor::~DatabaseEditor() {
     if (m_job.build) m_job.build->Cancel();
@@ -587,6 +588,7 @@ void DatabaseEditor::RecreateClipTable() {
             return {};
         }
         const DocumentClip& clip = self.m_document.Clips()[static_cast<std::size_t>(self.m_visible[static_cast<std::size_t>(row)])];
+        if (clip.metadataPending) self.m_summaries.Want(self.m_visible[static_cast<std::size_t>(row)]);
         switch (col) {
         case 0: return self.m_clipChecks.Contains(clip.clip) ? "✓" : "□";
         case 1: return clip.enabled ? "on" : "off";
@@ -741,6 +743,26 @@ ae::Widget DatabaseEditor::BuildStatisticsPane() {
         m_statRows.push_back(row);
         column.Add(row);
     }
+    auto inspect = ae::Button("Inspect saved index");
+    inspect.OnClick(Guard(weak_from_this(), [](DatabaseEditor& self) {
+        if (self.m_inspection.Pending() || self.IsBuilding()) return;
+        self.m_inspectPath = self.m_document.OutputPath();
+        std::error_code error;
+        self.m_inspectStamp = std::filesystem::last_write_time(self.m_inspectPath, error);
+        if (error) {
+            self.SetStatus("Build the database first.", true);
+            return;
+        }
+        self.m_inspectError.clear();
+        self.m_inspection.Request([path = self.m_inspectPath] {
+            auto database = std::make_shared<PoseDatabase>();
+            const auto read = PoseDatabase::Load(path, *database);
+            if (!read.IsOk()) return Inspection{nullptr, read.message};
+            return Inspection{std::move(database), {}};
+        });
+        self.RefreshStatistics();
+    }));
+    column.Add(inspect);
     return column;
 }
 
@@ -794,7 +816,50 @@ void DatabaseEditor::Frame() {
         }
     }
     FollowBuild();
+    Inspection inspection;
+    if (m_inspection.Take(inspection)) {
+        std::error_code error;
+        if (m_inspectPath == m_document.OutputPath() &&
+            std::filesystem::last_write_time(m_inspectPath, error) == m_inspectStamp && !error) {
+            if (inspection.index) {
+                m_built = std::move(inspection.index);
+                m_builtStamp = m_inspectStamp;
+            } else {
+                m_inspectError = inspection.error.empty() ? "Inspection failed." : inspection.error;
+            }
+        }
+        RefreshStatistics();
+    }
+    if (m_generation != m_document.ClipGeneration()) {
+        ReleasePreview();
+        m_generation = m_document.ClipGeneration();
+        m_previewGuid = 0;
+        m_appliedFilter.clear();
+        m_clips.Refresh();
+    }
+    // Plain names can also match words emitted by MatchesClipFilter. Most
+    // name searches and tag-only queries do not require disk metadata.
+    if (m_filter != m_classifiedQuery) {
+        m_classifiedQuery = m_filter;
+        const auto query = Lower(m_filter);
+        constexpr std::string_view terms =
+            "missing skeletal bones rest skeleton conformed retargeted object transform facial morph blendshape events markers restbones";
+        m_needsMetadata = !query.empty() && (query.find_first_of(" \t\n\r") != std::string::npos ||
+            (!(query.starts_with("tag:") || query.starts_with("needs:") || query.starts_with("req:")) &&
+             (terms.find(query) != std::string_view::npos || query.find_first_of("0123456789.:=<>-") != std::string::npos)));
+    }
+    const bool checking = m_summaries.Filtering();
+    static const auto io = MakeEditorIo();
+    if (m_summaries.Pump(m_document, io, m_needsMetadata)) m_clips.Refresh();
+    if (!m_summaries.Filtering()) {
+        m_appliedFilter = m_filter;
+        if (checking && m_appliedFilter == m_shownFilter) RefreshClips();
+    }
     Refresh();
+    if (m_summaries.Filtering()) {
+        m_clipSummary.Text("Checking clip metadata for filter… " +
+            std::to_string(m_summaries.Cursor()) + " / " + std::to_string(m_document.Clips().size()));
+    }
 #ifdef __ANDROID__
     if (m_workspacePage == 2) TickPreview();
     else m_ticked = false;
@@ -824,14 +889,14 @@ void DatabaseEditor::Refresh() {
     m_libraryButton.Enabled(!building);
     m_buildButton.Text(building ? "Cancel Build" : m_document.IsDirty() ? "Save + Build" : "Build Database").Icon(building ? "stop" : "play");
     if (m_shownRevision == m_revision) {
-        if (m_filter != m_shownFilter) {
-            m_shownFilter = m_filter;
+        if (m_appliedFilter != m_shownFilter) {
+            m_shownFilter = m_appliedFilter;
             RefreshClips();
         }
         return;
     }
     m_shownRevision = m_revision;
-    m_shownFilter = m_filter;
+    m_shownFilter = m_appliedFilter;
 
     const PoseSchema& schema = m_document.Schema();
     const auto show = [](ae::Widget& input, const std::string& text) {
@@ -908,8 +973,14 @@ void DatabaseEditor::RefreshStatistics() {
     m_statRows[2].Text("Sample rate: " + FormatFloat(schema.sampleRate) + " poses per second");
     m_statRows[3].Text("Tags: " + (schema.tags.empty() ? std::string("none") : JoinStrings(schema.tags)));
     m_statRows[4].Text("Quantization: " + m_document.Quantization() + " · Index: " + m_document.Index());
-    std::string problem;
-    const auto indexed = built ? BuiltDatabase(problem) : nullptr;
+    // Opening a document should not allocate the entire search image for labels.
+    const auto stamp = built ? std::filesystem::last_write_time(output, error) : std::filesystem::file_time_type{};
+    const auto indexed = built && !error && m_builtStamp == stamp ? m_built : nullptr;
+    if (m_inspection.Pending()) {
+        m_statRows[5].Text("Inspecting saved index…");
+        m_statRows[6].Text("");
+        return;
+    }
     if (indexed) {
         m_statRows[5].Text("On-disk index: " + std::to_string(indexed->Clips().size()) + " clips · " +
             std::to_string(indexed->SampleCount()) + " poses · " + std::to_string(indexed->Dimensions()) + " dimensions · " +
@@ -918,8 +989,14 @@ void DatabaseEditor::RefreshStatistics() {
             indexed->Clips().size() != m_document.BuiltClipCount();
         m_statRows[6].Text(stale ? "Settings changed; rebuild required." : m_verifiedBuild
             ? "Ready: build verified and loaded." : "On-disk index present. Build verifies the current inputs.").Color(stale ? "error" : "dim");
+    } else if (built) {
+        m_statRows[5].Text("On-disk index: " + std::to_string(bytes / 1024U) + " KiB");
+        const bool failed = stamp == m_inspectStamp && output == m_inspectPath && !m_inspectError.empty();
+        m_statRows[6].Text(failed ? m_inspectError : m_rebuildRequired || m_document.IsDirty()
+            ? "Settings changed. Rebuild required." : "Inspect the saved index to verify its schema and counts.")
+            .Color(failed || m_rebuildRequired || m_document.IsDirty() ? "error" : "dim");
     } else {
-        m_statRows[5].Text(built ? problem : "On-disk index: not built yet");
+        m_statRows[5].Text("On-disk index: not built yet");
         m_statRows[6].Text("Assign inputs, then Build Database.").Color("dim");
     }
 }
@@ -927,7 +1004,7 @@ void DatabaseEditor::RefreshStatistics() {
 void DatabaseEditor::RefreshClips() {
     m_visible.clear();
     std::vector<AssetId> ids;
-    const std::string needle = Lower(m_filter);
+    const std::string needle = Lower(m_appliedFilter);
     const auto& clips = m_document.Clips();
     for (std::size_t i = 0U; i < clips.size(); ++i) {
         if (MatchesClipFilter(clips[i], needle)) {
@@ -949,13 +1026,22 @@ void DatabaseEditor::RefreshClips() {
 // ------------------------------------------------------------------------------------------------ preview
 
 void DatabaseEditor::LoadPreviewClip() {
+    m_read.Cancel();
     m_previewClip.reset();
     m_time = 0.0;
     if (m_previewGuid == 0U) {
         return;
     }
     const std::string path = ae::ResolveGuid(m_previewGuid);
-    std::shared_ptr<const PoseClip> clip = path.empty() ? nullptr : LoadPoseClip(path);
+    if (path.empty()) return;
+    m_readPath = path;
+    m_read.Request([path] { return LoadPoseClip(path); });
+}
+
+void DatabaseEditor::FinishPreview() {
+    std::shared_ptr<const PoseClip> clip;
+    if (!m_read.Take(clip)) return;
+    if (ae::ResolveGuid(m_previewGuid) != m_readPath) return LoadPreviewClip();
     if (clip == nullptr || !clip->Skeletal()) {
         return;
     }
@@ -978,11 +1064,13 @@ void DatabaseEditor::TickPreview() {
     const std::vector<std::size_t> picked = SelectedClips();
     const auto& clips = m_document.Clips();
     if (!picked.empty() && picked.front() < clips.size()) {
+        if (clips[picked.front()].metadataPending) m_summaries.Want(picked.front());
         wanted = clips[picked.front()].clip;
         looping = clips[picked.front()].looping;
     } else {
         for (const DocumentClip& clip : clips) {
             if (clip.enabled && !clip.missing) {
+                if (clip.metadataPending) m_summaries.Want(&clip - clips.data());
                 wanted = clip.clip;
                 looping = clip.looping;
                 break;
@@ -994,6 +1082,7 @@ void DatabaseEditor::TickPreview() {
         m_previewGuid = wanted;
         LoadPreviewClip();
     }
+    FinishPreview();
     const auto now = std::chrono::steady_clock::now();
     const double dt = m_ticked ? std::min(0.25, std::chrono::duration<double>(now - m_lastTick).count()) : 0.0;
     m_lastTick = now;
@@ -1199,6 +1288,7 @@ std::shared_ptr<const PoseClip> DatabaseEditor::ClipOfAsset(const AssetId clip) 
 }
 
 void DatabaseEditor::FindSimilar() {
+    m_ghostClips.clear();
     m_matches.clear();
     m_matchTable.Rows(0).Refresh();
     std::string problem;

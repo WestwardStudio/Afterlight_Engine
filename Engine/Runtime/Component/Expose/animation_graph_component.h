@@ -519,6 +519,7 @@ struct AnimationExternalPlayback final {
     bool poseSettle = false;
     bool plantedSettle = false;
     bool keepSettleFacing = false;
+    bool cancelPending = false;
     [[nodiscard]] bool operator==(const AnimationExternalPlayback&) const = default;
 };
 
@@ -831,6 +832,9 @@ template<class Visitor>
 void VisitAnimationGraphRuntimeClips(const AnimationGraphComponent& graph, Visitor&& visitor) {
     const auto mark = [&](Asset::AssetGuid guid) { if (guid.value) visitor(guid); };
     for (const auto& state : graph.nodeStates) {
+        // A dormant branch retains its cursor but not its resident payload.
+        // Any zero-weight node actually sampled this frame was pinned by Resolve.
+        if (!(state.weight > 0.F)) continue;
         mark(state.externalClip);
         if (state.externalFadeSeconds > 0.F) mark(state.externalFromClip);
         if (state.externalPending) mark(state.externalPending->clip);

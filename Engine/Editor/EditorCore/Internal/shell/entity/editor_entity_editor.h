@@ -338,6 +338,7 @@ private:
 
     std::vector<Scene::Entity> m_treeEntities;
     std::uint64_t m_componentsSignature = 0;
+    std::vector<int> m_componentSelection, m_pendingSelection;
     std::size_t m_problemsShown = ~std::size_t{0};
     bool m_problemsCompiled = false;
     bool m_syncingSelection = false;

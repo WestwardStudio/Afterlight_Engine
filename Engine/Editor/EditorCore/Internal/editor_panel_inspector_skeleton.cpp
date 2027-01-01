@@ -264,11 +264,11 @@ std::optional<Asset::GltfSkeleton> Editor::ReadSkeletonForSource(const std::file
     // their humanoid A-pose rig whether referenced by source (.fbx/.glb) or directly by .asset.
     std::string ext = relativeSource.extension().string();
     std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if ((ext == ".asset" || ext == ".amodel") && Asset::ExpectedAssetKindForPath(relativeSource.is_absolute() ? relativeSource : (m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource)) == Asset::AssetKind::Mesh) {
+    if ((ext == ".asset" || ext == ".amodel") && Asset::ExpectedAssetKindForPath(relativeSource.is_absolute() ? relativeSource : (m_services->GetProjectFileIndex().GetContentRoot() / relativeSource)) == Asset::AssetKind::Mesh) {
         const std::filesystem::path modelPath =
             relativeSource.is_absolute()
                 ? relativeSource
-                : (m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource);
+                : (m_services->GetProjectFileIndex().GetContentRoot() / relativeSource);
         return ReadSkeletonForModelFile(modelPath, maximumBones);
     }
     if (IsModelSourcePath(relativeSource)) {
@@ -278,14 +278,14 @@ std::optional<Asset::GltfSkeleton> Editor::ReadSkeletonForSource(const std::file
             return imported;
         }
     }
-    return ReadSkeletonSource(m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource,
+    return ReadSkeletonSource(m_services->GetProjectFileIndex().GetContentRoot() / relativeSource,
                                  maximumBones);
 }
 
 Scene::Entity Editor::PlaceModelSource(const std::filesystem::path& relativeSource,
                                                 Scene::Entity parent,
                                                 const std::filesystem::path& relativeClip) {
-    const bool isDirectUvModel = Asset::ExpectedAssetKindForPath(relativeSource.is_absolute() ? relativeSource : (m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource)) == Asset::AssetKind::Mesh;
+    const bool isDirectUvModel = Asset::ExpectedAssetKindForPath(relativeSource.is_absolute() ? relativeSource : (m_services->GetProjectFileIndex().GetContentRoot() / relativeSource)) == Asset::AssetKind::Mesh;
     if (!IsAuthoringCommandAllowed() || (!IsModelSourcePath(relativeSource) && !isDirectUvModel)) {
         return Scene::kInvalidEntity;
     }

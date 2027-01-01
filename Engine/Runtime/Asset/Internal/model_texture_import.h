@@ -31,6 +31,7 @@ struct ModelTextureImportOptions final {
     const char* importerName = "";
     std::string_view temporarySuffix;
     std::uint64_t maximumImageBytes = 64ULL * 1024ULL * 1024ULL;
+    bool requireSourceFile = false;
 };
 
 /// Decodes one image blob (PNG or JPEG, chosen by its own signature) and publishes it as a
@@ -57,7 +58,8 @@ struct ModelTextureImportOptions final {
                                                      TextureAssetColorSpace colorSpace,
                                                      TextureUsage usage,
                                                      const ModelTextureImportOptions& options,
-                                                     IAssetDatabase& assetDatabase);
+                                                     IAssetDatabase& assetDatabase,
+                                                     std::string_view publishedStem = {});
 
 /// Filesystem-safe stem for a published texture: `fallbackPrefix_<index>` when the authored name
 /// contains nothing usable, with a numeric suffix when two images of one model share a name.

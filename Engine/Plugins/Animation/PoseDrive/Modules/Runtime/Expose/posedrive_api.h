@@ -112,6 +112,12 @@ struct PosedJoint final {
 /// The clip's skeleton posed at `timeSeconds` (clamped, or wrapped when `looping`); empty for a clip with no skeleton.
 [[nodiscard]] std::vector<PosedJoint> SamplePose(const PoseClip& clip, double timeSeconds, bool looping);
 
+/// Authoring-only skeletal crossfade. Exact rig identity is required; this
+/// does not emulate controller motion, animation graph IK or runtime fades.
+[[nodiscard]] bool CanPreviewTransition(const PoseClip& from,const PoseClip& to);
+[[nodiscard]] std::vector<PosedJoint> SampleTransitionPose(const PoseClip& from,double fromTime,bool fromLoop,
+    const PoseClip& to,double toTime,bool toLoop,float alpha);
+
 /// Mirrors sampled world-space joint positions for the editor viewport. The pair list is authored by the database;
 /// missing pairs are ignored so partial source skeletons remain previewable.
 void MirrorPreviewPose(std::span<PosedJoint> pose, std::span<const ClipBone> bones,

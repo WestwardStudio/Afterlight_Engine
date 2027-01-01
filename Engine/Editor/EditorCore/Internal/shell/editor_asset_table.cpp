@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "asset_type_registry.h"
 #include "editor_asset_table.h"
+#include "editor_tile_grid.h"
 #include "editor_folder_kind.h"
 #include "editor_dock_toolbar.h"
 #include "editor_asset_type_extension.h"
@@ -188,66 +189,6 @@ constexpr std::array<std::pair<const char*, ContentSortKey>, 5> kDetailsColumns{
     {"Folder", ContentSortKey::Folder},
 }};
 
-/// The tile grid: tiles fill each row edge to edge and re-flow with the width. A narrow area still
-/// fits at least kMinColumns tiles (they shrink, never below kMinTile); a wide one fits as
-/// many of the chosen size as there is room for. List rows keep their height and fill columns.
-class TileGrid final : public prism::Widget {
-public:
-    static constexpr int kMinColumns = 4;
-    static constexpr float kMinTile = 56.0F;
-    static constexpr float kGap = 6.0F;
-
-    TileGrid(const prism::Vec2 baseSize, const bool rows) : m_base(baseSize), m_rows(rows) {}
-    void add(prism::Ref<prism::Widget> w) { addChild(std::move(w)); }
-
-    /// Columns and tile width for a row `width` wide.
-    [[nodiscard]] static std::pair<int, float> Fit(const float width, const float baseWidth, const bool rows) {
-        const float gap = rows ? 2.0F : kGap;
-        // Rounded, not floored: a few pixels less width must not drop a column and make every tile a quarter bigger.
-        int columns = std::max(1, static_cast<int>(rows ? std::floor((width + gap) / (baseWidth + gap)) : std::round((width + gap) / (baseWidth + gap))));
-        if (!rows) {
-            columns = std::max(columns, kMinColumns);
-            const int fitMin = std::max(1, static_cast<int>(std::floor((width + gap) / (kMinTile + gap))));
-            columns = std::min(columns, std::max(1, fitMin));
-        }
-        const float tile = std::max(rows ? 120.0F : kMinTile, (width - gap * static_cast<float>(columns - 1)) /
-                                                                       static_cast<float>(columns));
-        return {columns, tile};
-    }
-
-    prism::Vec2 measure(const prism::Vec2 avail) override {
-        const float width = std::max(avail.x, 1.0F);
-        const auto [columns, tile] = Fit(width, m_base.x, m_rows);
-        const float tileH = m_rows ? m_base.y : std::floor(tile * (m_base.y / m_base.x));
-        const int count = static_cast<int>(children().size());
-        const int lines = (count + columns - 1) / std::max(1, columns);
-        const float gap = m_rows ? 1.0F : kGap;
-        for (const auto& child : children()) {
-            child->measure(prism::Vec2(tile, tileH));
-        }
-        return m_desired = constrain(prism::Vec2(width, lines > 0 ? lines * tileH + (lines - 1) * gap : 0.0F));
-    }
-    void arrange(const prism::Rect r) override {
-        prism::Widget::arrange(r);
-        const auto [columns, tile] = Fit(r.w, m_base.x, m_rows);
-        const float tileH = m_rows ? m_base.y : std::floor(tile * (m_base.y / m_base.x));
-        const float gapX = m_rows ? 2.0F : kGap;
-        const float gapY = m_rows ? 1.0F : kGap;
-        int i = 0;
-        for (const auto& child : children()) {
-            const int col = i % columns;
-            const int line = i / columns;
-            child->arrange(prism::Rect{std::floor(r.x + col * (tile + gapX)), std::floor(r.y + line * (tileH + gapY)),
-                                       std::floor(tile), tileH});
-            ++i;
-        }
-    }
-
-private:
-    prism::Vec2 m_base;
-    bool m_rows = false;
-};
-
 } // namespace
 
 prism::Icon EditorAssetTable::IconFor(const ItemType type) {
@@ -370,6 +311,21 @@ public:
           m_row(row) {}
 
     prism::Vec2 measure(prism::Vec2) override { return m_desired = constrain(m_size); }
+    // GL readback stays in the regular editor update, never in scroll layout.
+    void LoadVisiblePreview(const Asset::ProjectFileSnapshot& files) {
+        if (m_checked || m_row || m_entryIndex >= files.entries.size()) return;
+        m_checked = true;
+        Pin(m_owner.PreviewFor(files.entries[m_entryIndex], m_type));
+    }
+    void Pin(std::shared_ptr<const Preview> preview) {
+        if (!preview) return;
+        m_picture = std::move(preview);
+        m_preview = m_picture->pixels.data();
+        m_previewW = m_picture->width;
+        m_previewH = m_picture->height;
+        m_previewScale = 1.0F;
+        invalidate();
+    }
     void setThumbnailPath(const std::filesystem::path& path) { m_thumbnailPath = path; }
     void setSelected(const bool selected) {
         if (selected != m_selected) {
@@ -504,6 +460,8 @@ private:
     bool m_selected = false;
     bool m_hot = false;
     bool m_pressed = false;
+    bool m_checked = false;
+    std::shared_ptr<const Preview> m_picture;
     prism::Vec2 m_pressPos{0.0F, 0.0F};
     std::filesystem::path m_thumbnailPath;
     const std::uint32_t* m_preview = nullptr;
@@ -674,7 +632,8 @@ prism::Ref<prism::Widget> EditorAssetTable::Build() {
             return;
         }
         const std::filesystem::path relFolder(m_folderIds[static_cast<std::size_t>(node->id - 1)]);
-        const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
         const std::string folderPrefix = relFolder.generic_string();
         std::size_t animCount = 0U;
         for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
@@ -891,8 +850,21 @@ void EditorAssetTable::Refresh() {
     RebuildFolders();
     RebuildFavorites();
     RebuildItems();
-    if (m_status && m_status->text() != m_editor.m_contentStatusMessage && !m_editor.m_contentStatusMessage.empty()) {
-        m_status->setText(m_editor.m_contentStatusMessage);
+    if (const auto files = m_tileFiles.lock(); files && !m_tileWidgets.empty()) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+        for (const auto& item : m_tileWidgets) {
+            if (auto tile = item.second.lock()) tile->LoadVisiblePreview(*files);
+            if (std::chrono::steady_clock::now() >= until) break;
+        }
+    }
+    if (m_status) {
+        if (!m_editor.m_contentStatusMessage.empty()) {
+            if (m_status->text() != m_editor.m_contentStatusMessage) m_status->setText(m_editor.m_contentStatusMessage);
+        } else if (m_editor.m_indexRequest != 0U) {
+            m_status->setText("Scanning project files...");
+        } else if (!m_editor.m_projectFileLastRefreshSucceeded) {
+            m_status->setText("Scan failed. Refresh to retry.");
+        }
     }
 }
 
@@ -903,7 +875,8 @@ void EditorAssetTable::Changed() {
 bool EditorAssetTable::FolderExists(const std::filesystem::path& directory) const {
     if (directory.empty() || directory == ".") return true;
     if (directory.is_absolute()) return false;
-    const auto snapshot=m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     return std::any_of(snapshot.entries.begin(),snapshot.entries.end(),[&](const auto& e) {
         return e.kind==Asset::ProjectFileEntryKind::Directory && e.relativePath==directory;
     });
@@ -943,13 +916,14 @@ void EditorAssetTable::GoToFolder(const std::filesystem::path& directory) {
     m_editor.m_selectedAsset.reset();
     m_editor.m_contentSelection.Clear();
     // Files copied into the folder from outside (a file manager, USB) show up and start importing on open.
-    m_editor.RefreshProjectFileIndex();
+    m_editor.RequestProjectFileIndex();
     Changed();
 }
 
 void EditorAssetTable::Reveal(const std::filesystem::path& relativePath) {
     // Go to where it lives and pick it there (a folder opens itself).
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
         if (entry.relativePath != relativePath) {
             continue;
@@ -969,7 +943,8 @@ void EditorAssetTable::Reveal(const std::filesystem::path& relativePath) {
 }
 
 void EditorAssetTable::RevealFile(const std::filesystem::path& absolutePath) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     std::error_code error;
     const std::filesystem::path relative = std::filesystem::relative(absolutePath, snapshot.contentRoot, error);
     if (!error && !relative.empty()) {
@@ -997,7 +972,8 @@ void EditorAssetTable::RebuildFavorites() {
     if (h == m_favoriteSignature) {
         return;
     }
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     m_favoriteSignature = h;
     m_syncingFolders = true;
     m_favorites->clear();
@@ -1036,7 +1012,8 @@ void EditorAssetTable::RebuildFolders() {
     if (h == m_folderSignature || !m_folders) {
         return;
     }
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     m_folderSignature = h;
     m_syncingFolders = true;
     if (m_shelves) {
@@ -1140,14 +1117,15 @@ void EditorAssetTable::RebuildItems() {
     if (h == m_tileSignature) {
         if (pick != m_pickSignature) {
             m_pickSignature = pick;
-            UpdatePick(index.GetSnapshot());
+            UpdatePick(*index.GetSharedSnapshot());
         }
         if (m_status && m_factsRequest != 0U && m_editor.m_contentStatusMessage.empty()) {
             m_status->setText("Inspecting asset details...");
         }
         return;
     }
-    const Asset::ProjectFileSnapshot snapshot = index.GetSnapshot();
+    const auto snapshotOwner = index.GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     m_editor.ReconcileAssetTableDirectory(snapshot);
     if(m_contentRoot!=snapshot.contentRoot) {m_folderHistory.clear();m_historyCursor=0;}
     m_contentRoot = snapshot.contentRoot;
@@ -1173,7 +1151,8 @@ void EditorAssetTable::RebuildItems() {
             clipStemsRead = true;
             for (const Asset::ProjectFileEntry& other : snapshot.entries) {
                 if (other.kind == Asset::ProjectFileEntryKind::File &&
-                    Asset::ExpectedAssetKindForPath(snapshot.contentRoot / other.relativePath) == Asset::AssetKind::Animation) {
+                    (other.headerChecked ? Asset::MatchAssetHeader(Asset::NormalizeAssetPathExtension(other.relativePath), other.headerKind)
+                                         : Asset::ExpectedAssetKindForPath(snapshot.contentRoot / other.relativePath)) == Asset::AssetKind::Animation) {
                     clipStems.push_back((other.relativePath.parent_path() / other.relativePath.stem()).generic_string());
                 }
             }
@@ -1283,7 +1262,7 @@ void EditorAssetTable::RebuildItems() {
                     if (result.succeeded &&
                         m_editor.m_services != nullptr &&
                         m_editor.m_services->GetProjectFileIndex().GetRefreshGeneration() == refreshGeneration &&
-                        m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot == contentRoot) {
+                        m_editor.m_services->GetProjectFileIndex().GetContentRoot() == contentRoot) {
                         if (m_editor.m_contentFileFactsGeneration != refreshGeneration ||
                             m_editor.m_contentFileFactsRoot != contentRoot) {
                             m_editor.m_contentFileFacts.clear();
@@ -1324,13 +1303,13 @@ void EditorAssetTable::RebuildItems() {
             continue; // Recent lists what changed, which is files
         }
         m_shown.push_back(candidates[o]);
-        m_facts.push_back(facts[o]);
+        m_facts.push_back(std::move(facts[o]));
         shownOrder.push_back(snapshot.entries[candidates[o]].relativePath.generic_string());
     }
-    m_editor.m_contentShownOrderPrevious = shownOrder;
+    m_editor.m_contentShownOrderPrevious = std::move(shownOrder);
 
     switch (mode) {
-        case AssetTableMode::Tiles: BuildTiles(snapshot); break;
+        case AssetTableMode::Tiles: BuildTiles(snapshotOwner); break;
         case AssetTableMode::Columns: BuildColumns(snapshot); break;
         case AssetTableMode::Details: BuildTable(snapshot, false); break;
         case AssetTableMode::Recent: BuildTable(snapshot, true); break;
@@ -1353,26 +1332,36 @@ void EditorAssetTable::RebuildItems() {
     }
 }
 
-void EditorAssetTable::BuildTiles(const Asset::ProjectFileSnapshot& snapshot) {
+void EditorAssetTable::BuildTiles(const std::shared_ptr<const Asset::ProjectFileCatalogue>& catalogue) {
+    const auto& snapshot = *catalogue;
     using ViewMode = Editor::AssetTableViewMode;
     const ViewMode view = m_editor.m_assetTableViewMode;
     const bool rows = view == ViewMode::List;
     const prism::Vec2 size = rows ? prism::Vec2(240.0F, 24.0F)
                              : view == ViewMode::LargeTiles ? prism::Vec2(116.0F, 156.0F)
                                                             : prism::Vec2(84.0F, 124.0F);   // square wells (see assetTileWellHeight)
-    auto tiles = prism::make<TileGrid>(size, rows);
+    const auto previous = m_tileScroll.lock();
+    const float offset = previous && m_scrollFolder == m_editor.m_assetTableDirectory &&
+                         m_scrollFilter == m_editor.m_assetFilter && m_scrollShelf == m_editor.m_assetTableShelf
+        ? previous->scroll() : 0.0F;
+    m_scrollFolder = m_editor.m_assetTableDirectory;
+    m_scrollFilter = m_editor.m_assetFilter;
+    m_scrollShelf = m_editor.m_assetTableShelf;
     m_tileWidgets.clear();
     // Keep folder classifications in tooltips without replacing the shared folder artwork.
     std::unordered_map<std::string, std::vector<std::string>> folderContents;
-    for (const Asset::ProjectFileEntry& other : snapshot.entries) {
-        if (other.kind != Asset::ProjectFileEntryKind::Directory) {
-            folderContents[other.relativePath.parent_path().generic_string()].push_back(other.relativePath.extension().generic_string());
+    if (std::ranges::any_of(m_facts, [](const auto& fact) { return fact.isFolder; })) {
+        for (const Asset::ProjectFileEntry& other : snapshot.entries) {
+            if (other.kind != Asset::ProjectFileEntryKind::Directory) {
+                folderContents[other.relativePath.parent_path().generic_string()].push_back(other.relativePath.extension().generic_string());
+            }
         }
     }
-    m_editor.BeginAnimationIconBatch();   // this folder's clips are drawn first, top-down
-    for (std::size_t n = 0; n < m_shown.size(); ++n) {
+    m_editor.BeginAnimationIconBatch();
+    m_tileFiles = catalogue;
+    auto create = [this, size, rows, catalogue, folderContents = std::move(folderContents)](std::size_t n) {
         const std::size_t i = m_shown[n];
-        const Asset::ProjectFileEntry& entry = snapshot.entries[i];
+        const Asset::ProjectFileEntry& entry = catalogue->entries[i];
         const std::string key = entry.relativePath.generic_string();
         const bool selected = m_editor.m_contentSelection.Contains(key) ||
                               (m_editor.m_contentSelection.IsEmpty() && m_editor.m_selectedProjectFile.has_value() &&
@@ -1385,11 +1374,7 @@ void EditorAssetTable::BuildTiles(const Asset::ProjectFileSnapshot& snapshot) {
         int ph = 0;
         float scale = 1.0F;
         if (!rows && type != ItemType::Folder) {
-            if (const Preview* preview = PreviewFor(entry, type); preview != nullptr) {
-                pixels = preview->pixels.data();
-                pw = preview->width;
-                ph = preview->height;
-            } else if (const EditorIcons::Image icon = TypeIcon(type, 64); icon) {
+            if (const EditorIcons::Image icon = TypeIcon(type, 64); icon) {
                 pixels = icon.pixels;
                 pw = icon.size;
                 ph = icon.size;
@@ -1412,10 +1397,18 @@ void EditorAssetTable::BuildTiles(const Asset::ProjectFileSnapshot& snapshot) {
             }
         }
         tile->setTooltip(tooltip);
+        if (m_tileWidgets.size() % 64U == 0U) {
+            std::erase_if(m_tileWidgets, [](const auto& item) { return item.second.expired(); });
+        }
         m_tileWidgets.emplace_back(key, tile);
-        tiles->add(tile);
-    }
+        return tile;
+    };
+    auto tiles = prism::make<TileGrid>(size, rows, m_shown.size(), std::move(create), [](const prism::Widget* w) {
+        return prism::Application::exists() && prism::Application::get().mouseCapture() == w;
+    });
     auto scroll = prism::make<prism::ScrollView>();
+    m_tileScroll = scroll;
+    scroll->setScroll(offset);
     scroll->setContent(tiles);
     m_table.reset();
     m_itemsHost->setChild(scroll);
@@ -1501,7 +1494,8 @@ void EditorAssetTable::BuildTable(const Asset::ProjectFileSnapshot& snapshot, co
         }
         const prism::Theme& t = prism::theme();
         const ContentItemFacts& f = m_facts[static_cast<std::size_t>(row)];
-        const Asset::ProjectFileSnapshot snap = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snap = *snapOwner;
         std::string text = m_table && m_table->cellText ? m_table->cellText(row, col) : f.name;
         float x = r.x + 6.0F;
         if (col == 0 && static_cast<std::size_t>(m_shown[static_cast<std::size_t>(row)]) < snap.entries.size()) {
@@ -1689,7 +1683,8 @@ void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) 
         int pw = 0;
         int ph = 0;
         float scale = 1.0F;
-        if (const Preview* p = PreviewFor(entry, type); p != nullptr) {
+        const auto p = PreviewFor(entry, type);
+        if (p) {
             pixels = p->pixels.data();
             pw = p->width;
             ph = p->height;
@@ -1705,6 +1700,7 @@ void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) 
                                                                   : static_cast<std::size_t>(found - snapshot.entries.begin());
         auto tile = prism::make<Tile>(*this, index, DisplayName(entry), type, true, pixels, pw, ph, scale,
                                       prism::Vec2(160.0F, 198.0F), false);
+        tile->Pin(p);
         if (type == ItemType::Texture || type == ItemType::Animation) tile->setThumbnailPath(entry.relativePath);
         preview->add(tile, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Top});
         const ContentFileFacts disk = m_editor.GetContentFileFacts(snapshot.contentRoot, entry, snapshot.refreshGeneration);
@@ -1877,7 +1873,8 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
     };
     const auto entityClass = [this] {
         prism::MenuItem entry = prism::MenuItem::Item("Entity Class", [this] {
-            const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+            const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+            const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
             m_editor.OpenEntityClassPicker(snapshot.contentRoot / m_editor.m_assetTableDirectory);
         }, "", prism::Icon::EntityAsset);
         if (const EditorIcons::Image image = m_icons.ContentType("Entity", 16, prism::Icon::EntityAsset); image) {
@@ -1896,8 +1893,13 @@ std::vector<prism::MenuItem> EditorAssetTable::CatalogueMenu() {
 
     items.push_back(prism::MenuItem::Header("GET"));
     items.push_back(prism::MenuItem::Item("Import Files to Current Folder...", [this] { CreateCatalogueItem(""); }, "Ctrl+I", prism::Icon::Open));
+    items.push_back(prism::MenuItem::Item("Import Files (Keep Source)...", [this] {
+        const auto root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
+        static_cast<void>(m_editor.PromptImportFiles(root / m_editor.m_assetTableDirectory, true));
+    }, "", prism::Icon::Open));
     items.push_back(prism::MenuItem::Item("Import Folder to Current Folder...", [this] {
-        const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
         static_cast<void>(m_editor.PromptImportFolder(snapshot.contentRoot / m_editor.m_assetTableDirectory));
     }, "", prism::Icon::FolderOpen));
     items.push_back(prism::MenuItem::Header("CREATE"));
@@ -2009,7 +2011,8 @@ void EditorAssetTable::CreateExtensionAsset(const std::string& extension, const 
         m_editor.m_contentStatusMessage = "That asset type is not available for new assets.";
         return;
     }
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -2032,7 +2035,8 @@ void EditorAssetTable::CreateExtensionAsset(const std::string& extension, const 
 }
 
 void EditorAssetTable::CreateGeneratedTexture(const std::string& stem, const std::function<bool(Asset::TextureAsset&)>& make) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -2050,7 +2054,8 @@ void EditorAssetTable::CreateGeneratedTexture(const std::string& stem, const std
 }
 
 void EditorAssetTable::CreateMaterial(const std::string& stem, const Asset::MaterialKind kind) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -2162,7 +2167,8 @@ void EditorAssetTable::CreateBlueprint() {
     // A Blueprint runs on an object of an entity class: the class, then the object (None: the
     // entity's root itself, else one of the objects under it). Create makes the graph in this
     // folder and opens the entity with the graph on that object.
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     const std::filesystem::path projectRoot = snapshot.contentRoot.parent_path();
     std::vector<std::filesystem::path> entities;
@@ -2318,7 +2324,8 @@ void EditorAssetTable::CreateBlueprint() {
 }
 
 void EditorAssetTable::CreateParticleSystem() {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path folder = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     const std::vector<VFX::ParticleTemplateInfo>& templates = VFX::GetParticleTemplates();
     std::vector<std::string> labels;
@@ -2418,7 +2425,8 @@ void EditorAssetTable::CreateParticleSystem() {
 }
 
 void EditorAssetTable::CreateWidgetBlueprint() {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::optional<std::filesystem::path> made =
         m_editor.CreateWidgetBlueprintAsset(snapshot.contentRoot / m_editor.m_assetTableDirectory);
     if (!made.has_value()) {
@@ -2433,7 +2441,8 @@ void EditorAssetTable::CreateWidgetBlueprint() {
 
 void EditorAssetTable::OpenBlueprint(const std::filesystem::path& full) {
     // A Blueprint is edited on its object: open the entity whose object runs it, then the graph.
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path relative = full.lexically_relative(snapshot.contentRoot);
     const std::string name = full.filename().string();
     const auto extension = Asset::NormalizeAssetPathExtension(full);
@@ -2471,7 +2480,8 @@ void EditorAssetTable::OpenBlueprint(const std::filesystem::path& full) {
 }
 
 void EditorAssetTable::CreateCatalogueItem(const std::string& id) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path here = snapshot.contentRoot / m_editor.m_assetTableDirectory;
     if (id.empty()) {
         static_cast<void>(m_editor.PromptImportFiles(here));
@@ -2500,7 +2510,8 @@ void EditorAssetTable::ShowEmptyMenu(const prism::Vec2 at) {
 
 void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::Vec2 at) {
     // A file's or folder's menu: the same actions the previous Asset Table offered.
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     if (entryIndex >= snapshot.entries.size()) {
         return;
     }
@@ -2834,7 +2845,8 @@ void EditorAssetTable::ShowItemMenu(const std::size_t entryIndex, const prism::V
 }
 
 void EditorAssetTable::ShowRename(const std::size_t entryIndex) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     if (entryIndex >= snapshot.entries.size()) {
         return;
     }
@@ -2871,7 +2883,8 @@ void EditorAssetTable::ShowRename(const std::size_t entryIndex) {
 void EditorAssetTable::BeginDrag(const std::size_t entryIndex) {
     // A content drag: the payload is the item's content-relative path (the Outliner places entity
     // assets and models dropped on it).
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     if (entryIndex >= snapshot.entries.size() || !prism::Application::exists()) {
         return;
     }
@@ -2894,7 +2907,7 @@ void EditorAssetTable::BeginDrag(const std::size_t entryIndex) {
     prism::Application::get().startDragDrop(op);
 }
 
-const EditorAssetTable::Preview* EditorAssetTable::PreviewFor(
+std::shared_ptr<const EditorAssetTable::Preview> EditorAssetTable::PreviewFor(
     const Asset::ProjectFileEntry& entry, const ItemType type) {
     ThumbnailTexture texture;
     std::uint64_t generation = m_editor.m_meshThumbnailGeneration;
@@ -2929,23 +2942,27 @@ const EditorAssetTable::Preview* EditorAssetTable::PreviewFor(
     if (texture.id == 0U) {
         return nullptr;
     }
-    Preview& preview = m_previews[entry.relativePath.generic_string()];
-    if (preview.texture == texture.id && preview.generation == generation && !preview.pixels.empty()) {
-        return &preview;
-    }
+    const auto key = entry.relativePath.generic_string();
+    const auto found = m_previews.find(key);
+    if (found != m_previews.end() && found->second->texture == texture.id &&
+        found->second->generation == generation) return found->second;
+    auto preview = std::make_shared<Preview>();
     // Read the engine's GL texture back once; PRISM draws CPU-side pixels.
-    if (!ReadTexturePixels(texture.id, texture.width, texture.height, renderTarget, preview.pixels)) {
+    if (!ReadTexturePixels(texture.id, texture.width, texture.height, renderTarget, preview->pixels)) {
         return nullptr;
     }
-    preview.texture = texture.id;
-    preview.width = texture.width;
-    preview.height = texture.height;
-    preview.generation = generation;
-    return &preview;
+    preview->texture = texture.id;
+    preview->width = texture.width;
+    preview->height = texture.height;
+    preview->generation = generation;
+    if (m_previews.size() >= 96U) m_previews.erase(m_previews.begin());
+    m_previews.insert_or_assign(key, preview);
+    return preview;
 }
 
 void EditorAssetTable::SelectEntry(const std::size_t entryIndex, const bool additive, const bool range) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     if (entryIndex >= snapshot.entries.size()) {
         return;
     }
@@ -2986,7 +3003,7 @@ void EditorAssetTable::AskDeleteContent(std::vector<std::filesystem::path> relat
 }
 
 void EditorAssetTable::DeleteContent(const std::vector<std::filesystem::path>& relativePaths) {
-    const std::filesystem::path contentRoot = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path contentRoot = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
     const std::vector<std::filesystem::path> paths = TopLevelContentPaths(relativePaths);
     if (contentRoot.empty() || paths.empty()) {
         return;
@@ -3082,7 +3099,8 @@ void EditorAssetTable::OpenSavedLevel(const std::filesystem::path& path) {
 }
 
 void EditorAssetTable::OpenEntry(const std::size_t entryIndex) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     if (entryIndex >= snapshot.entries.size()) {
         return;
     }

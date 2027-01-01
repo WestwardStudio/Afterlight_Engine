@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include "posedrive_editor_reads.h"
+#include "posedrive_decision_trial.h"
+
 #include "ae_plugin.hpp"
 #include "posedrive_api.h"
 #include "posedrive_document.h"
@@ -34,6 +37,16 @@ struct PoseSearchMatch final {
 
 class PoseSearchEditor final : public std::enable_shared_from_this<PoseSearchEditor> {
 public:
+    void ReleasePreview() {
+        m_pinRead.Cancel();
+        if (m_pinCapture) m_pinCapture->Stop();
+        m_pinCapture.reset();
+        m_pin.reset();
+        m_pinTarget = {}; m_pinningTarget = {}; m_verifiedScratch.reset(); m_appliedScratch.reset();
+        m_applyAfterQuery = false;
+        m_read.Cancel();
+        m_previewClip.reset(); m_previewTransition={}; m_trialPaths.clear(); m_previewRate=1.;
+    }
     explicit PoseSearchEditor(std::string databasePath);
     ~PoseSearchEditor();
     [[nodiscard]] bool Start();
@@ -42,7 +55,7 @@ public:
     [[nodiscard]] ae::Widget Body();
     [[nodiscard]] ae::Widget Toolbar();
     [[nodiscard]] std::vector<ae::MenuItem> Menus();
-    void Frame();
+    void Frame(bool focused = true);
     void Save();
     void RequestClose(std::function<void()> closed);
     void OnDirtyChanged(std::function<void(bool)> callback) { m_onDirty = std::move(callback); }
@@ -58,6 +71,58 @@ private:
     void RefreshLiveTrace();
     void RefreshTracePaths(bool frameCamera = false);
     void StopLiveTrace();
+    struct PreviewTransition {
+        std::shared_ptr<const PoseClip> from;
+        std::string path;
+        std::filesystem::file_time_type stamp{};
+        AssetId guid{};
+        double time{}, rate=1., duration{}, elapsed{};
+        bool looping{}, frozen{};
+    };
+    struct TrialPreview {
+        PoseSearchMatch match;
+        std::shared_ptr<const PoseClip> clip;
+        std::filesystem::file_time_type bake{}, source{};
+        std::string path, error, ranking;
+        bool needsSource=false;
+        PreviewTransition transition;
+        std::vector<AeViewLine> overlay;
+        double rate=1.;
+    };
+    EditorRead<TrialPreview> m_pinRead;
+    std::shared_ptr<LivePoseTraceCapture> m_pinCapture;
+    std::shared_ptr<const PoseSearchTraceFrame> m_pin;
+    std::string m_pinningSource, m_pinnedSource;
+    struct AuthorTarget {
+        std::uint64_t token = 0;
+        std::string type;
+    };
+    AuthorTarget m_pinningTarget, m_pinTarget;
+    std::optional<SwitchSettings> m_verifiedScratch, m_appliedScratch;
+    bool m_applyAfterQuery = false;
+    void ApplyPin(SwitchSettings);
+    void CommitPin();
+    void HistoryPin(bool undo);
+    std::optional<SwitchSettings> m_previousScratch;
+    void SetScratch(SwitchSettings settings) {
+        m_previousScratch = m_scratch;
+        m_scratch = settings;
+    }
+    void UndoScratch() {
+        if (m_previousScratch) {
+            m_scratch = *m_previousScratch;
+            m_previousScratch.reset();
+        }
+    }
+    SwitchSettings m_scratch;
+    ae::Widget m_pinStatus, m_pinButton, m_tuneButton;
+    void ArmPin();
+    void PollPin();
+    void TunePin();
+    void RunPin(SwitchSettings settings);
+    void PlayMatch(const PoseSearchMatch& match, std::shared_ptr<const PoseClip> loaded);
+    void PlayTrial(TrialPreview result);
+    static void FinishTrialClip(TrialPreview& result);
     void RequestTraceCapture();
     void BeginTraceCapture(std::uint64_t sourceToken);
     void UpdateTraceReviewLayout(bool hasDecision, bool hasPose);
@@ -93,7 +158,19 @@ private:
     std::chrono::steady_clock::time_point m_lastTick{};
     bool m_ticked = false;
     std::uint64_t m_revision = 1U, m_shownRevision = 0U;
+    struct PreviewResult {
+        std::shared_ptr<const PoseClip> clip;
+        bool missing = false;
+    };
+    EditorRead<PreviewResult> m_read;
+    std::string m_readPath;
+    AssetId m_readGuid{};
+    bool m_initialPreview = true;
+    void FinishPreview();
     std::shared_ptr<const PoseClip> m_previewClip;
+    PreviewTransition m_previewTransition;
+    std::vector<AeViewLine> m_trialPaths;
+    double m_previewRate=1.;
     std::shared_ptr<const PoseDatabase> m_built;
     std::filesystem::file_time_type m_builtStamp{};
     std::vector<PoseSearchMatch> m_matches;
@@ -112,6 +189,9 @@ private:
 
     bool m_showLiveTrace = false;
     std::chrono::steady_clock::time_point m_nextTraceRefresh{};
+#ifndef __ANDROID__
+    std::chrono::steady_clock::time_point m_nextBackgroundRefresh{};
+#endif
     std::vector<LivePoseTraceSource> m_traceSources;
     std::uint64_t m_traceSource = 0U;
     std::uint64_t m_traceOrdinal = 0U;

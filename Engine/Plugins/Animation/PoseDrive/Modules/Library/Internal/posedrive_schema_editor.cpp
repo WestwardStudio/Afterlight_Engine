@@ -69,26 +69,38 @@ template<class Fn>
 struct OpenWindow{std::shared_ptr<SchemaEditor> editor;ae::Window window;};
 std::map<std::string,OpenWindow>& Windows(){static std::map<std::string,OpenWindow> v;return v;}
 std::vector<std::shared_ptr<SchemaEditor>>& Closed(){static std::vector<std::shared_ptr<SchemaEditor>> v;return v;}
-void Close(const std::string& path){auto i=Windows().find(path);if(i==Windows().end())return;i->second.window.Close();Closed().push_back(std::move(i->second.editor));Windows().erase(i);}
+void Close(const std::string& path){auto i=Windows().find(path);if(i==Windows().end())return;i->second.editor->ReleasePreview();i->second.window.Close();Closed().push_back(std::move(i->second.editor));Windows().erase(i);}
 } // namespace
 
 SchemaEditor::SchemaEditor(std::string path):m_path(std::move(path)),m_document(MakeEditorIo()){}
 bool SchemaEditor::Start(const AssetId preferredReference) {
     const auto result = m_document.Open(PathFromUtf8(m_path));
     if (!result.IsOk()) { m_error = result.message; return false; }
-    if (preferredReference) static_cast<void>(SetReferenceClip(preferredReference));
+    if (preferredReference) RequestReference(preferredReference);
     else {
         // For a project that exposes one animation, it is unambiguous. Otherwise
         // let the author select the rig rather than silently guessing between rigs.
-        const auto clips = ae::ListAssets(AE_ASSET_KIND_ANIMATION);
-        if (clips.size() == 1U && clips.front().guid) static_cast<void>(SetReferenceClip(clips.front().guid));
+        if (const auto guid = ae::SoleAssetGuid(AE_ASSET_KIND_ANIMATION)) {
+            RequestReference(guid);
+        }
     }
     return true;
 }
 
+void SchemaEditor::RequestReference(const AssetId guid) {
+    m_readGuid = guid;
+    m_readPath = ae::ResolveGuid(guid);
+    m_read.Request([path = m_readPath] { return path.empty() ? nullptr : LoadPoseClip(path); });
+}
+
 bool SchemaEditor::SetReferenceClip(const AssetId guid) {
+    m_read.Cancel();
     const auto path = guid ? ae::ResolveGuid(guid) : std::string{};
     const auto clip = path.empty() ? nullptr : LoadPoseClip(path);
+    return ApplyReference(path, clip);
+}
+
+bool SchemaEditor::ApplyReference(const std::string& path, const std::shared_ptr<const PoseClip>& clip) {
     if (!clip || !clip->Skeletal() || SchemaJointChoices(clip->Bones()).empty()) {
         SetStatus("That animation has no readable, unambiguous reference skeleton. Choose a skeletal clip.", true);
         return false;
@@ -445,7 +457,14 @@ void SchemaEditor::Refresh() {
     RefreshActions();
     RefreshReference();
 }
-void SchemaEditor::Frame(){Refresh();if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
+void SchemaEditor::Frame() {
+    std::shared_ptr<const PoseClip> clip;
+    if (m_read.Take(clip)) {
+        if (m_readPath != ae::ResolveGuid(m_readGuid)) RequestReference(m_readGuid);
+        else ApplyReference(m_readPath, clip);
+    }
+    Refresh();
+    if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
 void SchemaEditor::Changed(){SetStatus("");++m_revision;Refresh();if(m_document.IsDirty()!=m_shownDirty){m_shownDirty=m_document.IsDirty();if(m_onDirty)m_onDirty(m_shownDirty);}}
 void SchemaEditor::SetStatus(const std::string& text,bool error){if(m_status)m_status.Text(text).Visible(!text.empty()).Tooltip(text).Color(error?"error":"dim");}
 void SchemaEditor::Save() {

@@ -76,7 +76,7 @@ bool Editor::CreateEntityClass(const std::string_view itemId) {
     PushContentCreateRecent(m_contentCreateRecent, itemId);
     m_projectFileSnapshotInitialized = false;
     RefreshProjectFileIndex();
-    const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
     const std::filesystem::path relative = created->lexically_relative(contentRoot);
     if (!relative.empty() && !relative.generic_string().starts_with("..")) {
         m_selectedProjectFile =

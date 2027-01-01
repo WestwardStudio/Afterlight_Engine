@@ -169,7 +169,7 @@ prism::Ref<prism::Widget> EditorSequencerPanel::Build() {
     auto page = prism::make<SequencerDrop>();
     page->accepts = [this](const std::string& path) {
         std::filesystem::path candidate{path};
-        if (!candidate.is_absolute()) candidate = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / candidate;
+        if (!candidate.is_absolute()) candidate = m_editor.m_services->GetProjectFileIndex().GetContentRoot() / candidate;
         const auto kind = Asset::ExpectedAssetKindForPath(candidate);
         return kind == Asset::AssetKind::AnimationLibrary || kind == Asset::AssetKind::Animation;
     };
@@ -816,7 +816,7 @@ bool EditorSequencerPanel::AcceptDropped(const std::string& contentRelative) {
     if (view.player == Scene::kInvalidEntity) {
         return false;
     }
-    const std::filesystem::path absolute = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / contentRelative;
+    const std::filesystem::path absolute = m_editor.m_services->GetProjectFileIndex().GetContentRoot() / contentRelative;
     if (Asset::ExpectedAssetKindForPath(absolute) == Asset::AssetKind::AnimationLibrary) {
         m_editor.RequestImportAnimationLibraryIntoSequencer(view.player, absolute);
         return true;

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "texture_import_settings.h"
+#include "ae_graph.h"
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -2057,14 +2058,15 @@ public:
     void OpenCreateShaderModal(const std::filesystem::path& targetDirectory,
                                   std::function<void(const std::filesystem::path&)> onCreated = nullptr);
     /// Prompts the user to pick external asset files (models, textures, audio, scripts) and imports them.
-    bool PromptImportFiles(const std::filesystem::path& targetDirectory = {});
+    bool PromptImportFiles(const std::filesystem::path& targetDirectory = {}, bool keepModelSources = false);
     /// Prompts the user to pick one or more external folders and imports them while preserving subfolders.
     bool PromptImportFolder(const std::filesystem::path& targetDirectory = {});
     /// Imports external files or folders from disk into the project's content directory.
-    /// When `deleteStagedSources` is true (e.g. Android SAF staged cache files), deletes temporary staged copies after import.
+    /// Native-only file drops publish model/clip assets directly by default; use keepModelSources for the legacy source-tree workflow.
+    /// When deleteStagedSources is true (Android SAF staging), reclaim temporary picker copies only after successful import.
     bool ImportExternalFiles(const std::vector<std::filesystem::path>& sourceFiles,
                                 const std::filesystem::path& targetDirectory = {},
-                                bool deleteStagedSources = false);
+                                bool deleteStagedSources = false, bool keepModelSources = false);
     /// One exported variable of the selected object's Blueprint, as the Inspector shows it.
     struct ScriptExportRow final {
         std::string name;
@@ -2403,6 +2405,36 @@ private:
     bool m_heavyMeshAssign = false;
     std::string m_heavyMeshLoadingStatus;
 
+    // One explicit Trace target is tied to a particular Play snapshot, not a current selection.
+    struct TraceGraphNodeSource {
+        std::uint32_t id{};
+        std::string externalType;
+        std::vector<Scene::AnimationExternalParameter> externalParameters;
+    };
+    struct TraceGraphSource {
+        Scene::Entity liveOwner;
+        EditorSelectionPath path;
+        std::vector<TraceGraphNodeSource> nodes;
+    };
+    struct TraceGraphEdit {
+        std::uint64_t token = 0;
+        std::filesystem::path scene;
+        EditorSelectionPath path;
+        Scene::Entity restoredOwner = Scene::kInvalidEntity;
+        std::uint32_t nodeId = 0;
+        std::string type;
+        std::vector<Scene::AnimationExternalParameter> before, after;
+        std::optional<std::array<std::uint64_t, 3>> expectedRevision;
+        bool applied = false, undone = false, restorePending = false;
+    };
+    std::vector<TraceGraphSource> m_traceGraphSources;
+    std::shared_ptr<TraceGraphEdit> m_traceGraphEdit;
+    std::filesystem::path m_traceGraphScene;
+    void BeginTraceGraphSources(const std::vector<Scene::Entity>& roots);
+    void RestoreTraceGraphSource(const std::vector<Scene::Entity>& roots);
+    AeResult AuthorTraceGraph(const AeGraphAuthorRequest&, std::uint64_t*);
+    bool PersistTraceGraphEdit(TraceGraphEdit& edit, bool forward);
+
     struct PlayModeSession final {
         Scene::SceneSnapshot documentSnapshot;
         bool capturedEmptyDocument = false;
@@ -2709,6 +2741,10 @@ private:
         std::size_t siblingIndexAfter = 0U;
     };
 
+    struct TraceGraphHistoryEntry {
+        std::shared_ptr<TraceGraphEdit> edit;
+    };
+
     using HistoryEntry =
         std::variant<TransformHistoryEntry, NameHistoryEntry, PrimitiveAppearanceHistoryEntry,
                      MeshSourceHistoryEntry,
@@ -2717,7 +2753,7 @@ private:
                      CreationHistoryEntry, SceneObjectCreationHistoryEntry,
                      DuplicationHistoryEntry,
                      DeletionHistoryEntry, MultiDeletionHistoryEntry,
-                     ReparentHistoryEntry>;
+                     ReparentHistoryEntry, TraceGraphHistoryEntry>;
 
     /// The selected objects DeleteSelectedEntities() deletes, in selection order.
     [[nodiscard]] std::vector<Scene::Entity> CollectDeletableSelection();
@@ -3172,6 +3208,10 @@ private:
     /// Refreshes the read-only project index after the engine-owned watcher observes a new
     /// filesystem baseline. It never schedules imports or mutates project files.
     void RefreshProjectFileIndex();
+    void RequestProjectFileIndex();
+    void CancelProjectFileIndex();
+    void FinishProjectFileIndex(const Asset::ProjectChangeSnapshot& changes, bool succeeded,
+                                const Asset::ProjectFileSnapshot& models, std::uint64_t signature);
     void BeginContentRename(const std::filesystem::path& relativePath);
     /// Model sources (.glb/.gltf/.obj) are imported automatically: the source stays the thing an
     /// author sees and picks, and its converted mesh lives in the derived-data folder beside the
@@ -3211,12 +3251,13 @@ private:
     void EnsureBackgroundModelImportWorker();
     void StopBackgroundModelImportWorker();
     void EnqueueBackgroundExternalCopies(std::vector<std::pair<std::filesystem::path, std::filesystem::path>> items,
-                                            std::vector<std::filesystem::path> cleanupDirs);
+                                            std::vector<std::filesystem::path> cleanupDirs, bool nativeModels);
+    static std::optional<std::vector<std::filesystem::path>> PublishFreshNativeSource(
+        Core::EngineServices&, const std::filesystem::path& source, const std::filesystem::path& destination);
     void EnqueueModelSourceIfReady(const std::string& key, const std::filesystem::path& source,
                                       const EditorModelSourceInfo& info,
                                       std::uint32_t maxEmbeddedTextureResolution);
     void TickExternalContentWatcher();
-    void SeedObservedContentTree(const Asset::ProjectFileSnapshot& snapshot);
     /// Registers the converted mesh at `importedModel` and every published asset beside it -
     /// its `.amat` materials, its `.atex` textures, its `.askl` rig (legacy `.aeskel` remains readable).
     ///
@@ -3914,6 +3955,7 @@ private:
     struct BgCopyTask final {
         std::filesystem::path source;
         std::filesystem::path destination;
+        bool nativeModels = false;
     };
     struct BgModelProbeTask final {
         std::string key;
@@ -3975,6 +4017,8 @@ private:
     std::deque<BgCopyTask> m_bgCopyQueue;
     std::vector<std::filesystem::path> m_bgCopyCleanupDirs;
     std::vector<std::filesystem::path> m_bgCompletedCopies;
+    bool m_bgCopyFailed = false;
+    std::vector<std::filesystem::path> m_bgFailedCopies;
     std::size_t m_bgCopyBatchTotal = 0U;
     std::size_t m_bgCopyBatchDone = 0U;
     std::size_t m_bgCopiesSinceRefresh = 0U;
@@ -4221,6 +4265,9 @@ private:
     std::string m_contentStatusMessage;
     std::filesystem::path m_filesystemLongPressPath;
     float m_filesystemLongPressSeconds = 0.0F;
+    EditorLoadRequestId m_indexRequest = 0U;
+    std::uint64_t m_indexEpoch = 0U;
+    bool m_indexRescanQueued = false;
     bool m_projectFileSnapshotInitialized = false;
     bool m_projectFileLastRefreshSucceeded = true;
     std::uint64_t m_projectFileLastObservedChangeSequence = 0U;

@@ -678,6 +678,10 @@ void EngineCore::Init() {
     // whether HotReload exists at all.
     auto assetManager = std::make_unique<Asset::AssetManager>(*m_threadPool, *m_eventSystem, m_hotReload.get());
     assetManager->SetResidentBudget(m_config.assetResidentBudgetBytes);
+    Asset::AnimationPlaybackCache::WarmPolicy animationWarm;
+    if (m_config.assetResidentBudgetBytes != 0)
+        animationWarm.bytes = std::min(animationWarm.bytes, m_config.assetResidentBudgetBytes / 8U);
+    m_animationClips.SetWarmPolicy(animationWarm);
     m_assetManager = std::move(assetManager);
     RegisterBuiltInAssetLoaders();
 
@@ -2178,6 +2182,8 @@ Version EngineCore::GetEngineVersion() noexcept {
 
 void ApplyEngineConfigToRenderer3D(const EngineConfig& config, Render::IRenderer3D& renderer) {
     renderer.SetSceneClearColor(config.backgroundColor);
+    renderer.SetTextureCacheRetention(config.textureStreamingEnabled);
+    renderer.SetMeshCacheRetention(config.releaseIdleMeshBuffers);
     Render::PostProcessSettings postProcessSettings;
     postProcessSettings.nearestUpscalingEnabled =
         config.spatialUpscalingMethod == SpatialUpscalingMethod::Nearest;

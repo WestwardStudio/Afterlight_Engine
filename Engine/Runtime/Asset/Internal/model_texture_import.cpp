@@ -252,16 +252,19 @@ AssetGuid ImportModelTextureFile(const std::filesystem::path& sourceDirectory,
                                        const std::string_view authoredTextureFile,
                                        const TextureAssetColorSpace colorSpace, const TextureUsage usage,
                                        const ModelTextureImportOptions& options,
-                                       IAssetDatabase& assetDatabase) {
+                                       IAssetDatabase& assetDatabase, std::string_view publishedStem) {
     if (authoredTextureFile.empty()) {
         return kInvalidAssetGuid;
     }
     // An already imported sibling keeps its GUID: the model's material must keep pointing at the
     // texture the project already knows, not at a second copy beside it.
-    const AssetGuid existing =
-        ResolveImportedSiblingTextureGuid(destinationPath, authoredTextureFile, assetDatabase);
-    if (existing != kInvalidAssetGuid) {
-        return existing;
+    if (!options.requireSourceFile) {
+        const AssetGuid existing = ResolveImportedSiblingTextureGuid(destinationPath, authoredTextureFile, assetDatabase);
+        if (existing != kInvalidAssetGuid) {
+            TextureAsset prior;
+            if (LoadTextureAsset(assetDatabase.Resolve(existing), prior) && prior.colorSpace == colorSpace && prior.usage == usage)
+                return existing;
+        }
     }
 
     std::string normalised(authoredTextureFile);
@@ -283,6 +286,15 @@ AssetGuid ImportModelTextureFile(const std::filesystem::path& sourceDirectory,
 
     const std::filesystem::path sourcePath = sourceDirectory / relative;
     std::error_code errorCode;
+    if (options.requireSourceFile) {
+        const auto root = std::filesystem::canonical(sourceDirectory, errorCode);
+        if (errorCode) return kInvalidAssetGuid;
+        const auto actual = std::filesystem::canonical(sourcePath, errorCode);
+        if (errorCode) return kInvalidAssetGuid;
+        const auto within = actual.lexically_relative(root);
+        if (within.empty() || within.has_root_path() || *within.begin() == "..") return kInvalidAssetGuid;
+    }
+
     if (!std::filesystem::is_regular_file(sourcePath, errorCode)) {
         AE_WARNING("{}: model references texture \"{}\" but \"{}\" is not a file next to the source; the "
                     "texture is skipped",
@@ -294,7 +306,18 @@ AssetGuid ImportModelTextureFile(const std::filesystem::path& sourceDirectory,
     if (!ReadBoundedSourceBytes(sourcePath, options.importerName, options.maximumImageBytes, imageBytes)) {
         return kInvalidAssetGuid;
     }
-    const std::string stem = relative.stem().string();
+    std::string stem = publishedStem.empty() ? relative.stem().string() : std::string(publishedStem);
+    if (!options.requireSourceFile && publishedStem.empty()) {
+        const auto prior = ResolveImportedSiblingTextureGuid(destinationPath, authoredTextureFile, assetDatabase);
+        if (prior != kInvalidAssetGuid) {
+            TextureAsset texture;
+            if (LoadTextureAsset(assetDatabase.Resolve(prior), texture) &&
+                (texture.colorSpace != colorSpace || texture.usage != usage)) {
+                // Existing authored texture keeps its identity; a different sampling role needs its own texture.
+                stem += "_role" + std::to_string(static_cast<int>(colorSpace)) + "_" + std::to_string(static_cast<int>(usage));
+            }
+        }
+    }
     return ImportModelTextureBytesInternal(imageBytes, stem.empty() ? "texture" : stem, destinationPath, colorSpace,
                                               usage, options, assetDatabase, extension == ".tga");
 }

@@ -3,12 +3,53 @@
 #include "posedrive_library.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace AE::PoseDrive {
 
 namespace {
+
+// Decode three representative headings once per immutable library generation.
+// Reject turning loops and missing channels instead of inferring roles from names.
+void CacheLoopTravel(LibraryEntry& entry, const FeatureChannel& path) {
+    const auto& db = *entry.database;
+
+    float horizon = 0.F;
+    std::uint32_t first = 0;
+    for (const auto& span : entry.spans) {
+        if (span.channelId != path.id || span.dimensions != 2U) continue;
+        const float t = path.offsetsSeconds[span.offsetIndex];
+        if (t > horizon) { horizon = t; first = span.firstDimension; }
+    }
+    if (horizon <= 0.F) return;
+    const auto x = db.Dimension(first), z = db.Dimension(first+1);
+    if (x.weight <= 0.F || z.weight <= 0.F) return;
+    struct Travel { float x,y,z; };
+    const auto speed = [](Travel v) -> double { return std::hypot(v.x,v.z); };
+    std::vector<float> row(db.Dimensions());
+    for (std::size_t i = 0; i < db.Clips().size(); ++i) {
+        if (!db.Clips()[i].looping || db.Clips()[i].mirrored) continue;
+        const auto start = entry.clipFirstRow[i], count = entry.clipEndRow[i] - start;
+        if (!count) continue;
+        Travel sum{};
+        for (unsigned j = 1; j <= 3; ++j) {
+            if (!db.ReadRow(start + count*j/4, row)) break;
+            const Travel v{(row[first]*x.std/x.weight+x.mean)/horizon, 0.F,
+                                  (row[first+1]*z.std/z.weight+z.mean)/horizon};
+            if (j > 1 && (speed(sum) > .05 || speed(v) > .05) &&
+                static_cast<double>(sum.x)*v.x + static_cast<double>(sum.z)*v.z <
+                    .866025403784*speed(sum)*speed(v)) break;
+            sum.x += v.x; sum.z += v.z;
+            if (j == 3) {
+                const float vx=sum.x/3, vz=sum.z/3;
+                entry.loops.push_back({vx,vz,std::hypot(vx,vz),static_cast<std::uint32_t>(i),db.Sample(start).tags});
+            }
+        }
+    }
+}
 
 [[nodiscard]] LibraryResult Fail(const LibraryCode code, std::string message) {
     LibraryResult result;
@@ -38,10 +79,11 @@ namespace {
     std::unordered_map<std::string, ClipGuid> byId;
     std::unordered_map<std::string, std::vector<MovementCondition>> requirementsById;
     std::unordered_set<std::uint64_t> usedGuids;
+    std::unordered_set<std::string_view> knownIds;
+    knownIds.reserve(databaseClips.size());
+    for (const auto& clip : databaseClips) knownIds.insert(clip.id);
     for (const LibraryClip& clip : clips) {
-        const bool known = std::any_of(databaseClips.begin(), databaseClips.end(),
-                                       [&](const DatabaseClip& c) { return c.id == clip.clipId; });
-        if (!known) {
+        if (!knownIds.contains(clip.clipId)) {
             return Fail(LibraryCode::UnknownClip, "The database has no clip \"" + clip.clipId + "\".");
         }
         std::vector<MovementCondition> conditions;
@@ -82,6 +124,17 @@ namespace {
     std::vector<bool> seen(databaseClips.size(), false);
     std::int64_t current = -1;
     float lastTime = 0.0F;
+    // Piggyback on the required run validation. Small/packed banks retain
+    // their original startup cost. Never use partial or non-finite bounds.
+    const std::size_t dims = db.Dimensions();
+    constexpr std::size_t maxBoundsBytes = 4U*1024U*1024U;
+    if (db.SampleCount() >= 16384U && db.Info().quantization == Native::Quantization::Float32 &&
+        dims && databaseClips.size() <= maxBoundsBytes/(2*dims*sizeof(float)) &&
+        std::ranges::any_of(db.Schema().channels, [](const auto& channel) {
+            return channel.kind==ChannelKind::TrajectoryPosition &&
+                std::ranges::count_if(channel.offsetsSeconds, [](float t){return t>0.F;})==5;
+        })) entry.travelBounds.resize(databaseClips.size()*2*dims);
+    std::vector<float> rowValues(dims);
     for (std::uint32_t row = 0U; row < db.SampleCount(); ++row) {
         const DatabaseSample sample = db.Sample(row);
         if (sample.clip >= databaseClips.size()) {
@@ -96,6 +149,21 @@ namespace {
             entry.clipFirstRow[sample.clip] = row;
         } else if (sample.time < lastTime) {
             return Fail(LibraryCode::RowsNotGroupedByClip, "The rows of clip \"" + databaseClips[sample.clip].id + "\" are not in time order.");
+        }
+        if (!entry.travelBounds.empty()) {
+            auto* low = entry.travelBounds.data()+sample.clip*2*dims;
+            auto* high = low+dims;
+            if (!db.ReadRow(row,rowValues)) {
+                entry.travelBounds.clear();
+            } else {
+                const bool first = row==entry.clipFirstRow[sample.clip];
+                for (std::size_t d=0; d<dims; ++d) {
+                    const float x=rowValues[d];
+                    if (!std::isfinite(x)) { entry.travelBounds.clear(); break; }
+                    low[d]=first ? x : std::min(low[d],x);
+                    high[d]=first ? x : std::max(high[d],x);
+                }
+            }
         }
         lastTime = sample.time;
         entry.clipEndRow[sample.clip] = row + 1U;
@@ -130,6 +198,11 @@ namespace {
     if (!same) {
         return Fail(LibraryCode::SchemaMismatch, "The database's schema does not describe its rows.");
     }
+    const auto path = std::ranges::find(schema.channels,ChannelKind::TrajectoryPosition,&FeatureChannel::kind);
+    if (path != schema.channels.end() && path->weight > 0.F) CacheLoopTravel(entry,*path);
+    entry.playable.resize(databaseClips.size());
+    for (std::size_t i=0; i<databaseClips.size(); ++i)
+        entry.playable[i] = !databaseClips[i].mirrored && entry.clipGuids[i];
     entry.categories = selector.Categories();
     out = std::move(entry);
     return LibraryResult{LibraryCode::Ok, {}};

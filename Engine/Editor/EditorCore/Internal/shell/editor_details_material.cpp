@@ -396,7 +396,7 @@ void EditorDetails::AddMaterialSection(const std::filesystem::path& absolutePath
         }
         const PickerSpec pickerSpec = PickerSpecFor({".texture", ".png"});
         const prism::Ref<prism::Widget> dropTarget =
-            WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, slot,
+            WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetContentRoot(); }, slot,
                              pickerSpec.loadable, pickerSpec.assetKinds, useFile);
         m_grid->addRow(category, label, dropTarget, tip);
 
