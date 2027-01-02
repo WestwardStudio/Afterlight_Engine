@@ -92,9 +92,14 @@ struct TextImportSettings final : AssetImportSettings {
 /// to the project's active renderer profile so 4K maps do not OOM-crash low-RAM mobile devices.
 struct ModelImportSettings final : AssetImportSettings {
     std::uint32_t maxEmbeddedTextureResolution = 2048U;
+    // Native-only imports cannot silently omit a referenced dependency.
+    bool requireCompleteDependencies = false;
+    // A fresh drop must not replace even a registered authored asset. Reimport is explicit.
+    bool requireNewOutputs = false;
 
     [[nodiscard]] std::string GetCacheVersion() const override {
-        return "model-v2-tex" + std::to_string(maxEmbeddedTextureResolution);
+        return "model-v2-tex" + std::to_string(maxEmbeddedTextureResolution) +
+               (requireCompleteDependencies ? "-strict" : "") + (requireNewOutputs ? "-new" : "");
     }
 };
 

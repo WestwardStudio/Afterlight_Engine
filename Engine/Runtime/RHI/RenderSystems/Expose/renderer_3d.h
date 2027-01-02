@@ -89,6 +89,8 @@ public:
     void SetRendererProfile(Platform::RendererProfile profile) noexcept override;
     [[nodiscard]] RendererProfileResolution GetRendererProfileResolution() const noexcept override;
     void SetMeshUploadBudget(std::size_t meshesPerFrame) noexcept override;
+    void SetMeshCacheRetention(bool enabled, std::uint64_t idlePresents = 600U) noexcept override;
+    void SetTextureCacheRetention(bool enabled, std::uint64_t idlePresents = 600U) noexcept override;
     void SetUIRuntime(const UI::UIRuntime* uiRuntime) noexcept override;
     void SetVfxDrawList(const VfxDrawList* vfxDrawList) noexcept override;
     /// The editor will composite its own backdrop; the scene sky still lights the meshes.

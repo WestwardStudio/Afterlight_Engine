@@ -32,6 +32,11 @@ struct WorldBone final {
     Scale3 scale;
 };
 
+/// Compose an already sampled local pose. Also used by the editor's
+/// scratch crossfade so the hierarchy is not blended in world space.
+[[nodiscard]] bool ComposeSkeleton(std::span<const ClipBone> bones,std::span<const LocalTransform> local,
+                                   std::vector<WorldBone>& world);
+
 /// The skeleton posed at `time`, each bone in the clip's space. False when the clip cannot be sampled.
 [[nodiscard]] bool PoseSkeleton(const PoseClip& clip, double time, bool looping, std::vector<LocalTransform>& local,
                                 std::vector<WorldBone>& world);

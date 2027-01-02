@@ -91,7 +91,7 @@ private:
     void RebuildFolders();
     void RebuildFavorites();
     void RebuildItems();
-    void BuildTiles(const Asset::ProjectFileSnapshot& snapshot);
+    void BuildTiles(const std::shared_ptr<const Asset::ProjectFileCatalogue>& catalogue);
     void BuildTable(const Asset::ProjectFileSnapshot& snapshot, bool recent);
     void BuildColumns(const Asset::ProjectFileSnapshot& snapshot);
     void BuildBoard(const Asset::ProjectFileSnapshot& snapshot);
@@ -189,14 +189,18 @@ private:
         /// The editor's mesh-picture generation it was copied at (a texture id can be reused).
         std::uint64_t generation = 0U;
     };
-    [[nodiscard]] const Preview* PreviewFor(const Asset::ProjectFileEntry& entry, ItemType type);
+    [[nodiscard]] std::shared_ptr<const Preview> PreviewFor(const Asset::ProjectFileEntry& entry, ItemType type);
 
     EditorIcons m_icons;
-    std::map<std::string, Preview> m_previews;
+    std::map<std::string, std::shared_ptr<const Preview>> m_previews;
     std::uint64_t m_folderSignature = 0;
     std::uint64_t m_tileSignature = 0;
     std::uint64_t m_favoriteSignature = 0;
     std::uint64_t m_pickSignature = 0;
+    std::weak_ptr<const Asset::ProjectFileCatalogue> m_tileFiles;
+    std::weak_ptr<prism::ScrollView> m_tileScroll;
+    std::filesystem::path m_scrollFolder;
+    std::string m_scrollFilter, m_scrollShelf;
     std::vector<std::pair<std::string, std::weak_ptr<Tile>>> m_tileWidgets; // shown tiles, by path
     std::vector<std::size_t> m_shown;      // snapshot entry indices, in the order shown
     std::vector<ContentItemFacts> m_facts; // per shown item (Details / Recent / Board)

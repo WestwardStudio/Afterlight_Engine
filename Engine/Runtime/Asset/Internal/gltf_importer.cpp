@@ -114,7 +114,7 @@ constexpr std::string_view kGltfTemporarySuffix = ".ae_gltf_tmp";
 [[nodiscard]] bool LoadGltfDocumentAndBuffer(const std::filesystem::path& sourcePath,
                                                 const std::vector<std::byte>& sourceBytes,
                                                 nlohmann::json& outDocument,
-                                                std::vector<std::byte>& outBuffer) {
+                                                std::vector<std::byte>& outBuffer, bool strict = false) {
     std::string extension = sourcePath.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](const unsigned char value) {
         return static_cast<char>(std::tolower(value));
@@ -148,6 +148,15 @@ constexpr std::string_view kGltfTemporarySuffix = ".ae_gltf_tmp";
     } else if (uriKind == GltfResourceUriKind::RelativePath) {
         std::string normalizedUri = uri;
         std::replace(normalizedUri.begin(), normalizedUri.end(), '\\', '/');
+        if (strict) {
+            std::error_code ec;
+            const auto root = std::filesystem::canonical(sourcePath.parent_path(), ec);
+            if (ec) return false;
+            const auto actual = std::filesystem::canonical(sourcePath.parent_path() / normalizedUri, ec);
+            if (ec) return false;
+            const auto relative = actual.lexically_relative(root);
+            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return false;
+        }
         if (!Detail::ReadBoundedSourceBytes(sourcePath.parent_path() / normalizedUri, kGltfImporterName,
                                                kMaximumGltfSourceBytes, outBuffer)) {
             return false;
@@ -441,6 +450,8 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
                                        IAssetDatabase& assetDatabase,
                                        const AssetImportSettings& settings) {
     const MeshImportSettings meshSettings = ResolveMeshImportSettings(settings);
+    const auto* modelSettings = dynamic_cast<const ModelImportSettings*>(&settings);
+    const bool strict = modelSettings && modelSettings->requireCompleteDependencies;
     try {
         if (destinationPath.extension() != ".asset" && destinationPath.extension() != ".amodel") {
             AE_ERROR("GltfImporter: destination \"{}\" must use the .amodel or .asset extension",
@@ -454,11 +465,14 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
         }
         nlohmann::json document;
         std::vector<std::byte> buffer;
-        if (!LoadGltfDocumentAndBuffer(sourcePath, sourceBytes, document, buffer)) {
+        if (!LoadGltfDocumentAndBuffer(sourcePath, sourceBytes, document, buffer, strict)) {
             AE_ERROR("GltfImporter: source \"{}\" failed bounded glTF/GLB structure or buffer loading",
                       sourcePath.string());
             return false;
         }
+        // Current geometry converter handles the first mesh. Never represent a partial model
+        // as a complete native-only import.
+        if (strict && document.contains("meshes") && document.at("meshes").size() != 1U) return false;
         MeshAsset mesh;
         std::vector<std::uint32_t> surfaceMaterialIndices;
         if (!ConvertDocument(document, buffer, meshSettings.importMorphTargets, mesh,
@@ -476,7 +490,7 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
         // lose the geometry: it is skipped with a diagnostic and the mesh publishes untextured.
         Detail::GltfMaterialImportResult materials;
         if (!Detail::ImportGltfMaterials(document, buffer, sourcePath, destinationPath, assetDatabase,
-                                            materials)) {
+                                            materials, strict)) {
             return false;
         }
         mesh.materialGuids = std::move(materials.materialGuids);
@@ -529,6 +543,32 @@ constexpr std::uint32_t kInvalidGltfMaterialIndex = 0xFFFFFFFFU;
 }
 
 } // namespace
+
+bool Detail::ReadGltfLooseAnimations(const std::filesystem::path& source, bool& hasAnimationOnly,
+    std::vector<AnimationClipAsset>& clips) {
+    hasAnimationOnly = false;
+    std::vector<std::byte> bytes;
+    nlohmann::json document;
+    std::vector<std::byte> buffer;
+    if (!ReadBoundedSourceBytes(source, kGltfImporterName, kMaximumGltfSourceBytes, bytes) ||
+        !LoadGltfDocumentAndBuffer(source, bytes, document, buffer, true)) return false;
+    if (document.contains("meshes") && !document.at("meshes").empty()) return true;
+    hasAnimationOnly = true;
+    const auto animations = document.find("animations");
+    if (animations == document.end() || !animations->is_array() || animations->empty()) return false;
+    SkeletonAsset skeleton;
+    if (const auto skin = ParseGltfSkeletonDocument(document, kMaximumSkeletonAssetJoints))
+        skeleton = MakeSkeletonAsset(*skin, "skin");
+    std::vector<AnimationClipAsset> result;
+    for (std::size_t i = 0; i < animations->size(); ++i) {
+        const auto take = ParseGltfAnimationDocument(document, buffer, i);
+        AnimationClipAsset clip;
+        if (!take || !ConvertGltfAnimation(*take, skeleton, clip)) return false;
+        result.push_back(std::move(clip));
+    }
+    clips = std::move(result);
+    return true;
+}
 
 void RegisterGltfImporter(IAssetImporter& importer) {
     const auto import = [](const auto& source, const auto& destination, auto& db, const auto& settings) {

@@ -20,6 +20,19 @@
 
 namespace AE::Editor {
 
+/// Advance a visible grid in display order, yielding between tiles. Keep the
+/// full sort and selection model independent of how many widgets exist.
+template<class Append, class Expired>
+std::size_t AppendTileBatch(std::size_t cursor, std::size_t total, Append append, Expired expired) {
+    constexpr std::size_t maxBatch = 256U;
+    const auto first = cursor;
+    while (cursor < total && cursor - first < maxBatch) {
+        append(cursor++);
+        if (expired()) break;
+    }
+    return cursor;
+}
+
 /// What the item area shows: a folder of the project (empty is the content root), or, when
 /// `shelf` is set, that shelf's items instead.
 struct ContentLocation final {

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include "posedrive_decision_trial.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -30,6 +31,15 @@ using FootPenalty = std::function<float(std::uint32_t)>;
                                       float previousX, float previousZ, float farX, float farZ, float tailSeconds,
                                       float desiredX, float desiredZ) noexcept;
 using RowPriority = std::function<std::uint32_t(std::uint32_t, std::span<const float>)>;
+struct RowRun {
+    std::uint32_t first, end;
+    // Optional conservative coordinate bounds, minima then maxima.
+    std::span<const float> bounds{};
+    std::uint32_t minimumPriority{}; // lower bound guaranteed for every row in this run
+};
+using NextRun = std::function<RowRun(std::uint32_t)>;
 [[nodiscard]] Result Search(std::uint32_t rows, std::span<const float> query,
-              const std::array<std::vector<std::uint32_t>, 5>& slots, const RowReader& read, const FootPenalty& foot, const RowPriority& priority = {});
+              const std::array<std::vector<std::uint32_t>, 5>& slots, const RowReader& read, const FootPenalty& foot, const RowPriority& priority = {},
+              const AE::PoseDrive::SwingWeights& weights = {}, std::span<const std::uint32_t> velocityDims = {},
+              const NextRun& nextRun = {});
 } // namespace AE::StagedSearch

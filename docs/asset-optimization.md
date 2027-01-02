@@ -178,3 +178,175 @@ project-index behavior. A deliberate, provenance-aware Keep Source/discard-stage
 workflow is still required; do not delete existing Content files or originals by filename.
 Additional LOD policies, texture/model GPU residency and physical device measurements remain
 future stages. No renderer or PoseDrive changes are included.
+
+## Native-only new external file drops (separate from the previous release checkpoint)
+
+The new native-first route is used by the editor's individual file import and drop entry points.
+Supported FBX/glTF/GLB models import directly into a native `.amodel` in the selected Content
+folder; a skeletal rig remains embedded, and embedded takes use the lossless binary representation.
+Animation-only FBX and GLB/glTF inputs publish all successfully converted takes as native `.acast`
+without a raw source copy. Newly imported animation clips use lossless binary storage that tool reads
+expand on demand. Both paths retain external originals. Existing authoring sources, native file/name
+collisions and folder imports are protected; the editor exposes Import Files (Keep Source) for the
+original reimportable source-tree path. Native-only fresh drops do not silently overwrite a native
+asset (explicit source provenance/reimport workflow remains future work). Unsupported incomplete
+models fail rather than claiming every dependency was converted. A shared GLB external image used
+as color and as linear normal data generates correctly distinct role textures; same-role usages share
+one GUID. Strict reimport refuses missing referenced resources, preserving the previous native model
+and GUIDs. The current glTF mesh importer does not combine multiple separate meshes: strict native
+mode rejects such a document instead of presenting a partial import as complete. Temporary picker
+copies are retained when conversion fails or cancellation occurs, rather than deleting unprocessed
+input. No existing project file is automatically removed. The native-only editor path saves the
+registry before considering a picker copy complete.
+
+Focused native tests: 337 passed, zero failed, including original FBX/GLB source retention, exact
+binary animation-only take data, standalone rig handling, multiple animation takes, external resource
+role separation, incomplete reimport rollback, and previous asset regressions. Four changed editor
+translation units and an isolated new headless editor entry-point test pass syntax checking; actual
+full editor/test link and manual GUI Play are not verified in this environment. Full CI for this
+separate change remains necessary. No new APK, no production source migration, and no quality cuts.
+
+## Dormant GPU texture residency and mip-tail candidate (not yet release-verified)
+
+The previous renderer's texture-residency planner recorded a `residentMip` that did not actually
+change the GPU texture allocation; every request used the maximum viewport size rather than actual
+screen coverage. CPU AssetManager already collects unreferenced handles, and mesh distance LOD runs
+before loading. No physical streaming speedup is attributed to the old planner. This candidate marks
+planned choices separately from real mip updates, retires dormant material/texture cache entries
+with the existing textureStreamingEnabled setting and a configurable 600-present grace period,
+limits sweeps to 8 entries per category and protects active standard material references, graph slot
+texture handles, sky/LUT, VFX and recent direct uses. Present epochs prevent retirement between
+panes of one presentation; the backend manages fence-delayed Vulkan resource destruction. Erased
+textures also release their metadata entries. Mesh cache retirement is deliberately deferred because
+skinned resources can share the base index buffer. No resolution downgrade is enabled.
+
+`SelectTextureMipTailUpload` validates a packed 2D source chain and creates a correctly sized tail
+view preserving original format, color space and exact mip bytes. The 1024 to 256 first-mip test
+allocates only the tail (less than 1/15 the source chain byte count) through the actual Null RHI;
+block-compressed, non-power-of-two and malformed input cases also pass. These 2 focused Null RHI
+checks validate allocation contract, not measured physical VRAM or FPS. Native material-cache
+retirement/recovery renderer integration regression is added and syntax checked, but not linked/run
+in this cloud. The tail helper is not yet connected to automatic scene-driven mip reallocation:
+that must use real per-material projected coverage, hysteresis, budget and guarded lifetime.
+
+The existing pure residency policy also undercounted the rest of each allocated mip chain and
+waited until coverage was greater than twice the current mip extent before promoting. The local
+candidate now budgets the complete tail in texels, requests an earlier promotion, handles non-finite
+importance and invalid extreme dimensions, and uses bounded mip counts and saturated arithmetic.
+All 14 focused planner tests pass, including the three new regressions. Byte budgets by actual
+format and scene-driven allocations still require separate runtime verification.
+
+The next local diagnostic replaces the fictitious full-screen request for each cached texture
+on every frame with an infrequent sample of visible static-mesh receivers. It projects all eight
+bounds corners and preserves off-screen extent; malformed / near-plane-crossing bounds produce
+no estimate. Shared texture GUIDs use the maximum observed footprint. The reusable scratch
+vectors and map sample once per 30 presentation epochs (not each editor view). These estimates
+do not represent UV derivatives, primitive/special-pass consumers or full residency eligibility;
+they remain diagnostics and cannot drive GPU mip changes. The pure planner has 16 passing tests
+including perspective distance, near-plane refusal and orthographic out-of-screen bounds.
+The two changed renderer translation units and added renderer integration test pass syntax
+checking; the actual renderer regression is not linked/run here.
+
+## Dormant imported mesh GPU buffer candidate
+
+The static imported mesh cache previously retained GPU vertex/index buffers until reload or
+renderer destruction. The candidate timestamps every lookup/creation using the existing
+presentation epoch. It scans at most once per 60 presents, retires at most eight valid dormant
+entries per sweep after 600 presents (configurable through Release Idle Mesh Buffers), and
+uses the same backend destruction path as hot reload. The actual index handles borrowed by
+skinned meshes are protected, including between views. Primitive, terrain, VFX and skinned
+vertex caches retain their existing ownership policies; this does not alter geometry, CPU
+asset ownership or mesh LOD selection. Failed-upload memo entries remain unchanged.
+The static mesh test captures real bound buffer handles, checks repeated views do not age them,
+checks retirement after idle presents, then reuploads and verifies active handles. The existing
+skinned pose regression additionally exercises active shared index retention and eventual
+retirement. Four changed engine/renderer units and the integrated regression test source
+syntax-check successfully. Native Null renderer integration and device measurements remain
+pending; no measured VRAM or FPS improvement is claimed yet.
+
+## Linked local renderer validation
+
+The four focused renderer regressions now run against the actual Renderer3D implementation and
+NullRenderDevice, not merely syntax checking. A separately linked executable also runs the entire
+existing renderer_3d_tests.cpp suite: 164/164 tests passed before and after the test-only reliability
+fix. The first 30-round shuffled focused stress run had one pre-existing yield-count timeout
+while waiting for a worker to load a skinned mesh under concurrent compilation, before any
+eviction assertion. The test now uses a bounded five-second real-time deadline and fails if the
+asset handle reports failure. After recompilation, 30/30 shuffled rounds (120/120 checks) passed.
+Existing focused asset, Null mip-tail and pure planner checks remain 337/337, 2/2, and 16/16.
+These are separate executables; no physical GPU VRAM or frame latency claim follows from them.
+No Vulkan ICD was available on the host. Before enabling automatic mip-tail streaming, compare
+visible → dormant beyond grace → return to the same view, with the policy disabled and enabled;
+include the active shared skin index and a texture used in two views. Measure actual allocated
+and retired bytes, peak old+new+staging while in flight, return-frame upload and timing percentiles,
+and output equality. Preserve full quality for untracked consumers and unknown UV sampling.
+
+## Incremental streaming and scene pass
+
+The starting ZIP was Afterlight-Assets-consolidated-native-import-residency-tested.zip,
+SHA256 ab6d92d0f862db32c587a16643ad89b40dbcc4e2971ed43fbc9a3a12b340ded3.
+Its changes.patch matched the working diff byte for byte. It was reapplied to a separate
+checkout of the base at the top of this document. The incremental patch in evidence/pass
+applies to that prior candidate. Use only changes.patch on a fresh base checkout.
+
+### What was measured
+
+The renderer and scene tests use GCC 14 C++23 and the linked local Null backend. The renderer
+and scene translation units used -O0. Existing reusable dependency objects include -O2 builds.
+These short synthetic timings identify hotspots, with no prediction of shipping frame times.
+The reference shader and UI build instructions remain in evidence. Run evidence/pass/reproduce-pass.sh
+after the earlier native and renderer build steps. The comparison logs use the identical new test
+inputs with the prior implementation, before editing the relevant translation units.
+
+| Probe | Prior median | Candidate median | Scope |
+| --- | ---: | ---: | --- |
+| Single raw 2048² RGBA level | 1384 µs | 3.09 µs | Prepare bytes and call Null CreateTexture, 12 trials |
+| Full 12-level chain | 1726 µs | 1697 µs | Same probe, full packing retained |
+| Scene Load, 100 entities | 4.36 ms | 0.59 ms | 3 disk reads of a reverse chain |
+| Scene Load, 300 entities | 69.09 ms | 2.17 ms | Same |
+| Scene Load, 600 entities | 502.22 ms | 5.08 ms | Same |
+| Cull 4096 candidates 100 times | 97.37 ms | 65.65 ms | 5 trials using repeated placements |
+| Native staged search, 256 queries | 249.36 ms | 169.90 ms | 5 paired -O3 trials, 8192 rows, 64 dimensions |
+
+* The existing background import queue and manager already schedule work. Mesh visibility
+  refreshes pending handles on each walk. A renderer texture request that lost its last
+  consumer during load could instead keep a completed payload indefinitely. The added test
+  failed on the prior candidate with 4,194,304 bytes still held. The new sweep drops up to
+  32 expired request handles per sweep after the configured idle interval. Active requests
+  refresh their present epoch. AssetManager retains jobs and other owners independently.
+  The test observes zero counted bytes after collection and a valid upload on reuse.
+* Single raw levels now borrow the immutable pinned payload through CreateTexture, removing
+  16,777,216 temporary bytes in the probe. The full chain still stages 22,369,620 bytes.
+  UploadProbe compared every byte. Null validates the descriptor and span and discards the
+  upload. Its handles prove resource lifetime only. These byte counts describe CPU data.
+* SceneSerializer already prepares JSON independently from restore. Restore now borrows the
+  parsed entity records, indexes sparse local IDs and walks parent edges iteratively. The
+  former repeated linear searches scaled poorly with depth. Cycles fail before ECS creation.
+  A single root with parent -1 is accepted. Missing external parents remain roots.
+* MeshRenderer already resolves authored distance LOD before load and uses spatial clusters.
+  Fully interior clusters now bypass redundant per-item plane tests with a floating point
+  margin. Boundary clusters retain individual checks. The test compares emitted transforms
+  and depths against unclustered culling. LOD distances, shadow rules and skinning are unchanged.
+* PoseDrive's native node also calls a staged scorer separate from the Rust linear, KD and VP
+  searches. The staged path now computes the ordered continuity dimension list once per query.
+  No ranking weights, callbacks, search indexes or keys changed. All five winning rows and
+  score bits, and priority, matched for 256 synthetic queries covering 32 headings, steady and
+  changing motion, previous winners and signed penalties. The Rust 1.97 toolchain was absent.
+  The full plugin, Rust backends and gameplay were not exercised.
+
+### Remaining release gates
+
+The existing static coverage sample misses other views and consumers. Vulkan CreateTexture
+in vulkan_render_device_resources.cpp still calls vkQueueWaitIdle on upload. Enabling active
+mip exchanges there would add a queue stall and could downgrade shared data. This pass
+keeps full-quality uploads and the existing deferred destruction route. It adds no GPU wait.
+Active mip streaming, device allocation and completion measurements, GPU budgets and visual
+quality on hardware are still open. This host had no display or /dev/dri. No manual editor
+Play, physical FPS, mobile test, APK, remote publication or QA44 changes were made.
+
+### Final checks
+
+The final linked run passed 408 tests across 11 suites in 30.659 seconds, including the
+standalone upload probe. All 20 shuffled repeats of six renderer checks passed (120 checks).
+The median six-test run was 385.5 ms and the slowest was 486 ms. The deliberate prior-version
+failure is recorded in red.log. See final.log and final-stress.log for the candidate.

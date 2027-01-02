@@ -898,7 +898,7 @@ std::filesystem::path Editor::CreateParticleSystemAsset(const std::filesystem::p
     std::string stem = name.empty() ? std::string("VFX_NewEffect") : name;
     std::filesystem::path target = directory;
     if (target.empty()) {
-        target = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+        target = m_services->GetProjectFileIndex().GetContentRoot();
     }
     std::error_code error;
     std::filesystem::create_directories(target, error);
@@ -947,7 +947,7 @@ ThumbnailTexture Editor::GetVfxThumbnail(const std::filesystem::path& relativePa
     }
 
     const std::filesystem::path absolute =
-        m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativePath;
+        m_services->GetProjectFileIndex().GetContentRoot() / relativePath;
     struct ThumbnailPayload final {
         std::vector<std::uint8_t> pixels;
     };
@@ -1004,7 +1004,7 @@ void Editor::ClearVfxThumbnailCache() noexcept {
 }
 
 void Editor::InvalidateVfxThumbnailCache(const std::filesystem::path& absolutePath) {
-    const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
     std::error_code error;
     const std::filesystem::path relative = std::filesystem::relative(absolutePath, contentRoot, error);
     const std::string key = error ? absolutePath.generic_string() : relative.generic_string();

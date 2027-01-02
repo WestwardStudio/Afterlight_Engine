@@ -56,9 +56,11 @@ public:
     [[nodiscard]] bool HasGuid(AssetGuid guid) const override;
     [[nodiscard]] std::vector<AssetRecord> GetRegisteredAssets() const override;
 
+    [[nodiscard]] std::shared_ptr<const AssetRegistryReader> AcquireReader() const override;
+
 private:
     struct Impl;
-    std::unique_ptr<Impl> m_impl;
+    std::shared_ptr<Impl> m_impl;
 };
 
 } // namespace AE::Asset

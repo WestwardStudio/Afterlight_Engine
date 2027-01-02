@@ -614,7 +614,7 @@ prism::Ref<prism::Widget> EditorDockPanels::BuildSearch() {
             lbl->setText("0 matches");
             return;
         }
-        const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+        const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
         const auto hits = SearchProjectContent(root, q, 200U);
         for (const EditorProjectSearchHit& hit : hits) {
             std::string line = hit.relativePath;

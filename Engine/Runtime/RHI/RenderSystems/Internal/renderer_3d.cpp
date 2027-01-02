@@ -986,6 +986,16 @@ void Renderer3D::SetMeshUploadBudget(const std::size_t meshesPerFrame) noexcept 
     m_impl->meshUploadBudget = meshesPerFrame;
 }
 
+void Renderer3D::SetMeshCacheRetention(bool enabled, std::uint64_t idlePresents) noexcept {
+    m_impl->meshCacheRetentionEnabled = enabled;
+    m_impl->meshCacheIdlePresents = std::max<std::uint64_t>(idlePresents, 2U);
+}
+
+void Renderer3D::SetTextureCacheRetention(bool enabled, std::uint64_t idlePresents) noexcept {
+    m_impl->textureCacheRetentionEnabled = enabled;
+    m_impl->textureCacheIdlePresents = std::max<std::uint64_t>(idlePresents, 2U);
+}
+
 void Renderer3D::SetScalabilityMode(const std::int32_t scalabilityMode) noexcept {
     const std::int32_t clampedLevel = std::clamp(scalabilityMode, 0, 3);
     m_impl->scalabilityMode = clampedLevel;

@@ -42,6 +42,35 @@ namespace {
     return names;
 }
 
+TEST(AssetTableModelTest, LargeTileBatchesYieldWithoutSkippingOrDuplicatingDisplayRows) {
+    std::vector<std::size_t> rows;
+    const auto append = [&](std::size_t row) { rows.push_back(row); };
+    auto cursor = AppendTileBatch(0U, 36000U, append, [] { return true; });
+    EXPECT_EQ(cursor, 1U);
+    while (cursor < 36000U) {
+        const auto next = AppendTileBatch(cursor, 36000U, append, [] { return false; });
+        ASSERT_GT(next, cursor);
+        ASSERT_LE(next - cursor, 256U);
+        cursor = next;
+    }
+    ASSERT_EQ(rows.size(), 36000U);
+    for (std::size_t i = 0; i < rows.size(); ++i) ASSERT_EQ(rows[i], i);
+    EXPECT_EQ(AppendTileBatch(cursor, cursor, append, [] { return false; }), cursor);
+    EXPECT_EQ(rows.size(), cursor);
+}
+
+TEST(AssetTableModelTest, ReplacingFilteredOrderRestartsFromFirstVisibleRow) {
+    auto entries = Project();
+    auto order = ListContentTree(entries, {}, "");
+    std::vector<std::string> shown;
+    const auto append = [&](std::size_t row) { shown.push_back(entries.at(order.at(row)).relativePath.generic_string()); };
+    EXPECT_EQ(AppendTileBatch(0U, order.size(), append, [] { return true; }), 1U);
+    order = ListContentTree(entries, {}, "diver");
+    shown.clear();
+    ASSERT_EQ(AppendTileBatch(0U, order.size(), append, [] { return false; }), 1U);
+    EXPECT_EQ(shown.front(), "Sea/Models/Characters/Diver.aentity");
+}
+
 TEST(AssetTableModelTest, AFolderListsItsChildrenFoldersFirstThenByNameIgnoringCase) {
     const auto entries = Project();
     EXPECT_EQ(Names(entries, ListContentFolder(entries, "Sea", "")),

@@ -261,7 +261,9 @@ bool Editor::UndoHistoryEntry(HistoryEntry& entry) {
     return std::visit(
         [this](auto& typedEntry) -> bool {
             using EntryType = std::decay_t<decltype(typedEntry)>;
-            if constexpr (std::is_same_v<EntryType, TransformHistoryEntry>) {
+            if constexpr (std::is_same_v<EntryType, TraceGraphHistoryEntry>) {
+                return typedEntry.edit && PersistTraceGraphEdit(*typedEntry.edit, false);
+            } else if constexpr (std::is_same_v<EntryType, TransformHistoryEntry>) {
                 if (!ApplyLocalTransform(typedEntry.entity, typedEntry.before)) {
                     return false;
                 }
@@ -446,7 +448,9 @@ bool Editor::RedoHistoryEntry(HistoryEntry& entry) {
     return std::visit(
         [this](auto& typedEntry) -> bool {
             using EntryType = std::decay_t<decltype(typedEntry)>;
-            if constexpr (std::is_same_v<EntryType, TransformHistoryEntry>) {
+            if constexpr (std::is_same_v<EntryType, TraceGraphHistoryEntry>) {
+                return typedEntry.edit && PersistTraceGraphEdit(*typedEntry.edit, true);
+            } else if constexpr (std::is_same_v<EntryType, TransformHistoryEntry>) {
                 if (!ApplyLocalTransform(typedEntry.entity, typedEntry.after)) {
                     return false;
                 }

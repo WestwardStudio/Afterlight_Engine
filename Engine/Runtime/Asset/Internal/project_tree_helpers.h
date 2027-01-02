@@ -41,6 +41,10 @@ MakeRootRelativePath(const std::filesystem::path& path, const std::filesystem::p
 BuildRegisteredAssetsByRelativePath(const std::filesystem::path& absoluteContentRoot,
                                        const IAssetDatabase& assetDatabase);
 
+[[nodiscard]] std::map<std::string, AssetGuid>
+BuildRegisteredAssetsByRelativePath(const std::filesystem::path& absoluteContentRoot,
+                                       const std::vector<AssetRecord>& records);
+
 /// Recursively walks the verified-existing directory at absoluteContentRoot, delivering every
 /// directory or regular-file entry to perEntry as (absoluteEntryPath, rootRelativePath, kind).
 /// Symlinks and other entry kinds are silently crossed out (recursion is disabled there),

@@ -8,6 +8,7 @@
 #include "posedrive_clip_names.h"
 #include "posedrive_pose_search_fields.h"
 #include "posedrive_pose_search_node.h"
+#include "posedrive_decision_trial.h"
 #include "posedrive_role_player.h"
 #include "posedrive_runtime_databases.h"
 
@@ -88,10 +89,18 @@ public:
             input.unavailableClip = status.unavailableClip;
             input.playingDurationSeconds = status.durationSeconds;
             input.playingAtEnd = status.atEnd != 0U;
+            if (step.structSize >= offsetof(AeGraphStep,preloadClip)+sizeof(step.preloadClip))
+                input.preloadClip = step.preloadClip;
         }
         input.supportsRateOnly = step.structSize >= offsetof(AeGraphStep, playbackCapabilities) + sizeof(step.playbackCapabilities) &&
             (step.playbackCapabilities & AE_GRAPH_PLAYBACK_RATE_ONLY) != 0U &&
             out.structSize >= offsetof(AeGraphPlayback, flags) + sizeof(out.flags);
+        input.supportsCancelPending = input.hasPlaybackStatus &&
+            step.structSize >= offsetof(AeGraphStep, playbackCapabilities) + sizeof(step.playbackCapabilities) &&
+            (step.playbackCapabilities & AE_GRAPH_PLAYBACK_CANCEL_PENDING) != 0U &&
+            out.structSize >= offsetof(AeGraphPlayback, flags) + sizeof(out.flags);
+        input.supportsIdleTurn = input.supportsRateOnly &&
+            (step.playbackCapabilities & AE_GRAPH_PLAYBACK_IDLE_TURN)!=0U;
         input.supportsPoseSettle = input.supportsRateOnly &&
             ae::Plugin::Graph()->header.version >= AE_GRAPH_POSE_SETTLE_VERSION;
         if (ae::Plugin::Graph()->header.version >= AE_GRAPH_CONTROLLER_MOTION_VERSION &&
@@ -165,13 +174,18 @@ public:
             return false;
         }
         if (change->rateOnly && !input.supportsRateOnly) return false;
-        if (input.supportsRateOnly) out.flags = change->rateOnly ? AE_GRAPH_PLAYBACK_RATE_ONLY : 0U;
+        if (change->cancelPending && !input.supportsCancelPending) return false;
+        if (change->idleTurn && !input.supportsIdleTurn) return false;
+        if (input.supportsRateOnly || input.supportsCancelPending)
+            out.flags = change->cancelPending ? AE_GRAPH_PLAYBACK_CANCEL_PENDING :
+                change->rateOnly ? AE_GRAPH_PLAYBACK_RATE_ONLY : 0U;
         if (input.supportsPoseSettle && change->poseSettle) {
             out.flags |= AE_GRAPH_PLAYBACK_POSE_SETTLE;
             if (change->plantedSettle) out.flags |= AE_GRAPH_PLAYBACK_PLANTED_SETTLE;
-            if (ae::Plugin::Graph()->header.version >= AE_GRAPH_SETTLE_FACING_VERSION)
+            if (!change->idleTurn && ae::Plugin::Graph()->header.version >= AE_GRAPH_SETTLE_FACING_VERSION)
                 out.flags |= AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING;
         }
+        if(change->idleTurn)out.flags |= AE_GRAPH_PLAYBACK_IDLE_TURN;
         out.clip = change->clip;
         out.timeSeconds = change->timeSeconds;
         out.speed = change->speed;
@@ -424,6 +438,17 @@ public:
                 break;
             }
         }
+        // Consumer-owned tuning: even if a wired Trajectory supplies Auto/Swing,
+        // these fields remain on the search node and do not alter its data source.
+        for (std::size_t i=0;i<kSwingWeightNames.size();++i)
+            fields.push_back(NumberField(kSwingWeightNames[i],"Swing #"+std::to_string(i+1)+" weight",
+                "Runtime cost multiplier (only for active Swing search).",.1,4.,1.));
+        fields.push_back(NumberField(kSwingContinuityName,"Swing continuity weight",
+            "Runtime multiplier for non-Swing pose, velocity and history costs.",.1,4.,1.));
+        fields.push_back(NumberField(kSwingVelocityName,"Swing root velocity weight",
+            "Additional multiplier for root velocity channels.",.1,4.,1.));
+        fields.push_back(NumberField(kSwingResponseName,"Swing response scale",
+            "Multiply the effective trajectory response time; urgent turns retain their safety cap.",.25,4.,1.));
         return fields;
     }
     [[nodiscard]] std::string Validate(const ae::GraphNode& node) const override {
@@ -516,7 +541,9 @@ public:
             std::move(trajectory),
             NumberField("predict.halflife", "Trajectory Response (s)", "Time for the velocity error to halve.", .01, 5., .30),
             NumberField("blend", "Blend Time (s)", "Blend from the continuing pose when a new frame wins.", 0., 2., .20),
-            NumberField("searchInterval", "Search Interval (s)", "Delay between regular searches.", 0., 2., .10)
+            NumberField("searchInterval", "Search Interval (s)", "Delay between regular searches.", 0., 2., .10),
+            NumberField("minimumSwitch", "Min switch time", "Delay between clip switches (seconds).", 0., 10., .20),
+            NumberField("minimumImprovement", "Min improvement", "Required relative improvement in pose cost.", 0., 1., .10)
         };
     }
 
@@ -531,6 +558,17 @@ public:
             hidden.kind=ae::GraphField::Kind::Hidden;
             hidden.name="predict.velocity";
             fields.push_back(std::move(hidden));
+        }
+        if (source.empty() || source=="Player Controller") {
+            for (std::size_t i=0;i<kSwingWeightNames.size();++i)
+                fields.push_back(NumberField(kSwingWeightNames[i],"Swing #"+std::to_string(i+1)+" weight",
+                    "Runtime cost multiplier for this future trajectory sample.",.1,4.,1.));
+            fields.push_back(NumberField(kSwingContinuityName,"Swing continuity weight",
+                "Runtime multiplier for non-Swing pose, velocity and history costs.",.1,4.,1.));
+            fields.push_back(NumberField(kSwingVelocityName,"Swing root velocity weight",
+                "Additional multiplier for root velocity channels.",.1,4.,1.));
+            fields.push_back(NumberField(kSwingResponseName,"Swing response scale",
+                "Multiply the effective trajectory response time; urgent turns retain their safety cap.",.25,4.,1.));
         }
         return fields;
     }
@@ -575,6 +613,19 @@ private:
         out.push_back(NodeSetting{"blend",SettingKind::Float,static_cast<float>(node.NumberOr("blend",.20)),{}});
         out.push_back(NodeSetting{"searchInterval",SettingKind::Float,
                                   static_cast<float>(node.NumberOr("searchInterval",.10)),{}});
+        out.push_back(NodeSetting{"minimumSwitch",SettingKind::Float,
+                                  static_cast<float>(node.NumberOr("minimumSwitch",.20)),{}});
+        out.push_back(NodeSetting{"minimumImprovement",SettingKind::Float,
+                                  static_cast<float>(node.NumberOr("minimumImprovement",.10)),{}});
+        for (auto name:kSwingWeightNames)
+            out.push_back(NodeSetting{name,SettingKind::Float,static_cast<float>(node.NumberOr(name,1.)),{}});
+        out.push_back(NodeSetting{kSwingContinuityName,SettingKind::Float,
+            static_cast<float>(node.NumberOr(kSwingContinuityName,1.)),{}});
+        out.push_back(NodeSetting{kSwingVelocityName,SettingKind::Float,
+            static_cast<float>(node.NumberOr(kSwingVelocityName,1.)),{}});
+        out.push_back(NodeSetting{kSwingResponseName,SettingKind::Float,
+            static_cast<float>(node.NumberOr(kSwingResponseName,1.)),{}});
+
         return {};
     }
 };

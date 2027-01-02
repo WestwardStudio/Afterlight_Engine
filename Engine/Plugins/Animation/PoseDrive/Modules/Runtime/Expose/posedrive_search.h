@@ -111,6 +111,8 @@ private:
 
     SearchSettings m_settings;
     std::unordered_map<std::uint64_t, Entry> m_entries;
+    // Store the key, never an iterator invalidated by eviction or a node clone.
+    std::uint64_t m_recentKey = 0U;
     std::uint64_t m_hits = 0U;
     std::uint64_t m_misses = 0U;
 };

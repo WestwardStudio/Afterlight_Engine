@@ -1149,7 +1149,7 @@ bool KeyframeView::onDrop(const prism::DragDropEvent& e) {
         return false;
     }
     Editor& editor = m_panel.EditorRef();
-    const std::filesystem::path root = editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path root = editor.m_services->GetProjectFileIndex().GetContentRoot();
     static_cast<void>(editor.AddClipToAnimationSequencer(view.player, root / std::filesystem::path{*e.operation->getPayload<std::string>()}));
     return true;
 }

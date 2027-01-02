@@ -88,7 +88,7 @@ Editor::ExclusiveAssetCreateResult Editor::CreateProjectAssetExclusive(const fs:
         !Asset::IsAeFilePayloadSizeValid(payload.size())) {
         return Result::InvalidPath;
     }
-    const auto content = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const auto content = m_services->GetProjectFileIndex().GetContentRoot();
     if (!content.is_absolute()) {
         return Result::InvalidPath;
     }

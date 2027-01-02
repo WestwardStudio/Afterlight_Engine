@@ -1,5 +1,11 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "model_import_batch.h"
+#include "native_source_import.h"
+#include "animation_clip_compression.h"
+#include "fbx_mesh_converter.h"
+#include "import_helpers.h"
+#include <cctype>
+#include <unordered_set>
 
 #include "ae_file_envelope.h"
 #include "asset_database.h"
@@ -165,7 +171,8 @@ bool ImportModelBatch(const fs::path& source, const fs::path& destination, IAsse
         const auto final = pending.Final(path);
         const auto current = fs::symlink_status(final);
         const bool replace = fs::exists(current);
-        if (replace && !fs::is_regular_file(current)) return false;
+        const auto* modelSettings = dynamic_cast<const ModelImportSettings*>(&settings);
+        if (replace && (!fs::is_regular_file(current) || (modelSettings && modelSettings->requireNewOutputs))) return false;
         if (path.extension() == ".aehierarchy") {
             if (replace && live->FindRegisteredGuid(destination) == kInvalidAssetGuid) return false;
         } else {
@@ -188,6 +195,8 @@ bool ImportModelBatch(const fs::path& source, const fs::path& destination, IAsse
         batch.files.push_back({path, final, batch.stage / "previous" / path.filename(), replace});
     }
     for (const auto& record : pending.records) {
+        const auto* modelSettings = dynamic_cast<const ModelImportSettings*>(&settings);
+        if (modelSettings && modelSettings->requireNewOutputs && live->FindRegisteredGuid(record.path) != kInvalidAssetGuid) return false;
         const auto local = pending.Resolve(record.guid);
         fs::path owner;
         std::string name;
@@ -201,3 +210,116 @@ bool ImportModelBatch(const fs::path& source, const fs::path& destination, IAsse
     return live->CommitImport(pending.records, [&] { return batch.Publish(); });
 }
 } // namespace AE::Asset::Detail
+
+namespace AE::Asset {
+namespace {
+namespace fs = std::filesystem;
+
+bool Within(const fs::path& child, const fs::path& parent) {
+    const auto relative = child.lexically_relative(parent);
+    return !relative.empty() && !relative.has_root_path() && *relative.begin() != "..";
+}
+
+bool IsNewPath(const fs::path& path, const AssetDatabase& database) {
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    return (error == std::errc::no_such_file_or_directory || (!error && !fs::exists(status))) &&
+           database.FindRegisteredGuid(path) == kInvalidAssetGuid;
+}
+
+bool PublishLooseClips(const fs::path& destination, const std::vector<AnimationClipAsset>& clips,
+                       AssetDatabase& database, std::vector<fs::path>& paths) {
+    Detail::Batch batch;
+    batch.stage = destination.parent_path() / (".ae-import-" + std::to_string(GenerateAssetGuid().value));
+    if (!fs::create_directory(batch.stage)) return false;
+    batch.cleanup = true;
+    Detail::Pending pending(database, batch.stage, destination.parent_path());
+    std::unordered_set<std::string> names;
+    std::vector<fs::path> completed;
+    for (const auto& source : clips) {
+        const auto stem = destination.stem().string();
+        auto suffix = source.clipId.substr(source.clipId.find_last_of('|') + 1);
+        for (char& ch : suffix) {
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                  (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == ' ')) ch = '_';
+        }
+        std::string id = clips.size() == 1 ? stem : stem + "_" + suffix;
+        const std::string base = id;
+        for (unsigned n = 2; !names.insert(id).second; ++n) id = base + "_" + std::to_string(n);
+        const auto final = destination.parent_path() / (id + ".acast");
+        if (!IsNewPath(final, database)) return false;
+        const auto local = batch.stage / final.filename();
+        auto clip = source;
+        clip.clipId = id;
+        std::vector<std::byte> bytes;
+        AnimationClipAsset check;
+        if (!SerializeCookedAnimationClipPayload(clip, bytes) ||
+            !WriteAeFile(local, AssetKind::Animation, bytes) || !LoadAnimationClipAsset(local, check) ||
+            clip.clipId != check.clipId || clip.durationSeconds != check.durationSeconds ||
+            clip.samples != check.samples || clip.bones != check.bones || clip.objects != check.objects ||
+            clip.events != check.events || clip.rest != check.rest || clip.morphWeights != check.morphWeights ||
+            clip.conformed != check.conformed || pending.Register(local) == kInvalidAssetGuid) return false;
+        batch.files.push_back({local, final, {}, false});
+        completed.push_back(final);
+    }
+    if (completed.empty() || !database.CommitImport(pending.records, [&] { return batch.Publish(); })) return false;
+    paths = std::move(completed);
+    return true;
+}
+} // namespace
+
+NativeSourceImportResult ImportFreshNativeSource(const fs::path& source, const fs::path& prospectiveSourceCopy,
+    const fs::path& contentRoot, IAssetImporter& importer, AssetDatabase& database,
+    const std::uint32_t maxTextureResolution) {
+    NativeSourceImportResult result;
+    std::string ext = source.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (ext != ".fbx" && ext != ".glb" && ext != ".gltf") return result;
+    try {
+        const auto root = fs::canonical(contentRoot);
+        const auto original = fs::canonical(source);
+        const auto parent = fs::weakly_canonical(prospectiveSourceCopy.parent_path());
+        if (!Within(parent, root) || Within(original, root) || fs::is_symlink(fs::symlink_status(source))) return result;
+        const auto copy = parent / prospectiveSourceCopy.filename();
+        // A prior source copy means an existing authoring workflow and possibly existing derived IDs.
+        if (!IsNewPath(copy, database)) return result;
+        result.state = NativeSourceImportState::Failed;
+        fs::create_directories(parent);
+        if (ext == ".fbx") {
+            std::vector<std::byte> bytes;
+            if (!Detail::ReadBoundedSourceBytes(source, "NativeSourceImport", kMaximumFbxMeshSourceBytes, bytes)) return result;
+            const auto summary = DescribeFbxSource(bytes);
+            if (!summary || summary->boneCount > kMaximumAnimationAssetBones) return result;
+            if (summary->IsAnimationOnly()) {
+                const auto clips = ReadFbxAnimations(bytes, kMaximumAnimationAssetBones);
+                // Unlike legacy exporter convenience filtering, never discard any source take.
+                if (clips.size() != summary->animationCount || !PublishLooseClips(copy, clips, database, result.nativeFiles)) return result;
+                result.state = NativeSourceImportState::Succeeded;
+                return result;
+            }
+        } else {
+            bool animationOnly = false;
+            std::vector<AnimationClipAsset> clips;
+            if (!Detail::ReadGltfLooseAnimations(source, animationOnly, clips)) return result;
+            if (animationOnly) {
+                if (!PublishLooseClips(copy, clips, database, result.nativeFiles)) return result;
+                result.state = NativeSourceImportState::Succeeded;
+                return result;
+            }
+        }
+        auto model = copy;
+        model.replace_extension(".amodel");
+        if (!IsNewPath(model, database)) return result;
+        ModelImportSettings settings;
+        settings.maxEmbeddedTextureResolution = maxTextureResolution;
+        settings.requireCompleteDependencies = true;
+        settings.requireNewOutputs = true;
+        if (importer.Import(source, model, database, settings) == kInvalidAssetGuid) return result;
+        result.nativeFiles.push_back(model);
+        result.state = NativeSourceImportState::Succeeded;
+    } catch (const std::exception&) {
+        result.state = NativeSourceImportState::Failed;
+    }
+    return result;
+}
+} // namespace AE::Asset

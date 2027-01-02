@@ -553,7 +553,7 @@ bool EditorShell::Initialize(GLFWwindow* const window, const std::filesystem::pa
     m_editor.SetFilePickerHost([this](FilePickerRequest request) { m_fileDialog.Open(std::move(request)); });
     // Dropped from the file manager: imported into the folder the Asset Table shows.
     m_host.onFilesDropped = [this](std::vector<std::filesystem::path> files) {
-        const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+        const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
         static_cast<void>(m_editor.ImportExternalFiles(files, root / m_editor.m_assetTableDirectory));
     };
     m_host.SetRoot(BuildLayout());
@@ -1055,11 +1055,15 @@ prism::Ref<prism::Widget> EditorShell::BuildTitleBar() {
         std::vector<prism::MenuItem> items = CommandItems({"file.saveScene", "file.saveAll", "file.loadScene"});
         items.push_back(prism::MenuItem::Sep());
         items.push_back(prism::MenuItem::Item("Import Files...", [this] {
-            const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+            const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
             static_cast<void>(m_editor.PromptImportFiles(root / m_editor.m_assetTableDirectory));
         }, "", prism::Icon::Open));
+        items.push_back(prism::MenuItem::Item("Import Files (Keep Source)...", [this] {
+            const auto root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
+            static_cast<void>(m_editor.PromptImportFiles(root / m_editor.m_assetTableDirectory, true));
+        }, "", prism::Icon::Open));
         items.push_back(prism::MenuItem::Item("Import Folder...", [this] {
-            const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+            const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
             static_cast<void>(m_editor.PromptImportFolder(root / m_editor.m_assetTableDirectory));
         }, "", prism::Icon::FolderOpen));
         items.push_back(prism::MenuItem::Sep());
@@ -2334,10 +2338,10 @@ void EditorShell::ShowAddMenu(const Scene::Entity explicitParent, const std::opt
     std::vector<prism::MenuItem> items;
     items.push_back(prism::MenuItem::Header("GET CONTENT"));
     items.push_back(prism::MenuItem::Item("Import Files...", [this] {
-        static_cast<void>(m_editor.PromptImportFiles(m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot));
+        static_cast<void>(m_editor.PromptImportFiles(m_editor.m_services->GetProjectFileIndex().GetContentRoot()));
     }, "", prism::Icon::Open));
     items.push_back(prism::MenuItem::Item("Import Folder...", [this] {
-        static_cast<void>(m_editor.PromptImportFolder(m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot));
+        static_cast<void>(m_editor.PromptImportFolder(m_editor.m_services->GetProjectFileIndex().GetContentRoot()));
     }, "", prism::Icon::FolderOpen));
     items.push_back(prism::MenuItem::Header("PLACE OBJECTS"));
 
@@ -3010,7 +3014,7 @@ void EditorShell::Frame() {
         if (loading.startup && m_projectName.empty() && m_editor.m_projectFileSnapshotInitialized) {
             // The project's folder: the one that holds its content folder.
             std::error_code error;
-            std::filesystem::path content = std::filesystem::absolute(m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot, error);
+            std::filesystem::path content = std::filesystem::absolute(m_editor.m_services->GetProjectFileIndex().GetContentRoot(), error);
             if (content.filename().empty()) {
                 content = content.parent_path();
             }

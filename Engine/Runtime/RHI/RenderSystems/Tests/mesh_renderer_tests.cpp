@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <iostream>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -435,6 +436,38 @@ TEST_F(MeshRendererTest, BuildVisibilitySet_IsIndependentOfAnyFrustum) {
     RenderQueue queue;
     meshRenderer.CullVisibilitySetInto(visibilitySet, MakeTestFrustum(), queue);
     EXPECT_EQ(queue.opaqueItems.size(), 1U);
+}
+
+TEST_F(MeshRendererTest, ClusterCullingMatchesIndividualTestsAcrossViews) {
+    RegisterImmediateLoaders(false);
+    const auto mesh = assetDatabase.Register("cluster.amodel");
+    const auto material = assetDatabase.Register("cluster.astd");
+    MakeMeshEntity(Math::Vector3{0, 0, -10}, mesh, material);
+    MakeMeshEntity(Math::Vector3{100, 0, -10}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    MeshVisibilitySet set;
+    meshRenderer.BuildVisibilitySet(entityManager, assetManager, assetDatabase, set);
+    ASSERT_EQ(set.candidates.size(), 2U);
+    const auto visible = set.candidates[0];
+    const auto other = set.candidates[1];
+    set.candidates.clear();
+    for (int i = 0; i < 4096; ++i) set.candidates.push_back(i % 4 ? visible : other);
+    set.BuildSpatialClusters();
+    const auto frustum = MakeTestFrustum();
+    RenderQueue queue, reference;
+    const auto clusters = set.clusters;
+    set.clusters.clear();
+    meshRenderer.CullVisibilitySetInto(set, frustum, reference);
+    set.clusters = clusters;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) meshRenderer.CullVisibilitySetInto(set, frustum, queue);
+    std::cout << "cull_ms," << std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count() << std::endl;
+    ASSERT_EQ(queue.opaqueItems.size(), reference.opaqueItems.size());
+    for (std::size_t i = 0; i < queue.opaqueItems.size(); ++i) {
+        EXPECT_EQ(queue.opaqueItems[i].sortDepth, reference.opaqueItems[i].sortDepth);
+        EXPECT_EQ(queue.opaqueItems[i].worldMatrix, reference.opaqueItems[i].worldMatrix);
+    }
 }
 
 TEST_F(MeshRendererTest, CullVisibilitySetInto_OneSetFeedsManyFrustaWithoutBeingConsumed) {

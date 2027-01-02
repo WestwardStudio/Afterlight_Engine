@@ -135,7 +135,10 @@ bool PoseSkeleton(const PoseClip& clip, const double time, const bool looping, s
     if (!clip.SampleLocal(time, looping, local)) {
         return false;
     }
-    const std::vector<ClipBone>& bones = clip.Bones();
+    return ComposeSkeleton(clip.Bones(),local,world);
+}
+bool ComposeSkeleton(std::span<const ClipBone> bones,std::span<const LocalTransform> local,
+                     std::vector<WorldBone>& world) {
     if (local.size() != bones.size()) {
         return false;
     }
@@ -146,6 +149,7 @@ bool PoseSkeleton(const PoseClip& clip, const double time, const bool looping, s
             world[i] = WorldBone{pose.position, pose.rotation, Scale3{pose.scale.x, pose.scale.y, pose.scale.z}};
             continue;
         }
+        if (static_cast<std::size_t>(bones[i].parent)>=i) return false;
         const WorldBone& parent = world[static_cast<std::size_t>(bones[i].parent)];
         const Math::Vector3 scaled{pose.position.x * parent.scale.x, pose.position.y * parent.scale.y,
                                    pose.position.z * parent.scale.z};

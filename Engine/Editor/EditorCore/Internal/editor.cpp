@@ -142,6 +142,12 @@ void Editor::SetPrismUiEnabled(const bool enabled, std::filesystem::path assetDi
 }
 
 void Editor::SetProjectFilePath(std::filesystem::path projectFile) {
+    if (projectFile != m_projectFilePath) {
+        CancelProjectFileIndex();
+        m_projectFileSnapshotInitialized = false;
+        m_projectFileLastObservedChangeSequence = 0U;
+        m_projectFileRefreshAttemptedForRescan = false;
+    }
     m_projectFilePath = std::move(projectFile);
 }
 
@@ -222,6 +228,9 @@ void Editor::Init() {
     }
 
     m_state = EditorState::Running;
+    PluginRuntime::BindGraphAuthoring(this, [](void* owner, const AeGraphAuthorRequest& request, std::uint64_t* token) {
+        return static_cast<Editor*>(owner)->AuthorTraceGraph(request, token);
+    });
     LoadSessionSettings();
     LoadSharedShelves();
     // An editor opens frozen. Physics is not a preview of the editor - it is the thing the author
@@ -273,9 +282,9 @@ void Editor::Tick() {
     const bool firstProjectIndexRefresh = !m_projectFileSnapshotInitialized;
     const bool newProjectChangeBaseline = changeSnapshot.latestSequence > m_projectFileLastObservedChangeSequence;
     const bool pendingRescanRetry = changeSnapshot.rescanRequired && !m_projectFileRefreshAttemptedForRescan;
-    if (firstProjectIndexRefresh || newProjectChangeBaseline || pendingRescanRetry) {
-        m_projectFileLastObservedChangeSequence = changeSnapshot.latestSequence;
-        RefreshProjectFileIndex();
+    if (m_indexRequest == 0U &&
+        (firstProjectIndexRefresh || newProjectChangeBaseline || pendingRescanRetry || m_indexRescanQueued)) {
+        RequestProjectFileIndex();
     }
     PollModelImportJobs();
     // In interactive PRISM sessions, animation extraction runs one-by-one on the background worker;
@@ -347,6 +356,7 @@ bool Editor::EnterPlayMode() {
         return false;
     }
 
+    BeginTraceGraphSources(roots);
     m_playModeSession = std::move(session);
     m_playModeState = EditorPlayModeState::Playing;
     static_cast<void>(m_simulationControl->SetEditorPlaySceneName(m_activeScenePath.stem().string()));
@@ -356,7 +366,7 @@ bool Editor::EnterPlayMode() {
     static_cast<void>(ApplyPlayEntrySpawn());
     if (!m_playHudWidget.empty() && PluginRuntime::ActiveVirtualInputProfile()) {
         std::error_code error;
-        const auto content = std::filesystem::canonical(m_services->GetProjectFileIndex().GetSnapshot().contentRoot, error);
+        const auto content = std::filesystem::canonical(m_services->GetProjectFileIndex().GetContentRoot(), error);
         const auto file = error ? std::filesystem::path{} : std::filesystem::canonical(m_playHudWidget, error);
         const auto inside = file.lexically_relative(content);
         if (error || inside.empty() || inside.is_absolute() || *inside.begin() == ".." ||
@@ -467,7 +477,7 @@ void Editor::BeginEditorPlayBootSplash() {
         }
         if (!m_playBootSplashImagePath.empty()) {
             const std::filesystem::path contentRoot =
-                m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+                m_services->GetProjectFileIndex().GetContentRoot();
             const std::filesystem::path absoluteImage = contentRoot / m_playBootSplashImagePath;
             std::error_code pathError;
             const std::filesystem::path canonicalRoot = std::filesystem::canonical(contentRoot, pathError);
@@ -530,7 +540,7 @@ bool Editor::ApplyPlayEntrySpawn() {
         const std::string relative = GetDefaultPlayerEntity();
         if (!relative.empty()) {
             const std::filesystem::path absolute =
-                m_services->GetProjectFileIndex().GetSnapshot().contentRoot /
+                m_services->GetProjectFileIndex().GetContentRoot() /
                 std::filesystem::path{relative};
             std::error_code error;
             if (std::filesystem::is_regular_file(absolute, error)) {
@@ -691,6 +701,7 @@ bool Editor::StopPlayMode() {
         }
     }
 
+    RestoreTraceGraphSource(restoredRoots);
     RestoreSelection(ResolveSelectionPaths(session.selectionBefore, restoredRoots));
     m_sceneDirty = session.dirtyBefore;
     // Back to frozen, not back to Running. The simulation clock is the author's switch: Play turns
@@ -1080,7 +1091,7 @@ std::optional<std::filesystem::path> Editor::CreateWidgetBlueprintAsset(const st
         }
     }
     if (projectPath.empty()) {
-        const std::filesystem::path content = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+        const std::filesystem::path content = m_services->GetProjectFileIndex().GetContentRoot();
         const std::filesystem::path relative = path.lexically_relative(content.parent_path());
         projectPath = relative.empty() || *relative.begin() == ".." ? path.filename().generic_string() : relative.generic_string();
     }
@@ -1431,6 +1442,8 @@ bool Editor::OpenSceneAsset(const std::filesystem::path& path) {
 }
 
 void Editor::Shutdown() {
+    PluginRuntime::UnbindGraphAuthoring(this);
+    CancelProjectFileIndex();
     StopBackgroundModelImportWorker();
     if (m_loadingManager != nullptr) {
         m_loadingManager->CancelAll();

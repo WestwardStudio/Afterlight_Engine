@@ -3,6 +3,7 @@
 
 #include "asset_importer.h"
 #include "model_animations.h"
+#include "native_source_import.h"
 #include "Support/test_scratch.h"
 #include <nlohmann/json.hpp>
 
@@ -496,6 +497,103 @@ TEST(GltfImporterTest, SameImageSharesMatchingSlotsAndSplitsLinearNormals) {
     EXPECT_EQ(normal.colorSpace, TextureAssetColorSpace::Linear);
     EXPECT_EQ(normal.usage, TextureUsage::Normal);
     EXPECT_EQ(db.GetRegisteredAssets().size(), 4U);
+}
+
+TEST(GltfImporterTest, NativeAnimationOnlyGlbPublishesAllTakesWithoutSourceCopy) {
+    const auto dir = ::AE::Tests::ScratchPath("native_glb_animation_only");
+    const auto sourceDir = dir / "source";
+    const auto targetDir = dir / "Content";
+    std::filesystem::create_directories(sourceDir);
+    std::filesystem::create_directories(targetDir);
+    const auto source = sourceDir / "motion.glb";
+    std::vector<std::byte> bytes;
+    for (float v : {0.F, 1.F, 0.F, 0.F, 0.F, 1.F, 0.F, 0.F}) AppendFloatLittleEndian(bytes, v);
+    auto doc = nlohmann::json::parse(R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":32}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}],
+        "nodes":[{"name":"hips"}],"skins":[{"joints":[0],"skeleton":0}],"scenes":[{"nodes":[0]}],"scene":0,
+        "animations":[{"name":"Walk","samplers":[{"input":0,"output":1,"interpolation":"LINEAR"}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]})");
+    auto second = doc["animations"][0];
+    second["name"] = "Run";
+    doc["animations"].push_back(second);
+    WriteGlb(source, doc.dump(), bytes);
+    AssetImporter importer;
+    AssetDatabase db;
+    const auto result = ImportFreshNativeSource(source, targetDir / source.filename(), targetDir, importer, db);
+    ASSERT_EQ(result.state, NativeSourceImportState::Succeeded);
+    ASSERT_EQ(result.nativeFiles.size(), 2U);
+    EXPECT_TRUE(std::filesystem::is_regular_file(source));
+    EXPECT_FALSE(std::filesystem::exists(targetDir / source.filename()));
+    EXPECT_FALSE(std::filesystem::exists(targetDir / "motion.amodel"));
+    for (const auto& path : result.nativeFiles) {
+        AnimationClipAsset clip;
+        ASSERT_TRUE(LoadAnimationClipAsset(path, clip));
+        ASSERT_TRUE(clip.IsSkeletal());
+        EXPECT_DOUBLE_EQ(clip.durationSeconds, 1.0);
+        ASSERT_EQ(clip.bones.size(), 1U);
+        ASSERT_EQ(clip.bones[0].samples.size(), 2U);
+        EXPECT_NE(db.FindRegisteredGuid(path), kInvalidAssetGuid);
+    }
+}
+
+TEST(GltfImporterTest, StrictExternalImageImportKeepsSharedRolesAndRejectsMissingResourceReimport) {
+    const auto dir = ::AE::Tests::ScratchPath("native_strict_external_glb");
+    const auto sourceDir = dir / "source";
+    const auto targetDir = dir / "native";
+    std::filesystem::create_directories(sourceDir / "textures");
+    std::filesystem::create_directories(targetDir);
+    const auto source = sourceDir / "model.glb";
+    const auto texSource = sourceDir / "textures" / "brick.png";
+    const auto model = targetDir / "model.amodel";
+    const auto png = AE::Tests::MakePngTwoByOneRgba8();
+    WriteBytes(texSource, png);
+    const auto bytes = MakePaddedTriangleBuffer();
+    auto doc = nlohmann::json::parse(MakeGltfJsonWithMaterial("", 0U));
+    doc["bufferViews"].erase(4);
+    doc["images"][0] = {{"uri", "textures/brick.png"}, {"name", "brick"}};
+    doc["materials"][0]["normalTexture"] = {{"index", 0}};
+    doc["materials"][0]["emissiveTexture"] = {{"index", 0}};
+    WriteGlb(source, doc.dump(), bytes);
+    AssetImporter importer;
+    AssetDatabase db;
+    ModelImportSettings settings;
+    settings.requireCompleteDependencies = true;
+    settings.requireNewOutputs = true;
+    const auto native = ImportFreshNativeSource(source, targetDir / source.filename(), targetDir, importer, db);
+    ASSERT_EQ(native.state, NativeSourceImportState::Succeeded);
+    ASSERT_EQ(native.nativeFiles, (std::vector<std::filesystem::path>{model}));
+    const auto original = db.FindRegisteredGuid(model);
+    ASSERT_NE(original, kInvalidAssetGuid);
+    ASSERT_TRUE(std::filesystem::is_regular_file(source));
+    ASSERT_TRUE(std::filesystem::is_regular_file(texSource));
+    MeshAsset mesh;
+    ASSERT_TRUE(LoadMeshAsset(model, mesh));
+    ASSERT_EQ(mesh.materialGuids.size(), 1U);
+    MaterialAsset before;
+    ASSERT_TRUE(LoadMaterialAsset(db.Resolve(mesh.materialGuids[0]), before));
+    ASSERT_NE(before.albedoTexture, kInvalidAssetGuid);
+    EXPECT_EQ(before.emissiveTexture, before.albedoTexture);
+    EXPECT_NE(before.albedoTexture, before.normalTexture);
+    EXPECT_EQ(importer.Import(source, model, db, settings), kInvalidAssetGuid) << "fresh import never replaces";
+    settings.requireNewOutputs = false;
+    ASSERT_EQ(importer.Import(source, model, db, settings), original);
+    std::filesystem::remove(texSource); // controlled fixture only: simulate missing external resource
+    EXPECT_EQ(importer.Import(source, model, db, settings), kInvalidAssetGuid);
+    EXPECT_EQ(db.FindRegisteredGuid(model), original);
+    MeshAsset after;
+    ASSERT_TRUE(LoadMeshAsset(model, after));
+    EXPECT_EQ(after.materialGuids, mesh.materialGuids);
+    MaterialAsset retained;
+    ASSERT_TRUE(LoadMaterialAsset(db.Resolve(after.materialGuids[0]), retained));
+    EXPECT_EQ(retained.albedoTexture, before.albedoTexture);
+    EXPECT_EQ(retained.normalTexture, before.normalTexture);
+    TextureAsset tex;
+    EXPECT_TRUE(LoadTextureAsset(db.Resolve(retained.albedoTexture), tex));
+    EXPECT_TRUE(LoadTextureAsset(db.Resolve(retained.normalTexture), tex));
+    EXPECT_TRUE(std::filesystem::is_regular_file(source));
+    EXPECT_FALSE(std::filesystem::exists(targetDir / "model.glb"));
 }
 
 TEST(GltfImporterTest, Import_GlbWithBakedMaterial_PublishesMaterialAndTextureAsAssets) {

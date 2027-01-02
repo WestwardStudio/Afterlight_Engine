@@ -38,6 +38,9 @@ inline constexpr std::string_view kEntityAssetExtension = ".aentity";
 /// Resolves the concrete kind from the path; generic `.asset` and `.acast` read the envelope header.
 [[nodiscard]] std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& path);
 
+/// Apply the same specialized and legacy extension rules to an already-read header.
+[[nodiscard]] std::optional<AssetKind> MatchAssetHeader(std::string_view normalizedExtension, AssetKind actualKind);
+
 /// True for a valid Prefab envelope at .aentity or a compatible older entity path.
 [[nodiscard]] bool IsEntityAssetPath(const std::filesystem::path& path);
 

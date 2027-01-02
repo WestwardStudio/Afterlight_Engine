@@ -39,6 +39,8 @@ extern "C" {
 #define AE_GRAPH_TRAJECTORY_TRACE_VERSION 18u
 #define AE_GRAPH_PLAYBACK_STATUS_VERSION 19u
 #define AE_GRAPH_LABELED_CHOICES_VERSION 20u
+#define AE_GRAPH_AUTHORING_VERSION 21u
+#define AE_GRAPH_AUTHOR_MAX_NUMBERS 10u
 
 /* v20 adds the optional labeled-choice field-description wire format. */
 
@@ -103,6 +105,10 @@ typedef struct AeGraphStep {
     void* trajectoryContext; /* v18, borrowed until Step returns */
     void (*publishTrajectory)(void*, const AeGraphTrajectoryTrace*); /* v18 */
     const AeGraphPlaybackStatus* playbackStatus; /* v19, optional */
+    /* Optional suffix. Check structSize. During the live nonloop source tail
+     * the host can accept one speculative GUID. Borrowed only during step.
+     * This is a cache hint, never a playback request or readiness guarantee. */
+    uint64_t* preloadClip;
 } AeGraphStep;
 
 /* Advertised in AeGraphStep::playbackCapabilities. Set the rate of the same active clip without a seek, restarting
@@ -122,6 +128,14 @@ typedef struct AeGraphStep {
  * rotate the controller, collider, or root displacement. New input releases
  * the hold over fadeSeconds. Unsupported bindings fall back to pose settle. */
 #define AE_GRAPH_PLAYBACK_KEEP_SETTLE_FACING 8u
+
+/* Optional capability bit: discard only the matching queued clip, without changing
+ * the active pose, clock, rate, fade or cache. Exclusive of all other flags. */
+#define AE_GRAPH_PLAYBACK_CANCEL_PENDING 16u
+
+/* Optional: play a nonloop stationary turn with its authored final yaw rebased
+ * to the already-rotated controller. Visual root only; never rotate the actor. */
+#define AE_GRAPH_PLAYBACK_IDLE_TURN 32u
 
 /* What a type asks the node to play. */
 typedef struct AeGraphPlayback {
@@ -576,6 +590,30 @@ typedef struct AeGraphNodeType {
                         uint32_t boneCount, AeGraphJointGuides* out);
 } AeGraphNodeType;
 
+/* Editor-only, main-thread explicit authoring transaction. Capture while Play is
+ * running; only the same authored owner restored on Stop may be edited.
+ * A token is session-local, not a persistent entity ID. Numeric settings must
+ * exist in the registered node's field description and match the expected
+ * effective value. An unsupported target can still be inspected in Trace. */
+#define AE_GRAPH_AUTHOR_CAPTURE 0u
+#define AE_GRAPH_AUTHOR_APPLY 1u
+#define AE_GRAPH_AUTHOR_UNDO 2u
+#define AE_GRAPH_AUTHOR_REDO 3u
+typedef struct AeGraphAuthorNumber {
+    const char* name;
+    float expected;
+    float value;
+} AeGraphAuthorNumber;
+typedef struct AeGraphAuthorRequest {
+    uint32_t structSize;
+    uint32_t operation;
+    uint64_t token;
+    uint32_t ownerIndex, ownerGeneration, nodeId;
+    const char* typeName;
+    const AeGraphAuthorNumber* numbers;
+    uint32_t count;
+} AeGraphAuthorRequest;
+
 typedef struct AeGraphService {
     AeServiceHeader header;
 
@@ -598,6 +636,10 @@ typedef struct AeGraphService {
     AeResult (*parameterVector)(const AeGraphStepContext* context, const char* name, float* xyz);
     /* Largest node descriptor understood by this host. Check header.structSize before reading. */
     uint32_t nodeTypeStructSize;
+    /* v21. Optional editor callback; returns AE_ERR_UNSUPPORTED in a game.
+     * The calling plugin must own typeName. Capture returns an opaque token;
+     * apply/undo/redo are explicit UI actions, never called by graph Step. */
+    AeResult (*author)(const AeHost*, const AeGraphAuthorRequest*, uint64_t* outToken);
 } AeGraphService;
 
 #ifdef __cplusplus

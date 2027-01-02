@@ -338,7 +338,7 @@ void Editor::PushContentCreateRecent(std::vector<std::string>& recent, const std
 void Editor::BeginContentRename(const std::filesystem::path& relativePath) {
     m_contentRenamePath = relativePath;
     std::error_code error;
-    const std::filesystem::path absolute = m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativePath;
+    const std::filesystem::path absolute = m_services->GetProjectFileIndex().GetContentRoot() / relativePath;
     m_contentRenameText = (std::filesystem::is_directory(absolute, error) ? relativePath.filename() : relativePath.stem())
                               .string();
     m_contentRenameFocus = true;
@@ -411,7 +411,7 @@ void SetSystemImportFolderPicker(SystemImportFolderPicker picker) {
     g_systemImportFolderPicker = std::move(picker);
 }
 
-bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
+bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory, bool keepModelSources) {
     const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
     const std::filesystem::path destDir = targetDirectory.empty() ? (snapshot.contentRoot / m_assetTableDirectory) : targetDirectory;
 
@@ -420,7 +420,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
         std::vector<std::filesystem::path> chosenFiles;
         const WinNativePickOutcome outcome = PickWithWindowsFileOpenDialog(false, chosenFiles);
         if (outcome == WinNativePickOutcome::Picked) {
-            return ImportExternalFiles(chosenFiles, destDir);
+            return ImportExternalFiles(chosenFiles, destDir, false, keepModelSources);
         }
         if (outcome == WinNativePickOutcome::Cancelled) {
             return false;
@@ -465,7 +465,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
                         ptr += filename.size() + 1U;
                     }
                 }
-                return ImportExternalFiles(chosenFiles, destDir);
+                return ImportExternalFiles(chosenFiles, destDir, false, keepModelSources);
             }
             FreeLibrary(comdlg);
             return false;   // cancelled: no second dialog
@@ -477,14 +477,14 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
     // Android: straight into the system file manager with multi-select enabled (reaches Downloads,
     // Drive, USB); chosen files arrive staged in cache and are imported one-by-one into destDir.
     if (g_systemImportFilesPicker &&
-        g_systemImportFilesPicker([this, destDir](const std::vector<std::filesystem::path>& chosen) {
-            static_cast<void>(ImportExternalFiles(chosen, destDir, true));
+        g_systemImportFilesPicker([this, destDir, keepModelSources](const std::vector<std::filesystem::path>& chosen) {
+            static_cast<void>(ImportExternalFiles(chosen, destDir, true, keepModelSources));
         })) {
         return false;
     }
     if (g_systemImportPicker &&
-        g_systemImportPicker([this, destDir](const std::filesystem::path& chosen) {
-            static_cast<void>(ImportExternalFiles({chosen}, destDir, true));
+        g_systemImportPicker([this, destDir, keepModelSources](const std::filesystem::path& chosen) {
+            static_cast<void>(ImportExternalFiles({chosen}, destDir, true, keepModelSources));
         })) {
         return false;
     }
@@ -495,11 +495,11 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory) {
     request.allowMultiSelect = true;
     request.title = "Import Assets";
     request.extensions = {".fbx", ".gltf", ".glb", ".obj", ".asset", ".aentity", ".aent", ".apfb", ".aeprefab", ".arig", ".acast", ".astd", ".aorm", ".ashd", ".acpp", ".amodel", ".atext", ".audio", ".alib", ".amcast", ".amlib", ".afx", ".awg", ".abp", ".albp", ".alevel", ".afont", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".ogg", ".mp3", ".flac", ".ttf", ".otf", ".glsl", ".vert", ".frag", ".comp"};
-    request.onPick = [this, destDir](const std::filesystem::path& chosen) {
-        static_cast<void>(ImportExternalFiles({chosen}, destDir));
+    request.onPick = [this, destDir, keepModelSources](const std::filesystem::path& chosen) {
+        static_cast<void>(ImportExternalFiles({chosen}, destDir, false, keepModelSources));
     };
-    request.onPickMany = [this, destDir](const std::vector<std::filesystem::path>& chosen) {
-        static_cast<void>(ImportExternalFiles(chosen, destDir));
+    request.onPickMany = [this, destDir, keepModelSources](const std::vector<std::filesystem::path>& chosen) {
+        static_cast<void>(ImportExternalFiles(chosen, destDir, false, keepModelSources));
     };
     request.startDirectory = DefaultImportStartDirectory();
     OpenFilePicker(std::move(request));
@@ -548,7 +548,7 @@ bool Editor::PromptImportFolder(const std::filesystem::path& targetDirectory) {
 
 bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourceFiles,
                                       const std::filesystem::path& targetDirectory,
-                                      const bool deleteStagedSources) {
+                                      const bool deleteStagedSources, const bool keepModelSources) {
     if (m_services == nullptr || sourceFiles.empty()) {
         return false;
     }
@@ -559,6 +559,7 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
 
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copyItems;
     std::vector<std::filesystem::path> cleanupDirs;
+    bool nativeModels = !keepModelSources;
 
     for (const std::filesystem::path& rawSrc : sourceFiles) {
         std::error_code stErr;
@@ -567,6 +568,7 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
             continue;
         }
         if (std::filesystem::is_directory(st)) {
+            nativeModels = false; // folder imports preserve shared source trees and relative resources
             // Reject self-recursive folder copy (destination inside or equal to source).
             if (IsSameOrSubpath(rawSrc, destDir)) {
                 m_contentStatusMessage = "Skipped self-recursive folder import: " + rawSrc.filename().generic_string();
@@ -633,11 +635,7 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
     }
 
     if (copyItems.empty()) {
-        for (const std::filesystem::path& dir : cleanupDirs) {
-            std::error_code rmErr;
-            std::filesystem::remove_all(dir, rmErr);
-        }
-        return false;
+        return false; // no completed import, so retain any staged inputs
     }
 
     const std::string targetLabel = destDir.filename().empty() ? "Content" : destDir.filename().generic_string();
@@ -646,14 +644,22 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
     // so importing 500-1,000+ assets never freezes or crashes low-end desktop/mobile devices.
     if (m_prismUiRequested) {
         const std::size_t count = copyItems.size();
-        EnqueueBackgroundExternalCopies(std::move(copyItems), std::move(cleanupDirs));
+        EnqueueBackgroundExternalCopies(std::move(copyItems), std::move(cleanupDirs), nativeModels);
         m_contentStatusMessage = "Queued " + std::to_string(count) + " asset(s) for import into " + targetLabel + ".";
         return true;
     }
 
     // Headless/test mode: copy synchronously and deterministically.
     std::size_t importedCount = 0U;
+    bool anyFailed = false;
     for (const auto& [src, destFile] : copyItems) {
+        if (nativeModels) {
+            if (const auto native = PublishFreshNativeSource(*m_services, src, destFile)) {
+                if (!native->empty()) ++importedCount;
+                else anyFailed = true;
+                continue;
+            }
+        }
         std::error_code copyErr;
         if (destFile.has_parent_path()) {
             std::filesystem::create_directories(destFile.parent_path(), copyErr);
@@ -665,9 +671,9 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
             ++importedCount;
             m_services->GetAssetDatabase().Register(destFile);
             static_cast<void>(PublishTypedMediaSource(*m_services, destFile));
-        }
+        } else anyFailed = true;
     }
-    for (const std::filesystem::path& dir : cleanupDirs) {
+    if (!anyFailed) for (const std::filesystem::path& dir : cleanupDirs) {
         std::error_code rmErr;
         std::filesystem::remove_all(dir, rmErr);
     }
@@ -675,9 +681,11 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
     if (importedCount > 0U) {
         m_projectFileSnapshotInitialized = false;
         RefreshProjectFileIndex(); // queues the new files' model and animation imports
-        m_contentStatusMessage = "Imported " + std::to_string(importedCount) + " asset(s) into " + targetLabel + ".";
+        m_contentStatusMessage = "Imported " + std::to_string(importedCount) + " asset(s) into " + targetLabel + "." +
+            (anyFailed ? " Some imports failed; sources retained. Use Import Files (Keep Source) to retry." : "");
         return true;
     }
+    if (anyFailed) m_contentStatusMessage = "Native import incomplete or output already exists; sources retained. Use Import Files (Keep Source) to retry.";
     return false;
 }
 

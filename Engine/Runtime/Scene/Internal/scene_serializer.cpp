@@ -4254,13 +4254,17 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
     const bool keepUnrestorable = false) {
     // JSON parsing is completed by Prepare() on worker threads for disk documents. The same
     // decoder is retained for snapshots and in-memory save payloads, whose callers stay synchronous.
-    std::vector<std::pair<std::uint32_t, nlohmann::json>> orderedEntities;
-    std::unordered_set<std::uint32_t> localIds;
+    // The prepared document owns its immutable entity data throughout restore.
+    std::vector<std::pair<std::uint32_t, const nlohmann::json&>> orderedEntities;
+    std::unordered_map<std::uint32_t, std::size_t> localIds;
     try {
-        for (const nlohmann::json& entityJson : payload.at("entities")) {
+        const auto& entities = payload.at("entities");
+        orderedEntities.reserve(entities.size());
+        localIds.reserve(entities.size());
+        for (const nlohmann::json& entityJson : entities) {
             const std::uint32_t localId = entityJson.at("localId").get<std::uint32_t>();
             const nlohmann::json& components = entityJson.at("components");
-            if (!components.is_object() || !localIds.emplace(localId).second) {
+            if (!components.is_object() || !localIds.emplace(localId, orderedEntities.size()).second) {
                 AE_ERROR("SceneSerializer: malformed entity list in \"{}\"", sourceDescription);
                 return std::nullopt;
             }
@@ -4397,15 +4401,22 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
     };
 
     std::unordered_set<std::uint32_t> referencedParents;
+    const auto noParent = orderedEntities.size();
+    std::vector<std::size_t> parents(noParent, noParent);
     std::size_t rootCount = 0U;
-    for (const auto& entry : orderedEntities) {
+    for (std::size_t i = 0; i < orderedEntities.size(); ++i) {
+        const auto& entry = orderedEntities[i];
         const auto& components = entry.second.at("components");
         if (const nlohmann::json* const hierarchy = findHierarchyComponent(components)) {
             const std::int64_t parentLocalId = hierarchy->at("parentLocalId").get<std::int64_t>();
             // The hierarchy payload was range-checked while parsing.
-            if (parentLocalId >= 0 && localIds.contains(static_cast<std::uint32_t>(parentLocalId))) {
-                referencedParents.insert(static_cast<std::uint32_t>(parentLocalId));
-                continue;
+            if (parentLocalId >= 0) {
+                const auto parent = localIds.find(static_cast<std::uint32_t>(parentLocalId));
+                if (parent != localIds.end()) {
+                    referencedParents.insert(parent->first);
+                    parents[i] = parent->second;
+                    continue;
+                }
             }
         }
         ++rootCount;
@@ -4418,36 +4429,24 @@ void RollbackRestoredEntities(IEntityManager& entityManager, std::vector<Entity>
         }
     }
 
-    // Restore bypasses SceneGraph::SetParent(), so reject parent cycles before creating any
-    // ECS entities. The bounded step count is sufficient because a cycle cannot contain more
-    // distinct local IDs than this already parsed entity vector; a missing parent terminates at a
-    // restored root, matching the existing external-parent-to-root behavior.
-    for (const auto& [startingLocalId, unusedEntityJson] : orderedEntities) {
-        static_cast<void>(unusedEntityJson);
-        std::uint32_t currentLocalId = startingLocalId;
-        std::size_t steps = 0U;
-        for (; steps < orderedEntities.size(); ++steps) {
-            const auto entityIt = std::find_if(
-                orderedEntities.begin(), orderedEntities.end(),
-                [currentLocalId](const auto& entry) { return entry.first == currentLocalId; });
-            if (entityIt == orderedEntities.end()) {
-                break;
-            }
-            const auto& components = entityIt->second.at("components");
-            const nlohmann::json* const hierarchy = findHierarchyComponent(components);
-            if (!hierarchy) {
-                break;
-            }
-            const std::int64_t parentLocalId = hierarchy->at("parentLocalId").get<std::int64_t>();
-            if (parentLocalId < 0 ||
-                static_cast<std::uint64_t>(parentLocalId) > std::numeric_limits<std::uint32_t>::max()) {
-                break;
-            }
-            currentLocalId = static_cast<std::uint32_t>(parentLocalId);
+    // Validate each parent edge at most twice before mutating the ECS. External
+    // parents remain roots. An iterative walk also handles deep imported hierarchies.
+    enum class Visit : std::uint8_t { Unseen, Visiting, Done };
+    std::vector<Visit> visits(parents.size(), Visit::Unseen);
+    for (std::size_t start = 0; start < parents.size(); ++start) {
+        auto node = start;
+        while (node != noParent && visits[node] == Visit::Unseen) {
+            visits[node] = Visit::Visiting;
+            node = parents[node];
         }
-        if (steps == orderedEntities.size()) {
+        if (node != noParent && visits[node] == Visit::Visiting) {
             AE_ERROR("SceneSerializer: \"{}\" contains a cyclic hierarchy", sourceDescription);
             return std::nullopt;
+        }
+        node = start;
+        while (node != noParent && visits[node] == Visit::Visiting) {
+            visits[node] = Visit::Done;
+            node = parents[node];
         }
     }
 

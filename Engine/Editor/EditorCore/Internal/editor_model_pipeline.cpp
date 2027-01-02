@@ -15,8 +15,10 @@
 #include "fbx_mesh_converter.h"
 #include "gltf_metadata.h"
 #include "editor.h"
+#include "editor_project_scan.h"
 #include "editor_entity_thumbnail.h"
 #include "model_animations.h"
+#include "native_source_import.h"
 
 #include "animation_graph_editing.h"
 #include "editor_settings.h"
@@ -114,10 +116,7 @@ namespace AE::Editor {
 using namespace Internal;
 
 bool Editor::IsModelSourcePath(const std::filesystem::path& path) {
-    std::string extension = path.extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(),
-                   [](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    return extension == ".glb" || extension == ".gltf" || extension == ".obj" || extension == ".fbx";
+    return ProjectScanDetail::IsModelSourcePath(path);
 }
 
 std::filesystem::path Editor::GetImportedModelPath(const std::filesystem::path& relativeSource) const {
@@ -607,7 +606,7 @@ bool Editor::IsRetargetedModelCurrent(const std::filesystem::path& relativeSourc
     if (!in || !std::getline(in, stamp)) {
         return false;
     }
-    const std::string current = SourceStamp(m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource);
+    const std::string current = SourceStamp(m_services->GetProjectFileIndex().GetContentRoot() / relativeSource);
     return !current.empty() && stamp == current;
 }
 
@@ -622,7 +621,7 @@ void Editor::MarkRetargetedModel(const std::filesystem::path& relativeSource, co
         return;
     }
     std::ofstream out(marker, std::ios::trunc);
-    out << SourceStamp(m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relativeSource) << "\n";
+    out << SourceStamp(m_services->GetProjectFileIndex().GetContentRoot() / relativeSource) << "\n";
 }
 
 namespace {
@@ -633,33 +632,7 @@ constexpr double kExternalWatchIdleIntervalSeconds = 2.0;
 constexpr double kExternalWatchStabilizingIntervalSeconds = 0.35;
 constexpr std::size_t kExternalCopyRefreshStride = 10U;
 
-void HashCombine64(std::uint64_t& seed, const std::uint64_t value) noexcept {
-    seed ^= value + 0x9E3779B97F4A7C15ULL + (seed << 6U) + (seed >> 2U);
-}
-
-void HashString64(std::uint64_t& seed, const std::string_view text) noexcept {
-    std::uint64_t h = 1469598103934665603ULL;
-    for (const unsigned char ch : text) {
-        h = (h ^ ch) * 1099511628211ULL;
-    }
-    HashCombine64(seed, h);
-}
-
-// A contribution is keyed by relative path. The tree signature can replace one
-// known local write's stamp without walking or hashing the whole project again.
-[[nodiscard]] std::uint64_t ObservedContentEntrySignature(const std::string_view key, const bool isDirectory,
-                                                          const std::uintmax_t size, const std::int64_t mtimeTicks) noexcept {
-    std::uint64_t signature = 1469598103934665603ULL;
-    HashString64(signature, key);
-    HashCombine64(signature, isDirectory ? 1ULL : 0ULL);
-    HashCombine64(signature, static_cast<std::uint64_t>(size));
-    HashCombine64(signature, static_cast<std::uint64_t>(mtimeTicks));
-    // Avalanche each entry before XOR, so simultaneous size or mtime changes
-    // on different paths do not cancel as simple additive deltas.
-    signature = (signature ^ (signature >> 30U)) * 0xBF58476D1CE4E5B9ULL;
-    signature = (signature ^ (signature >> 27U)) * 0x94D049BB133111EBULL;
-    return signature ^ (signature >> 31U);
-}
+using ProjectScanDetail::ObservedContentEntrySignature;
 
 [[nodiscard]] bool CopyFileAtomically(const std::filesystem::path& source,
                                          const std::filesystem::path& destination) {
@@ -738,6 +711,18 @@ std::filesystem::path Editor::PublishTypedMediaSource(
         ? published : std::filesystem::path{};
 }
 
+std::optional<std::vector<std::filesystem::path>> Editor::PublishFreshNativeSource(
+    Core::EngineServices& services, const std::filesystem::path& source, const std::filesystem::path& destination) {
+    auto* database = dynamic_cast<Asset::AssetDatabase*>(&services.GetAssetDatabase());
+    if (!database) return std::nullopt;
+    const auto result = Asset::ImportFreshNativeSource(source, destination,
+        services.GetProjectFileIndex().GetContentRoot(), services.GetAssetImporter(), *database);
+    if (result.state == Asset::NativeSourceImportState::NotApplicable) return std::nullopt;
+    // Persist the registry before a temporary picker copy can be discarded.
+    if (result.state == Asset::NativeSourceImportState::Succeeded && database->Save()) return result.nativeFiles;
+    return std::vector<std::filesystem::path>{};
+}
+
 void Editor::EnsureBackgroundModelImportWorker() {
     if (m_bgImportWorker.joinable()) {
         return;
@@ -778,8 +763,8 @@ void Editor::EnsureBackgroundModelImportWorker() {
                     m_bgModelConvertInFlightKeys.clear();
                     m_bgAnimQueue.clear();
                     m_bgAnimQueuedKeys.clear();
-                    dirsToClean.swap(m_bgCopyCleanupDirs);
-                    cleanupCopyDirs = !dirsToClean.empty();
+                    m_bgCopyCleanupDirs.clear(); // cancellation retains unprocessed temporary sources
+                    m_bgCopyFailed = false;
                     m_bgImportCancel = false;
                     m_bgImportPhase = BackgroundImportPhase::Idle;
                     m_bgImportCurrentItem.clear();
@@ -823,12 +808,20 @@ void Editor::EnsureBackgroundModelImportWorker() {
             };
             if (hasCopy) {
                 bool copied = false;
-                std::filesystem::path published;
+                std::vector<std::filesystem::path> published;
                 try {
-                    copied = CopyFileAtomically(copyTask.source, copyTask.destination);
-                    if (copied) {
-                        Core::EngineServices* const services = m_levelServices != nullptr ? m_levelServices : m_services;
-                        published = PublishTypedMediaSource(*services, copyTask.destination);
+                    Core::EngineServices* const services = m_levelServices != nullptr ? m_levelServices : m_services;
+                    const auto native = copyTask.nativeModels ? PublishFreshNativeSource(*services, copyTask.source, copyTask.destination) : std::nullopt;
+                    if (native) {
+                        published = *native;
+                        copied = !published.empty();
+                    } else {
+                        copied = CopyFileAtomically(copyTask.source, copyTask.destination);
+                        if (copied) {
+                            published.push_back(copyTask.destination);
+                            auto media = PublishTypedMediaSource(*services, copyTask.destination);
+                            if (!media.empty()) published.push_back(std::move(media));
+                        }
                     }
                 } catch (const std::exception& e) {
                     AE_WARNING("Editor: background asset copy failed: {}", e.what());
@@ -837,9 +830,13 @@ void Editor::EnsureBackgroundModelImportWorker() {
                 }
                 std::lock_guard<std::mutex> lock(m_bgImportMutex);
                 if (copied) {
-                    m_bgCompletedCopies.push_back(copyTask.destination);
-                    if (!published.empty()) m_bgCompletedCopies.push_back(std::move(published));
+                    for (auto& path : published) m_bgCompletedCopies.push_back(std::move(path));
+                } else {
+                    m_bgCopyFailed = true;
+                    m_bgFailedCopies.push_back(copyTask.source);
                 }
+                if (cleanupCopyDirs && m_bgCopyFailed) cleanupCopyDirs = false;
+                if (m_bgCopyQueue.empty()) m_bgCopyFailed = false;
                 ++m_bgCopyBatchDone;
             } else if (hasProbe) {
                 EditorModelSourceInfo info;
@@ -959,9 +956,8 @@ void Editor::StopBackgroundModelImportWorker() {
     if (m_externalScanCancel != nullptr) {
         m_externalScanCancel->store(true, std::memory_order_relaxed);
     }
-    if (m_externalScanFuture.valid()) {
-        static_cast<void>(m_externalScanFuture.get());
-    }
+    // The pool owns the packaged task. Dropping its future never joins a worker.
+    m_externalScanFuture = {};
     if (m_bgImportWorker.joinable()) {
         {
             std::lock_guard<std::mutex> lock(m_bgImportMutex);
@@ -1015,7 +1011,7 @@ void Editor::CancelBackgroundImports() {
 
 void Editor::EnqueueBackgroundExternalCopies(
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> items,
-    std::vector<std::filesystem::path> cleanupDirs) {
+    std::vector<std::filesystem::path> cleanupDirs, bool nativeModels) {
     if (items.empty()) {
         return;
     }
@@ -1025,7 +1021,7 @@ void Editor::EnqueueBackgroundExternalCopies(
         m_bgImportCancel = false;
         m_bgCopyBatchTotal += items.size();
         for (auto& [src, dst] : items) {
-            m_bgCopyQueue.push_back(BgCopyTask{std::move(src), std::move(dst)});
+            m_bgCopyQueue.push_back(BgCopyTask{std::move(src), std::move(dst), nativeModels});
         }
         for (std::filesystem::path& dir : cleanupDirs) {
             m_bgCopyCleanupDirs.push_back(std::move(dir));
@@ -1033,31 +1029,6 @@ void Editor::EnqueueBackgroundExternalCopies(
         m_bgImportHasPending = m_startupLoading;
     }
     m_bgImportCv.notify_one();
-}
-
-void Editor::SeedObservedContentTree(const Asset::ProjectFileSnapshot& snapshot) {
-    m_lastObservedContentTree.clear();
-    m_lastObservedContentTree.reserve(snapshot.entries.size());
-    std::uint64_t signature = 1469598103934665603ULL;
-    HashString64(signature, snapshot.contentRoot.generic_string());
-    for (const Asset::ProjectFileEntry& entry : snapshot.entries) {
-        const std::string key = entry.relativePath.generic_string();
-        ExternalFileStat stat;
-        stat.isDirectory = (entry.kind == Asset::ProjectFileEntryKind::Directory);
-        if (!stat.isDirectory) {
-            const std::filesystem::path absolute = snapshot.contentRoot / entry.relativePath;
-            std::error_code ec;
-            const auto wt = std::filesystem::last_write_time(absolute, ec);
-            if (!ec) {
-                stat.mtimeTicks = static_cast<std::int64_t>(wt.time_since_epoch().count());
-                stat.size = std::filesystem::file_size(absolute, ec);
-            }
-        }
-        signature ^= ObservedContentEntrySignature(key, stat.isDirectory, stat.size, stat.mtimeTicks);
-        m_lastObservedContentTree.emplace(key, stat);
-    }
-    m_lastContentSnapshotSignature = signature;
-    m_hasContentSnapshotSignature = true;
 }
 
 bool Editor::SetMaterialGraphParameter(const std::filesystem::path& absolutePath, const std::string& name,
@@ -1158,7 +1129,7 @@ bool Editor::PollExternalContentChangesNow() {
 
     bool treeChanged = watcherSnap.latestSequence > seqBefore || watcherSnap.rescanRequired || !m_projectFileSnapshotInitialized;
     if (!treeChanged) {
-        const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+        const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
         std::unordered_map<std::string, ExternalFileStat> currentTree;
         std::error_code ec;
         if (!contentRoot.empty() && std::filesystem::is_directory(contentRoot, ec)) {
@@ -1210,7 +1181,7 @@ bool Editor::PollExternalContentChangesNow() {
 }
 
 void Editor::TickExternalContentWatcher() {
-    if (!m_prismUiRequested || m_services == nullptr || !m_projectFileSnapshotInitialized ||
+    if (!m_prismUiRequested || m_services == nullptr || !m_projectFileSnapshotInitialized || m_indexRequest != 0U ||
         m_playModeState != EditorPlayModeState::Edit) {
         return;
     }
@@ -1281,11 +1252,8 @@ void Editor::TickExternalContentWatcher() {
         }
 
         if (hasReadyDelta) {
-            // Refresh index now; keep any still-writing files unacknowledged so they trigger once settled.
-            RefreshProjectFileIndex();
-            for (const auto& pending : m_stabilizingExternalFiles) {
-                m_lastObservedContentTree.erase(pending.first);
-            }
+            RequestProjectFileIndex();
+            return;
         }
     }
 
@@ -1297,11 +1265,11 @@ void Editor::TickExternalContentWatcher() {
         if (m_externalWatchImmediateRequested || intervalElapsed) {
             m_externalWatchImmediateRequested = false;
             m_lastExternalWatchPoll = now;
-            const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+            const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
             if (!contentRoot.empty()) {
                 std::shared_ptr<std::atomic<bool>> cancelFlag = m_externalScanCancel;
-                m_externalScanFuture = std::async(
-                    std::launch::async,
+                using ScanTask = std::packaged_task<std::unordered_map<std::string, ExternalFileStat>()>;
+                auto task = std::make_shared<ScanTask>(
                     [contentRoot, cancelFlag = std::move(cancelFlag)]() -> std::unordered_map<std::string, ExternalFileStat> {
                         std::unordered_map<std::string, ExternalFileStat> result;
                         std::error_code ec;
@@ -1346,8 +1314,15 @@ void Editor::TickExternalContentWatcher() {
                             }
                             result.emplace(rel.generic_string(), stat);
                         }
+                        if (ec) throw std::filesystem::filesystem_error("Content scan", contentRoot, ec);
                         return result;
                     });
+                try {
+                    m_services->GetThreadPool().Submit(Threading::Job{[task] { (*task)(); }});
+                    m_externalScanFuture = task->get_future();
+                } catch (const std::exception& error) {
+                    AE_WARNING("Editor: cannot schedule content scan: {}", error.what());
+                }
             }
         }
     }
@@ -1681,6 +1656,11 @@ Editor::EditorLoadingState Editor::GetLoadingState() const {
         case 0:
             state.step = "Scanning project files";
             state.progress = 0.08F;
+            if (m_indexRequest != 0U) {
+                const auto progress = m_loadingManager->GetProgress(m_indexRequest);
+                state.detail = progress.message;
+                state.progress = 0.05F + 0.09F * progress.fraction;
+            }
             break;
         case 1:
             state.step = phaseLabel.empty() ? "Importing models" : phaseLabel;
@@ -1736,6 +1716,7 @@ Editor::EditorLoadingState Editor::GetLoadingState() const {
 
 void Editor::PollModelImportJobs() {
     std::vector<std::filesystem::path> completedCopies;
+    std::vector<std::filesystem::path> failedCopies;
     std::vector<BgModelProbeResult> completedProbes;
     std::vector<BgModelConvertResult> completedModels;
     std::vector<BgAnimExtractResult> completedAnims;
@@ -1744,6 +1725,7 @@ void Editor::PollModelImportJobs() {
     {
         std::lock_guard<std::mutex> lock(m_bgImportMutex);
         completedCopies.swap(m_bgCompletedCopies);
+        failedCopies.swap(m_bgFailedCopies);
         completedProbes.swap(m_bgCompletedProbes);
         completedModels.swap(m_bgCompletedModels);
         completedAnims.swap(m_bgCompletedAnims);
@@ -1759,6 +1741,7 @@ void Editor::PollModelImportJobs() {
     bool databaseDirty = false;
     bool needsIndexRefresh = false;
     bool importedNewMesh = false;
+    if (!failedCopies.empty()) m_contentStatusMessage = "Native import incomplete or output already exists; source retained. Use Import Files (Keep Source) to retry: " + failedCopies.back().filename().string();
 
     if (!completedCopies.empty()) {
         Asset::IAssetDatabase& database = m_services->GetAssetDatabase();
@@ -1787,7 +1770,7 @@ void Editor::PollModelImportJobs() {
     }
 
     if (!completedModels.empty()) {
-        const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+        const std::filesystem::path contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
         for (const BgModelConvertResult& outcome : completedModels) {
             if (outcome.succeeded) {
                 static_cast<void>(RegisterImportedModelArtifacts(GetImportedModelPath(outcome.key)));
@@ -1865,7 +1848,7 @@ void Editor::PollModelImportJobs() {
             } else if (job->state == Asset::AssetImportJobState::Succeeded) {
                 static_cast<void>(RegisterImportedModelArtifacts(GetImportedModelPath(it->first)));
                 if (const auto info = m_modelSources.find(it->first); info != m_modelSources.end() && info->second.animationCount > 0U) {
-                    QueueModelAnimationImport(m_services->GetProjectFileIndex().GetSnapshot().contentRoot / it->first);
+                    QueueModelAnimationImport(m_services->GetProjectFileIndex().GetContentRoot() / it->first);
                 }
                 databaseDirty = true;
                 importedNewMesh = importedNewMesh || !job->cacheHit;
@@ -1910,7 +1893,7 @@ bool Editor::RegisterExistingProjectAsset(const std::filesystem::path& path, con
     if (m_services == nullptr || !path.is_absolute()) {
         return false;
     }
-    const fs::path content = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const fs::path content = m_services->GetProjectFileIndex().GetContentRoot();
     if (!content.is_absolute()) {
         return false;
     }
@@ -1940,33 +1923,103 @@ bool Editor::RegisterExistingProjectAsset(const std::filesystem::path& path, con
     return saved && m_projectFileLastRefreshSucceeded;
 }
 
-void Editor::RefreshProjectFileIndex() {
-    Asset::IProjectFileIndex& projectFileIndex = m_services->GetProjectFileIndex();
-    Asset::IProjectChangeWatcher& projectChangeWatcher = m_services->GetProjectChangeWatcher();
-    const Asset::ProjectChangeSnapshot changesBeforeRefresh = projectChangeWatcher.GetSnapshot();
-    m_projectFileLastRefreshSucceeded = projectFileIndex.Refresh(m_services->GetAssetDatabase());
-    m_projectFileSnapshotInitialized = true;
-    if (m_projectFileLastRefreshSucceeded) {
-        projectChangeWatcher.AcknowledgeThrough(changesBeforeRefresh.latestSequence);
-        m_projectFileRefreshAttemptedForRescan = false;
-        if (changesBeforeRefresh.rescanRequired) {
-            // A successful full index refresh is the explicit boundary that safely clears watcher overflow.
-            projectChangeWatcher.AcknowledgeRescan();
-        }
-        const Asset::ProjectFileSnapshot refreshed = projectFileIndex.GetSnapshot();
-        const std::uint64_t previousSignature = m_lastContentSnapshotSignature;
-        const bool hadPreviousSignature = m_hasContentSnapshotSignature;
-        SeedObservedContentTree(refreshed);
-        // Only clear cached thumbnails when on-disk content actually changed.
-        if (!hadPreviousSignature || m_lastContentSnapshotSignature != previousSignature) {
-            ClearTextureThumbnailCache();
-            ClearMeshThumbnailCache();
-            ClearMaterialThumbnailCache();
-        }
-        QueueModelAutoImports(refreshed);
-    } else {
-        m_projectFileRefreshAttemptedForRescan = changesBeforeRefresh.rescanRequired;
+void Editor::CancelProjectFileIndex() {
+    ++m_indexEpoch;
+    if (m_indexRequest != 0U) m_loadingManager->Cancel(m_indexRequest);
+    m_indexRequest = 0U;
+    m_indexRescanQueued = false;
+    if (m_externalScanFuture.valid()) {
+        m_externalScanCancel->store(true);
+        m_externalScanFuture = {};
+        m_externalScanCancel = std::make_shared<std::atomic<bool>>(false);
     }
+}
+
+void Editor::RequestProjectFileIndex() {
+    if (m_indexRequest != 0U) {
+        m_indexRescanQueued = true;
+        return;
+    }
+    if (!m_prismUiRequested || m_state != EditorState::Running) {
+        RefreshProjectFileIndex();
+        return;
+    }
+    CancelProjectFileIndex();
+    auto scan = std::make_shared<ProjectScanDetail::Scan<ExternalFileStat>>();
+    scan->refresh = m_services->GetProjectFileIndex().PrepareRefresh(m_services->GetAssetDatabase());
+    if (!scan->refresh) {
+        RefreshProjectFileIndex();
+        return;
+    }
+    auto changes = m_services->GetProjectChangeWatcher().GetSnapshot();
+    changes.changes.clear(); // Retain only the journal boundary across frames.
+    const auto epoch = m_indexEpoch;
+    const auto signature = m_lastContentSnapshotSignature;
+    m_indexRequest = m_loadingManager->Submit(
+        m_loadingManager->CreateSession(), 100,
+        [scan](const auto& cancel, const auto& progress) { scan->Run(cancel, progress); },
+        [this, epoch, changes, signature, scan](const EditorLoadResult& result) mutable {
+            if (epoch != m_indexEpoch || m_state != EditorState::Running) return;
+            m_indexRequest = 0U;
+            const auto now = m_services->GetProjectChangeWatcher().GetSnapshot();
+            auto& index = m_services->GetProjectFileIndex();
+            const bool superseded = now.latestSequence != changes.latestSequence ||
+                now.rescanRequired != changes.rescanRequired || m_lastContentSnapshotSignature != signature ||
+                !scan->refresh->Current();
+            if (superseded || result.cancelled) {
+                m_indexRescanQueued = true;
+            } else if (!result.succeeded || !scan->complete) {
+                AE_WARNING("Editor: project scan failed. Retaining previous catalogue. {}", result.error);
+                FinishProjectFileIndex(changes, false, {}, 0U);
+            } else if (!scan->refresh->Publish(index, m_services->GetAssetDatabase())) {
+                m_indexRescanQueued = true;
+            } else {
+                m_lastObservedContentTree.swap(scan->files);
+                FinishProjectFileIndex(changes, true, scan->models, scan->signature);
+            }
+            // Release old path tables off the UI thread, including superseded scans.
+            try {
+                m_services->GetThreadPool().Submit(Threading::Job{[retired = std::move(scan)]() mutable { retired.reset(); }});
+            } catch (const std::exception&) {
+                // Pool shutdown may reject cleanup. Ordinary destruction is still safe.
+            }
+        });
+    if (m_indexRequest == 0U) RefreshProjectFileIndex();
+}
+
+void Editor::RefreshProjectFileIndex() {
+    CancelProjectFileIndex();
+    auto& index = m_services->GetProjectFileIndex();
+    const auto changes = m_services->GetProjectChangeWatcher().GetSnapshot();
+    const bool succeeded = index.Refresh(m_services->GetAssetDatabase());
+    ProjectScanDetail::Scan<ExternalFileStat> scan;
+    if (succeeded) {
+        scan.Collect(*index.GetSharedSnapshot(), [] { return false; });
+        m_lastObservedContentTree.swap(scan.files);
+    }
+    FinishProjectFileIndex(changes, succeeded, scan.models, scan.signature);
+}
+
+void Editor::FinishProjectFileIndex(const Asset::ProjectChangeSnapshot& changes, const bool succeeded,
+                                    const Asset::ProjectFileSnapshot& models, const std::uint64_t signature) {
+    m_projectFileLastObservedChangeSequence = changes.latestSequence;
+    m_projectFileLastRefreshSucceeded = succeeded;
+    m_projectFileSnapshotInitialized = true;
+    m_projectFileRefreshAttemptedForRescan = !succeeded && changes.rescanRequired;
+    if (!succeeded) return;
+    auto& watcher = m_services->GetProjectChangeWatcher();
+    watcher.AcknowledgeThrough(changes.latestSequence);
+    if (changes.rescanRequired) watcher.AcknowledgeRescan();
+    for (const auto& pending : m_stabilizingExternalFiles) m_lastObservedContentTree.erase(pending.first);
+    const bool changed = !m_hasContentSnapshotSignature || signature != m_lastContentSnapshotSignature;
+    m_lastContentSnapshotSignature = signature;
+    m_hasContentSnapshotSignature = true;
+    if (changed) {
+        ClearTextureThumbnailCache();
+        ClearMeshThumbnailCache();
+        ClearMaterialThumbnailCache();
+    }
+    QueueModelAutoImports(models);
 }
 
 } // namespace AE::Editor

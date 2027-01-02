@@ -166,7 +166,7 @@ AssetThumbnail::AssetThumbnail(Editor& editor, const Kind kind, const float side
 }
 
 void AssetThumbnail::setAsset(const std::filesystem::path& absolute) {
-    const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
     const std::filesystem::path relative = ResolveContentRelativePath(absolute, root);
     const bool has = !relative.empty();
     if (relative != m_relative || has != m_hasAsset) {
@@ -174,8 +174,8 @@ void AssetThumbnail::setAsset(const std::filesystem::path& absolute) {
         m_hasAsset = has;
         m_typeLabel.clear();
         if(has) {
-            const auto snapshot=m_editor.m_services->GetProjectFileIndex().GetSnapshot();
-            for(const auto& entry:snapshot.entries) if(entry.relativePath==relative) {
+            const auto snapshot=m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+            for(const auto& entry:snapshot->entries) if(entry.relativePath==relative) {
                 m_typeLabel=Editor::GetAssetTableItemTypeLabel(m_editor.GetAssetTableEntryType(entry));break;
             }
         }

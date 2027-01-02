@@ -438,7 +438,8 @@ std::vector<std::filesystem::path> Editor::CollectAnimationClipsInFolder(
     if (m_services == nullptr) {
         return {};
     }
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::string targetFolder = NormalizeRelativeFolderKey(relativeFolder);
     std::vector<std::filesystem::path> clips;
 
@@ -486,7 +487,8 @@ std::optional<std::filesystem::path> Editor::CreateAnimationLibraryFromFolder(
         return std::nullopt;
     }
 
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::string normalizedFolder = NormalizeRelativeFolderKey(relativeFolder);
     const std::filesystem::path folderAbs =
         normalizedFolder.empty() ? snapshot.contentRoot : (snapshot.contentRoot / relativeFolder);

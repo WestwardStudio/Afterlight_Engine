@@ -340,7 +340,7 @@ prism::Ref<prism::Widget> EditorAnimationLibraryWindow::Build() {
     m_grid->onContext = [this](const std::size_t entry, const prism::Vec2 at) { ShowEntryMenu(entry, at); };
     m_grid->onReorder = [this](const std::size_t from, const std::size_t to) { Move(from, to); };
     m_grid->onDropped = [this](const std::string& relative) {
-        AddClips({m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / relative});
+        AddClips({m_editor.m_services->GetProjectFileIndex().GetContentRoot() / relative});
     };
     m_scroll = prism::make<prism::ScrollBox>();
     m_scroll->setContent(m_grid);
@@ -385,7 +385,7 @@ prism::Ref<prism::Widget> EditorAnimationLibraryWindow::BuildTitleBar() {
         items.push_back(prism::MenuItem::Item("Show in Asset Table", [this] {
             std::error_code error;
             const std::filesystem::path relative =
-                std::filesystem::relative(m_openPath, m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot, error);
+                std::filesystem::relative(m_openPath, m_editor.m_services->GetProjectFileIndex().GetContentRoot(), error);
             if (!error) {
                 m_editor.m_assetTableDirectory = relative.parent_path();
             }
@@ -459,7 +459,7 @@ std::filesystem::path EditorAnimationLibraryWindow::ClipPath(const std::size_t e
     if (!path.empty() && path.is_relative()) {
         std::error_code error;
         if (!std::filesystem::exists(path, error)) {
-            path = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot.parent_path() / path;
+            path = m_editor.m_services->GetProjectFileIndex().GetContentRoot().parent_path() / path;
         }
     }
     return path;
@@ -717,7 +717,7 @@ void EditorAnimationLibraryWindow::ShowEntryMenu(const std::size_t entry, const 
     items.push_back(prism::MenuItem::Item("Show Clip in Asset Table", [this, entry] {
         std::error_code error;
         const std::filesystem::path relative =
-            std::filesystem::relative(ClipPath(entry), m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot, error);
+            std::filesystem::relative(ClipPath(entry), m_editor.m_services->GetProjectFileIndex().GetContentRoot(), error);
         if (!error) {
             m_editor.m_assetTableDirectory = relative.parent_path();
         }

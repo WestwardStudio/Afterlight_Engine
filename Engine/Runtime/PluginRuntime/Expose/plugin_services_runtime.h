@@ -4,6 +4,7 @@
 
 #include "plugin_service_registry.h"
 #include "ae_virtualinput.h"
+#include "ae_graph.h"
 
 #include <cstdint>
 
@@ -34,6 +35,11 @@ void UnregisterRuntimePluginServices(Plugins::PluginServiceRegistry& registry);
 /// Main-thread only. The returned view is borrowed until plugin unload; do not retain it.
 [[nodiscard]] const AeVirtualInputProfile* ActiveVirtualInputProfile() noexcept;
 [[nodiscard]] std::uint64_t VirtualInputProfileRevision() noexcept;
+
+/// Binds the editor-only authoring callback. The owner must outlive the binding.
+using GraphAuthorCallback = AeResult (*)(void*, const AeGraphAuthorRequest&, std::uint64_t*);
+void BindGraphAuthoring(void* owner, GraphAuthorCallback callback);
+void UnbindGraphAuthoring(const void* owner);
 
 /// Says which project `ae.project.v1` answers for (the engine's file index and asset database; both must outlive every
 /// plugin). File enumeration primes an uninitialized index when no editor has refreshed it yet.

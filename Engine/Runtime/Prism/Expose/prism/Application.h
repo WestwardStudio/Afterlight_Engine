@@ -134,6 +134,7 @@ public:
   // True while the keyboard is what moved focus (Tab, arrows, Space ...): a focus ring is drawn then, and not after a
   // click, so pressing a button with the mouse does not leave a ring on it.
   bool focusVisible() const { return m_focusVisible; }
+  Widget* mouseCapture() const { return m_capture.lock().get(); }
   void captureMouse(Widget* w);
   void releaseMouse();
   void onWidgetHidden(const Widget* w);

@@ -76,7 +76,7 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
                            const std::string_view modelStem, FbxTextureSource& source,
                            const std::string& materialStem, const std::string_view materialName,
                            const std::string_view slotName, const TextureImportSettings& settings,
-                           IAssetDatabase& assetDatabase, AssetGuid& slot) {
+                           IAssetDatabase& assetDatabase, AssetGuid& slot, bool requireSource = false) {
     const auto base = materialStem + "_" + std::string{slotName};
     auto texturePath = destinationPath.parent_path() / (base + ".atext");
     const auto legacy = destinationPath.parent_path() / (base + ".asset");
@@ -120,9 +120,9 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
 
     // Fall back to a `.asset` this project already holds, matched by stem. This is the path a
     // texture imported by hand through a material slot takes.
-    slot = Detail::ResolveImportedSiblingTextureGuid(destinationPath, source.file, assetDatabase);
-    if (slot != kInvalidAssetGuid) {
-        return;
+    if (!requireSource) {
+        slot = Detail::ResolveImportedSiblingTextureGuid(destinationPath, source.file, assetDatabase);
+        if (slot != kInvalidAssetGuid) return;
     }
     if (source.procedural) {
         AE_WARNING("FbxImporter: material \"{}\" uses a layered/procedural/unnamed texture for its {} map that "
@@ -147,9 +147,11 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
     }
 
     std::uint32_t maxTextureResolution = 2048U;
+    bool requireCompleteDependencies = false;
     if (const auto* const modelSettings = dynamic_cast<const ModelImportSettings*>(&settings);
         modelSettings != nullptr) {
         maxTextureResolution = modelSettings->maxEmbeddedTextureResolution;
+        requireCompleteDependencies = modelSettings->requireCompleteDependencies;
     }
     const TextureImportSettings colorSettings = ColorSlotSettings(maxTextureResolution);
     const TextureImportSettings normalSettings = NormalSlotSettings(maxTextureResolution);
@@ -202,14 +204,24 @@ void PublishTextureSlot(const std::filesystem::path& destinationPath, const std:
         // path and therefore the same GUID.
         const std::string stem = Detail::MakeMaterialFileStem(modelStem, source.name, materialIndex, "material", usedStems);
         MaterialAsset material = source.material;
+        const auto required = [](const FbxTextureSource& map) { return map.HasImage() || !map.file.empty() || map.procedural || !map.embeddedName.empty(); };
+        const bool albedoRequired = required(source.albedo), normalRequired = required(source.normal),
+                   emissiveRequired = required(source.emissive), aoRequired = required(source.ambientOcclusion);
         PublishTextureSlot(destinationPath, sourceDirectory, sourceStem, source.albedo, stem,
-                              source.name, "albedo", colorSettings, assetDatabase, material.albedoTexture);
+                              source.name, "albedo", colorSettings, assetDatabase, material.albedoTexture, requireCompleteDependencies);
         PublishTextureSlot(destinationPath, sourceDirectory, sourceStem, source.normal, stem,
-                              source.name, "normal", normalSettings, assetDatabase, material.normalTexture);
+                              source.name, "normal", normalSettings, assetDatabase, material.normalTexture, requireCompleteDependencies);
         PublishTextureSlot(destinationPath, sourceDirectory, sourceStem, source.emissive, stem,
-                              source.name, "emissive", colorSettings, assetDatabase, material.emissiveTexture);
+                              source.name, "emissive", colorSettings, assetDatabase, material.emissiveTexture, requireCompleteDependencies);
         PublishTextureSlot(destinationPath, sourceDirectory, sourceStem, source.ambientOcclusion, stem,
-                              source.name, "ambientOcclusion", dataSettings, assetDatabase, material.aoTexture);
+                              source.name, "ambientOcclusion", dataSettings, assetDatabase, material.aoTexture, requireCompleteDependencies);
+        if (requireCompleteDependencies && ((albedoRequired && material.albedoTexture == kInvalidAssetGuid) ||
+            (normalRequired && material.normalTexture == kInvalidAssetGuid) ||
+            (emissiveRequired && material.emissiveTexture == kInvalidAssetGuid) ||
+            (aoRequired && material.aoTexture == kInvalidAssetGuid))) {
+            AE_WARNING("FbxImporter: native-only import refused an unresolved texture for {}", stem);
+            return false;
+        }
         const std::filesystem::path materialPath = directory / (stem + (".astd"));
         if (!Detail::PublishAssetAtomically(materialPath, kFbxImporterName, kFbxTemporarySuffix,
                                                [&material](const std::filesystem::path& temporaryPath) {

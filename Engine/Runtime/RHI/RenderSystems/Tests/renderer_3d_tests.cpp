@@ -6,6 +6,7 @@
 #include "Support/test_scratch.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -3285,6 +3286,173 @@ TEST_F(Renderer3DTest, RenderFrame_MaterialWithAlbedoTexture_UploadsAndBindsReal
     EXPECT_EQ(renderDevice.GetLiveResourceCount(), liveResourcesAfterFirstFrame);
 }
 
+TEST_F(Renderer3DTest, DormantStaticMeshBuffersRetireAndReuploadWithoutAgingRepeatedViews) {
+    const auto camera = MakeCameraEntity();
+    const auto mesh = assetDatabase.Register("dormant_static_mesh.amodel");
+    const auto material = assetDatabase.Register("dormant_static_material.astd");
+    const auto entity = MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->SetMeshCacheRetention(true, 2U);
+    const auto drawnBuffers = [&] {
+        BufferHandle vertex{}, index{};
+        std::pair<BufferHandle, BufferHandle> result{};
+        for (const auto& command : renderDevice.GetLastSubmittedCommands()) {
+            if (const auto* vb = std::get_if<BindVertexBufferCommand>(&command)) vertex = vb->buffer;
+            else if (const auto* ib = std::get_if<BindIndexBufferCommand>(&command)) index = ib->buffer;
+            else if (const auto* draw = std::get_if<DrawIndexedCommand>(&command); draw && draw->indexCount == 3U)
+                result = {vertex, index};
+        }
+        return result;
+    };
+    renderer3D->RenderFrame(entityManager, camera);
+    const auto [oldVertex, oldIndex] = drawnBuffers();
+    ASSERT_NE(oldVertex, kInvalidBufferHandle);
+    ASSERT_NE(oldIndex, kInvalidBufferHandle);
+    BufferDesc desc{};
+    ASSERT_EQ(renderDevice.GetBufferDesc(oldVertex, desc), RenderOperationResult::Success);
+    ASSERT_EQ(renderDevice.GetBufferDesc(oldIndex, desc), RenderOperationResult::Success);
+    entityManager.DestroyEntity(entity);
+    for (int i = 0; i < 10; ++i) renderer3D->RenderFrame(entityManager, camera);
+    EXPECT_EQ(renderDevice.GetBufferDesc(oldVertex, desc), RenderOperationResult::Success);
+    EXPECT_EQ(renderDevice.GetBufferDesc(oldIndex, desc), RenderOperationResult::Success);
+    for (int i = 0; i < 5; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, camera);
+    }
+    EXPECT_NE(renderDevice.GetBufferDesc(oldVertex, desc), RenderOperationResult::Success);
+    EXPECT_NE(renderDevice.GetBufferDesc(oldIndex, desc), RenderOperationResult::Success);
+    MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->RenderFrame(entityManager, camera);
+    const auto [newVertex, newIndex] = drawnBuffers();
+    ASSERT_NE(newVertex, oldVertex);
+    ASSERT_NE(newIndex, oldIndex);
+    for (int i = 0; i < 6; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, camera);
+        EXPECT_EQ(renderDevice.GetBufferDesc(newVertex, desc), RenderOperationResult::Success);
+        EXPECT_EQ(renderDevice.GetBufferDesc(newIndex, desc), RenderOperationResult::Success);
+        EXPECT_EQ(renderer3D->GetLastFrameDiagnostics().dormantMeshCacheEvictions, 0U);
+    }
+}
+
+TEST_F(Renderer3DTest, TextureCoverageSampleDoesNotReallocateOrRunForEveryView) {
+    const auto camera = MakeCameraEntity();
+    const auto mesh = assetDatabase.Register("coverage_mesh.amodel");
+    const auto material = assetDatabase.Register("coverage_material.astd");
+    const auto texture = assetDatabase.Register("coverage_texture.atext");
+    UseAlbedoTextureInMaterial(texture);
+    MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, mesh, material);
+    MakeMeshEntity(Math::Vector3{1.0F, 0.0F, -20.0F}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    WaitUntilTextureReady(texture);
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->SetTextureCacheRetention(true, 600U);
+    // Warm the real upload first. At least one sample occurs in a 31-present window,
+    // independent of when PrimeMaterialProgram first uploaded the texture.
+    std::size_t samples = 0U;
+    for (int i = 0; i < 31; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, camera);
+        const auto diagnostics = renderer3D->GetLastFrameDiagnostics();
+        samples += diagnostics.residencyCoverageSamples;
+        EXPECT_LE(diagnostics.residencyCoverageSamples, 1U); // both objects share the same GUID
+        EXPECT_EQ(diagnostics.residencyMipUpdates, 0U);
+        renderer3D->RenderFrame(entityManager, camera);
+        EXPECT_EQ(renderer3D->GetLastFrameDiagnostics().residencyCoverageSamples, 0U);
+    }
+    EXPECT_GE(samples, 1U);
+    EXPECT_LE(samples, 2U);
+}
+
+TEST_F(Renderer3DTest, AbandonedAsyncTextureReleasesPayloadAndReopens) {
+    const auto camera = MakeCameraEntity();
+    const auto mesh = assetDatabase.Register("async.amodel");
+    const auto material = assetDatabase.Register("async.astd");
+    const auto texture = assetDatabase.Register("async.atext");
+    UseAlbedoTextureInMaterial(texture);
+    auto release = std::make_shared<std::atomic_bool>(false);
+    assetManager.RegisterLoader<Asset::TextureAsset>([release](const auto&, Asset::TextureAsset& image) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!release->load() && std::chrono::steady_clock::now() < end) std::this_thread::yield();
+        image.width = image.height = 1024U;
+        image.pixels.resize(4194304U);
+        return true;
+    }, [](const auto& image) { return image.pixels.capacity(); });
+    renderer3D->SetTextureCacheRetention(true, 2U);
+    const auto entity = MakeMeshEntity(Math::Vector3{0, 0, -10}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    renderer3D->RenderFrame(entityManager, camera);
+    EXPECT_EQ(assetManager.GetLoadState(texture), Asset::AssetLoadState::Loading);
+    entityManager.DestroyEntity(entity);
+    release->store(true);
+    WaitUntilTextureReady(texture);
+    for (int i = 0; i < 4; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, camera);
+        assetManager.CollectGarbage();
+    }
+    EXPECT_EQ(assetManager.GetLoadState(texture), Asset::AssetLoadState::NotLoaded);
+    EXPECT_EQ(assetManager.GetResidentBytes(), 0U);
+    MakeMeshEntity(Math::Vector3{0, 0, -10}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    WaitUntilTextureReady(texture);
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->RenderFrame(entityManager, camera);
+    const auto live = renderDevice.GetLiveTextureDescs();
+    EXPECT_TRUE(std::any_of(live.begin(), live.end(), [](const auto& d) {
+        return d.width == 1024 && d.height == 1024;
+    }));
+}
+
+TEST_F(Renderer3DTest, DormantTextureCacheReclaimsActualUploadAndRecoversOnReuse) {
+    const auto camera = MakeCameraEntity();
+    const auto mesh = assetDatabase.Register("renderer3d_dormant_mesh.amodel");
+    const auto material = assetDatabase.Register("renderer3d_dormant_material.astd");
+    const auto texture = assetDatabase.Register("renderer3d_dormant_texture.atext");
+    UseAlbedoTextureInMaterial(texture);
+    assetManager.RegisterLoader<Asset::TextureAsset>([](const auto&, Asset::TextureAsset& image) {
+        image.width = 17U;
+        image.height = 13U;
+        image.format = Asset::TextureAssetFormat::RGBA8Unorm;
+        image.pixels.assign(17U * 13U * 4U, std::byte{0x7f});
+        return true;
+    });
+    const auto entity = MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    WaitUntilTextureReady(texture);
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->SetTextureCacheRetention(true, 2U);
+    const auto live = [&] {
+        const auto descs = renderDevice.GetLiveTextureDescs();
+        return std::count_if(descs.begin(), descs.end(), [](const auto& desc) { return desc.width == 17U && desc.height == 13U; });
+    };
+    renderer3D->RenderFrame(entityManager, camera);
+    ASSERT_EQ(live(), 1);
+    // Multiple views in one present do not age the resource.
+    entityManager.DestroyEntity(entity);
+    for (int i = 0; i < 10; ++i) renderer3D->RenderFrame(entityManager, camera);
+    EXPECT_EQ(live(), 1);
+    for (int i = 0; i < 5; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, camera);
+    }
+    EXPECT_EQ(live(), 0);
+    MakeMeshEntity(Math::Vector3{0.0F, 0.0F, -10.0F}, mesh, material);
+    WaitUntilAssetsReady(mesh, material);
+    WaitUntilTextureReady(texture);
+    PrimeMaterialProgram(*renderer3D, camera);
+    renderer3D->RenderFrame(entityManager, camera);
+    EXPECT_EQ(live(), 1);
+    for (int i = 0; i < 5; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, camera);
+        EXPECT_EQ(live(), 1) << "active material's upload must stay resident";
+    }
+}
+
 TEST_F(Renderer3DTest, RenderFrame_SrgbAlbedoMetadataReachesRhiDescriptor) {
     const Scene::Entity cameraEntity = MakeCameraEntity();
     const Asset::AssetGuid meshGuid = assetDatabase.Register("renderer3d_tests_srgb_mesh.aemodel");
@@ -5032,10 +5200,14 @@ TEST_F(Renderer3DTest, RenderFrame_ASkinnedMeshUnderASkeletonIsDrawnInTheSkeleto
     entityManager.AddComponent<Scene::MeshComponent>(meshEntity, Scene::MeshComponent{meshGuid, Asset::kInvalidAssetGuid});
     sceneGraph.Update(entityManager);
     Asset::AssetHandle<Asset::MeshAsset> meshHandle = assetManager.Load<Asset::MeshAsset>(meshGuid, assetDatabase);
-    for (int iteration = 0; iteration < kMaxPollIterations && !meshHandle.IsReady(); ++iteration) {
-        std::this_thread::yield();
+    // A fixed yield count depends on CPU scheduling and can expire before a worker gets
+    // its first timeslice under concurrent compilation. Keep a real, bounded deadline.
+    const auto loadDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!meshHandle.IsReady() && !meshHandle.HasFailed() &&
+           std::chrono::steady_clock::now() < loadDeadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    ASSERT_TRUE(meshHandle.IsReady());
+    ASSERT_TRUE(meshHandle.IsReady()) << "skin mesh failed to load within five seconds";
 
     // The vertex buffer bound for the last indexed draw of three indices, read back.
     const auto drawnVertices = [this]() {
@@ -5074,11 +5246,38 @@ TEST_F(Renderer3DTest, RenderFrame_ASkinnedMeshUnderASkeletonIsDrawnInTheSkeleto
     EXPECT_NEAR(vertices[0].position.y, 2.0F, 1e-5F);
     EXPECT_NEAR(vertices[2].position.y, 3.0F, 1e-5F);
 
+    // Dormant-cache cleanup must preserve the shared index buffer throughout active poses.
+    BufferHandle sharedIndex{};
+    BufferHandle boundIndex{};
+    for (const auto& command : renderDevice.GetLastSubmittedCommands()) {
+        if (const auto* binding = std::get_if<BindIndexBufferCommand>(&command)) boundIndex = binding->buffer;
+        else if (const auto* draw = std::get_if<DrawIndexedCommand>(&command); draw && draw->indexCount == 3U)
+            sharedIndex = boundIndex;
+    }
+    ASSERT_NE(sharedIndex, kInvalidBufferHandle);
+    renderer3D->SetMeshCacheRetention(true, 2U);
+    BufferDesc sharedDesc{};
+    for (int i = 0; i < 6; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, cameraEntity);
+        EXPECT_EQ(renderDevice.GetBufferDesc(sharedIndex, sharedDesc), RenderOperationResult::Success);
+        EXPECT_EQ(renderer3D->GetLastFrameDiagnostics().skinnedMeshesDrawn, 1U);
+        vertices = drawnVertices();
+        ASSERT_EQ(vertices.size(), 3U);
+        EXPECT_NEAR(vertices[2].position.y, 3.0F, 1e-5F);
+    }
+
     // Without its skeleton the mesh is drawn in bind pose from the shared buffer.
     sceneGraph.SetParent(entityManager, meshEntity, Scene::kInvalidEntity);
     sceneGraph.Update(entityManager);
     renderer3D->RenderFrame(entityManager, cameraEntity);
     EXPECT_EQ(renderer3D->GetLastFrameDiagnostics().skinnedMeshesDrawn, 0U);
+    entityManager.DestroyEntity(meshEntity);
+    for (int i = 0; i < 6; ++i) {
+        renderDevice.Present();
+        renderer3D->RenderFrame(entityManager, cameraEntity);
+    }
+    EXPECT_NE(renderDevice.GetBufferDesc(sharedIndex, sharedDesc), RenderOperationResult::Success);
 }
 
 TEST_F(Renderer3DTest, RenderFrame_AJointTheSkeletonDoesNotNameStaysAtItsRestPoseInsteadOfLeavingTheModel) {

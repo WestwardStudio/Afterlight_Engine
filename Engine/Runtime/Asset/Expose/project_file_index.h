@@ -24,12 +24,16 @@ public:
 
     bool Refresh(const IAssetDatabase& assetDatabase) override;
     [[nodiscard]] ProjectFileSnapshot GetSnapshot() const override;
+    [[nodiscard]] std::shared_ptr<const ProjectFileCatalogue> GetSharedSnapshot() const override;
     [[nodiscard]] std::filesystem::path GetContentRoot() const override;
     [[nodiscard]] std::uint64_t GetRefreshGeneration() const override;
 
+    std::shared_ptr<ProjectFileRefresh> PrepareRefresh(const IAssetDatabase& database) override;
+
 private:
     struct Impl;
-    std::unique_ptr<Impl> m_impl;
+    struct Pending;
+    std::shared_ptr<Impl> m_impl;
 };
 
 } // namespace AE::Asset
