@@ -28,6 +28,10 @@
 #include "Support/test_scratch.h"
 
 #include "editor_icon_set.h"
+#include "editor_asset_table.h"
+#include "editor_tile_grid.h"
+#include "prism/Containers.h"
+#include "prism/DrawList.h"
 #include "editor_host.h"
 #include "editor_vfx_editor.h"
 #include "prism/Application.h"
@@ -40,6 +44,7 @@
 #include "animation_library_asset.h"
 #include "material_asset.h"
 #include "mesh_asset.h"
+#include "native_source_import.h"
 #include "model_animations.h"
 #include "skeleton_asset.h"
 #include "texture_asset.h"
@@ -183,6 +188,13 @@ struct EditorAccess final {
     [[nodiscard]] static bool BindSelectedSkeletonSource(Editor& editor, const std::filesystem::path& source) {
         return editor.BindSelectedSkeletonSource(source);
     }
+    [[nodiscard]] static bool RequestBindSelectedSkeletonSource(Editor& editor, const std::filesystem::path& source) {
+        return editor.RequestBindSelectedSkeletonSource(source);
+    }
+    [[nodiscard]] static Asset::AssetGuid PublishModelSource(Editor& editor, const std::filesystem::path& source,
+                                                            const std::filesystem::path& destination) {
+        return editor.PublishModelSource(source, destination);
+    }
     [[nodiscard]] static bool SetSelectedComponentProperty(Editor& editor, const Core::TypeMetadataEntry& entry,
                                                               const Core::TypeMetadataProperty& property,
                                                               const void* value) {
@@ -299,6 +311,28 @@ struct EditorAccess final {
     }
     static void ToggleProjectPathFavorite(Editor& editor, const std::filesystem::path& relativePath) {
         editor.ToggleProjectPathFavorite(relativePath);
+    }
+    static void SetAssetTableDefaultTiles(Editor& editor) {
+        editor.m_assetTableDirectory.clear();
+        editor.m_assetFilter.clear();
+        editor.m_assetTableShelf.clear();
+        editor.m_assetTableTypeFocus = Editor::AssetTableTypeFocus::All;
+        editor.m_assetTableMode = AssetTableMode::Tiles;
+        editor.m_assetTableViewMode = Editor::AssetTableViewMode::SmallTiles;
+        editor.m_contentSortKey = ContentSortKey::Name;
+        editor.m_contentSortAscending = true;
+    }
+    static void BumpAssetTablePreviewGenerations(Editor& editor) {
+        ++editor.m_materialThumbnailGeneration;
+        ++editor.m_meshThumbnailGeneration;
+        ++editor.m_animationIconGeneration;
+        ++editor.m_textureThumbnailRevision;
+    }
+    static std::size_t PendingAnimationIconCount(const Editor& editor) {
+        return editor.PendingAnimationIconCount();
+    }
+    static const Editor::AnimationIcon* GetAnimationIcon(Editor& editor, const std::filesystem::path& path) {
+        return editor.GetAnimationIcon(path);
     }
     [[nodiscard]] static std::uintptr_t GetTextureThumbnail(Editor& editor,
                                                                 const std::filesystem::path& relativePath) {
@@ -1055,6 +1089,141 @@ TEST(EditorTest, AssetTableAutoRefresh_RefreshesAfterEngineWatcherSequenceAndAck
 
     engine.Shutdown();
     std::filesystem::remove_all(root);
+}
+
+TEST(EditorTest, AssetTableActualWidget_ThumbCompletionDoesNotRebuildOrInterruptScroll) {
+    const auto scratch = ::AE::Tests::MakeTestCaseDirectory("asset_table_actual_dense_scroll");
+    const auto content = scratch / "Content";
+    ASSERT_TRUE(std::filesystem::create_directories(content));
+    Asset::AnimationClipAsset clip;
+    clip.clipId = "ActualWalk";
+    clip.durationSeconds = 1.0;
+    clip.samples = {Asset::AnimationAssetSample{0.0, Asset::AnimationAssetPose{}},
+                    Asset::AnimationAssetSample{1.0, Asset::AnimationAssetPose{}}};
+    const auto source = content / "Walk_0.acast";
+    ASSERT_TRUE(Asset::SaveAnimationClipAsset(clip, source));
+    for (int i = 1; i < 1800; ++i) {
+        ASSERT_TRUE(std::filesystem::copy_file(source, content / ("Walk_" + std::to_string(i) + ".acast")));
+    }
+    Core::EngineConfig config = MakeEditorTestConfig();
+    config.projectContentRoot = content;
+    config.assetDatabaseFilePath = scratch / "assets.json";
+    config.logFilePath = scratch / "editor.log";
+    Core::EngineCore engine(config);
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    {
+        Editor editor(engine.GetServices(), scratch / "main.aescene");
+        editor.Init();
+        EditorAccess::SetAssetTableDefaultTiles(editor);
+        ASSERT_TRUE(engine.GetServices().GetProjectFileIndex().Refresh(engine.GetServices().GetAssetDatabase()));
+        prism::Application app;
+        ASSERT_TRUE(app.initHosted({1280, 720,
+            (::AE::Tests::RepositoryRoot() / "Engine/Runtime/Prism/assets").string()}));
+        EditorAssetTable table(editor);
+        auto root = table.Build();
+        app.setRoot(root);
+        table.Refresh();
+        app.tick();
+        const auto findGridScroll = [](auto&& self, prism::Widget& widget) -> prism::ScrollView* {
+            if (auto* scroll = dynamic_cast<prism::ScrollView*>(&widget); scroll &&
+                dynamic_cast<TileGrid*>(scroll->content())) return scroll;
+            for (const auto& child : widget.children()) {
+                if (auto* found = self(self, *child)) return found;
+            }
+            return nullptr;
+        };
+        const auto* before = findGridScroll(findGridScroll, *root);
+        ASSERT_NE(before, nullptr);
+        auto* scroll = findGridScroll(findGridScroll, *root);
+        // The actual PRISM browser, not a mock tile model.
+        ASSERT_LT(scroll->content()->children().size(), 160U);
+        // Name-sorted tiles don't need a full-folder stat job.
+        EXPECT_EQ(editor.GetLoadingManager().GetPendingRequestCount(), 0U);
+        for (int frame = 0; frame < 48; ++frame) {
+            app.hostMouseWheel(scroll->rect().center(), {0.0F, -8.0F});
+            app.tick();
+            // Simulate background completions while the wheel is being used.
+            EditorAccess::BumpAssetTablePreviewGenerations(editor);
+            table.Refresh();
+            ASSERT_EQ(findGridScroll(findGridScroll, *root), before);
+            app.tick();
+            ASSERT_LT(scroll->content()->children().size(), 160U);
+            const auto requests = EditorAccess::PendingAnimationIconCount(editor);
+            ASSERT_LE(requests, Editor::kMaxPendingAnimationIcons);
+            const auto& frameList = app.renderToDrawList();
+            EXPECT_GT(frameList.commandCount(), 0U);
+            // Recording a frame must only read already-pinned pixels.
+            EXPECT_EQ(EditorAccess::PendingAnimationIconCount(editor), requests);
+        }
+        EXPECT_GT(scroll->scroll(), 0.0F);
+        scroll->scrollToEnd();
+        app.tick();
+        EXPECT_TRUE(scroll->atBottom());
+        editor.GetLoadingManager().CancelAll();
+        editor.Shutdown();
+    }
+    engine.Shutdown();
+}
+
+TEST(EditorTest, AnimationIconRequestsStayBoundedAndRefreshOnlyThroughWorker) {
+    const auto scratch = ::AE::Tests::MakeTestCaseDirectory("asset_table_animation_icon_queue");
+    const auto content = scratch / "Content";
+    ASSERT_TRUE(std::filesystem::create_directories(content));
+    Asset::AnimationClipAsset clip;
+    clip.clipId = "Walk";
+    clip.durationSeconds = 1.0;
+    clip.samples = {Asset::AnimationAssetSample{0.0, Asset::AnimationAssetPose{}}};
+    const auto path = content / "Walk.acast";
+    ASSERT_TRUE(Asset::SaveAnimationClipAsset(clip, path));
+    Core::EngineConfig config = MakeEditorTestConfig();
+    config.projectContentRoot = content;
+    config.assetDatabaseFilePath = scratch / "assets.json";
+    config.logFilePath = scratch / "editor.log";
+    Core::EngineCore engine(config);
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    {
+        Editor editor(engine.GetServices(), scratch / "main.aescene");
+        editor.Init();
+        ASSERT_TRUE(engine.GetServices().GetProjectFileIndex().Refresh(engine.GetServices().GetAssetDatabase()));
+        EXPECT_EQ(EditorAccess::GetAnimationIcon(editor, path), nullptr);
+        for (int i = 0; i < 36000; ++i) {
+            static_cast<void>(EditorAccess::GetAnimationIcon(editor, content / ("Missing_" + std::to_string(i) + ".acast")));
+        }
+        EXPECT_EQ(EditorAccess::PendingAnimationIconCount(editor), Editor::kMaxPendingAnimationIcons);
+        const auto wait = [&] {
+            for (int attempt = 0; attempt < 1000 && EditorAccess::PendingAnimationIconCount(editor) > 0U; ++attempt) {
+                editor.GetLoadingManager().Update();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            EXPECT_EQ(EditorAccess::PendingAnimationIconCount(editor), 0U);
+        };
+        wait();
+        const auto* loaded = EditorAccess::GetAnimationIcon(editor, path);
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->durationSeconds, 1.0);
+        const auto oldPixels = loaded->sharedPixels;
+        for (int call = 0; call < 100; ++call) {
+            ASSERT_EQ(EditorAccess::GetAnimationIcon(editor, path)->sharedPixels, oldPixels);
+        }
+        EXPECT_EQ(EditorAccess::PendingAnimationIconCount(editor), 0U);
+        // A new index generation requests metadata on the worker and keeps the
+        // old image visible until the verified updated file is ready.
+        const auto oldStamp = std::filesystem::last_write_time(path);
+        clip.durationSeconds = 2.0;
+        ASSERT_TRUE(Asset::SaveAnimationClipAsset(clip, path));
+        std::filesystem::last_write_time(path, oldStamp + std::chrono::seconds(5));
+        ASSERT_TRUE(engine.GetServices().GetProjectFileIndex().Refresh(engine.GetServices().GetAssetDatabase()));
+        ASSERT_EQ(EditorAccess::GetAnimationIcon(editor, path)->sharedPixels, oldPixels);
+        wait();
+        loaded = EditorAccess::GetAnimationIcon(editor, path);
+        ASSERT_NE(loaded, nullptr);
+        EXPECT_EQ(loaded->durationSeconds, 2.0);
+        EXPECT_NE(loaded->sharedPixels, oldPixels);
+        editor.Shutdown();
+    }
+    engine.Shutdown();
 }
 
 TEST(EditorTest, TextureThumbnail_GracefullyReturnsZeroForMissingCorruptOrUnsupportedFormat) {
@@ -6404,6 +6573,101 @@ TEST(EditorTest, Skeleton3D_StartsEmptyAndTakesItsBonesFromARiggedModel) {
     engine.Shutdown();
     std::filesystem::remove_all(root);
     std::filesystem::remove_all("ae_editor_tests_skeleton_derived");
+}
+
+TEST(EditorTest, TypedModelPickAndNativeSkeletonSourcesDoNotRequireCopiedFbx) {
+    const auto scratch = ::AE::Tests::MakeTestCaseDirectory("native_inspector_import");
+    const auto content = scratch / "Content";
+    const auto external = scratch / "Downloads";
+    ASSERT_TRUE(std::filesystem::create_directories(content));
+    ASSERT_TRUE(std::filesystem::create_directories(external));
+    const auto source = external / "mesh.fbx";
+    {
+        std::ofstream f(source, std::ios::binary);
+        f << R"(; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects: {
+    Geometry: 1000, "Geometry::Floor", "Mesh" {
+        Vertices: *12 { a: 0,0,0,100,0,0,100,100,0,0,100,0 }
+        PolygonVertexIndex: *4 { a: 0,1,2,-4 }
+        GeometryVersion: 124
+    }
+    Model: 2000, "Model::Floor", "Mesh" { Version: 232 }
+}
+Connections: {
+    C: "OO",1000,2000
+    C: "OO",2000,0
+}
+)";
+    }
+    const auto sourceBytes = std::filesystem::file_size(source);
+    Core::EngineConfig config = MakeEditorTestConfig();
+    config.projectContentRoot = content;
+    config.projectRootDirectory = scratch;
+    config.assetDatabaseFilePath = scratch / "catalog.json";
+    Core::EngineCore engine(config);
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    {
+        Editor editor(engine.GetServices(), scratch / "main.aescene");
+        editor.Init();
+        editor.Tick();
+        // Same production method used by Inspector Load/Import for external model sources.
+        const auto guid = EditorAccess::PublishModelSource(editor, source, content / "Models");
+        ASSERT_NE(guid, Asset::kInvalidAssetGuid);
+        const auto path = engine.GetServices().GetAssetDatabase().Resolve(guid);
+        EXPECT_EQ(path, content / "Models" / "mesh.amodel");
+        EXPECT_FALSE(std::filesystem::exists(content / "Models" / "mesh.fbx"));
+        EXPECT_EQ(std::filesystem::file_size(source), sourceBytes);
+        Asset::MeshAsset native;
+        ASSERT_TRUE(Asset::LoadMeshAsset(path, native));
+        ASSERT_FALSE(native.vertices.empty());
+
+        // Native skeletal model with its rig embedded, no sibling .arig required.
+        native.joints.push_back({Asset::kInvalidJointParent, Math::Matrix4x4::Identity(), "hips"});
+        native.authoredJointRest.push_back({{0,1,0}, {}, {1,1,1}});
+        native.skinningInfluences.resize(native.vertices.size());
+        for (auto& influence : native.skinningInfluences) influence.weights[0] = 1.0F;
+        const auto hero = content / "Hero.amodel";
+        ASSERT_TRUE(Asset::SaveMeshAsset(native, hero));
+        const auto skeleton = editor.CreateDocumentSceneObject(Scene::Objects::SceneObjectKind::Skeleton3D);
+        ASSERT_NE(skeleton, Scene::kInvalidEntity);
+        ASSERT_TRUE(EditorAccess::BindSelectedSkeletonSource(editor, "Hero.amodel"));
+        auto& entities = engine.GetServices().GetEntityManager();
+        ASSERT_EQ(entities.GetComponent<Scene::Skeleton3DComponent>(skeleton).bones.size(), 1U);
+        EXPECT_EQ(entities.GetComponent<Scene::Skeleton3DComponent>(skeleton).bones[0].name, "hips");
+
+        // Animation-only native ACast can explicitly supply the authored rest skeleton.
+        Asset::AnimationClipAsset clip;
+        clip.clipId = "walk";
+        clip.durationSeconds = 1.0;
+        clip.samples = {{0.0,{}}};
+        clip.rest = {{"literal_root", -1, {0,0,0}, {}, {1,1,1}},
+                     {"literal_hips", 0, {0,1,0}, {}, {1,1,1}}};
+        ASSERT_TRUE(Asset::SaveImportedLooseAnimation(clip, content / "walk.acast"));
+        ASSERT_TRUE(EditorAccess::RequestBindSelectedSkeletonSource(editor, "walk.acast"));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (entities.GetComponent<Scene::Skeleton3DComponent>(skeleton).skeletonAssetPath != "walk.acast" &&
+               std::chrono::steady_clock::now() < deadline) {
+            editor.GetLoadingManager().Update();
+            std::this_thread::yield();
+        }
+        const auto& bound = entities.GetComponent<Scene::Skeleton3DComponent>(skeleton);
+        ASSERT_EQ(bound.skeletonAssetPath, "walk.acast");
+        ASSERT_EQ(bound.bones.size(), 2U);
+        EXPECT_EQ(bound.bones[1].name, "literal_hips");
+        EXPECT_EQ(bound.bones[1].parentIndex, 0);
+        clip.clipId = "no-rest";
+        clip.rest.clear();
+        ASSERT_TRUE(Asset::SaveImportedLooseAnimation(clip, content / "no-rest.acast"));
+        EXPECT_FALSE(EditorAccess::BindSelectedSkeletonSource(editor, "no-rest.acast"));
+        EXPECT_EQ(entities.GetComponent<Scene::Skeleton3DComponent>(skeleton).skeletonAssetPath, "walk.acast");
+        editor.Shutdown();
+    }
+    engine.Shutdown();
 }
 
 TEST(EditorTest, Object3DInspector_IsTransformVisibilityAndTheObjectSection) {

@@ -2244,12 +2244,20 @@ void EngineCore::SyncCharacterControllers(const float fixedDeltaTimeSeconds, Con
                 !report.motion.carriedByPlatform && !report.motion.depenetrated && !report.motion.stepUpUsed &&
                 (!moved.grounded || (report.motion.floorNormal.y >= .99999F &&
                     IsStaticSurface(*m_entityManager, moved.platform))) &&
-                m_entityManager->HasComponent<Scene::PlayerComponent>(entity) &&
                 m_entityManager->HasComponent<Scene::WorldTransformComponent>(entity)) {
+                // ResolveCharacterMotion uses the mutually possessed Pawn, not the old
+                // Player3D marker. A separate Player Controller can drive a Character3D
+                // without that marker; its animation graph must see the same input and
+                // achieved travel. Keep the legacy Player3D idle behavior as well.
+                const Scene::Entity possessor = Scene::FindPawnController(*m_entityManager, entity);
+                const bool playerDriven = m_entityManager->HasComponent<Scene::PlayerComponent>(entity) ||
+                    (possessor != Scene::kInvalidEntity &&
+                     m_entityManager->GetComponent<Scene::ControllerComponent>(possessor).kind ==
+                         Scene::ControllerKind::Player);
                 const auto& t = m_entityManager->GetComponent<Scene::WorldTransformComponent>(entity);
                 auto forward = Math::RotateVector(t.worldRotation, {0,0,-1});
                 forward.y = 0.F;
-                if (Math::LengthSquared(forward) > 1.e-6F) {
+                if (playerDriven && Math::LengthSquared(forward) > 1.e-6F) {
                     forward = Math::Normalize(forward);
                     auto& sample = samples[entity];
                     sample.source = entity;

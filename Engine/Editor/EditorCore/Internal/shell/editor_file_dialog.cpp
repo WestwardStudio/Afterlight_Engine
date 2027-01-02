@@ -704,19 +704,70 @@ void EditorFileDialog::Confirm() {
     if (m_request.quickImport) {
         // A copy in the chosen Content folder, under a name of its own when that one is taken.
         const std::filesystem::path target = ContentRoot() / m_importInto;
-        std::filesystem::create_directories(target, error);
-        const bool alreadyThere = chosen.parent_path() == target;
-        if (!alreadyThere) {
-            const std::filesystem::path copy =
-                Editor::MakeUniqueContentPath(target, chosen.stem().string(), chosen.extension().string());
-            std::filesystem::copy_file(chosen, copy, error);
-            if (error) {
-                if (m_status) {
-                    m_status->setText("Could not copy " + Utf8(chosen.filename()) + ": " + error.message());
-                }
+        const auto extension = Lower(Utf8(chosen.extension()));
+        const bool nativeModel = extension == ".fbx" || extension == ".glb" || extension == ".gltf";
+        if (nativeModel) {
+            // Do not copy fresh raw model sources into Content. A typed picker needs a
+            // mesh path, not the raw source or an animation-only clip. Existing in-Content
+            // authoring sources may still be selected without making another raw copy.
+            std::error_code rootError, sourceError;
+            const auto root = std::filesystem::canonical(ContentRoot(), rootError);
+            const auto original = std::filesystem::canonical(chosen, sourceError);
+            if (rootError || sourceError) {
+                if (m_status) m_status->setText("Could not locate the selected source or project.");
                 return;
             }
-            chosen = copy;
+            const auto relative = original.lexically_relative(root);
+            const bool inContent = !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+            if (!inContent) {
+                if (m_request.quickImportSkeletonSource) {
+                    // A bare animation-only FBX has no mesh but may carry valid rest
+                    // bones. Convert it to ACast; require the user to select a take
+                    // when several native clips are produced.
+                    const auto published = Editor::PublishFreshNativeSourceInDirectory(
+                        *m_editor.m_services, chosen, target, false);
+                    if (!published || published->empty()) {
+                        if (m_status) m_status->setText("Native skeleton source import failed; original preserved.");
+                        return;
+                    }
+                    m_editor.RefreshProjectFileIndex();
+                    if (published->size() != 1U) {
+                        // Stay in this picker, now selecting a native ACast rather than
+                        // reimporting it. Never silently select one of several takes.
+                        m_request.quickImport = false;
+                        m_request.extensions = {".acast"};
+                        m_allKinds = false;
+                        GoTo(target);
+                        if (m_fileName) m_fileName->setText("");
+                        if (m_status) m_status->setText("Imported multiple native clips. Choose the ACast whose rest skeleton to use.");
+                        return;
+                    }
+                    chosen = published->front();
+                } else {
+                    const auto guid = m_editor.PublishModelSource(chosen, target);
+                    if (guid == Asset::kInvalidAssetGuid) {
+                        if (m_status) m_status->setText("Native model import failed. Select a valid mesh source or an unused path.");
+                        return;
+                    }
+                    chosen = m_editor.m_services->GetAssetDatabase().Resolve(guid);
+                    if (chosen.empty()) return;
+                }
+            }
+        } else {
+            std::filesystem::create_directories(target, error);
+            const bool alreadyThere = chosen.parent_path() == target;
+            if (!alreadyThere) {
+                const std::filesystem::path copy =
+                    Editor::MakeUniqueContentPath(target, chosen.stem().string(), chosen.extension().string());
+                std::filesystem::copy_file(chosen, copy, error);
+                if (error) {
+                    if (m_status) {
+                        m_status->setText("Could not copy " + Utf8(chosen.filename()) + ": " + error.message());
+                    }
+                    return;
+                }
+                chosen = copy;
+            }
         }
         m_editor.RefreshProjectFileIndex();
     }

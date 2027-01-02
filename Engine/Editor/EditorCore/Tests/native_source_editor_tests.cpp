@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 #include "Support/test_scratch.h"
 #include "animation_clip_asset.h"
+#include "animation_clip_compression.h"
+#include "ae_file_envelope.h"
 #include "engine_core.h"
 #include "editor.h"
 
@@ -86,6 +88,40 @@ Connections:  {
         EXPECT_TRUE(clip.IsSkeletal());
         EXPECT_FALSE(editor.ImportExternalFiles({source}, content)); // refuses to overwrite existing native asset
         EXPECT_EQ(std::filesystem::file_size(source), fixture.size());
+        // Default folder import used to copy all raw files first, bypassing native-only mode.
+        const auto folder = downloads / "Locomotion";
+        ASSERT_TRUE(std::filesystem::create_directories(folder / "Walk"));
+        ASSERT_TRUE(std::filesystem::copy_file(source, folder / "Walk" / "walk.fbx"));
+        ASSERT_TRUE(std::filesystem::copy_file(source, folder / "idle.fbx"));
+        const auto direct = downloads / "run.fbx";
+        ASSERT_TRUE(std::filesystem::copy_file(source, direct));
+        // A folder selected in a mixed batch must not disable direct-file native import either.
+        ASSERT_TRUE(editor.ImportExternalFiles({folder, direct}, content));
+        for (const auto& path : {content / "Locomotion" / "Walk" / "walk.acast",
+                                 content / "Locomotion" / "idle.acast", content / "run.acast"}) {
+            auto raw = path;
+            raw.replace_extension(".fbx");
+            EXPECT_FALSE(std::filesystem::exists(raw));
+            const auto payload = Asset::ReadAeFile(path);
+            ASSERT_TRUE(payload.has_value());
+            EXPECT_TRUE(Asset::IsCookedAnimationPayload(payload->second));
+        }
+        EXPECT_TRUE(std::filesystem::is_regular_file(folder / "Walk" / "walk.fbx"));
+        EXPECT_TRUE(std::filesystem::is_regular_file(folder / "idle.fbx"));
+        EXPECT_TRUE(std::filesystem::is_regular_file(direct));
+
+        // Explicit authoring path still keeps source and generates compact ACast, not JSON.
+        const auto keep = downloads / "Keep";
+        ASSERT_TRUE(std::filesystem::create_directories(keep));
+        ASSERT_TRUE(std::filesystem::copy_file(source, keep / "keep.fbx"));
+        ASSERT_TRUE(editor.ImportExternalFiles({keep}, content, false, true));
+        const auto keptRaw = content / "Keep" / "keep.fbx";
+        ASSERT_TRUE(std::filesystem::is_regular_file(keptRaw));
+        static_cast<void>(editor.ImportModelAnimations(keptRaw));
+        const auto keptNative = content / "Keep" / "keep.acast";
+        const auto keptPayload = Asset::ReadAeFile(keptNative);
+        ASSERT_TRUE(keptPayload.has_value());
+        EXPECT_TRUE(Asset::IsCookedAnimationPayload(keptPayload->second));
         editor.Shutdown();
     }
     engine.Shutdown();

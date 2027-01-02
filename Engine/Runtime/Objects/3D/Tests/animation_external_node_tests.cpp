@@ -412,36 +412,45 @@ TEST_F(AnimationExternalNodeTest, StopKeepsTheDisplayedHeadingThroughIdleWithout
         if (step == 4) return AnimationExternalPlayback{Asset::AssetGuid{8U},.3,1.F,false,.1F};
         return std::nullopt;
     });
-    CharacterAnimationMotion motion;
-    motion.grounded = true;
-    motion.forward = {0,0,-1};
-    motion.right = {1,0,0};
-    motion.source = Entity{7,1};
-    AnimationDriverComponent mixer;
-    mixer.processCallback = AnimationProcessCallback::Physics;
-    const auto step = [&](float dt) {
-        motion.seconds = dt;
-        ++motion.sequence;
-        EXPECT_TRUE(StepControllerAnimationGraph(graph,clipFor,dt,skeleton,mixer,motion.source,{},nullptr,&motion,&rigBasis));
-        const auto model = Math::Multiply(skeleton.pose[0].rotation,skeleton.pose[1].rotation);
-        return Math::RotateVector(Math::Multiply(rigBasis,model),{0,1,0});
-    };
-    const auto target = step(.05F);
-    motion.braking = true;
-    for (int i = 0; i < 12; ++i) {
-        const auto actual = step(.05F);
-        EXPECT_NEAR(actual.x,target.x,1e-4F);
-        EXPECT_NEAR(actual.z,target.z,1e-4F);
-        EXPECT_EQ(graph.rootMotionDelta,Math::Vector3{});
+    // Controller-driven locomotion strips root translation with InPlace.
+    // Its visual stop-facing preservation must be identical to Off.
+    for (const auto mode : {AnimationRootMotionMode::Off, AnimationRootMotionMode::InPlace}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        AnimationGraphComponent fresh;
+        fresh.nodes = graph.nodes;
+        graph = std::move(fresh);
+        CharacterAnimationMotion motion;
+        motion.grounded = true;
+        motion.forward = {0,0,-1};
+        motion.right = {1,0,0};
+        motion.source = Entity{7,1};
+        AnimationDriverComponent mixer;
+        mixer.processCallback = AnimationProcessCallback::Physics;
+        mixer.rootMotion = mode;
+        const auto step = [&](float dt) {
+            motion.seconds = dt;
+            ++motion.sequence;
+            EXPECT_TRUE(StepControllerAnimationGraph(graph,clipFor,dt,skeleton,mixer,motion.source,{},nullptr,&motion,&rigBasis));
+            const auto model = Math::Multiply(skeleton.pose[0].rotation,skeleton.pose[1].rotation);
+            return Math::RotateVector(Math::Multiply(rigBasis,model),{0,1,0});
+        };
+        const auto target = step(.05F);
+        motion.braking = true;
+        for (int i = 0; i < 12; ++i) {
+            const auto actual = step(.05F);
+            EXPECT_NEAR(actual.x,target.x,1e-4F);
+            EXPECT_NEAR(actual.z,target.z,1e-4F);
+            EXPECT_EQ(graph.rootMotionDelta,Math::Vector3{});
+        }
+        EXPECT_NEAR(HandHeight(),3.F,1e-5F); // the stop pose did blend in
+        motion.braking = false;
+        const auto firstMove = step(.025F);
+        EXPECT_GT(Math::Dot(firstMove,target),.99F);
+        for (int i = 0; i < 5; ++i) step(.05F);
+        const auto locomotion = step(.05F);
+        EXPECT_NEAR(locomotion.x,0.F,1e-4F);
+        EXPECT_NEAR(locomotion.z,-1.F,1e-4F);
     }
-    EXPECT_NEAR(HandHeight(),3.F,1e-5F); // the stop pose did blend in
-    motion.braking = false;
-    const auto firstMove = step(.025F);
-    EXPECT_GT(Math::Dot(firstMove,target),.99F);
-    for (int i = 0; i < 5; ++i) step(.05F);
-    const auto locomotion = step(.05F);
-    EXPECT_NEAR(locomotion.x,0.F,1e-4F);
-    EXPECT_NEAR(locomotion.z,-1.F,1e-4F);
 }
 
 TEST_F(AnimationExternalNodeTest, RateOnlyHoldsThenAdvancesWithoutSeekingOrRestartingFadeAndEventsAfterIntegration) {

@@ -4,6 +4,8 @@
 // the Pose Search node, which then plays the project's clips by their asset guid.
 
 #include "animation_clip_asset.h"
+#include "animation_clip_compression.h"
+#include "animation_graph.h"
 #include "animation_external_node.h"
 #include "animation_graph_component.h"
 #include "animation_trajectory_link.h"
@@ -39,6 +41,10 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <cstdlib>
+#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -697,9 +703,232 @@ TEST(PoseDriveRuntimeLoading, TheLibraryLoadsTheProjectsBuiltDatabaseForPoseSear
     ASSERT_NE(restored, nullptr);
     EXPECT_TRUE(restored->Step(staleContext).has_value()) << restored->Explain();
 
+    // A copied/built descriptor still has the original internal ID. Never
+    // let file enumeration order silently replace the graph's selected bank.
+    const auto duplicateAsset = root / "Walk Copy.asset";
+    const auto duplicateIndex = root / "Walk Copy.pddb";
+    std::filesystem::copy_file(renamedAsset, duplicateAsset);
+    std::filesystem::copy_file(root / "Walk.pddb", duplicateIndex);
+    ASSERT_TRUE(index.Refresh(database));
+    node.externalParameters = {databaseId, refresh};
+    static_cast<void>(type->Validate(node));
+    node.externalParameters = {databaseId};
+    auto ambiguous = type->Create(node);
+    ASSERT_NE(ambiguous, nullptr);
+    EXPECT_FALSE(ambiguous->Step(staleContext).has_value());
+    EXPECT_NE(ambiguous->Explain().find("not loaded"), std::string::npos);
+    // Deleting the duplicate must recover the uniquely built asset without
+    // changing its serialized ID or asking the user to rebuild the original.
+    std::filesystem::remove(duplicateAsset);
+    std::filesystem::remove(duplicateIndex);
+    ASSERT_TRUE(index.Refresh(database));
+    node.externalParameters = {databaseId, refresh};
+    static_cast<void>(type->Validate(node));
+    node.externalParameters = {databaseId};
+    auto recovered = type->Create(node);
+    ASSERT_NE(recovered, nullptr);
+    EXPECT_TRUE(recovered->Step(staleContext).has_value()) << recovered->Explain();
+
     EXPECT_TRUE(host.Unload("ae.posedrive"));
     PluginRuntime::UnbindProject(&index);
     PluginRuntime::UnregisterRuntimePluginServices(services);
+    std::filesystem::remove_all(root);
+}
+
+
+// Optional real archived-project fixture. The ordinary suite contains no licensed
+// motion data. The supplied folder must contain the actual authored schema.json
+// and 15 native ACast files from the archived GASP traversal play setup.
+TEST(PoseDriveRuntimeLoading, ArchivedCookedBankThroughRealMotionMatchingGraph) {
+    const char* source = std::getenv("POSEDRIVE_ARCHIVED_BANK");
+    if (!source) GTEST_SKIP() << "set POSEDRIVE_ARCHIVED_BANK to the archived clips/schema folder";
+    if (!Native::IsAvailable()) GTEST_SKIP() << "the Rust core is not in this build";
+    const auto origin = std::filesystem::path(source);
+    const auto root = ::AE::Tests::ScratchRoot() / "posedrive_archived_cooked_bank";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "Clips");
+    std::ifstream schemaFile(origin / "schema.json");
+    ASSERT_TRUE(schemaFile);
+    std::string schemaJson((std::istreambuf_iterator<char>(schemaFile)), std::istreambuf_iterator<char>());
+    PoseSchema schema;
+    ASSERT_TRUE(ParsePoseSchema(schemaJson, schema).IsValid());
+
+    Asset::AssetDatabase database;
+    std::map<std::uint64_t, std::filesystem::path> files;
+    std::map<std::uint64_t, Asset::AnimationClipAsset> clips;
+    Asset::AnimationLibraryAsset library;
+    library.libraryId = "ArchivedBank";
+    AssetId idle{}, walk{}, sprint{};
+    std::vector<std::filesystem::path> paths;
+    for (const auto& row : std::filesystem::directory_iterator(origin))
+        if (row.is_regular_file() && row.path().extension() == ".acast") paths.push_back(row.path());
+    std::ranges::sort(paths);
+    ASSERT_EQ(paths.size(), 15U);
+    std::uintmax_t originalBytes = 0, cookedBytes = 0;
+    for (const auto& from : paths) {
+        Asset::AnimationClipAsset editable;
+        ASSERT_TRUE(Asset::LoadAnimationClipAsset(from, editable)) << from;
+        const auto to = root / "Clips" / from.filename();
+        std::vector<std::byte> cooked;
+        ASSERT_TRUE(Asset::SerializeCookedAnimationClipPayload(editable, cooked));
+        ASSERT_TRUE(Asset::WriteAeFile(to, Asset::AssetKind::Animation, cooked));
+        originalBytes += std::filesystem::file_size(from);
+        cookedBytes += std::filesystem::file_size(to);
+        const auto guid = database.Register(to);
+        ASSERT_NE(guid.value, 0U);
+        files[guid.value] = to;
+        library.entries.push_back({guid, from.stem().string()});
+        ASSERT_TRUE(Asset::LoadAnimationClipForPlayback(to, clips[guid.value])) << to;
+        if (from.stem() == "M_Neutral_Stand_Idle_Loop") idle = guid.value;
+        if (from.stem() == "M_Neutral_Walk_Loop_F") walk = guid.value;
+        if (from.stem() == "Forward-Sprint") sprint = guid.value;
+    }
+    ASSERT_TRUE(idle && walk && sprint);
+    EXPECT_LT(cookedBytes, originalBytes);
+    const auto schemaPath = root / "Authored.asset";
+    const auto libraryPath = root / "ArchivedBank.acast";
+    ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(library, libraryPath));
+    const auto libGuid = database.Register(libraryPath);
+    files[libGuid.value] = libraryPath;
+    const DocumentIo io = MakeIo(files);
+    ASSERT_TRUE(io.write(PathToUtf8(schemaPath), kPoseSchemaKind, SerializePoseSchemaAsset(schema)));
+    const auto schemaGuid = database.Register(schemaPath);
+    files[schemaGuid.value] = schemaPath;
+    const auto assetPath = root / "Motion.asset";
+    ASSERT_TRUE(CreateStarterPoseDatabase(io, assetPath));
+    PoseDatabaseDocument document(io);
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetSchemaAsset(schemaGuid.value, schemaPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(libGuid.value, libraryPath).IsOk());
+    for (const auto& entry : library.entries) {
+        const auto g = entry.clip.value;
+        const bool loop = g == idle || g == walk || g == sprint;
+        ASSERT_TRUE(document.SetClipLooping(g, loop));
+        // A mixed library remains one bank; its obstacle-specific takes have
+        // an authored capability and must not interrupt plain floor movement.
+        if (!loop) ASSERT_TRUE(document.SetClipRequirements(g, {"Traversal.Request=1..1"}));
+    }
+    ASSERT_TRUE(document.Save().IsOk());
+    Api::BuildRequest request;
+    ASSERT_TRUE(document.PrepareBuild(request).IsOk());
+    auto job = Api::StartBuild(std::move(request));
+    ASSERT_TRUE(job);
+    job->Wait();
+    Api::BuildReport report;
+    ASSERT_TRUE(job->Finish(report));
+    ASSERT_TRUE(report.ok) << report.message;
+
+    Asset::ProjectFileIndex index(root);
+    Plugins::PluginServiceRegistry services;
+    ASSERT_TRUE(PluginRuntime::RegisterRuntimePluginServices(services));
+    PluginRuntime::BindProject(&index, &database);
+    struct BoundProject final {
+        Asset::ProjectFileIndex& index;
+        Plugins::PluginServiceRegistry& services;
+        ~BoundProject() {
+            PluginRuntime::UnbindProject(&index);
+            PluginRuntime::UnregisterRuntimePluginServices(services);
+        }
+    } bound{index, services};
+    Plugins::NativePluginRegistry registry;
+    Plugins::NativePluginHost host(registry, &services);
+    auto loaded = host.Load(std::filesystem::path{AE_POSEDRIVE_LIBRARY_PATH});
+    ASSERT_TRUE(loaded.IsLoaded()) << loaded.message;
+
+    Scene::AnimationGraphComponent tree;
+    Scene::AnimationGraphNode output, matching, trajectory;
+    output.id = 1;
+    output.kind = Scene::AnimationGraphNodeKind::Output;
+    output.inputs = {2};
+    ASSERT_TRUE(Scene::InitializeAnimationExternalNode(matching, std::string(kMotionMatchingNodeType)));
+    matching.id = 2;
+    matching.inputs = {3};
+    for (auto& field : matching.externalParameters) if (field.name == "database") field.text = document.Id();
+    ASSERT_TRUE(Scene::InitializeAnimationExternalNode(trajectory, Scene::kAnimationTrajectorySourceType));
+    trajectory.id = 3;
+    tree.nodes = {output, matching, trajectory};
+
+    Scene::Skeleton3DComponent skeleton;
+    for (const auto& rest : clips.at(idle).rest) {
+        Scene::SkeletonBone bone;
+        bone.name = rest.bone;
+        bone.parentIndex = rest.parent;
+        bone.localPosition = rest.position;
+        bone.localRotation = rest.rotation;
+        bone.localScale = rest.scale;
+        skeleton.bones.push_back(bone);
+    }
+    ASSERT_GT(skeleton.bones.size(), 60U);
+    Scene::AnimationDriverComponent mixer;
+    mixer.rootMotion = Scene::AnimationRootMotionMode::InPlace;
+    const Scene::AnimationClipResolver resolve = [&](Asset::AssetGuid g) -> const Asset::AnimationClipAsset* {
+        const auto at = clips.find(g.value);
+        return at == clips.end() ? nullptr : &at->second;
+    };
+    // Manual Entity Editor preview deliberately has no physics source.
+    ASSERT_TRUE(Scene::StepSkeletalAnimationGraphPreview(tree, resolve, 1.F/60.F, skeleton, mixer));
+    ASSERT_EQ(tree.nodeStates[1].externalClip.value, idle);
+    const double previewClock = tree.nodeStates[1].externalTimeSeconds;
+    for (int i = 0; i < 12; ++i)
+        ASSERT_TRUE(Scene::StepSkeletalAnimationGraphPreview(tree, resolve, 1.F/60.F, skeleton, mixer));
+    EXPECT_GT(tree.nodeStates[1].externalTimeSeconds, previewClock);
+    Scene::AnimationGraphComponent freshGame;
+    freshGame.nodes = tree.nodes;
+    tree = std::move(freshGame); // fresh game instance, with same authored graph
+
+    Scene::CharacterAnimationMotion motion;
+    motion.source = Scene::Entity{2, 1};
+    motion.seconds = 1.F / 60.F;
+    motion.grounded = true;
+    motion.forward = {0,0,-1};
+    motion.right = {1,0,0};
+    AE::Math::Quaternion rig{};
+    const Scene::Entity owner{1, 1};
+    std::uint64_t settledFrames = 0, unexpected = 0, stalled = 0, usefulPoseChanges = 0;
+    double lastTime = 0;
+    for (const auto [speed, expected] : std::array<std::pair<float,AssetId>, 5>{
+             std::pair{0.F,idle}, std::pair{2.F,walk}, std::pair{7.F,sprint},
+             std::pair{2.F,walk}, std::pair{0.F,idle}}) {
+        motion.braking = speed == 0.F;
+        motion.actual = motion.desired = {0,0,-speed};
+        motion.travel = motion.actual * motion.seconds;
+        AssetId previous{};
+        for (int frame = 0; frame < 360; ++frame) {
+            ++motion.sequence;
+            motion.position += motion.travel;
+            const auto before = skeleton.pose;
+            ASSERT_TRUE(Scene::StepControllerAnimationGraph(tree, resolve, motion.seconds, skeleton, mixer, owner,
+                        {}, nullptr, &motion, &rig)) << speed << " frame " << frame;
+            ASSERT_EQ(skeleton.pose.size(), skeleton.bones.size());
+            const auto& played = tree.nodeStates[1];
+            if (frame > 90) {
+                ++settledFrames;
+                if (played.externalClip.value != expected) ++unexpected;
+                if (previous == played.externalClip.value) {
+                    if (std::abs(lastTime - played.externalTimeSeconds) < 1.e-8) ++stalled;
+                    if (lastTime > played.externalTimeSeconds &&
+                        lastTime < clips.at(played.externalClip.value).durationSeconds - .05)
+                        ADD_FAILURE() << "same clip was restarted before its loop seam at " << lastTime;
+                }
+                if (!std::ranges::equal(before, skeleton.pose, [](const auto& a, const auto& b) {
+                    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale;
+                })) ++usefulPoseChanges;
+            }
+            previous = played.externalClip.value;
+            lastTime = played.externalTimeSeconds;
+        }
+        EXPECT_EQ(tree.nodeStates[1].externalClip.value, expected) << speed;
+    }
+    EXPECT_EQ(unexpected, 0U);
+    EXPECT_EQ(stalled, 0U);
+    EXPECT_GT(usefulPoseChanges, settledFrames * 9 / 10);
+    RecordProperty("source_bytes", std::to_string(originalBytes));
+    RecordProperty("cooked_bytes", std::to_string(cookedBytes));
+    RecordProperty("settled_frames", std::to_string(settledFrames));
+    RecordProperty("wrong_winners", std::to_string(unexpected));
+    RecordProperty("stalled_clocks", std::to_string(stalled));
+    tree.nodeStates.clear(); // release plugin instance before unload
+    EXPECT_TRUE(host.Unload("ae.posedrive"));
     std::filesystem::remove_all(root);
 }
 

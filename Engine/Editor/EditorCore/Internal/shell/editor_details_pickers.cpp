@@ -296,9 +296,9 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
     const Scene::Entity target = m_editor.GetSelectedEntity();
     const auto onTarget = [this, target](std::function<void()> run) {
         return [this, target, run = std::move(run)] {
-            if (target != Scene::kInvalidEntity && m_editor.GetSelectedEntity() != target &&
-                m_editor.IsDocumentEntity(target)) {
-                m_editor.SelectEntity(target);
+            if (target != Scene::kInvalidEntity) {
+                if (!m_editor.IsDocumentEntity(target)) return; // the captured picker target has gone away
+                if (m_editor.GetSelectedEntity() != target) m_editor.SelectEntity(target);
             }
             run();
         };
@@ -350,6 +350,14 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         }
     }
 
+    // Index refresh already checked every native envelope. Reuse that immutable
+    // generation; opening an asset picker must not hit disk for every candidate.
+    const auto indexedKind = [&snapshot](const Asset::ProjectFileEntry& file) {
+        return file.headerChecked
+            ? Asset::MatchAssetHeader(Asset::NormalizeAssetPathExtension(file.relativePath), file.headerKind)
+            : Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath);
+    };
+
     // Only pickers that list raw images need to find the published texture that replaces one.
     // In particular, opening the Mesh picker must not open every file in Content to look for textures.
     const bool listsImages = std::any_of(spec.listed.begin(), spec.listed.end(), [](const std::string& extension) {
@@ -363,7 +371,7 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
             }
             const std::string extension = Asset::NormalizeAssetPathExtension(file.relativePath);
             if ((extension == "asset" || Asset::ExpectedAssetKindForExtension(extension) == Asset::AssetKind::Texture) &&
-                Asset::ExpectedAssetKindForPath(snapshot.contentRoot / file.relativePath) == Asset::AssetKind::Texture) {
+                indexedKind(file) == Asset::AssetKind::Texture) {
                 published.insert(Utf8Generic(file.relativePath.parent_path() / file.relativePath.stem()));
             }
         }
@@ -380,9 +388,10 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         const std::filesystem::path absolute = snapshot.contentRoot / file.relativePath;
         const bool modelSource = Editor::IsModelSourcePath(file.relativePath);
         // Raw image and model extensions cannot carry a recognized Afterlight envelope.
-        // A remaining typed candidate needs at most one header probe to find its kind.
+        // A remaining typed candidate uses the cached checked header (legacy
+        // snapshot providers without header data retain their previous fallback).
         if (!imageSource && !modelSource && !spec.assetKinds.empty()) {
-            const std::optional<Asset::AssetKind> kind = Asset::ExpectedAssetKindForPath(absolute);
+            const std::optional<Asset::AssetKind> kind = indexedKind(file);
             if ((!kind.has_value() && spec.title == "VFX Asset") ||
                 (kind.has_value() && std::find(spec.assetKinds.begin(), spec.assetKinds.end(), *kind) == spec.assetKinds.end())) {
                 continue;

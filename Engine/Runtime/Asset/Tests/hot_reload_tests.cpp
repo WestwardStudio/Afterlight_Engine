@@ -21,6 +21,10 @@
 #include "asset_manager.h"
 #include "asset_reloaded_event.h"
 #include "blob_asset.h"
+#include "animation_clip_asset.h"
+#include "animation_clip_compression.h"
+#include "model_animations.h"
+#include "mesh_asset.h"
 #include "ae_file_envelope.h"
 #include "log_sink.h"
 #include "logger.h"
@@ -143,6 +147,56 @@ TEST_F(HotReloadTest, Poll_DetectsOnDiskChange_ReloadsAssetAndPublishesEvent) {
     EXPECT_TRUE(contentReloaded);
 
     std::filesystem::remove(path);
+}
+
+TEST_F(HotReloadTest, EmbeddedNativeTakesReloadFromBackingModelAndKeepLogicalIdentity) {
+    const std::filesystem::path model = "embedded_reload.AMODEL";
+    MeshAsset mesh;
+    mesh.vertices = {{{0,0,0}, {0,1,0}, 0,0}, {{1,0,0}, {0,1,0}, 1,0}, {{0,0,1}, {0,1,0}, 0,1}};
+    mesh.indices = {0,1,2};
+    mesh.localBounds = Math::Aabb{{0,0,0}, {1,0,1}};
+    ASSERT_TRUE(SaveMeshAsset(mesh, model));
+    const auto take = [](const char* name, const double duration) {
+        AnimationClipAsset clip;
+        clip.clipId = name;
+        clip.durationSeconds = duration;
+        clip.samples = {{0.0,{}},{duration,{}}};
+        return clip;
+    };
+    ASSERT_TRUE(SaveImportedModelAnimations(model, {take("Walk",1.0), take("Idle",3.0)}, 1));
+    assetManager.RegisterLoader<AnimationClipAsset>(&LoadAnimationClipForPlayback);
+    const auto walkPath = MakeEmbeddedClipPath(model, "Walk");
+    const auto idlePath = MakeEmbeddedClipPath(model, "Idle");
+    const auto guid = assetDatabase.Register(walkPath);
+    const auto handle = assetManager.Load<AnimationClipAsset>(guid, assetDatabase);
+    ASSERT_TRUE(WaitForTerminalState(handle));
+    ASSERT_TRUE(handle.IsReady());
+    ASSERT_NE(handle.TryGet(), nullptr);
+    EXPECT_DOUBLE_EQ(handle.TryGet()->durationSeconds, 1.0);
+    const auto awaitDuration = [&](const double duration) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (std::chrono::steady_clock::now() < deadline) {
+            eventSystem.DispatchQueued();
+            const auto* current = handle.TryGet();
+            if (current && current->durationSeconds == duration) return true;
+            std::this_thread::yield();
+        }
+        return false;
+    };
+    hotReload.Poll(assetManager, assetDatabase, 1.0); // baseline the backing model
+    ASSERT_TRUE(SaveImportedModelAnimations(model, {take("Walk",2.0), take("Idle",3.0)}, 2));
+    std::filesystem::last_write_time(model, std::filesystem::file_time_type::clock::now() + std::chrono::hours(1));
+    hotReload.Poll(assetManager, assetDatabase, 1.0);
+    ASSERT_TRUE(awaitDuration(2.0));
+    EXPECT_EQ(handle.TryGet()->clipId, "Walk");
+    EXPECT_EQ(assetDatabase.Resolve(guid), walkPath);
+    // Same physical model and revision, different logical take through preserved GUID.
+    ASSERT_TRUE(assetDatabase.Relocate(guid, idlePath));
+    hotReload.Poll(assetManager, assetDatabase, 1.0);
+    ASSERT_TRUE(awaitDuration(3.0));
+    EXPECT_EQ(handle.TryGet()->clipId, "Idle");
+    EXPECT_EQ(assetDatabase.Resolve(guid), idlePath);
+    std::filesystem::remove(model);
 }
 
 TEST_F(HotReloadTest, Poll_InvalidDeltaTimes_DoNotMutateAccumulatorOrTriggerReload) {

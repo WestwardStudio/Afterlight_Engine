@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "prism/Menu.h"
 #include "prism/EditorSurface.h"
+#include "menu_row_offsets.h"
+#include "menu_text_measure.h"
 #include <sstream>
 #include <algorithm>
 #include "prism/Application.h"
@@ -19,15 +21,21 @@ public:
   Vec2 measure(Vec2 avail) override {
     const Theme& t = theme();
     const bool compact = isCompact();
-    float lw = 0, sw = 0;
-    for (auto& it : m_items) {
-      if (it.separator) continue;
-      lw = std::max(lw, std::ceil(t.ui->width(it.label)));
-      sw = std::max(sw, std::ceil(t.ui->width(it.shortcut)));
+    // Layout can be invalidated by every window resize. The item labels are
+    // immutable for this popup, so measure them only when its font changes.
+    if (m_measuredFont.lock() != t.ui) {
+      m_labelWidth = m_shortcutWidth = 0.f;
+      detail::MenuTextMeasure measure(*t.ui);
+      for (const auto& it : m_items) {
+        if (it.separator) continue;
+        m_labelWidth = std::max(m_labelWidth, std::ceil(measure.width(it.label)));
+        m_shortcutWidth = std::max(m_shortcutWidth, std::ceil(measure.width(it.shortcut)));
+      }
+      m_measuredFont = t.ui;
     }
     const float iconPad = compact ? 26.f : 30.f;
     const float trailPad = compact ? 24.f : 30.f;
-    float w = iconPad + lw + trailPad + 12.f + (sw > 0 ? 22.f + sw : 0.f);
+    float w = iconPad + m_labelWidth + trailPad + 12.f + (m_shortcutWidth > 0 ? 22.f + m_shortcutWidth : 0.f);
     w = std::max(w, compact ? 200.f : 220.f);
     const Vec2 ws = Application::exists() ? Application::get().windowSize() : avail;
     if (ws.x > 0.f) w = std::min(w, std::max(140.f, ws.x - 16.f));
@@ -49,9 +57,13 @@ public:
     c.pushClip(clip);
     const float iconPad = compact ? 26.f : 30.f;
     const float iconSz = compact ? 14.f : 16.f;
-    for (int i = 0; i < int(m_items.size()); i++) {
-      const MenuItem& it = m_items[size_t(i)];
-      Rect r = rowRect(i);
+    ensureRows();
+    const float origin = m_rect.y + kPadY - m_scroll;
+    const auto [first, last] = m_rows.visible(clip.y - origin, clip.bottom() - origin);
+    for (std::size_t row = first; row < last; ++row) {
+      const int i = static_cast<int>(row);
+      const MenuItem& it = m_items[row];
+      Rect r{m_rect.x + 4, origin + m_rows.top(row), m_rect.w - 8, m_rows.height(row)};
       if (r.bottom() < clip.y || r.y > clip.bottom()) continue;
       if (it.separator) {
         c.fillRect({r.x + 6, std::floor(r.y + r.h * 0.5f), r.w - 12, 1}, t.borderSoft);
@@ -161,31 +173,36 @@ private:
   static bool isCompact() {
     return Application::exists() && Application::get().platform().singleSurface();
   }
-  static float itemHeight(const MenuItem& it) {
-    return it.separator ? kSepH : menuRowH();
+  void ensureRows() const {
+    const float height = menuRowH();
+    if (m_cachedRowHeight == height) return;
+    m_rows.rebuild(m_items.size(), [&](std::size_t i) { return m_items[i].separator ? kSepH : height; });
+    m_cachedRowHeight = height;
   }
   float totalContentHeight() const {
-    float h = kPadY * 2.f;
-    for (const auto& it : m_items) h += itemHeight(it);
-    return h;
+    ensureRows();
+    return kPadY * 2.f + m_rows.total();
   }
   Rect rowRect(int i) const {
-    float y = m_rect.y + kPadY - m_scroll;
-    for (int k = 0; k < i; k++) y += itemHeight(m_items[size_t(k)]);
-    return {m_rect.x + 4, y, m_rect.w - 8, itemHeight(m_items[size_t(i)])};
+    ensureRows();
+    const auto row = static_cast<std::size_t>(i);
+    return {m_rect.x + 4, m_rect.y + kPadY + m_rows.top(row) - m_scroll,
+            m_rect.w - 8, m_rows.height(row)};
   }
   void ensureVisible(int i) {
-    float top = kPadY;
-    for (int k = 0; k < i; k++) top += itemHeight(m_items[size_t(k)]);
-    const float bot = top + itemHeight(m_items[size_t(i)]);
+    ensureRows();
+    const auto row = static_cast<std::size_t>(i);
+    const float top = kPadY + m_rows.top(row);
+    const float bot = top + m_rows.height(row);
     if (top < m_scroll) m_scroll = top;
     if (bot > m_scroll + m_rect.h) m_scroll = bot - m_rect.h;
     m_scroll = std::clamp(m_scroll, 0.f, std::max(0.f, totalContentHeight() - m_rect.h));
   }
   int rowAt(Vec2 p) const {
-    if (!m_rect.deflated(Margin(1.f, kPadY)).contains(p)) return -1;
-    for (int i = 0; i < int(m_items.size()); i++) if (rowRect(i).contains(p)) return i;
-    return -1;
+    if (!m_rect.deflated(Margin(1.f, kPadY)).contains(p) ||
+        p.x < m_rect.x + 4 || p.x >= m_rect.right() - 4) return -1;
+    ensureRows();
+    return m_rows.rowAt(p.y - m_rect.y - kPadY + m_scroll);
   }
   void closeSub() {
     if (m_sub) { auto s = m_sub; m_sub.reset(); Application::get().closePopup(s.get()); }
@@ -233,6 +250,10 @@ private:
   }
 
   std::vector<MenuItem> m_items;
+  mutable detail::MenuRowOffsets m_rows;
+  mutable float m_cachedRowHeight = 0.f;
+  std::weak_ptr<Font> m_measuredFont;
+  float m_labelWidth = 0.f, m_shortcutWidth = 0.f;
   int m_hover = -1, m_subRow = -1;
   Ref<Widget> m_sub;
   bool m_parentMenu = false;

@@ -311,14 +311,40 @@ public:
           m_row(row) {}
 
     prism::Vec2 measure(prism::Vec2) override { return m_desired = constrain(m_size); }
-    // GL readback stays in the regular editor update, never in scroll layout.
-    void LoadVisiblePreview(const Asset::ProjectFileSnapshot& files) {
-        if (m_checked || m_row || m_entryIndex >= files.entries.size()) return;
-        m_checked = true;
-        Pin(m_owner.PreviewFor(files.entries[m_entryIndex], m_type));
+    // Loading/IO and GL readback stay in a bounded regular editor update.
+    // Paint is a pure consumer of pinned pixels; scrolling through a large
+    // animation library must not stat/decode/queue requests in paint.
+    bool LoadVisiblePreview(const Asset::ProjectFileSnapshot& files, std::chrono::steady_clock::time_point now) {
+        if (m_row || m_entryIndex >= files.entries.size() || now < m_nextPreviewCheck) return false;
+        const auto& path = files.entries[m_entryIndex].relativePath;
+        switch (m_type) {
+            case ItemType::Animation:
+                if (const auto* icon = m_owner.m_editor.GetAnimationIcon(files.contentRoot / path)) {
+                    PinPixels(icon->sharedPixels, icon->width, icon->height);
+                }
+                break;
+            case ItemType::Texture: {
+                const auto image = m_owner.m_editor.GetTextureThumbnail(path);
+                PinPixels(image.pixels, image.width, image.height);
+                break;
+            }
+            case ItemType::Material:
+            case ItemType::ParticleSystem:
+            case ItemType::Entity:
+            case ItemType::Prefab:
+            case ItemType::Mesh:
+            case ItemType::Model:
+                Pin(m_owner.PreviewFor(files.entries[m_entryIndex], m_type));
+                break;
+            default:
+                return false;
+        }
+        m_nextPreviewCheck = now + (m_picture || m_sharedPixels ? std::chrono::milliseconds(500)
+                                                              : std::chrono::milliseconds(100));
+        return true;
     }
     void Pin(std::shared_ptr<const Preview> preview) {
-        if (!preview) return;
+        if (!preview || preview == m_picture) return;
         m_picture = std::move(preview);
         m_preview = m_picture->pixels.data();
         m_previewW = m_picture->width;
@@ -326,7 +352,15 @@ public:
         m_previewScale = 1.0F;
         invalidate();
     }
-    void setThumbnailPath(const std::filesystem::path& path) { m_thumbnailPath = path; }
+    void PinPixels(std::shared_ptr<const std::vector<std::uint32_t>> pixels, int width, int height) {
+        if (!pixels || pixels == m_sharedPixels || width <= 0 || height <= 0) return;
+        m_sharedPixels = std::move(pixels);
+        m_preview = m_sharedPixels->data();
+        m_previewW = width;
+        m_previewH = height;
+        m_previewScale = 1.0F;
+        invalidate();
+    }
     void setSelected(const bool selected) {
         if (selected != m_selected) {
             m_selected = selected;
@@ -377,29 +411,6 @@ public:
         record.thumbnailW = m_previewW;
         record.thumbnailH = m_previewH;
         record.thumbnailScale = m_previewScale;
-        if (!m_thumbnailPath.empty()) {
-            const auto clip = c.clip();
-            if (r.x + r.w < clip.x - 1 || r.y + r.h < clip.y - 1 ||
-                r.x > clip.x + clip.w + 1 || r.y > clip.y + clip.h + 1) return;
-            // The editor cache owns the pixels for the duration of painting.
-            // PRISM copies them to the DrawList before this call returns.
-            if (m_type == ItemType::Animation) {
-                if (const auto* icon = m_owner.m_editor.GetAnimationIcon(m_owner.m_contentRoot / m_thumbnailPath)) {
-                    record.thumbnail = icon->sharedPixels->data();
-                    record.thumbnailW = icon->width;
-                    record.thumbnailH = icon->height;
-                    record.thumbnailScale = 1.0F;
-                }
-            } else {
-                const auto image = m_owner.m_editor.GetTextureThumbnail(m_thumbnailPath);
-                if (image.pixels) {
-                    record.thumbnail = image.pixels->data();
-                    record.thumbnailW = image.width;
-                    record.thumbnailH = image.height;
-                    record.thumbnailScale = 1.0F;
-                }
-            }
-        }
         prism::paintAssetTile(c, r, record, m_selected, m_hot);
         if (m_type == ItemType::Blueprint || m_type == ItemType::WidgetBlueprint || m_type == ItemType::LevelBlueprint) {
             // A Blueprint's well is the word, not a glyph.
@@ -460,10 +471,10 @@ private:
     bool m_selected = false;
     bool m_hot = false;
     bool m_pressed = false;
-    bool m_checked = false;
+    std::chrono::steady_clock::time_point m_nextPreviewCheck{};
     std::shared_ptr<const Preview> m_picture;
+    std::shared_ptr<const std::vector<std::uint32_t>> m_sharedPixels;
     prism::Vec2 m_pressPos{0.0F, 0.0F};
-    std::filesystem::path m_thumbnailPath;
     const std::uint32_t* m_preview = nullptr;
     int m_previewW = 0;
     int m_previewH = 0;
@@ -851,9 +862,18 @@ void EditorAssetTable::Refresh() {
     RebuildFavorites();
     RebuildItems();
     if (const auto files = m_tileFiles.lock(); files && !m_tileWidgets.empty()) {
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-        for (const auto& item : m_tileWidgets) {
-            if (auto tile = item.second.lock()) tile->LoadVisiblePreview(*files);
+        std::erase_if(m_tileWidgets, [](const auto& item) { return item.second.expired(); });
+        const auto now = std::chrono::steady_clock::now();
+        const auto until = now + std::chrono::milliseconds(2);
+        // A round-robin bounded pass avoids starving newly scrolled-in tiles
+        // when preceding visible tiles are already waiting for slow IO.
+        std::size_t visited = 0;
+        std::size_t requested = 0;
+        while (visited < m_tileWidgets.size() && requested < 4U) {
+            m_previewCursor %= m_tileWidgets.size();
+            const auto& item = m_tileWidgets[m_previewCursor++];
+            ++visited;
+            if (auto tile = item.second.lock(); tile && tile->LoadVisiblePreview(*files, now)) ++requested;
             if (std::chrono::steady_clock::now() >= until) break;
         }
     }
@@ -1073,28 +1093,10 @@ void EditorAssetTable::RebuildItems() {
     if (!m_itemsHost) {
         return;
     }
-    // Completed decodes only affect paint. Rebuilding tiles would also reset
-    // scroll offsets and interrupt an active drag.
-    if (m_textureRevisionShown != m_editor.m_textureThumbnailRevision) {
-        m_textureRevisionShown = m_editor.m_textureThumbnailRevision;
-        m_itemsHost->invalidate();
-    }
     Asset::IProjectFileIndex& index = m_editor.m_services->GetProjectFileIndex();
-    // The project listing is copied only when the tiles (or the pick) have to change: an unchanged
-    // folder costs a few hashes a frame, not a copy of every file the project has.
+    // Structural changes alone replace the list. Completed thumbnails update
+    // visible widgets in Refresh(), never re-sort or re-layout the whole folder.
     std::uint64_t h = index.GetRefreshGeneration();
-    // Clip icons drawn in the background: the tiles take the new ones a few times a second at most.
-    {
-        const auto now = std::chrono::steady_clock::now();
-        if (m_editor.m_animationIconGeneration != m_iconGenerationShown && now - m_iconGenerationAt > std::chrono::milliseconds(300)) {
-            m_iconGenerationShown = m_editor.m_animationIconGeneration;
-            m_iconGenerationAt = now;
-            m_itemsHost->invalidate();
-        }
-
-    }
-    Hash(h, m_editor.m_materialThumbnailGeneration);
-    Hash(h, m_editor.m_meshThumbnailGeneration);   // a model finishing its import redraws its tile
     Hash(h, m_editor.m_assetTableDirectory.generic_string());
     Hash(h, m_editor.m_assetFilter);
     Hash(h, m_editor.m_assetTableShelf);
@@ -1104,10 +1106,7 @@ void EditorAssetTable::RebuildItems() {
     Hash(h, static_cast<std::uint64_t>(m_editor.m_contentSortKey) * 2U + (m_editor.m_contentSortAscending ? 1U : 0U));
     // The pick is tracked apart: picking an item restyles the shown items instead of rebuilding them
     // (a rebuild would drop the tile being pressed, and with it a drag about to start).
-    std::uint64_t pick = 0;
-    for (const std::string& item : m_editor.m_contentSelection.Items()) {
-        Hash(pick, item);
-    }
+    std::uint64_t pick = m_editor.m_contentSelection.Revision();
     if (m_editor.m_selectedProjectFile.has_value()) {
         Hash(pick, m_editor.m_selectedProjectFile->relativePath.generic_string());
     }
@@ -1139,6 +1138,7 @@ void EditorAssetTable::RebuildItems() {
     const ContentShelf* const shelf =
         m_editor.m_assetTableShelf.empty() ? nullptr : m_editor.m_contentShelves.Find(m_editor.m_assetTableShelf);
     const bool wholeTree = mode == AssetTableMode::Recent || mode == AssetTableMode::Board;
+    const bool needsFileFacts = ContentViewNeedsFileFacts(mode, m_editor.m_contentSortKey);
     std::vector<std::size_t> listed =
         shelf != nullptr ? ListContentShelf(snapshot.entries, *shelf, m_editor.m_assetFilter)
         : wholeTree      ? ListContentTree(snapshot.entries, directory, m_editor.m_assetFilter)
@@ -1164,6 +1164,9 @@ void EditorAssetTable::RebuildItems() {
         return std::ranges::binary_search(clipStems, stem) || (take != clipStems.end() && take->starts_with(stem + "_"));
     };
     std::vector<std::size_t> candidates;
+    std::vector<ItemType> candidateTypes;
+    candidates.reserve(listed.size());
+    candidateTypes.reserve(listed.size());
     for (const std::size_t i : listed) {
         const ItemType type = m_editor.GetAssetTableEntryType(snapshot.entries[i]);
         // An image's import settings (<image>.aeimport) belong to the image, not beside it as a file.
@@ -1175,8 +1178,9 @@ void EditorAssetTable::RebuildItems() {
             hasImportedClips(snapshot.entries[i].relativePath)) {
             continue;
         }
-        if (m_editor.DoesAssetTableEntryMatchFocus(snapshot.entries[i])) {
+        if (m_editor.DoesAssetTableEntryMatchFocus(snapshot.entries[i], type)) {
             candidates.push_back(i);
+            candidateTypes.push_back(type);
         }
     }
     // File size and modification-time queries can block on slow or network-backed content
@@ -1192,14 +1196,14 @@ void EditorAssetTable::RebuildItems() {
     std::vector<std::pair<std::string, std::filesystem::path>> missingFacts;
     std::vector<ContentItemFacts> facts;
     facts.reserve(candidates.size());
-    for (const std::size_t i : candidates) {
-        const Asset::ProjectFileEntry& entry = snapshot.entries[i];
+    for (std::size_t n = 0; n < candidates.size(); ++n) {
+        const Asset::ProjectFileEntry& entry = snapshot.entries[candidates[n]];
         ContentItemFacts f;
         f.name = entry.relativePath.filename().string();
-        f.type = Editor::GetAssetTableItemTypeLabel(m_editor.GetAssetTableEntryType(entry));
+        f.type = Editor::GetAssetTableItemTypeLabel(candidateTypes[n]);
         f.folder = entry.relativePath.parent_path().generic_string();
         f.isFolder = entry.kind == Asset::ProjectFileEntryKind::Directory;
-        if (!f.isFolder) {
+        if (!f.isFolder && needsFileFacts) {
             const std::string key = entry.relativePath.generic_string();
             const auto cached = m_editor.m_contentFileFacts.find(key);
             if (cached != m_editor.m_contentFileFacts.end()) {
@@ -1216,7 +1220,7 @@ void EditorAssetTable::RebuildItems() {
         m_editor.GetLoadingManager().Cancel(m_factsRequest);
         m_factsRequest = 0U;
     }
-    if (!missingFacts.empty() && m_factsCompletedSignature != h) {
+    if (needsFileFacts && !missingFacts.empty() && m_factsCompletedSignature != h) {
         if (m_factsRequest == 0U) {
             const std::uint64_t requestSignature = h;
             const std::uint64_t refreshGeneration = snapshot.refreshGeneration;
@@ -1296,21 +1300,28 @@ void EditorAssetTable::RebuildItems() {
         SortContentFacts(order, facts, m_editor.m_contentSortKey, m_editor.m_contentSortAscending);
     }
     m_shown.clear();
+    m_shownTypes.clear();
     m_facts.clear();
+    m_shown.reserve(order.size());
+    m_shownTypes.reserve(order.size());
+    m_facts.reserve(order.size());
     std::vector<std::string> shownOrder;
+    shownOrder.reserve(order.size());
     for (const std::size_t o : order) {
         if (mode == AssetTableMode::Recent && facts[o].isFolder) {
             continue; // Recent lists what changed, which is files
         }
         m_shown.push_back(candidates[o]);
+        m_shownTypes.push_back(candidateTypes[o]);
         m_facts.push_back(std::move(facts[o]));
         shownOrder.push_back(snapshot.entries[candidates[o]].relativePath.generic_string());
     }
     m_editor.m_contentShownOrderPrevious = std::move(shownOrder);
 
+    m_tileFiles = snapshotOwner;
     switch (mode) {
         case AssetTableMode::Tiles: BuildTiles(snapshotOwner); break;
-        case AssetTableMode::Columns: BuildColumns(snapshot); break;
+        case AssetTableMode::Columns: BuildColumns(snapshotOwner); break;
         case AssetTableMode::Details: BuildTable(snapshot, false); break;
         case AssetTableMode::Recent: BuildTable(snapshot, true); break;
         case AssetTableMode::Board: BuildBoard(snapshot); break;
@@ -1366,7 +1377,7 @@ void EditorAssetTable::BuildTiles(const std::shared_ptr<const Asset::ProjectFile
         const bool selected = m_editor.m_contentSelection.Contains(key) ||
                               (m_editor.m_contentSelection.IsEmpty() && m_editor.m_selectedProjectFile.has_value() &&
                                m_editor.m_selectedProjectFile->relativePath == entry.relativePath);
-        const ItemType type = m_editor.GetAssetTableEntryType(entry);
+        const ItemType type = m_shownTypes[n];
         // The engine's own preview (real mesh, PBR material, texture) when it has one, else the
         // engine's icon for the type; PRISM only draws the tile around it. Folders have no preview.
         const std::uint32_t* pixels = nullptr;
@@ -1382,9 +1393,6 @@ void EditorAssetTable::BuildTiles(const std::shared_ptr<const Asset::ProjectFile
             }
         }
         auto tile = prism::make<Tile>(*this, i, DisplayName(entry), type, selected, pixels, pw, ph, scale, size, rows);
-        if (!rows && (type == ItemType::Texture || type == ItemType::Animation)) {
-            tile->setThumbnailPath(entry.relativePath);
-        }
         std::string tooltip = entry.relativePath.filename().string() + "\nType: " + m_facts[n].type;
         if (type == ItemType::Folder) {
             const auto held = folderContents.find(key);
@@ -1494,13 +1502,10 @@ void EditorAssetTable::BuildTable(const Asset::ProjectFileSnapshot& snapshot, co
         }
         const prism::Theme& t = prism::theme();
         const ContentItemFacts& f = m_facts[static_cast<std::size_t>(row)];
-        const auto snapOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
-        const Asset::ProjectFileSnapshot& snap = *snapOwner;
         std::string text = m_table && m_table->cellText ? m_table->cellText(row, col) : f.name;
         float x = r.x + 6.0F;
-        if (col == 0 && static_cast<std::size_t>(m_shown[static_cast<std::size_t>(row)]) < snap.entries.size()) {
-            const ItemType type =
-                m_editor.GetAssetTableEntryType(snap.entries[m_shown[static_cast<std::size_t>(row)]]);
+        if (col == 0 && static_cast<std::size_t>(row) < m_shownTypes.size()) {
+            const ItemType type = m_shownTypes[static_cast<std::size_t>(row)];
             if (const EditorIcons::Image icon = TypeIcon(type, 16); icon) {
                 c.blitBlend(icon.pixels, icon.size, icon.size, icon.size,
                             prism::Rect{x, std::floor(r.y + (r.h - 16.0F) * 0.5F), 16.0F, 16.0F});
@@ -1602,7 +1607,8 @@ void EditorAssetTable::BuildTable(const Asset::ProjectFileSnapshot& snapshot, co
     m_itemsHost->setChild(table);
 }
 
-void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) {
+void EditorAssetTable::BuildColumns(const std::shared_ptr<const Asset::ProjectFileCatalogue>& catalogue) {
+    const auto& snapshot = *catalogue;
     m_tileWidgets.clear();
     // Columns: one list per folder level from Content down to the open folder, then a preview of
     // the file picked. Picking a folder in any column opens it.
@@ -1639,13 +1645,13 @@ void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) 
         if (selectedId > 0) {
             list->setSelection({selectedId});
         }
-        list->onSelect = [this, ids, snapshotEntries = snapshot.entries](const std::vector<prism::TreeNode*>& nodes) {
+        list->onSelect = [this, ids, catalogue](const std::vector<prism::TreeNode*>& nodes) {
             if (m_syncingFolders || nodes.empty() || nodes.front()->id <= 0) {
                 return;
             }
             const std::size_t i = ids[static_cast<std::size_t>(nodes.front()->id - 1)];
-            if (i < snapshotEntries.size() && snapshotEntries[i].kind == Asset::ProjectFileEntryKind::Directory) {
-                GoToFolder(snapshotEntries[i].relativePath);
+            if (i < catalogue->entries.size() && catalogue->entries[i].kind == Asset::ProjectFileEntryKind::Directory) {
+                GoToFolder(catalogue->entries[i].relativePath);
             } else {
                 SelectEntry(i, false, false);
                 Changed();
@@ -1683,12 +1689,7 @@ void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) 
         int pw = 0;
         int ph = 0;
         float scale = 1.0F;
-        const auto p = PreviewFor(entry, type);
-        if (p) {
-            pixels = p->pixels.data();
-            pw = p->width;
-            ph = p->height;
-        } else if (const EditorIcons::Image icon = TypeIcon(type, 64); icon) {
+        if (const EditorIcons::Image icon = TypeIcon(type, 64); icon) {
             pixels = icon.pixels;
             pw = icon.size;
             ph = icon.size;
@@ -1700,8 +1701,9 @@ void EditorAssetTable::BuildColumns(const Asset::ProjectFileSnapshot& snapshot) 
                                                                   : static_cast<std::size_t>(found - snapshot.entries.begin());
         auto tile = prism::make<Tile>(*this, index, DisplayName(entry), type, true, pixels, pw, ph, scale,
                                       prism::Vec2(160.0F, 198.0F), false);
-        tile->Pin(p);
-        if (type == ItemType::Texture || type == ItemType::Animation) tile->setThumbnailPath(entry.relativePath);
+        if (found != snapshot.entries.end()) {
+            m_tileWidgets.emplace_back(entry.relativePath.generic_string(), tile);
+        }
         preview->add(tile, prism::Slot{0.0F, {}, prism::HAlign::Left, prism::VAlign::Top});
         const ContentFileFacts disk = m_editor.GetContentFileFacts(snapshot.contentRoot, entry, snapshot.refreshGeneration);
         for (const std::string& line : {std::string("Type: ") + Editor::GetAssetTableItemTypeLabel(type),
@@ -1738,7 +1740,7 @@ void EditorAssetTable::BuildBoard(const Asset::ProjectFileSnapshot& snapshot) {
         for (const std::size_t m : members) {
             const std::size_t i = m_shown[m];
             const Asset::ProjectFileEntry& entry = snapshot.entries[i];
-            const ItemType type = m_editor.GetAssetTableEntryType(entry);
+            const ItemType type = m_shownTypes[m];
             ids.push_back(i);
             prism::TreeNode* node = list->addNode(nullptr, DisplayName(entry), IconFor(type), static_cast<int>(ids.size()));
             node->toggles = false;
@@ -2924,7 +2926,7 @@ std::shared_ptr<const EditorAssetTable::Preview> EditorAssetTable::PreviewFor(
             renderTarget = false;
             break;
         case ItemType::Animation:
-            // Visible tiles request their own icon at paint time, like texture thumbnails.
+            // Animation icons and texture thumbnails use shared CPU pixels.
             return nullptr;
         case ItemType::Entity:
         case ItemType::Prefab:

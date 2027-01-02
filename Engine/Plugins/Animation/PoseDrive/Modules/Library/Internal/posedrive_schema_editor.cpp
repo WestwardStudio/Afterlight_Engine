@@ -91,6 +91,7 @@ void SchemaEditor::RequestReference(const AssetId guid) {
     m_readGuid = guid;
     m_readPath = ae::ResolveGuid(guid);
     m_read.Request([path = m_readPath] { return path.empty() ? nullptr : LoadPoseClip(path); });
+    SetStatus("Reading reference animation…");
 }
 
 bool SchemaEditor::SetReferenceClip(const AssetId guid) {
@@ -140,7 +141,7 @@ void SchemaEditor::ShowReferenceMenu(ae::Widget anchor) {
     for (const auto& file : ae::ListAssets(AE_ASSET_KIND_ANIMATION)) {
         if (!file.guid) continue;
         items.push_back(ae::MenuItem::Item(file.path, Guard(weak, [guid = file.guid](SchemaEditor& self) {
-            static_cast<void>(self.SetReferenceClip(guid));
+            self.RequestReference(guid);
         }), "", "anim_sequence"));
     }
     if (items.empty()) items.push_back(ae::MenuItem::Item("Import a skeletal animation first", {}).Disabled());
@@ -477,6 +478,6 @@ void SchemaEditor::Save() {
 }
 std::vector<ae::MenuItem> SchemaEditor::Menus(){auto w=weak_from_this();return{ae::MenuItem::Submenu("File",{ae::MenuItem::Item("Save",Guard(w,[](SchemaEditor& s){s.Save();}),"Ctrl+S","save")}),ae::MenuItem::Submenu("Edit",{ae::MenuItem::Item("Undo",Guard(w,[](SchemaEditor& s){if(s.m_document.Undo())s.Changed();}),"Ctrl+Z","undo"),ae::MenuItem::Item("Redo",Guard(w,[](SchemaEditor& s){if(s.m_document.Redo())s.Changed();}),"Ctrl+Y","redo")})};}
 void SchemaEditor::RequestClose(std::function<void()> closed){if(!Dirty()){if(closed)closed();return;}if(m_closeAsked)return;m_closeAsked=true;auto w=weak_from_this();ae::ShowDialog("Unsaved Schema",Label("Save changes before closing?"),{{"Cancel",false,Guard(w,[](SchemaEditor& s){s.m_closeAsked=false;})},{"Discard",true,Guard(w,[closed](SchemaEditor& s){s.m_closeAsked=false;if(closed)closed();})},{"Save",true,Guard(w,[closed](SchemaEditor& s){s.m_closeAsked=false;s.Save();if(!s.Dirty()&&closed)closed();})}});}
-bool OpenSchemaInWindow(const std::string& path, const AssetId preferredReference){if(auto i=Windows().find(path);i!=Windows().end()){if(preferredReference)static_cast<void>(i->second.editor->SetReferenceClip(preferredReference));i->second.window.Focus();return true;}Closed().clear();auto e=std::make_shared<SchemaEditor>(path);if(!e->Start(preferredReference)){ae::Plugin::Log(AE_LOG_ERROR,"PoseDrive",e->Error());return false;}ae::WindowSpec s;s.title="Pose Schema - "+PathToUtf8(PathFromUtf8(path).filename());s.tabName=PathToUtf8(PathFromUtf8(path).stem());s.icon="pose_database";s.width=1180;s.height=760;s.body=e->Body(false);s.toolbar=e->Toolbar();s.menus=e->Menus();std::weak_ptr<SchemaEditor>w=e;s.onFrame=[w]{if(auto p=w.lock())p->Frame();};s.onCloseRequested=[w,path]{if(auto p=w.lock())p->RequestClose([path]{Close(path);});};auto window=ae::Window::Open(std::move(s));if(!window)return false;e->OnDirtyChanged([w,path](bool dirty){if(w.lock()){auto i=Windows().find(path);if(i!=Windows().end())i->second.window.SetDirty(dirty);}});Windows()[path]={std::move(e),window};window.Focus();return true;}
+bool OpenSchemaInWindow(const std::string& path, const AssetId preferredReference){if(auto i=Windows().find(path);i!=Windows().end()){if(preferredReference)i->second.editor->RequestReference(preferredReference);i->second.window.Focus();return true;}Closed().clear();auto e=std::make_shared<SchemaEditor>(path);if(!e->Start(preferredReference)){ae::Plugin::Log(AE_LOG_ERROR,"PoseDrive",e->Error());return false;}ae::WindowSpec s;s.title="Pose Schema - "+PathToUtf8(PathFromUtf8(path).filename());s.tabName=PathToUtf8(PathFromUtf8(path).stem());s.icon="pose_database";s.width=1180;s.height=760;s.body=e->Body(false);s.toolbar=e->Toolbar();s.menus=e->Menus();std::weak_ptr<SchemaEditor>w=e;s.onFrame=[w]{if(auto p=w.lock())p->Frame();};s.onCloseRequested=[w,path]{if(auto p=w.lock())p->RequestClose([path]{Close(path);});};auto window=ae::Window::Open(std::move(s));if(!window)return false;e->OnDirtyChanged([w,path](bool dirty){if(w.lock()){auto i=Windows().find(path);if(i!=Windows().end())i->second.window.SetDirty(dirty);}});Windows()[path]={std::move(e),window};window.Focus();return true;}
 void ShutdownSchemaEditor(){for(auto& [path,w]:Windows())w.window.Close();Windows().clear();Closed().clear();}
 } // namespace AE::PoseDrive

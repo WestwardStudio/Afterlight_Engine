@@ -1552,8 +1552,11 @@ void Editor::TickEntitySimulation(const double deltaSeconds, const bool allowInp
                 return Scene::ResolveAnimationSceneGripTarget(entityManager,target,prop,preferMesh,
                     m_services->GetAssetManager(),m_services->GetAssetDatabase());
             };
+            // This is the isolated Entity Editor preview, not a Level Play owner.
+            // Publishing its local entity index as live could bind a PoseDrive
+            // trace to an unrelated Level entity with the same numeric handle.
             const bool posed=Scene::StepSkeletalAnimationGraph(tree,resolveClip,dtFloat*mixer.speedScale,
-                entityManager.GetComponent<Scene::Skeleton3DComponent>(target),mixer,e,resolvePrimitive);
+                entityManager.GetComponent<Scene::Skeleton3DComponent>(target),mixer,Scene::kInvalidEntity,resolvePrimitive);
             if (posed && !tree.adaptivePoseChannels.empty()) tree.adaptivePoseSource=target;
         });
         static_cast<void>(Scene::UpdateRagdoll3DObjects(entityManager, dtFloat, /*editorPreviewOnly=*/false,

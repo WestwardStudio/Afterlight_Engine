@@ -13,6 +13,7 @@
 #include <vector>
 #include "native_file_watcher.h"
 #include "asset_reloaded_event.h"
+#include "model_animations.h"
 #include "logging_macros.h"
 namespace AE::Asset {
 namespace {
@@ -73,28 +74,34 @@ void HotReload::Poll(IAssetManager &manager, IAssetDatabase &database, double de
         const std::lock_guard lock(m_impl->mutex);
         struct Resolved {
             AssetGuid guid;
-            std::filesystem::path path, target;
+            std::filesystem::path path, physical, target;
         };
         std::vector<Resolved> resolved;
         std::set<std::filesystem::path> directories;
         for (const auto &[guid, snapshot] : m_impl->snapshots) {
             static_cast<void>(snapshot);
             auto path = database.Resolve(guid);
-            std::filesystem::path target;
+            std::filesystem::path physical, target;
             if (!path.empty()) {
                 std::error_code error;
                 auto absolute = std::filesystem::absolute(path, error);
                 if (!error)
                     path = absolute.lexically_normal();
-                target = std::filesystem::weakly_canonical(path, error);
+                // The registered logical path still includes the take name; watch the
+                // backing model on disk. Relocating the same GUID to a different take
+                // remains a path change even when the model's mtime is unchanged.
+                std::filesystem::path backing;
+                std::string take;
+                physical = SplitEmbeddedClipPath(path, backing, take) ? backing : path;
+                target = std::filesystem::weakly_canonical(physical, error);
                 if (error)
-                    target = path;
-                if (!path.parent_path().empty())
-                    directories.insert(path.parent_path());
+                    target = physical;
+                if (!physical.parent_path().empty())
+                    directories.insert(physical.parent_path());
                 if (!target.parent_path().empty())
                     directories.insert(target.parent_path());
             }
-            resolved.push_back({guid, std::move(path), std::move(target)});
+            resolved.push_back({guid, std::move(path), std::move(physical), std::move(target)});
         }
         m_impl->watcher.SetDirectories(directories);
         const auto changes = m_impl->watcher.Poll();
@@ -110,9 +117,9 @@ void HotReload::Poll(IAssetManager &manager, IAssetDatabase &database, double de
                 AE_WARNING("HotReload: tracked asset GUID {} no longer resolves to a path - skipping",
                             entry.guid.value);
             } else {
-                timestamp = std::filesystem::last_write_time(entry.path, error);
+                timestamp = std::filesystem::last_write_time(entry.physical, error);
                 if (!error)
-                    size = std::filesystem::file_size(entry.path, error);
+                    size = std::filesystem::file_size(entry.physical, error);
                 exists = !error;
                 if (!exists)
                     AE_WARNING("HotReload: tracked asset GUID {} at {} is missing/unreadable - skipping",
@@ -122,7 +129,7 @@ void HotReload::Poll(IAssetManager &manager, IAssetDatabase &database, double de
                 snapshot.pending = snapshot.pending || !snapshot.exists || entry.path != snapshot.path ||
                                    entry.target != snapshot.target || timestamp != snapshot.writeTime ||
                                    size != snapshot.size || changes.rescanRequired ||
-                                   changes.paths.contains(entry.path) || changes.paths.contains(entry.target);
+                                   changes.paths.contains(entry.physical) || changes.paths.contains(entry.target);
                 if (snapshot.pending)
                     reloads.push_back(entry.guid);
             }

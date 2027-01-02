@@ -348,13 +348,19 @@ void PoseDatabaseDocument::Revalidate() {
     }
 }
 
-void PoseDatabaseDocument::StoreRules() {
-    m_asset.clipRules.clear();
-    for (const DocumentClip& clip : m_clips) {
+namespace {
+void StoreClipRules(std::span<const DocumentClip> clips, std::vector<ClipRule>& rules) {
+    rules.clear();
+    for (const DocumentClip& clip : clips) {
         if (!IsDefaultRule(clip)) {
-            m_asset.clipRules.push_back(ClipRule{clip.clip, clip.enabled, clip.looping, clip.tags, clip.requirements, clip.mirrored, clip.timeWarps});
+            rules.push_back(ClipRule{clip.clip, clip.enabled, clip.looping, clip.tags, clip.requirements, clip.mirrored, clip.timeWarps});
         }
     }
+}
+} // namespace
+
+void PoseDatabaseDocument::StoreRules() {
+    StoreClipRules(m_clips, m_asset.clipRules);
 }
 
 PoseDatabaseDocument::Snapshot PoseDatabaseDocument::Capture() const {
@@ -754,6 +760,53 @@ bool PoseDatabaseDocument::UpdateClipTags(const std::vector<AssetId>& clips, con
         for (auto& [index, tags] : edits) m_clips[index].tags = std::move(tags);
         StoreRules();
     }
+    return true;
+}
+
+bool PoseDatabaseDocument::ApplyClipRuleEdits(std::span<const ClipRuleEdit> edits) {
+    if (edits.empty()) return false;
+    // Index by GUID once. A stale dialog must fail as a whole, not silently
+    // apply its valid subset to a different bank.
+    std::unordered_map<AssetId, std::size_t> rows;
+    rows.reserve(m_clips.size());
+    for (std::size_t i = 0; i < m_clips.size(); ++i) rows.emplace(m_clips[i].clip, i);
+    std::unordered_set<AssetId> unique;
+    unique.reserve(edits.size());
+    bool changed = false;
+    for (const auto& edit : edits) {
+        const auto found = rows.find(edit.clip);
+        if (found == rows.end() || !unique.insert(edit.clip).second) return false;
+        if (edit.timeWarps && !TimeWarpsProblem(*edit.timeWarps).empty()) return false;
+        if (edit.requirements && (edit.requirements->size() > kMaximumRuleRequirements ||
+            std::ranges::any_of(*edit.requirements, [](const std::string& rule) {
+                return !ParseRequirement(rule).problem.empty();
+            }))) return false;
+
+        const auto& clip = m_clips[found->second];
+        changed |= (edit.enabled && *edit.enabled != clip.enabled) ||
+                   (edit.looping && *edit.looping != clip.looping) ||
+                   (edit.mirrored && *edit.mirrored != clip.mirrored) ||
+                   (edit.timeWarps && *edit.timeWarps != clip.timeWarps) ||
+                   (edit.requirements && *edit.requirements != clip.requirements);
+    }
+    if (!changed) return true;
+
+    // Prepare all allocations before publishing anything. Once every edit and
+    // the new serialized rule list are ready, the old state is captured once.
+    auto staged = m_clips;
+    for (const auto& edit : edits) {
+        auto& clip = staged[rows.at(edit.clip)];
+        if (edit.enabled) clip.enabled = *edit.enabled;
+        if (edit.looping) clip.looping = *edit.looping;
+        if (edit.mirrored) clip.mirrored = *edit.mirrored;
+        if (edit.timeWarps) clip.timeWarps = *edit.timeWarps;
+        if (edit.requirements) clip.requirements = *edit.requirements;
+    }
+    std::vector<ClipRule> rules;
+    StoreClipRules(staged, rules);
+    Remember();
+    m_clips.swap(staged);
+    m_asset.clipRules.swap(rules);
     return true;
 }
 

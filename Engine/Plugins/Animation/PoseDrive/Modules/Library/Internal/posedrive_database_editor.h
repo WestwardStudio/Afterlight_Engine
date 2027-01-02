@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -110,7 +111,9 @@ private:
     void ShowTurnSetup();
     void ShowClipMenu(float x, float y, bool anchored = false);
     void RefreshSelection();
+    void RefreshFallbackPreview();
     void RecreateClipTable();
+    bool ApplyRuleEdits(std::vector<ClipRuleEdit> edits);
     void ToggleSelected(bool loop);
     void EditTags(std::vector<std::size_t> clips);
     void EditSpeeds(std::vector<std::size_t> clips);
@@ -159,6 +162,9 @@ private:
     std::vector<int> m_visible;
     std::vector<AssetId> m_visibleIds;
     ClipChecks m_clipChecks;
+    // Updated on table selection/model changes. A preview needs only the
+    // first selected clip, never a per-frame scan or full selection vector.
+    std::optional<std::size_t> m_firstSelectedClip, m_fallbackPreviewClip;
 
     // The preview: the picked clip's skeleton, played in a view of its own.
     ae::View m_view;

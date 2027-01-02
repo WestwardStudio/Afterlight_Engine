@@ -38,7 +38,10 @@ typedef struct AeViewLine {
     float width;   /* pixels */
 } AeViewLine;
 
-/* Editor-only replay of one live graph owner. Ordinals start at 1; 0 means newest. */
+/* Editor-only replay of one explicitly recorded Level Play graph owner.
+ * Ordinals start at 1; 0 means newest within the displayed take. Since table
+ * version 5 the displayed take is the last completed recording, never the
+ * in-progress ring (recording is 0 for this completed take). */
 typedef struct AeViewportReplayInfo {
     uint64_t oldest, newest, displayed, renderedFrame;
     double seconds; /* captured presentation clock relative to the start */
@@ -60,7 +63,10 @@ typedef struct AeViewportService {
     /* Since table version 2. Replaces the previous lines; count 0 clears them. */
     AeResult (*setLines)(const AeHost* host, AeWidget view, const AeViewLine* lines, uint32_t count);
     /* Since table version 3. The callback runs on the editor thread after the final pose was copied.
-     * stopReplay clears the callback and freezes samples; releasing the view drops the recording. */
+     * stopReplay clears the callback and freezes samples; releasing the view drops the recording.
+     * Since table version 5 startReplay stages a new take without destroying the
+     * last completed one; stopReplay or ending Level Play publishes it only if
+     * nonempty. Pause resumes the same take. showReplay never returns live samples. */
     AeResult (*startReplay)(const AeHost* host, AeWidget view, uint32_t ownerIndex, uint32_t ownerGeneration,
                             AeViewportReplayRecorded recorded, void* user);
     AeResult (*stopReplay)(const AeHost* host, AeWidget view);
