@@ -809,6 +809,7 @@ struct WindowSpec final {
     std::vector<MenuItem> menus; // each a submenu: label and children
     std::function<void()> onFrame;
     std::function<void()> onCloseRequested;
+    std::function<void()> onBackgroundFrame;
 };
 
 class Window final {
@@ -822,6 +823,7 @@ public:
         }
         auto* state = Plugin::Keep(new State);
         state->onFrame = std::move(spec.onFrame);
+        state->onBackgroundFrame = std::move(spec.onBackgroundFrame);
         state->onCloseRequested = std::move(spec.onCloseRequested);
         Plugin::BeginMenu();
         const MenuData menus(spec.menus);
@@ -837,6 +839,7 @@ public:
         desc.menus = spec.menus.empty() ? nullptr : menus.Items();
         desc.menuCount = spec.menus.empty() ? 0U : menus.Count();
         desc.onFrame = &Frame;
+        if (state->onBackgroundFrame) desc.onBackgroundFrame = &BackgroundFrame;
         desc.onCloseRequested = &CloseRequested;
         desc.user = state;
         window.m_id = Plugin::Windows()->createWindow(Plugin::Host(), &desc);
@@ -880,7 +883,11 @@ private:
     struct State final {
         std::function<void()> onFrame;
         std::function<void()> onCloseRequested;
+        std::function<void()> onBackgroundFrame;
     };
+    static void BackgroundFrame(void* user) {
+        static_cast<State*>(user)->onBackgroundFrame();
+    }
     static void Frame(void* user) {
         const auto* state = static_cast<State*>(user);
         if (state->onFrame) {
@@ -1110,6 +1117,17 @@ struct ProjectFile final {
             &files);
     }
     return files;
+}
+
+/// Determine an unambiguous default without retaining every path in a large bank.
+[[nodiscard]] inline std::uint64_t SoleAssetGuid(const std::uint32_t kind) {
+    const auto* project = Plugin::Project();
+    if (!project || project->header.version < 2U || project->header.structSize < sizeof(AeProjectService) ||
+        !project->listAssets) return 0U;
+    std::uint64_t selected = 0U;
+    const auto count = project->listAssets(Plugin::Host(), kind,
+        [](void* user, const char*, std::uint64_t guid) { *static_cast<std::uint64_t*>(user) = guid; }, &selected);
+    return count == 1U ? selected : 0U;
 }
 
 [[nodiscard]] inline std::string ResolveGuid(const std::uint64_t guid) {

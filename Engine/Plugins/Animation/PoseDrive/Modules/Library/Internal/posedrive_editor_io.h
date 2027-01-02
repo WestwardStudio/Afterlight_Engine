@@ -8,6 +8,6 @@ namespace AE::PoseDrive {
 
 /// Where the editor's documents find their files: the engine's asset service (read and write of `.ae*` files, a
 /// guid's file) and its animation service (a clip file as PoseDrive's runtime sees a clip).
-[[nodiscard]] DocumentIo MakeEditorIo();
+[[nodiscard]] DocumentIo MakeEditorIo(bool deferClipInspection = false);
 
 } // namespace AE::PoseDrive

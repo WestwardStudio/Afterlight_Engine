@@ -214,6 +214,7 @@ struct MeshGpuResources {
     BufferHandle vertexBuffer;
     BufferHandle indexBuffer;
     std::uint32_t indexCount = 0;
+    std::uint64_t lastUsedPresent = 0U;
 };
 
 [[nodiscard]] inline bool IsValidMeshGpuResources(const MeshGpuResources& resources) noexcept {
@@ -491,6 +492,7 @@ struct MaterialGpuResources {
     std::shared_ptr<Shader::ShaderProgram> instancedUboBlendedProgram{};
     /// Opaque variants which expressly consume the compacted visible indices in SSBO slot 3.
     std::shared_ptr<Shader::ShaderProgram> indirectInstancedProgram{};
+    std::uint64_t lastUsedPresent = 0U;
 };
 
 /// Picks the program a material draws with. `blended` is true for anything that must not write
@@ -921,9 +923,18 @@ constexpr std::array<std::uint8_t, 4> kFlatNormalPixel{0x80, 0x80, 0xFF, 0xFF};
 [[nodiscard]] inline bool BuildTextureAssetUpload(const Asset::TextureAsset& textureAsset,
                                                IRenderDevice& renderDevice,
                                                TextureDesc& outDesc,
-                                               std::vector<std::byte>& outUploadData) {
+                                               std::vector<std::byte>& outUploadData,
+                                               std::span<const std::byte>& outBytes) {
     const TextureColorSpace colorSpace = ToRenderTextureColorSpace(textureAsset.colorSpace);
     if (textureAsset.payloadEncoding == Asset::TexturePayloadEncoding::RawPixels) {
+        // A single raw level is already contiguous. The caller pins the CPU asset
+        // through CreateTexture. Packed mip chains and transcodes use owned storage.
+        if (textureAsset.mipLevels.empty()) {
+            outDesc = TextureDesc{textureAsset.width, textureAsset.height,
+                                  ToRenderTextureFormat(textureAsset.format), 1U, colorSpace};
+            outBytes = textureAsset.pixels;
+            return ValidateTextureUpload(outDesc, outBytes);
+        }
         std::size_t uploadByteCount = textureAsset.pixels.size();
         const std::size_t maximumUploadBytes = std::vector<std::byte>{}.max_size();
         for (const Asset::TextureMipLevel& mipLevel : textureAsset.mipLevels) {
@@ -946,6 +957,7 @@ constexpr std::array<std::uint8_t, 4> kFlatNormalPixel{0x80, 0x80, 0xFF, 0xFF};
         }
         outDesc = desc;
         outUploadData = std::move(uploadData);
+        outBytes = outUploadData;
         return true;
     }
     if (textureAsset.payloadEncoding != Asset::TexturePayloadEncoding::BasisUniversalKtx2) {
@@ -982,6 +994,7 @@ constexpr std::array<std::uint8_t, 4> kFlatNormalPixel{0x80, 0x80, 0xFF, 0xFF};
         }
         outDesc = desc;
         outUploadData = std::move(transcoded.pixels);
+        outBytes = outUploadData;
         return true;
     };
     if (compressionInfo.hasAlpha) {
@@ -1420,10 +1433,22 @@ struct Renderer3D::Impl {
         std::uint32_t width = 0U;
         std::uint32_t height = 0U;
         std::uint32_t mipLevels = 1U;
+        // Actual GPU chain is currently full; plannedMip has not changed the allocation.
         std::uint32_t residentMip = 0U;
+        std::uint32_t plannedMip = 0U;
         float screenSizePixels = 0.0F;
+        std::uint64_t lastUsedPresent = 0U;
     };
     std::unordered_map<Asset::AssetGuid, TextureResidencyEntry> textureResidency;
+    // Diagnostic sampling only: a static mesh estimate is not proof of every texture consumer.
+    // Reuse storage and sample infrequently instead of walking every cached texture every frame.
+    std::unordered_map<Asset::AssetGuid, float> textureCoverageScratch;
+    std::vector<Asset::AssetGuid> textureCoverageGuids;
+    std::vector<TextureResidencyRequest> textureCoverageRequests;
+    std::uint64_t lastTextureCoveragePresent = std::numeric_limits<std::uint64_t>::max();
+    bool textureCacheRetentionEnabled = true;
+    std::uint64_t textureCacheIdlePresents = 600U;
+    std::uint64_t lastTextureCacheSweepPresent = 0U;
     HiZDepthPyramid hiZPyramid;
     Math::Matrix4x4 previousHiZViewProjection{};
     bool hiZHistoryValid = false;
@@ -2054,8 +2079,15 @@ struct Renderer3D::Impl {
     TextureHandle fallbackNormalTexture;
 
     std::unordered_map<Asset::AssetGuid, MeshGpuResources> meshCache;
+    bool meshCacheRetentionEnabled = true;
+    std::uint64_t meshCacheIdlePresents = 600U;
+    std::uint64_t lastMeshCacheSweepPresent = 0U;
     /// Textures still loading, held so their loads are not dropped (ResolveTextureGpuHandle).
-    std::unordered_map<Asset::AssetGuid, Asset::AssetHandle<Asset::TextureAsset>> pendingTextureHandles;
+    struct PendingTexture final {
+        Asset::AssetHandle<Asset::TextureAsset> handle;
+        std::uint64_t lastRequestPresent;
+    };
+    std::unordered_map<Asset::AssetGuid, PendingTexture> pendingTextureHandles;
     /// Per-entity vertex buffers of skinned meshes, re-skinned every frame. The index buffer is the
     /// mesh's shared one. Entries an extraction did not touch are released at the next one.
     struct SkinnedMeshGpu final {
@@ -2976,10 +3008,14 @@ struct Renderer3D::Impl {
         return true;
     }
 
-    void EvictUnreferencedTextureCacheEntries() {
+    void EvictUnreferencedTextureCacheEntries(bool dormantOnly = false) {
         std::unordered_set<Asset::AssetGuid> referencedTextureGuids;
+        std::unordered_set<std::uint32_t> referencedHandles;
+        const auto present = renderDevice.GetPresentEpoch();
+        std::size_t retired = 0;
         for (const auto& [materialGuid, resources] : materialCache) {
             static_cast<void>(materialGuid);
+            for (const auto& slot : resources.graphSlots) referencedHandles.insert(slot.texture.value);
             if (resources.albedoTextureGuid != Asset::kInvalidAssetGuid) {
                 referencedTextureGuids.insert(resources.albedoTextureGuid);
             }
@@ -3008,13 +3044,84 @@ struct Renderer3D::Impl {
             }
         }
         for (auto textureIt = textureCache.begin(); textureIt != textureCache.end();) {
-            if (!referencedTextureGuids.contains(textureIt->first)) {
+            const auto stamp = textureResidency.find(textureIt->first);
+            const bool old = stamp != textureResidency.end() && present >= stamp->second.lastUsedPresent &&
+                present - stamp->second.lastUsedPresent >= textureCacheIdlePresents;
+            if (!referencedTextureGuids.contains(textureIt->first) && !referencedHandles.contains(textureIt->second.value) &&
+                (!dormantOnly || (old && retired < 8U))) {
                 DestroyTextureIfValid(renderDevice, textureIt->second);
+                textureResidency.erase(textureIt->first);
                 textureIt = textureCache.erase(textureIt);
+                ++retired;
             } else {
                 ++textureIt;
             }
         }
+        if (dormantOnly) lastFrameDiagnostics.dormantTextureCacheEvictions += retired;
+    }
+
+    void SweepDormantMeshCache() {
+        if (!meshCacheRetentionEnabled || meshCache.empty()) return;
+        const auto present = renderDevice.GetPresentEpoch();
+        const auto interval = std::min<std::uint64_t>(60U, meshCacheIdlePresents);
+        if (present < lastMeshCacheSweepPresent || present - lastMeshCacheSweepPresent < interval) return;
+        lastMeshCacheSweepPresent = present;
+        // Skinned meshes own their vertex buffer but borrow this cache's index buffer.
+        // A pose may be reused between passes/views, so protect the actual shared handles
+        // even if a skin's entity has not been touched in this presentation.
+        std::unordered_set<std::uint32_t> borrowedIndices;
+        for (const auto& [key, skin] : skinnedMeshCache) {
+            static_cast<void>(key);
+            if (skin.resources.indexBuffer != kInvalidBufferHandle)
+                borrowedIndices.insert(skin.resources.indexBuffer.value);
+        }
+        std::size_t retired = 0U;
+        for (auto it = meshCache.begin(); it != meshCache.end() && retired < 8U;) {
+            const auto& mesh = it->second;
+            if (IsValidMeshGpuResources(mesh) && present >= mesh.lastUsedPresent &&
+                present - mesh.lastUsedPresent >= meshCacheIdlePresents &&
+                !borrowedIndices.contains(mesh.indexBuffer.value)) {
+                // DestroyBuffer defers submitted Vulkan resources until their safe retire epoch.
+                // All draw paths resolve a fresh handle; this does not unload source asset data.
+                DestroyBufferIfValid(renderDevice, mesh.vertexBuffer);
+                DestroyBufferIfValid(renderDevice, mesh.indexBuffer);
+                it = meshCache.erase(it);
+                ++retired;
+            } else ++it;
+        }
+        lastFrameDiagnostics.dormantMeshCacheEvictions += retired;
+    }
+
+    void SweepDormantTextureCache() {
+        if (!textureCacheRetentionEnabled) return;
+        const auto present = renderDevice.GetPresentEpoch();
+        const auto interval = std::min<std::uint64_t>(60U, textureCacheIdlePresents);
+        if (present < lastTextureCacheSweepPresent || present - lastTextureCacheSweepPresent < interval) return;
+        lastTextureCacheSweepPresent = present;
+        // A consumer can vanish between request and upload. Its pending handle never
+        // reaches the GPU cache, so the normal orphan sweep cannot release it. Loading
+        // records remain pinned by the manager's job. Other owners keep their own refs.
+        unsigned released = 0;
+        for (auto it = pendingTextureHandles.begin(); it != pendingTextureHandles.end() && released < 32U;) {
+            const auto last = it->second.lastRequestPresent;
+            if (present >= last && present - last >= textureCacheIdlePresents) {
+                it = pendingTextureHandles.erase(it);
+                ++released;
+            } else {
+                ++it;
+            }
+        }
+        std::size_t retired = 0;
+        for (auto it = materialCache.begin(); it != materialCache.end() && retired < 8U;) {
+            if (present >= it->second.lastUsedPresent && present - it->second.lastUsedPresent >= textureCacheIdlePresents) {
+                it = materialCache.erase(it);
+                ++retired;
+            } else ++it;
+        }
+        lastFrameDiagnostics.dormantMaterialCacheEvictions += retired;
+        // Also handles orphan textures used by transient UI/decal draws. Backend destruction
+        // retires Vulkan buffers/images after their submitted frame fences, as for hot reload.
+        EvictUnreferencedTextureCacheEntries(true);
     }
 
     void PopulateVfxGraphAppearance(Asset::AssetGuid materialGuid,const Asset::MaterialAsset& mat,
@@ -3217,6 +3324,7 @@ struct Renderer3D::Impl {
         if (textureIt != textureCache.end()) {
             DestroyTextureIfValid(renderDevice, textureIt->second);
             textureCache.erase(textureIt);
+            textureResidency.erase(guid);
 
             // MaterialGpuResources doesn't track which texture GUIDs it resolved from, so
             // there's no cheap way to know which cached materials referenced this one — clear the
@@ -3339,6 +3447,7 @@ struct Renderer3D::Impl {
                                                                        const Asset::MeshAsset* const mesh) {
         const auto existingIt = meshCache.find(guid);
         if (existingIt != meshCache.end()) {
+            existingIt->second.lastUsedPresent = renderDevice.GetPresentEpoch();
             return existingIt->second;
         }
         // Over this frame's upload budget: drawn from a later frame, when its turn comes.
@@ -3377,6 +3486,7 @@ struct Renderer3D::Impl {
             resources = MeshGpuResources{};
         }
 
+        resources.lastUsedPresent = renderDevice.GetPresentEpoch();
         const auto insertResult = meshCache.emplace(guid, resources);
         return insertResult.first->second;
     }
@@ -3426,6 +3536,8 @@ struct Renderer3D::Impl {
         }
         const auto existingIt = textureCache.find(textureGuid);
         if (existingIt != textureCache.end()) {
+            if (auto stamp = textureResidency.find(textureGuid); stamp != textureResidency.end())
+                stamp->second.lastUsedPresent = renderDevice.GetPresentEpoch();
             return existingIt->second;
         }
         if (failedTextureGuids.contains(textureGuid)) {
@@ -3436,24 +3548,23 @@ struct Renderer3D::Impl {
         // The handle is kept while the texture loads: a load nobody holds is dropped when it
         // finishes, so asking again every frame would start it over and over and a large texture
         // would never arrive.
+        const auto present = renderDevice.GetPresentEpoch();
         auto pendingIt = pendingTextureHandles.find(textureGuid);
         if (pendingIt == pendingTextureHandles.end()) {
-            pendingIt = pendingTextureHandles.emplace(textureGuid, assetManager.Load<Asset::TextureAsset>(textureGuid, assetDatabase)).first;
+            pendingIt = pendingTextureHandles.emplace(textureGuid, PendingTexture{
+                assetManager.Load<Asset::TextureAsset>(textureGuid, assetDatabase), present}).first;
         }
-        Asset::AssetHandle<Asset::TextureAsset> textureHandle = pendingIt->second;
-        if (textureHandle.HasFailed() || textureHandle.IsReady()) {
-            pendingTextureHandles.erase(pendingIt);
-        }
-        if (textureHandle.HasFailed()) {
+        pendingIt->second.lastRequestPresent = present;
+        const auto state = assetManager.GetLoadState(textureGuid);
+        if (state == Asset::AssetLoadState::Loading) return std::nullopt;
+        auto textureHandle = std::move(pendingIt->second.handle);
+        pendingTextureHandles.erase(pendingIt);
+        if (state == Asset::AssetLoadState::Failed) {
             failedTextureGuids.insert(textureGuid);
             ++lastFrameDiagnostics.textureFallbacks;
             AE_WARNING("Renderer3D: texture asset load failed - falling back to the default texture");
             return fallbackHandle;
         }
-        if (!textureHandle.IsReady()) {
-            return std::nullopt;
-        }
-
         const Asset::TextureAsset* const textureAsset = textureHandle.TryGet();
         const bool textureAssetPresent = textureAsset != nullptr;
         AE_ASSERT(textureAssetPresent);
@@ -3476,7 +3587,8 @@ struct Renderer3D::Impl {
 
         TextureDesc desc;
         std::vector<std::byte> uploadData;
-        if (!BuildTextureAssetUpload(*textureAsset, renderDevice, desc, uploadData)) {
+        std::span<const std::byte> uploadBytes;
+        if (!BuildTextureAssetUpload(*textureAsset, renderDevice, desc, uploadData, uploadBytes)) {
             failedTextureGuids.insert(textureGuid);
             ++lastFrameDiagnostics.textureFallbacks;
             AE_ERROR("Renderer3D: texture could not be staged or transcoded for this device - "
@@ -3484,7 +3596,7 @@ struct Renderer3D::Impl {
             return fallbackHandle;
         }
         const TextureHandle handle =
-            renderDevice.CreateTexture(desc, std::span<const std::byte>(uploadData));
+            renderDevice.CreateTexture(desc, uploadBytes);
         if (handle == kInvalidTextureHandle) {
             failedTextureGuids.insert(textureGuid);
             ++lastFrameDiagnostics.textureFallbacks;
@@ -3493,8 +3605,8 @@ struct Renderer3D::Impl {
         }
         textureCache.emplace(textureGuid, handle);
         textureResidency[textureGuid] = TextureResidencyEntry{
-            desc.width, desc.height, std::max(desc.mipLevels, 1U), 0U,
-            static_cast<float>(std::max(desc.width, desc.height))};
+            desc.width, desc.height, std::max(desc.mipLevels, 1U), 0U, 0U,
+            static_cast<float>(std::max(desc.width, desc.height)), renderDevice.GetPresentEpoch()};
         return handle;
     }
 
@@ -3800,6 +3912,7 @@ struct Renderer3D::Impl {
         const Asset::AssetGuid guid = materialHandle.GetGuid();
         const auto existingIt = materialCache.find(guid);
         if (existingIt != materialCache.end()) {
+            existingIt->second.lastUsedPresent = renderDevice.GetPresentEpoch();
             return &existingIt->second;
         }
 
@@ -3873,6 +3986,7 @@ struct Renderer3D::Impl {
                                               *emissiveTexture,
                                               defaultLitMaterialResources.blendedProgram});
             MaterialGpuResources& resources = insertResult.first->second;
+            resources.lastUsedPresent = renderDevice.GetPresentEpoch();
             resources.assignedGraphGuid = hasActiveGraph ? material->shaderGraph : Asset::kInvalidAssetGuid;
             if (material->alphaCutoff <= 0.0F && !usesGraph) {   // a graph may change the opacity
                 resources.earlyZProgram = StandardLitEarlyZProgram(*material);
@@ -4020,6 +4134,7 @@ struct Renderer3D::Impl {
                     createVariant(std::move(indirectDesc), "AE_INDIRECT_INSTANCED");
             }
         }
+        resources.lastUsedPresent = renderDevice.GetPresentEpoch();
         const auto insertResult = materialCache.emplace(guid, std::move(resources));
         return &insertResult.first->second;
     }

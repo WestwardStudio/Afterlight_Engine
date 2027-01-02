@@ -8,6 +8,8 @@
 // uploads from the result.
 
 #include <cstdint>
+#include <optional>
+#include "aabb.h"
 #include <span>
 #include <vector>
 
@@ -32,13 +34,14 @@ struct TextureResidencyRequest {
 struct TextureResidencyConfig {
     /// Global mip bias. Positive = blurrier / less memory, negative = sharper.
     float lodBias = 0.0F;
-    /// Fraction by which the on-screen size must exceed 2x the current mip's resolution before a
+    /// Fraction by which the on-screen size must exceed the current mip's resolution before a
     /// sharper level is promoted (prevents oscillation around a boundary).
     float upgradeThreshold = 0.25F;
     /// Fraction by which the on-screen size must fall below half the current mip's resolution
     /// before a blurrier level is demoted.
     float demoteThreshold = 0.25F;
-    /// Total resident texels allowed across all textures. 0 = unlimited.
+    /// Total resident texels across all allocated mip tails (not only the largest mip).
+    /// 0 = unlimited. This is a texel policy, not a byte budget for mixed formats.
     std::uint64_t texelBudget = 0;
 };
 
@@ -46,6 +49,18 @@ struct TextureResidencyConfig {
 /// at least 1 texel, matching mip-chain semantics).
 [[nodiscard]] std::uint64_t ResidentTexelCount(std::uint32_t width, std::uint32_t height,
                                                std::uint32_t mipLevel) noexcept;
+
+/// Texels in the entire allocated tail, including every smaller mip. Saturates rather than
+/// overflowing for invalid extreme dimensions. Does not represent compression or alignment.
+[[nodiscard]] std::uint64_t ResidentMipTailTexelCount(std::uint32_t width, std::uint32_t height,
+                                                      std::uint32_t firstMip, std::uint32_t mipLevels) noexcept;
+
+/// Estimates projected pixel footprint from local bounds and a clip-space transform. Returns
+/// nullopt for invalid or near-plane-crossing bounds (caller must retain full detail). This
+/// is a conservative geometry estimate, not a UV derivative or a texture-use completeness proof.
+[[nodiscard]] std::optional<float> EstimateProjectedBoundsPixels(
+    const Math::Aabb& localBounds, const Math::Matrix4x4& clipFromLocal,
+    std::uint32_t viewportWidth, std::uint32_t viewportHeight) noexcept;
 
 /// Plans the resident mip level for every request (result is index-aligned with `requests`).
 /// Each texture moves at most one mip step toward its coverage-implied target per call (so

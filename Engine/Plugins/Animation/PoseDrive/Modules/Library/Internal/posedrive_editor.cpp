@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_editor.h"
+#include "posedrive_editor_reads.h"
 
 #include "ae_plugin.hpp"
 #include "posedrive_database_editor.h"
@@ -48,6 +49,7 @@ void CloseWindow(const std::string& path) {
     if (found == Windows().end()) {
         return;
     }
+    found->second.editor->ReleasePreview();
     found->second.window.Close();
     Closed().push_back(std::move(found->second.editor));
     Windows().erase(found);
@@ -644,6 +646,7 @@ void ShutdownEditor() {
     EnvironmentWindows().clear();
     ClosedEnvironments().clear();
     Closed().clear();
+    EditorReads::Shared().Stop();
 }
 
 } // namespace AE::PoseDrive

@@ -2,6 +2,9 @@
 
 #include "posedrive_database.h"
 
+#include <bit>
+#include <cstring>
+
 #include "posedrive_json.h"
 
 #include <cmath>
@@ -240,6 +243,16 @@ bool PoseDatabase::NormalizeQuery(const std::span<const float> raw, const std::s
 }
 
 bool PoseDatabase::ReadRow(const std::uint32_t index, const std::span<float> out) const noexcept {
+    // The validated image already contains little-endian normalized floats.
+    // Keep the portable Rust conversion for packed formats and other hosts.
+    if constexpr (std::endian::native == std::endian::little) {
+        if (m_info.quantization == Native::Quantization::Float32 && index < SampleCount() &&
+            out.size() >= Dimensions() && IsLoaded()) {
+            const auto stride = static_cast<std::size_t>(m_info.stride)*sizeof(float);
+            std::memcpy(out.data(), RawRows().data()+stride*index, Dimensions()*sizeof(float));
+            return true;
+        }
+    }
     return Native::ReadRow(Image(), index, out) == Native::Status::Ok;
 }
 

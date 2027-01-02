@@ -123,11 +123,13 @@ class GltfMaterialPublisher final {
 public:
     GltfMaterialPublisher(const nlohmann::json& document, const std::vector<std::byte>& buffer,
                              std::filesystem::path sourceDirectory, std::filesystem::path destinationPath,
-                             IAssetDatabase& assetDatabase)
+                             IAssetDatabase& assetDatabase, bool requireCompleteDependencies)
         : m_document(document), m_buffer(buffer), m_sourceDirectory(std::move(sourceDirectory)),
-          m_destinationPath(std::move(destinationPath)), m_assetDatabase(assetDatabase) {
+          m_destinationPath(std::move(destinationPath)), m_assetDatabase(assetDatabase),
+          m_requireCompleteDependencies(requireCompleteDependencies) {
         m_options.importerName = kGltfImporterName;
         m_options.temporarySuffix = kGltfTemporarySuffix;
+        m_options.requireSourceFile = requireCompleteDependencies;
     }
 
     /// Publishes every material the document's imported mesh references.
@@ -158,6 +160,7 @@ public:
             }
             const auto materialIndex = ReadJsonUint(*primitive, "material", true);
             if (!materialIndex || *materialIndex > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
+                if (m_requireCompleteDependencies) return false;
                 AE_WARNING("{}: primitive {} names a material index that is not a bounded unsigned "
                             "integer; that surface publishes without a material",
                             kGltfImporterName, primitiveIndex);
@@ -175,6 +178,7 @@ public:
                 return false;
             }
             if (publishedGuid == kInvalidAssetGuid) {
+                if (m_requireCompleteDependencies) return false;
                 continue; // Described badly and skipped; the surface falls back to the object's material.
             }
             const auto slot = static_cast<std::uint32_t>(outResult.materialGuids.size());
@@ -204,6 +208,17 @@ private:
 
         MaterialAsset material;
         PopulateMaterial(*materialJson, material);
+        if (m_requireCompleteDependencies) {
+            const auto required = [](const auto& json, const char* key, AssetGuid id) { return !json.contains(key) || id != kInvalidAssetGuid; };
+            if (!required(*materialJson, "normalTexture", material.normalTexture) ||
+                !required(*materialJson, "occlusionTexture", material.aoTexture) ||
+                !required(*materialJson, "emissiveTexture", material.emissiveTexture)) return false;
+            if (materialJson->contains("pbrMetallicRoughness")) {
+                const auto& pbr = materialJson->at("pbrMetallicRoughness");
+                if (!pbr.is_object() || !required(pbr, "baseColorTexture", material.albedoTexture) ||
+                    !required(pbr, "metallicRoughnessTexture", material.metallicRoughnessTexture)) return false;
+            }
+        }
         if (!IsMaterialAssetValid(material)) {
             AE_WARNING("{}: material {} describes values the material validator rejects; that "
                         "surface publishes without a material",
@@ -431,7 +446,7 @@ private:
         }
         case GltfResourceUriKind::RelativePath:
             return ImportModelTextureFile(m_sourceDirectory, m_destinationPath, uri, colorSpace, usage,
-                                             m_options, m_assetDatabase);
+                                             m_options, m_assetDatabase, m_requireCompleteDependencies ? std::string_view(textureStem) : std::string_view{});
         case GltfResourceUriKind::Invalid:
             break;
         }
@@ -446,6 +461,7 @@ private:
     std::filesystem::path m_sourceDirectory;
     std::filesystem::path m_destinationPath;
     IAssetDatabase& m_assetDatabase;
+    bool m_requireCompleteDependencies = false;
     ModelTextureImportOptions m_options;
     std::map<std::tuple<std::size_t, TextureAssetColorSpace, TextureUsage>, AssetGuid> m_textureByImage;
     std::vector<std::string> m_usedMaterialStems;
@@ -457,7 +473,7 @@ private:
 bool ImportGltfMaterials(const nlohmann::json& document, const std::vector<std::byte>& buffer,
                             const std::filesystem::path& sourcePath,
                             const std::filesystem::path& destinationPath, IAssetDatabase& assetDatabase,
-                            GltfMaterialImportResult& outResult) {
+                            GltfMaterialImportResult& outResult, bool requireCompleteDependencies) {
     outResult = GltfMaterialImportResult{};
     if (!document.contains("materials")) {
         // A document with no materials is not an error, and neither is a primitive that names none:
@@ -466,7 +482,7 @@ bool ImportGltfMaterials(const nlohmann::json& document, const std::vector<std::
     }
     try {
         GltfMaterialPublisher publisher(document, buffer, sourcePath.parent_path(), destinationPath,
-                                           assetDatabase);
+                                           assetDatabase, requireCompleteDependencies);
         return publisher.PublishMeshMaterials(outResult);
     } catch (const std::bad_alloc&) {
         AE_ERROR("{}: out of memory while importing glTF materials", kGltfImporterName);

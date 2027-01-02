@@ -1926,13 +1926,26 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
         // the search provider, so it can be queued without querying or changing its index.
         unsigned prefetch = 2;
         m_entityManager->ForEach<Scene::AnimationGraphComponent>(
-            [this, &clipFor, &prefetch](const Scene::Entity, const Scene::AnimationGraphComponent& tree) {
+            [this, &clipFor, &prefetch, &mixerOf](const Scene::Entity entity, const Scene::AnimationGraphComponent& tree) {
+                if (!mixerOf(entity).active ||
+                    !Scene::IsTicking(ResolvedTickMode(*m_sceneGraph, entity), /*simulationPaused=*/false)) return;
                 Scene::VisitAnimationGraphRuntimeClips(tree, [this](Asset::AssetGuid guid) {
                     m_animationClips.Keep(guid);
                 });
+                // Keep recently loaded authored clips ahead of unrelated warm
+                // entries without retaining every unsampled asset indefinitely.
+                // Database candidates are not graph-authored clip references.
+                for (const auto& node : tree.nodes) {
+                    if (node.kind == Scene::AnimationGraphNodeKind::Clip)
+                        m_animationClips.PreferWarm(node.clip);
+                    if (node.kind == Scene::AnimationGraphNodeKind::BlendSpace1D ||
+                        node.kind == Scene::AnimationGraphNodeKind::BlendSpace2D)
+                        for (const auto& point : node.blendPoints)
+                            m_animationClips.PreferWarm(point.clip);
+                }
                 for (const auto& state : tree.nodeStates) {
                     if (!prefetch) break;
-                    if (state.externalPending && state.externalPending->clip != Asset::kInvalidAssetGuid) {
+                    if (state.weight > 0.F && state.externalPending && state.externalPending->clip != Asset::kInvalidAssetGuid) {
                         clipFor(state.externalPending->clip);
                         --prefetch;
                     }

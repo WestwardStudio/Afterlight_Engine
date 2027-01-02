@@ -23,7 +23,14 @@ constexpr std::uint64_t kFnvPrime = 0x00000100000001B3ULL;
 
 void Mix(std::uint64_t& hash, const void* data, const std::size_t length) noexcept {
     const auto* bytes = static_cast<const unsigned char*>(data);
-    for (std::size_t i = 0U; i < length; ++i) {
+    // Internal lookup only. Same() verifies all bytes on every hit.
+    std::size_t i = 0;
+    for (; length-i >= sizeof(std::uint64_t); i += sizeof(std::uint64_t)) {
+        std::uint64_t word;
+        std::memcpy(&word, bytes+i, sizeof(word));
+        hash = (hash ^ word) * kFnvPrime;
+    }
+    for (; i < length; ++i) {
         hash = (hash ^ bytes[i]) * kFnvPrime;
     }
 }
@@ -116,10 +123,21 @@ bool SearchCache::Same(const Entry& entry, const PoseDatabase& database, const S
 SearchOutcome SearchCache::Search(const PoseDatabase& database, const SearchQuery& query, const std::span<SearchHit> out,
                                   const std::uint64_t frame) {
     if (database.IsLoaded() && query.k != 0U && query.k <= Native::kMaximumNeighbours && out.size() >= query.k) {
-        const std::uint64_t key = KeyOf(database, query);
-        const auto found = m_entries.find(key);
-        if (found != m_entries.end() && Same(found->second, database, query) &&
-            frame >= found->second.storedFrame && frame - found->second.storedFrame <= m_settings.cacheMaxAgeFrames) {
+        // Compare the last exact request first. A quiet controller often
+        // repeats thousands of eligibility bytes with no feature change.
+        auto found = m_entries.find(m_recentKey);
+        const auto matches = [&] {
+            return found != m_entries.end() && frame >= found->second.storedFrame &&
+                frame - found->second.storedFrame <= m_settings.cacheMaxAgeFrames &&
+                Same(found->second, database, query);
+        };
+        bool hit = matches();
+        if (!hit && !m_entries.empty()) {
+            found = m_entries.find(KeyOf(database, query));
+            hit = matches();
+        }
+        if (hit) {
+            m_recentKey = found->first;
             Entry& entry = found->second;
             entry.lastUsedFrame = frame;
             std::copy(entry.hits.begin(), entry.hits.end(), out.begin());
@@ -161,6 +179,7 @@ SearchOutcome SearchCache::Search(const PoseDatabase& database, const SearchQuer
     entry.storedFrame = frame;
     entry.lastUsedFrame = frame;
     m_entries[key] = std::move(entry);
+    m_recentKey = key;
     return outcome;
 }
 

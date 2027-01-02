@@ -1423,7 +1423,8 @@ void EditorEntityEditor::ShowMontageLibraryMenu() {
         items.push_back(prism::MenuItem::Sep());
         items.push_back(prism::MenuItem::Item("Add Montages...", [this] { ShowAddMontagesDialog(); }, "", prism::Icon::Plus));
         std::vector<prism::MenuItem> libraries;
-        const auto snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
         for (const auto& entry : snapshot.entries) {
             if (entry.kind != Asset::ProjectFileEntryKind::File) continue;
             const auto ext = Asset::NormalizeAssetPathExtension(entry.relativePath);
@@ -1474,7 +1475,8 @@ void EditorEntityEditor::ExportMontageLibrary() {
 void EditorEntityEditor::ShowAddMontagesDialog() {
     if (!m_editor.IsAuthoringCommandAllowed() || m_montagePlayer == Scene::kInvalidEntity) return;
     const auto player = m_montagePlayer;
-    const auto snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     struct Entry {
         std::filesystem::path path;
         std::string searchable;
@@ -1838,7 +1840,8 @@ void EditorEntityEditor::ShowBlueprintMenu() {
 
 void EditorEntityEditor::ShowCreateBlueprint(const Scene::Entity target) {
     // Name (BP_<Object>) and the folder it goes to: the entity's own folder first, then every folder of Content.
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     std::vector<std::filesystem::path> folders{snapshot.contentRoot};
     if (m_editor.m_entityEditSession.has_value() && !m_editor.m_entityEditSession->assetPath.empty()) {
         const std::filesystem::path own = m_editor.m_entityEditSession->assetPath.parent_path();
@@ -2118,7 +2121,8 @@ void EditorEntityEditor::SyncBlueprintCrumbs() {
         m_crumbRow->add(bar, Centre());
         // The folder of the Blueprint shown (or the first one): Content, or the folder it was made in.
         const std::string& shown = active.empty() ? m_openBlueprints.front().path : active;
-        const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
         const std::filesystem::path contentProject = m_blueprintPanel.ProjectPath(snapshot.contentRoot);
         const std::filesystem::path folderRelative = std::filesystem::path(shown).parent_path().lexically_relative(contentProject);
         const bool atRoot = folderRelative.empty() || folderRelative == "." || *folderRelative.begin() == "..";
@@ -2984,7 +2988,7 @@ std::shared_ptr<const WidgetImagePixels> EditorEntityEditor::WidgetPicture(const
 
 void EditorEntityEditor::AddImageWidget(const std::string& contentPath, const prism::Vec2 at) {
     Scene::IEntityManager& em = m_editor.m_services->GetEntityManager();
-    const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
     const Asset::AssetGuid guid = m_editor.PublishTextureSource(root / std::filesystem::path(contentPath));
     const Scene::Entity made = m_editor.CreateDocumentSceneObject(SceneObjectKind::UIImage, DesignerParent());
     if (made == Scene::kInvalidEntity) {
@@ -3908,7 +3912,8 @@ void EditorEntityEditor::ShowClassSettings(const prism::Rect anchor) {
         return label;
     };
     grid->addRow(entity, "File", text(m_openPath.filename().string()));
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     std::error_code error;
     const std::filesystem::path relative = std::filesystem::relative(m_openPath, snapshot.contentRoot, error);
     grid->addRow(entity, "Folder", text(error ? m_openPath.parent_path().string()
@@ -3968,12 +3973,22 @@ void EditorEntityEditor::RefreshComponents() {
     const std::vector<Scene::Entity> roots =
         root != Scene::kInvalidEntity ? std::vector<Scene::Entity>{root} : m_editor.GetDocumentRoots();
 
+    // Selection changes do not invalidate node identity, expansion or drag state.
+    // IDs follow the same preorder as the builder below.
+    m_pendingSelection.clear();
+    int nextId = 0;
     std::uint64_t h = 1469598103934665603ULL;
     const std::function<void(Scene::Entity, int)> visit = [&](const Scene::Entity e, const int depth) {
         Hash(h, (static_cast<std::uint64_t>(e.index) << 32U) | e.generation);
         Hash(h, static_cast<std::uint64_t>(depth));
-        Hash(h, m_editor.GetEntityDisplayLabel(e));
-        Hash(h, m_editor.IsEntitySelected(e) ? 1U : 0U);
+        // Borrow the authored name only for this call. Preserve the editor's
+        // fallback label for unnamed objects.
+        const auto* name = em.IsAlive(e) && em.HasComponent<Scene::NameComponent>(e)
+            ? &em.GetComponent<Scene::NameComponent>(e).name : nullptr;
+        if (name && !name->empty()) Hash(h, *name);
+        else Hash(h, m_editor.GetEntityDisplayLabel(e));
+        ++nextId;
+        if (m_editor.IsEntitySelected(e)) m_pendingSelection.push_back(nextId);
         for (const Scene::Entity child : graph.GetChildren(em, e)) {
             visit(child, depth + 1);
         }
@@ -3982,6 +3997,12 @@ void EditorEntityEditor::RefreshComponents() {
         visit(r, 0);
     }
     if (h == m_componentsSignature) {
+        if (m_pendingSelection != m_componentSelection) {
+            m_syncingSelection = true;
+            m_components->setSelection(m_pendingSelection);
+            m_componentSelection.swap(m_pendingSelection);
+            m_syncingSelection = false;
+        }
         return;
     }
     m_componentsSignature = h;
@@ -3989,7 +4010,6 @@ void EditorEntityEditor::RefreshComponents() {
     m_syncingSelection = true;
     m_components->clear();
     m_treeEntities.clear();
-    std::vector<int> selected;
     const std::function<void(prism::TreeNode*, Scene::Entity)> add = [&](prism::TreeNode* parent,
                                                                            const Scene::Entity e) {
         m_treeEntities.push_back(e);
@@ -4009,9 +4029,6 @@ void EditorEntityEditor::RefreshComponents() {
                 node->badge = e == m_editor.GetEntityEditorRoot() ? std::string("Widget") : std::string(WidgetKindLabel(*kind));
             }
         }
-        if (m_editor.IsEntitySelected(e)) {
-            selected.push_back(id);
-        }
         for (const Scene::Entity child : graph.GetChildren(em, e)) {
             add(node, child);
         }
@@ -4019,7 +4036,8 @@ void EditorEntityEditor::RefreshComponents() {
     for (const Scene::Entity r : roots) {
         add(nullptr, r);
     }
-    m_components->setSelection(selected);
+    m_components->setSelection(m_pendingSelection);
+    m_componentSelection.swap(m_pendingSelection);
     if (m_componentsSearch) {
         m_components->setFilter(m_componentsSearch->text());
     }

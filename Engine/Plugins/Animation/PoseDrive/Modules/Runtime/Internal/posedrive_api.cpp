@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_api.h"
+#include "posedrive_feature_vector.h"
 
 #include "posedrive_async_build.h"
 #include "posedrive_database_builder.h"
@@ -168,7 +169,7 @@ PoseSchema MakeStarterSchema() {
         FeatureChannel channel;
         channel.id = id;
         channel.kind = kind;
-        channel.offsetsSeconds = {0.2F, 0.4F, 0.6F};
+        channel.offsetsSeconds = {0.1F, 0.2F, 0.3F, 0.4F, 0.6F};
         channel.weight = weight;
         return channel;
     };
@@ -273,6 +274,63 @@ std::vector<PosedJoint> SamplePose(const PoseClip& clip, const double timeSecond
     out.reserve(pose.size());
     for (const PoseDrive::PosedJoint& joint : pose) {
         out.push_back(PosedJoint{joint.x, joint.y, joint.z, joint.parent});
+    }
+    return out;
+}
+
+bool CanPreviewTransition(const PoseClip& from,const PoseClip& to) {
+    if (!from.Skeletal() || !to.Skeletal()) return false;
+    const auto& fromBones=from.Bones();
+    if (&from==&to) return !fromBones.empty();
+    const auto& toBones=to.Bones();
+    if (fromBones.empty() || fromBones.size()!=toBones.size()) return false;
+    for (std::size_t i=0;i<fromBones.size();++i) {
+        const auto& a=fromBones[i]; const auto& b=toBones[i];
+        if (a.name!=b.name || a.parent!=b.parent || a.rest.position!=b.rest.position ||
+            a.rest.rotation!=b.rest.rotation || a.rest.scale!=b.rest.scale) return false;
+    }
+    return true;
+}
+
+std::vector<PosedJoint> SampleTransitionPose(const PoseClip& from,double fromTime,bool fromLoop,
+    const PoseClip& to,double toTime,bool toLoop,float alpha) {
+    if (!CanPreviewTransition(from,to) || !std::isfinite(alpha)) return {};
+    if (alpha<=0.F) return SamplePose(from,fromTime,fromLoop);
+    if (alpha>=1.F) return SamplePose(to,toTime,toLoop);
+    std::vector<LocalTransform> a,b;
+    if (!from.SampleLocal(fromTime,fromLoop,a) || !to.SampleLocal(toTime,toLoop,b) ||
+        a.size()!=from.Bones().size() || b.size()!=a.size()) return {};
+    const auto lerp=[alpha](Math::Vector3 x,Math::Vector3 y) {
+        return Math::Vector3{std::lerp(x.x,y.x,alpha),std::lerp(x.y,y.y,alpha),std::lerp(x.z,y.z,alpha)};
+    };
+    for (std::size_t i=0;i<a.size();++i) {
+        a[i].position=lerp(a[i].position,b[i].position);
+        a[i].scale=lerp(a[i].scale,b[i].scale);
+        auto q=a[i].rotation, r=b[i].rotation;
+        const auto normalize=[](Math::Quaternion& v) {
+            const float n=std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z+v.w*v.w);
+            if (!(n>1.e-8F) || !std::isfinite(n)) return false;
+            v={v.x/n,v.y/n,v.z/n,v.w/n}; return true;
+        };
+        if (!normalize(q) || !normalize(r)) return {};
+        float dot=q.x*r.x+q.y*r.y+q.z*r.z+q.w*r.w;
+        if (dot<0.F) { r={-r.x,-r.y,-r.z,-r.w}; dot=-dot; }
+        float x=1.F-alpha,y=alpha;
+        if (dot<.9995F) {
+            const float theta=std::acos(std::clamp(dot,0.F,1.F)), inv=1.F/std::sin(theta);
+            x=std::sin((1.F-alpha)*theta)*inv; y=std::sin(alpha*theta)*inv;
+        }
+        q={q.x*x+r.x*y,q.y*x+r.y*y,q.z*x+r.z*y,q.w*x+r.w*y};
+        if (!normalize(q)) return {};
+        a[i].rotation=q;
+    }
+    std::vector<WorldBone> world;
+    if (!ComposeSkeleton(to.Bones(),a,world)) return {};
+    std::vector<PosedJoint> out; out.reserve(world.size());
+    for (std::size_t i=0;i<world.size();++i) {
+        const auto& pos=world[i].position;
+        if (!Math::IsFinite(pos)) return {};
+        out.push_back({pos.x,pos.y,pos.z,to.Bones()[i].parent});
     }
     return out;
 }

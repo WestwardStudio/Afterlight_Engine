@@ -46,8 +46,14 @@ MakeRootRelativePath(const std::filesystem::path& path, const std::filesystem::p
 [[nodiscard]] std::map<std::string, AssetGuid>
 BuildRegisteredAssetsByRelativePath(const std::filesystem::path& absoluteContentRoot,
                                        const IAssetDatabase& assetDatabase) {
+    return BuildRegisteredAssetsByRelativePath(absoluteContentRoot, assetDatabase.GetRegisteredAssets());
+}
+
+std::map<std::string, AssetGuid>
+BuildRegisteredAssetsByRelativePath(const std::filesystem::path& absoluteContentRoot,
+                                       const std::vector<AssetRecord>& records) {
     std::map<std::string, AssetGuid> registeredAssetsByRelativePath;
-    for (const AssetRecord& record : assetDatabase.GetRegisteredAssets()) {
+    for (const AssetRecord& record : records) {
         const std::optional<std::filesystem::path> relativePath =
             MakeRootRelativePath(record.path, absoluteContentRoot);
         if (!relativePath.has_value()) {

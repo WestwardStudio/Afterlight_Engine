@@ -8,6 +8,9 @@
 #include "editor.h"
 #include "model_animations.h"
 #include "animation_graph_editing.h"
+#include "animation_external_node.h"
+#include "editor_trace_graph_persistence.h"
+#include <unordered_set>
 
 #include <algorithm>
 #include <cmath>
@@ -168,6 +171,198 @@ bool Editor::EditAnimationGraph(const Scene::Entity tree,
     RecordHistory(ComponentPropertyHistoryEntry{tree, entry, std::move(before), std::move(after), selection,
                                                       selection, dirtyBefore, true});
     return true;
+}
+
+// Trace can address one explicit level-owned authored node. It never guesses a
+// source asset from the current selection or from the local node ID alone.
+void Editor::BeginTraceGraphSources(const std::vector<Scene::Entity>& roots) {
+    m_traceGraphSources.clear();
+    if (m_traceGraphEdit && !m_traceGraphEdit->applied) m_traceGraphEdit.reset();
+    m_traceGraphScene.clear();
+    if (m_sceneDirty || m_entityDocumentActive || m_activeScenePath.empty() ||
+        m_componentPropertyPreview || roots.empty()) return;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(m_activeScenePath, ec) || ec) return;
+    m_traceGraphScene = m_activeScenePath;
+    auto& entities = m_services->GetEntityManager();
+    std::size_t nodeBudget = 1024;
+    entities.ForEach<Scene::AnimationGraphComponent>([&](Scene::Entity owner, Scene::AnimationGraphComponent& graph) {
+        // Asset instances require editing the owning prefab document, not the
+        // transient level copy. Do not silently overwrite a shared asset.
+        if (!nodeBudget || !IsDocumentEntity(owner) || IsSealedHierarchyRow(owner) ||
+            ResolveHierarchyRowOwner(owner) != owner || m_traceGraphSources.size() >= 256) return;
+        EditorSelectionPath path;
+        bool found = false;
+        for (std::size_t root = 0; root < roots.size(); ++root) {
+            path = {root, {}};
+            if (FindSelectionPath(roots[root], owner, path.childIndices)) { found = true; break; }
+        }
+        if (!found) return;
+        TraceGraphSource source{owner, std::move(path), {}};
+        for (const auto& node : graph.nodes) {
+            if (nodeBudget == 0) break;
+            if (node.kind == Kind::External) {
+                source.nodes.push_back({node.id, node.externalType, node.externalParameters});
+                --nodeBudget;
+            }
+        }
+        if (!source.nodes.empty()) m_traceGraphSources.push_back(std::move(source));
+    });
+    // Preserve saved Undo/Redo across another Play when the exact authored
+    // entity can be mapped through the new snapshot. No old live handle is
+    // carried across the destroy/restore boundary.
+    const auto prepare = [&](const std::shared_ptr<TraceGraphEdit>& edit) {
+        if (!edit || !edit->applied || edit->restorePending || edit->scene != m_traceGraphScene) return;
+        const auto source = std::ranges::find(m_traceGraphSources, edit->restoredOwner, &TraceGraphSource::liveOwner);
+        if (source != m_traceGraphSources.end() && std::ranges::any_of(source->nodes, [&](const auto& n) {
+                return n.id == edit->nodeId && n.externalType == edit->type;
+            })) {
+            edit->path = source->path;
+            edit->restorePending = true;
+        }
+        edit->restoredOwner = Scene::kInvalidEntity;
+    };
+    prepare(m_traceGraphEdit);
+    for (const auto* history : {&m_undoHistory, &m_redoHistory})
+        for (const auto& item : *history)
+            if (const auto* entry = std::get_if<TraceGraphHistoryEntry>(&item)) prepare(entry->edit);
+}
+
+void Editor::RestoreTraceGraphSource(const std::vector<Scene::Entity>& roots) {
+    m_traceGraphSources.clear();
+    const bool sameDocument = m_traceGraphScene == m_activeScenePath && !m_entityDocumentActive;
+    auto& entities = m_services->GetEntityManager();
+    // No additional serialization when nobody pinned a decision.
+    bool pending = m_traceGraphEdit && m_traceGraphEdit->restorePending;
+    for (const auto* history : {&m_undoHistory, &m_redoHistory})
+        for (const auto& item : *history)
+            if (const auto* entry = std::get_if<TraceGraphHistoryEntry>(&item))
+                pending |= entry->edit && entry->edit->restorePending;
+    if (!pending) return;
+    const auto disk = sameDocument ? TraceGraphPersistence::TraceReadScene(m_traceGraphScene) : std::nullopt;
+    const auto payload = disk ? m_services->GetSceneSerializer().SavePayloadToMemory(entities, roots, Asset::AssetKind::Scene)
+                              : std::nullopt;
+    const auto restore = [&](const std::shared_ptr<TraceGraphEdit>& edit) {
+        if (!edit || !std::exchange(edit->restorePending, false) || edit->scene != m_activeScenePath) return;
+        if (!disk || !payload || *disk != *payload) return;
+        const auto entity = ResolveSelectionPath(edit->path, roots);
+        if (!entities.IsAlive(entity) || !entities.HasComponent<Scene::AnimationGraphComponent>(entity)) return;
+        const auto& nodes = entities.GetComponent<Scene::AnimationGraphComponent>(entity).nodes;
+        const auto node = std::ranges::find(nodes, edit->nodeId, &AnimationGraphNode::id);
+        if (node == nodes.end() || node->externalType != edit->type) return;
+        if (!edit->applied) {
+            if (node->externalParameters != edit->before) return;
+            edit->expectedRevision = TraceGraphPersistence::TracePayloadRevision(*payload);
+        }
+        edit->restoredOwner = entity;
+    };
+    restore(m_traceGraphEdit);
+    for (const auto* history : {&m_undoHistory, &m_redoHistory})
+        for (const auto& item : *history)
+            if (const auto* entry = std::get_if<TraceGraphHistoryEntry>(&item)) restore(entry->edit);
+}
+
+// Every write is authorized by one UI action, checked against the actual
+// authored document and current on-disk payload, and published atomically by
+// the production SceneSerializer. No arbitrary plugin-supplied file path.
+bool Editor::PersistTraceGraphEdit(TraceGraphEdit& edit, bool forward) {
+    if (!IsAuthoringCommandAllowed() || m_sceneDirty || m_entityDocumentActive ||
+        m_componentPropertyPreview || edit.scene != m_activeScenePath ||
+        edit.restoredOwner == Scene::kInvalidEntity) return false;
+    auto& entities = m_services->GetEntityManager();
+    if (!entities.IsAlive(edit.restoredOwner) || !IsDocumentEntity(edit.restoredOwner) ||
+        !entities.HasComponent<Scene::AnimationGraphComponent>(edit.restoredOwner) ||
+        IsSealedHierarchyRow(edit.restoredOwner) || ResolveHierarchyRowOwner(edit.restoredOwner) != edit.restoredOwner)
+        return false;
+    auto& graph = entities.GetComponent<Scene::AnimationGraphComponent>(edit.restoredOwner);
+    auto node = std::ranges::find(graph.nodes, edit.nodeId, &AnimationGraphNode::id);
+    const auto& expected = forward ? edit.before : edit.after;
+    const auto& wanted = forward ? edit.after : edit.before;
+    if (node == graph.nodes.end() || node->kind != Kind::External || node->externalType != edit.type ||
+        node->externalParameters != expected || wanted == expected || !Scene::AnimationExternalNodes().Find(edit.type))
+        return false;
+    Scene::AnimationGraphComponent original;
+    CopyAnimationGraphSettings(graph, original);
+    if (!TraceGraphPersistence::WriteGraph(entities, m_services->GetSceneSerializer(),
+            edit.scene, GetDocumentRoots(), graph, *node, expected, wanted, edit.expectedRevision)) return false;
+    // No allocation is required to retain the persisted revision after Save.
+    UpdateAnimationGraphPlaybackAfterEdit(original, graph);
+    if (m_animGraph.tree == edit.restoredOwner) m_animGraph.previewRefreshHeld = true;
+    edit.applied = true;
+    edit.undone = !forward;
+    m_hasSavedLevel = true;
+    m_sceneDirty = false;
+    return true;
+}
+
+AeResult Editor::AuthorTraceGraph(const AeGraphAuthorRequest& request, std::uint64_t* token) {
+    static std::atomic<std::uint64_t> sequence{0};
+    if (request.operation == AE_GRAPH_AUTHOR_CAPTURE) {
+        if (m_playModeState == EditorPlayModeState::Edit || m_traceGraphScene.empty() ||
+            m_traceGraphScene != m_activeScenePath || m_entityDocumentActive) return AE_ERR_UNSUPPORTED;
+        const Scene::Entity owner{request.ownerIndex, request.ownerGeneration};
+        const auto source = std::ranges::find(m_traceGraphSources, owner, &TraceGraphSource::liveOwner);
+        if (source == m_traceGraphSources.end()) return AE_ERR_NOT_FOUND;
+        const auto node = std::ranges::find(source->nodes, request.nodeId, &TraceGraphNodeSource::id);
+        if (node == source->nodes.end() || node->externalType != request.typeName) return AE_ERR_NOT_FOUND;
+        auto& entities = m_services->GetEntityManager();
+        if (!entities.IsAlive(owner) || !entities.HasComponent<Scene::AnimationGraphComponent>(owner)) return AE_ERR_NOT_FOUND;
+        const auto& live = entities.GetComponent<Scene::AnimationGraphComponent>(owner).nodes;
+        const auto actual = std::ranges::find(live, request.nodeId, &AnimationGraphNode::id);
+        if (actual == live.end() || actual->externalType != node->externalType ||
+            actual->externalParameters != node->externalParameters) return AE_ERR_BUSY;
+        auto edit = std::make_shared<TraceGraphEdit>();
+        edit->token = ++sequence;
+        edit->scene = m_traceGraphScene;
+        edit->path = source->path;
+        edit->type = node->externalType;
+        edit->nodeId = node->id;
+        edit->before = node->externalParameters;
+        edit->restorePending = true;
+        *token = edit->token;
+        m_traceGraphEdit = std::move(edit);
+        return AE_OK;
+    }
+    auto edit = m_traceGraphEdit;
+    if (!edit || edit->token != request.token || edit->type != request.typeName) return AE_ERR_NOT_FOUND;
+    if (!IsAuthoringCommandAllowed() || m_sceneDirty || m_entityDocumentActive ||
+        m_componentPropertyPreview) return AE_ERR_BUSY;
+    if (request.operation == AE_GRAPH_AUTHOR_UNDO || request.operation == AE_GRAPH_AUTHOR_REDO) {
+        if (!edit->applied) return AE_ERR_NOT_FOUND;
+        const bool undo = request.operation == AE_GRAPH_AUTHOR_UNDO;
+        auto& history = undo ? m_undoHistory : m_redoHistory;
+        if (history.empty()) return AE_ERR_NOT_FOUND;
+        const auto* top = std::get_if<TraceGraphHistoryEntry>(&history.back());
+        if (!top || top->edit != edit) return AE_ERR_BUSY;
+        return (undo ? Undo() : Redo()) ? AE_OK : AE_ERR_FAILED;
+    }
+    if (request.operation != AE_GRAPH_AUTHOR_APPLY || edit->applied || !request.count ||
+        !request.numbers || request.count > AE_GRAPH_AUTHOR_MAX_NUMBERS || edit->scene != m_activeScenePath) return AE_ERR_INVALID_ARGUMENT;
+    auto& entities = m_services->GetEntityManager();
+    if (!entities.IsAlive(edit->restoredOwner) ||
+        !entities.HasComponent<Scene::AnimationGraphComponent>(edit->restoredOwner)) return AE_ERR_NOT_FOUND;
+    const auto& graph = entities.GetComponent<Scene::AnimationGraphComponent>(edit->restoredOwner);
+    const auto source = std::ranges::find(graph.nodes, edit->nodeId, &AnimationGraphNode::id);
+    if (source == graph.nodes.end() || source->externalType != edit->type ||
+        source->externalParameters != edit->before) return AE_ERR_BUSY;
+    auto candidate = *source;
+    const auto fields = Scene::DescribeAnimationExternalNode(candidate);
+    std::unordered_set<std::string> names;
+    for (std::uint32_t i = 0; i < request.count; ++i) {
+        const auto& change = request.numbers[i];
+        if (!change.name || !*change.name || !names.emplace(change.name).second ||
+            !std::isfinite(change.expected) || !std::isfinite(change.value)) return AE_ERR_INVALID_ARGUMENT;
+        const auto f = std::ranges::find(fields, change.name, &Scene::AnimationExternalField::name);
+        if (f == fields.end() || f->kind != Scene::AnimationExternalField::Kind::Number ||
+            Scene::AnimationExternalNumber(*source, *f) != change.expected ||
+            change.value < f->minimum || change.value > f->maximum) return AE_ERR_INVALID_ARGUMENT;
+        if (change.value != change.expected && !Scene::SetAnimationExternalSetting(candidate, *f, change.value, {}))
+            return AE_ERR_INVALID_ARGUMENT;
+    }
+    edit->after = std::move(candidate.externalParameters);
+    if (edit->after == edit->before || !PersistTraceGraphEdit(*edit, true)) return AE_ERR_FAILED;
+    RecordHistory(TraceGraphHistoryEntry{edit});
+    return AE_OK;
 }
 
 std::vector<Asset::AssetGuid> Editor::GetSequencerClips(const Scene::Entity sequencerEntity) const {

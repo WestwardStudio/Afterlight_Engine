@@ -151,7 +151,11 @@ std::optional<AssetKind> ExpectedAssetKindForPath(const std::filesystem::path& p
     const auto header = ReadAeFileHeader(path);
     if (!header.has_value()) return std::nullopt;
 
-    const AssetKind actualKind = header->assetType;
+    return MatchAssetHeader(extension, header->assetType);
+}
+
+std::optional<AssetKind> MatchAssetHeader(const std::string_view extension, const AssetKind actualKind) {
+    const auto expectedKind = ExpectedAssetKindForExtension(extension);
     if (extension == "asset" || extension == "acast") {
         // Keep existing project library paths usable without renaming them or changing their GUIDs.
         // Older clips, montages and libraries may have shared the same extension.

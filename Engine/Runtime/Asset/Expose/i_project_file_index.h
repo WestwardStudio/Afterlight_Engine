@@ -4,7 +4,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include "asset_guid.h"
@@ -12,6 +15,7 @@
 namespace AE::Asset {
 
 class IAssetDatabase;
+enum class AssetKind : std::uint32_t;
 
 /// Describes the physical kind of one project-content entry retained by a
 /// ProjectFileSnapshot. Symlinks are deliberately absent: ProjectFileIndex
@@ -33,21 +37,45 @@ struct ProjectFileEntry final {
     bool entityPrefab = false;
     /// A cooked .asset world level (not a texture, material, or prefab sharing its extension).
     bool sceneLevel = false;
+    /// Raw envelope kind at refresh. Zero means unavailable. Specialized extensions
+    /// still need the registry's compatibility checks before editor classification.
+    bool headerChecked = false;
+    AssetKind headerKind = static_cast<AssetKind>(0);
 };
 
 /// A copied, deterministic project-content tree snapshot. A missing content
 /// root is a valid successfully refreshed empty snapshot; inaccessible roots or
 /// iterator failures retain the prior snapshot and cause Refresh() to return
 /// false. refreshGeneration increases only after a successful replacement.
-struct ProjectFileSnapshot final {
+struct ProjectFileSnapshot {
     std::filesystem::path contentRoot;
     std::vector<ProjectFileEntry> entries;
     bool contentRootExists = false;
     std::uint64_t refreshGeneration = 0;
 };
 
+/// Shared, immutable generation. Offsets follow snapshot order and stay valid while
+/// a reader holds the generation, including across a refresh from a plugin callback.
+struct ProjectFileCatalogue final : ProjectFileSnapshot {
+    std::unordered_map<std::uint32_t, std::vector<std::size_t>> registeredByKind;
+    bool kindsIndexed = false;
+};
+
+class IProjectFileIndex;
+
+/// Single-use staged refresh. Run Build on one worker, then transfer its result
+/// to the requesting thread. No worker callback touches the editor or publishes.
+class ProjectFileRefresh {
+public:
+    virtual ~ProjectFileRefresh() = default;
+    [[nodiscard]] virtual bool Current() const = 0;
+    virtual bool Build(const std::function<bool()>& cancelled) = 0;
+    [[nodiscard]] virtual const ProjectFileSnapshot* CompleteSnapshot() const = 0;
+    virtual bool Publish(IProjectFileIndex& index, const IAssetDatabase& database) = 0;
+};
+
 /// Read-only project-content index used by the editor Asset Browser. Refreshes
-/// occur only on explicit caller request; reads return copied cached snapshots
+/// occur only on explicit caller request; reads return cached snapshots
 /// and never enumerate the filesystem. Implementations must not create,
 /// import, rename, delete, write, or follow symlinks anywhere under the root.
 /// Thread-safety: callers may refresh and read concurrently.
@@ -72,6 +100,16 @@ public:
     /// The cached snapshot's refreshGeneration, without copying it: a caller that redraws only
     /// when the project changed asks this every frame and copies the snapshot only when it moved.
     [[nodiscard]] virtual std::uint64_t GetRefreshGeneration() const { return GetSnapshot().refreshGeneration; }
+
+    /// Legacy providers can supply a copy and keep using direct header checks.
+    [[nodiscard]] virtual std::shared_ptr<const ProjectFileCatalogue> GetSharedSnapshot() const {
+        auto result = std::make_shared<ProjectFileCatalogue>();
+        static_cast<ProjectFileSnapshot&>(*result) = GetSnapshot();
+        return result;
+    }
+
+    /// An unsupported provider keeps its synchronous Refresh contract.
+    virtual std::shared_ptr<ProjectFileRefresh> PrepareRefresh(const IAssetDatabase&) { return {}; }
 };
 
 } // namespace AE::Asset

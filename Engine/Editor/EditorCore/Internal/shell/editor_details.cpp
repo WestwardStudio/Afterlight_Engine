@@ -418,7 +418,7 @@ prism::Ref<prism::Widget> EditorDetails::BuildAssetReference(
         if(!targetValid() || !m_editor.m_selectedProjectFile || !assign)return;
         const auto& item=*m_editor.m_selectedProjectFile;
         if(item.kind==Asset::ProjectFileEntryKind::Directory)return;
-        auto path=m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot/item.relativePath;
+        auto path=m_editor.m_services->GetProjectFileIndex().GetContentRoot()/item.relativePath;
         const auto kind=Asset::ExpectedAssetKindForPath(path);
         if(kind && !spec.assetKinds.empty() && std::find(spec.assetKinds.begin(),spec.assetKinds.end(),*kind)==spec.assetKinds.end())return;
         std::string ext=Lower(path.extension().string());
@@ -430,7 +430,8 @@ prism::Ref<prism::Widget> EditorDetails::BuildAssetReference(
     std::weak_ptr<AssetThumbnail> weak=thumbnail;
     find->onClick=[this,weak] {
         auto thumb=weak.lock();if(!thumb || thumb->relativePath().empty())return;
-        const auto snapshot=m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
         for(const auto& file:snapshot.entries) if(file.relativePath==thumb->relativePath()) {
             m_editor.m_assetTableDirectory=file.relativePath.parent_path();
             m_editor.m_assetTableShelf.clear();m_editor.m_contentSelection.Clear();
@@ -602,7 +603,8 @@ void EditorDetails::Rebuild(const Scene::Entity entity) {
             m_grid->addRow(section, "Registered",
                            prism::make<prism::Label>(file.registeredAssetGuid.has_value() ? "Yes" : "No"));
             if (itemType == Editor::AssetTableItemType::Material) {
-                const auto snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+                const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+                const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
                 const std::filesystem::path matPath = snapshot.contentRoot / file.relativePath;
                 auto preview = prism::make<AssetThumbnail>(m_editor, AssetThumbnail::Kind::Material, 96.0F);
                 preview->setAsset(matPath);
@@ -1429,7 +1431,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                         return;
                     }
                 }
-                const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+                const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
                 std::error_code error;
                 std::filesystem::path relative = std::filesystem::relative(absolute, root, error);
                 if (error || relative.empty() || relative == "." || *relative.begin() == "..") {
@@ -1464,7 +1466,8 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                     spec.title = "Blueprint";
                 }
                 PickerActions actions;
-                const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+                const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+                const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
                 const Scene::IEntityManager& em = m_editor.m_services->GetEntityManager();
                 const Scene::Entity selected = m_editor.GetSelectedEntity();
                 if (em.HasComponent(selected, e->typeIndex)) {
@@ -1504,7 +1507,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                     const std::filesystem::path resolved =
                         stored.is_absolute()
                             ? stored
-                            : m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / stored;
+                            : m_editor.m_services->GetProjectFileIndex().GetContentRoot() / stored;
                     m_pendingMaterials.emplace_back(resolved, property.displayName.empty() ? property.name : property.displayName);
                 }
             }
@@ -1517,7 +1520,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                         const std::filesystem::path stored{current};
                         thumb->setAsset(stored.is_absolute()
                                                ? stored
-                                               : m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / stored);
+                                               : m_editor.m_services->GetProjectFileIndex().GetContentRoot() / stored);
                     }
                 }
                 std::weak_ptr<AssetThumbnail> weakThumb = thumb;
@@ -1533,7 +1536,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                         t->setAsset(v.empty() ? std::filesystem::path{}
                                                  : stored.is_absolute()
                                                        ? stored
-                                                       : m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot / stored);
+                                                       : m_editor.m_services->GetProjectFileIndex().GetContentRoot() / stored);
                     }
                 };
                 editor=BuildAssetReference(thumb,pick,PickerSpecFor(extensions),useFile,[this,e,p] {
@@ -1544,7 +1547,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
                 editor = pick;
             }
             const PickerSpec pickerSpec = PickerSpecFor(extensions);
-            editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, editor, pickerSpec.loadable, pickerSpec.assetKinds, useFile);
+            editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetContentRoot(); }, editor, pickerSpec.loadable, pickerSpec.assetKinds, useFile);
         }
     } else if (property.typeId == Scene::kPropertyTypeBitMask32) {
         auto button = prism::make<prism::Button>("", prism::Icon::None, prism::ButtonStyle::Default);
@@ -1625,17 +1628,23 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
             }
             return value;
         };
-        row->sync = [this, readValue, weak](const void* inst) {
+        row->sync = [this, readValue, weak, last = Asset::AssetGuid{},
+                     generation = std::weak_ptr<const Asset::ProjectFileCatalogue>{}](const void* inst) mutable {
             auto b = weak.lock();
             if (!b || inst == nullptr) {
                 return;
             }
             const Asset::AssetGuid value = readValue(inst);
+            const auto files = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+            if (value == last && generation.lock() == files) return;
+            generation.reset();
+            last = value;
             std::string text = "Empty";
             if (value != Asset::AssetGuid{}) {
                 text = "Missing asset";
-                for (const Asset::ProjectFileEntry& file : m_editor.m_services->GetProjectFileIndex().GetSnapshot().entries) {
+                for (const auto& file : files->entries) {
                     if (file.registeredAssetGuid.has_value() && *file.registeredAssetGuid == value) {
+                        generation = files;
                         text = file.relativePath.stem().string();
                         break;
                     }
@@ -1775,7 +1784,7 @@ void EditorDetails::AddProperty(const int category, const Entry& entry, const Pr
             editor = button;
         }
         const PickerSpec pickerSpec = PickerSpecFor(extensions);
-        editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot; }, editor, pickerSpec.loadable, pickerSpec.assetKinds, useFile);
+        editor = WithAssetDrop([this] { return m_editor.m_services->GetProjectFileIndex().GetContentRoot(); }, editor, pickerSpec.loadable, pickerSpec.assetKinds, useFile);
     } else if (property.typeId == Scene::kPropertyTypeEntity) {
         auto button = prism::make<prism::Button>("Default", prism::Icon::None, prism::ButtonStyle::Default);
         std::weak_ptr<prism::Button> weak = button;

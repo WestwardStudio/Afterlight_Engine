@@ -165,7 +165,7 @@ EditorFileDialog::~EditorFileDialog() {
 }
 
 std::filesystem::path EditorFileDialog::ContentRoot() const {
-    return m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    return m_editor.m_services->GetProjectFileIndex().GetContentRoot();
 }
 
 void EditorFileDialog::Open(FilePickerRequest request) {

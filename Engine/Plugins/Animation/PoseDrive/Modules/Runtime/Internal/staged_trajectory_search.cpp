@@ -44,7 +44,9 @@ bool DeceleratingEntry(float nearX, float nearZ, float nearSeconds,
 }
 
 Result Search(std::uint32_t rows, std::span<const float> query,
-              const std::array<std::vector<std::uint32_t>, 5>& slots, const RowReader& read, const FootPenalty& foot, const RowPriority& priority) {
+              const std::array<std::vector<std::uint32_t>, 5>& slots, const RowReader& read, const FootPenalty& foot, const RowPriority& priority, const AE::PoseDrive::SwingWeights& weights,std::span<const std::uint32_t> velocityDims,
+              const NextRun& nextRun) {
+    if (!weights.Valid()) return {};
     struct Candidate { std::uint32_t row; float continuity, foot; std::array<float, 5> slot; float score; };
     std::vector<bool> owned(query.size(), false);
     for (const auto& dims : slots) {
@@ -54,41 +56,91 @@ Result Search(std::uint32_t rows, std::span<const float> query,
             owned[d] = true;
         }
     }
+    // The ownership mask is invariant across the database. Preserve the exact
+    // ascending reduction order and the original priority and foot callbacks.
+    std::vector<std::size_t> continuityDims;
+    continuityDims.reserve(query.size());
+    for (std::size_t d = 0; d < query.size(); ++d) if (!owned[d]) continuityDims.push_back(d);
+    std::vector<float> velocityScale;
+    if (weights.velocity!=1.F) {
+        velocityScale.assign(query.size(),1.F);
+        for (auto d:velocityDims) {
+            if (d>=query.size() || owned[d]) return {};
+            velocityScale[d]=weights.velocity;
+        }
+    }
     std::vector<float> values(query.size());
     std::vector<Candidate> pool;
     auto bestPriority = std::numeric_limits<std::uint32_t>::max();
     float upperBound = std::numeric_limits<float>::infinity();
     bool boundSafe = true;
     const auto square = [&](std::size_t d) { const float e = values[d] - query[d]; return e * e; };
-    for (std::uint32_t row = 0; row < rows; ++row) {
-        if (!read(row, std::span<float>{values})) continue;
-        Candidate c{row, 0.F, foot(row), {}, 0.F};
-        for (std::size_t d = 0; d < query.size(); ++d) if (!owned[d]) c.continuity += square(d);
+    constexpr std::array<float, 5> continuity{.25F, .4F, .6F, .8F, 1.F};
+    const auto score = [&](Candidate& c) {
+        for (const auto d : continuityDims) c.continuity += velocityScale.empty()?square(d):square(d)*velocityScale[d];
+        c.continuity *= weights.continuity;
         float total = c.continuity + c.foot;
         for (std::size_t i = 0; i < slots.size(); ++i) {
             for (const auto d : slots[i]) c.slot[i] += square(d);
+            c.slot[i] *= weights.samples[i];
             total += c.slot[i];
         }
-        if (!std::isfinite(total)) continue;
+        return total;
+    };
+    const auto prefix = [&](const Candidate& c, std::size_t stage) {
+        float sum = continuity[stage] * (c.continuity + c.foot);
+        for (std::size_t i = 4 - stage; i < 5; ++i) sum += c.slot[i];
+        return sum;
+    };
+    Candidate incumbent{};
+    const auto dominated = [&](const RowRun& run) {
+        const auto box = run.bounds;
+        if (bestPriority>run.minimumPriority || pool.empty() || foot || box.empty() || box.size()!=query.size()*2) return false;
+        // Project onto a superset of the run. With nonnegative weights the
+        // exact same ordered arithmetic is monotone in each squared error.
+        // Check the pruning total separately: its addition order differs.
+        for (std::size_t d=0; d<query.size(); ++d)
+            values[d]=std::clamp(query[d],box[d],box[d+query.size()]);
+        Candidate lower{};
+        if (!(score(lower)>=upperBound)) return false;
+        for (std::size_t stage=0; stage<5; ++stage)
+            if (!(prefix(lower,stage)>=prefix(incumbent,stage))) return false;
+        // A prior row wins ties. If it is itself culled at any later
+        // threshold, all these rows would be culled at that stage too.
+        return true;
+    };
+    std::uint32_t end = nextRun ? 0U : rows;
+    for (std::uint32_t row = 0; row < rows; ++row) {
+        if (row == end) {
+            const auto run = nextRun(row);
+            if (run.first == rows) break;
+            if (run.first < row || run.end <= run.first || run.end > rows) return {};
+            row = run.first;
+            end = run.end;
+            if (dominated(run)) { row=end-1U; continue; }
+        }
+        if (!read(row, std::span<float>{values})) continue;
+        // A weaker tier cannot win any stage, independent of pose cost.
         const auto tier = priority ? priority(row, values) : 0U;
         if (tier > bestPriority) continue;
+        Candidate c{row, 0.F, foot ? foot(row) : 0.F, {}, 0.F};
+        const float total = score(c);
+        if (!std::isfinite(total)) continue;
         if (tier < bestPriority) {
             pool.clear();
             bestPriority = tier;
             upperBound = std::numeric_limits<float>::infinity();
             boundSafe = true;
         }
-        upperBound = std::min(upperBound, total);
+        if (total < upperBound) { upperBound=total; incumbent=c; }
         boundSafe = boundSafe && c.continuity + c.foot >= 0.F;
         pool.push_back(c);
     }
-    constexpr std::array<float, 5> continuity{.25F, .4F, .6F, .8F, 1.F};
     Result result;
     if (!pool.empty()) result.priority = bestPriority;
     for (std::size_t stage = 0; stage < 5 && !pool.empty(); ++stage) {
         for (auto& c : pool) {
-            c.score = continuity[stage] * (c.continuity + c.foot);
-            for (std::size_t i = 4 - stage; i < 5; ++i) c.score += c.slot[i];
+            c.score = prefix(c,stage);
         }
         // Each prefix cost is a lower bound on the final score. Fixed row
         // quotas can erase the right clip when a dense clip fills the far

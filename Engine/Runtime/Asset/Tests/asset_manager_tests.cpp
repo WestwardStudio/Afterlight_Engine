@@ -523,6 +523,162 @@ TEST(AnimationPlaybackCacheTest, PlaybackPinsSurviveBlendsAndReleaseAfterIdleEve
     EXPECT_EQ(manager.GetResidentBytes(), 0U);
 }
 
+
+TEST(AnimationPlaybackCacheTest, LargeLibraryKeepsOnlyRecentWarmEntriesAndRequiredBlend) {
+    Threading::ThreadPool pool{2};
+    Events::EventSystem events;
+    AssetDatabase db;
+    AssetManager manager(pool, events);
+    std::atomic_uint loads{0};
+    auto fill=[](AnimationClipAsset& clip){ clip.samples.resize(256); };
+    manager.RegisterLoader<AnimationClipAsset>([&](const auto&, auto& clip) {
+        ++loads; fill(clip); return true;
+    }, [](const auto& clip){ return AssetResidentBytes(clip); });
+    AnimationClipAsset shape; fill(shape);
+    const auto bytes=AssetResidentBytes(shape);
+    AnimationPlaybackCache cache({4*bytes,4,30});
+    const auto from=db.Register("large-bank-fade-source");
+    const auto to=db.Register("large-bank-fade-target");
+    const auto ready=[&](AssetGuid guid) {
+        cache.Resolve(guid,manager,db);
+        auto handle=manager.Load<AnimationClipAsset>(guid,db);
+        ASSERT_TRUE(WaitForTerminalState(handle));
+        ASSERT_NE(cache.Resolve(guid,manager,db),nullptr);
+    };
+    ready(from); ready(to);
+    std::vector<AssetGuid> clips;
+    for (unsigned i=0;i<1800;++i) clips.push_back(db.Register("large-bank-"+std::to_string(i)));
+    EXPECT_EQ(loads.load(),2U); // registering a bank does not decode its clips
+    for (auto guid:clips) {
+        cache.Keep(from); cache.Keep(to);
+        ready(guid);
+        cache.EndFrame(); manager.CollectGarbage();
+        EXPECT_LE(manager.GetLoadedAssetCount(),7U); // two required, one current, four warm
+        EXPECT_LE(manager.GetResidentBytes(),7*bytes);
+    }
+    EXPECT_EQ(loads.load(),1802U);
+    EXPECT_EQ(manager.GetLoadState(from),AssetLoadState::Loaded);
+    EXPECT_EQ(manager.GetLoadState(to),AssetLoadState::Loaded);
+    EXPECT_EQ(manager.GetLoadState(clips.front()),AssetLoadState::NotLoaded);
+    for (std::size_t i=clips.size()-5;i<clips.size();++i)
+        EXPECT_EQ(manager.GetLoadState(clips[i]),AssetLoadState::Loaded);
+    cache.Keep(from); cache.Keep(to);
+    ready(clips.back()); // recent return: no decode
+    EXPECT_EQ(loads.load(),1802U);
+    for (int i=0;i<32;++i) { cache.EndFrame(); manager.CollectGarbage(); }
+    EXPECT_EQ(manager.GetResidentBytes(),0U);
+}
+
+TEST(AnimationPlaybackCacheTest, DefaultWarmEntryLimitBoundsBurstOfSmallClips) {
+    Threading::ThreadPool pool{2};
+    Events::EventSystem events;
+    AssetDatabase db;
+    AssetManager manager(pool,events);
+    manager.RegisterLoader<AnimationClipAsset>([](const auto&,auto& clip) {
+        clip.samples.resize(16); return true;
+    },[](const auto& clip){return AssetResidentBytes(clip);});
+    AnimationPlaybackCache cache;
+    for(unsigned frame=0;frame<30;++frame) {
+        for(unsigned index=0;index<60;++index) {
+            const auto guid=db.Register("burst-"+std::to_string(frame*60+index));
+            cache.Resolve(guid,manager,db);
+            auto handle=manager.Load<AnimationClipAsset>(guid,db);
+            ASSERT_TRUE(WaitForTerminalState(handle)); ASSERT_TRUE(handle.IsReady());
+        }
+        cache.EndFrame(); manager.CollectGarbage();
+        EXPECT_LE(manager.GetLoadedAssetCount(),124U); // 60 touched + 64 warm
+    }
+    cache.EndFrame();manager.CollectGarbage();
+    EXPECT_EQ(manager.GetLoadedAssetCount(),64U);
+    cache.Clear();manager.CollectGarbage();
+    EXPECT_EQ(manager.GetResidentBytes(),0U);
+}
+
+TEST(AnimationPlaybackCacheTest, AuthoredWarmPreferenceDoesNotLoadOrPinPastBudgetOrAge) {
+    Threading::ThreadPool pool{2};
+    Events::EventSystem events;
+    AssetDatabase db;
+    AssetManager manager(pool, events);
+    std::atomic_uint loads{0};
+    manager.RegisterLoader<AnimationClipAsset>([&](const auto&, auto& clip) {
+        ++loads; clip.samples.resize(16); return true;
+    }, [](const auto& clip){ return AssetResidentBytes(clip); });
+    AnimationPlaybackCache cache;
+    std::vector<AssetGuid> clips;
+    for (unsigned i = 0; i < 67; ++i) {
+        const auto guid = db.Register("authored-warm-" + std::to_string(i));
+        clips.push_back(guid);
+        cache.Resolve(guid, manager, db);
+        auto handle = manager.Load<AnimationClipAsset>(guid, db);
+        ASSERT_TRUE(WaitForTerminalState(handle));
+        ASSERT_NE(cache.Resolve(guid, manager, db), nullptr);
+    }
+    const auto highest = *std::max_element(clips.begin(), clips.end(),
+        [](AssetGuid a, AssetGuid b){ return a.value < b.value; });
+    const auto missing = db.Register("never-sampled-point");
+    cache.EndFrame();
+    cache.PreferWarm(highest);
+    cache.PreferWarm(missing);
+    cache.EndFrame();
+    manager.CollectGarbage();
+    EXPECT_EQ(manager.GetLoadedAssetCount(), 64U);
+    EXPECT_EQ(manager.GetLoadState(highest), AssetLoadState::Loaded);
+    EXPECT_EQ(manager.GetLoadState(missing), AssetLoadState::NotLoaded);
+    EXPECT_EQ(loads.load(), 67U);
+    // The preference must not preserve an inactive clip forever.
+    for (int frame = 0; frame < 32; ++frame) {
+        cache.PreferWarm(highest);
+        cache.EndFrame();
+        manager.CollectGarbage();
+    }
+    EXPECT_EQ(manager.GetLoadedAssetCount(), 0U);
+    EXPECT_EQ(loads.load(), 67U);
+}
+
+TEST(AnimationPlaybackCacheTest, AdmissionPressureReleasesIdleBeforeNextFrameRetry) {
+    Threading::ThreadPool pool{2};
+    Events::EventSystem events;
+    AssetDatabase db;
+    AssetManager manager(pool,events);
+    auto fill=[](AnimationClipAsset& clip) { clip.samples.resize(128); };
+    manager.RegisterLoader<AnimationClipAsset>([&](const auto&,auto& clip) {
+        fill(clip); return true;
+    },[](const auto& clip){return AssetResidentBytes(clip);});
+    AnimationClipAsset shape; fill(shape);
+    const auto bytes=AssetResidentBytes(shape);
+    manager.SetResidentBudget(2*bytes);
+    AnimationPlaybackCache cache({4*bytes,4,30});
+    const auto active=db.Register("pressure-active"), idle=db.Register("pressure-idle"), incoming=db.Register("pressure-incoming");
+    for(auto id:{active,idle}) {
+        cache.Resolve(id,manager,db);
+        auto handle=manager.Load<AnimationClipAsset>(id,db);
+        ASSERT_TRUE(WaitForTerminalState(handle)); ASSERT_TRUE(handle.IsReady());
+        ASSERT_NE(cache.Resolve(id,manager,db),nullptr);
+    }
+    cache.EndFrame(); manager.CollectGarbage();
+    cache.Keep(active);
+    EXPECT_EQ(cache.Resolve(incoming,manager,db),nullptr);
+    {
+        auto handle=manager.Load<AnimationClipAsset>(incoming,db);
+        ASSERT_TRUE(WaitForTerminalState(handle)); ASSERT_TRUE(handle.HasFailed());
+        EXPECT_EQ(cache.Resolve(incoming,manager,db),nullptr);
+    }
+    cache.EndFrame(); manager.CollectGarbage();
+    EXPECT_EQ(manager.GetLoadState(active),AssetLoadState::Loaded);
+    EXPECT_EQ(manager.GetLoadState(idle),AssetLoadState::NotLoaded);
+    cache.Keep(active);
+    cache.Resolve(incoming,manager,db); // immediate next-frame asynchronous retry
+    {
+        auto handle=manager.Load<AnimationClipAsset>(incoming,db);
+        ASSERT_TRUE(WaitForTerminalState(handle)); ASSERT_TRUE(handle.IsReady());
+        ASSERT_NE(cache.Resolve(incoming,manager,db),nullptr);
+    }
+    cache.EndFrame(); manager.CollectGarbage();
+    EXPECT_EQ(manager.GetResidentBytes(),2*bytes);
+    EXPECT_EQ(manager.GetPeakResidentBytes(),2*bytes);
+}
+
+
 } // namespace
 } // namespace AE::Asset::Tests
 

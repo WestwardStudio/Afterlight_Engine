@@ -75,6 +75,7 @@ struct DocumentIo final {
     /// Publishes a complete asset without replacing an existing destination and registers it with the project.
     std::function<ExclusiveAssetCreateResult(const std::string& path, std::uint32_t kind, const std::string& payload)>
         createExclusive;
+    bool deferClipInspection = false;
 };
 
 /// A new draft `.asset` at `path`: its own id, no schema or animation library assigned yet.
@@ -204,6 +205,7 @@ struct DocumentClip final {
     std::size_t morphTrackCount = 0U;
     /// The clip's file could not be found.
     bool missing = false;
+    bool metadataPending = false;
 };
 
 enum class DocumentCode : std::uint8_t {
@@ -237,7 +239,7 @@ public:
         return m_open;
     }
     [[nodiscard]] bool IsDirty() const noexcept {
-        return m_open && m_asset != m_saved;
+        return m_open && m_mayDiffer && m_asset != m_saved;
     }
     [[nodiscard]] const std::filesystem::path& Path() const noexcept {
         return m_path;
@@ -277,6 +279,9 @@ public:
         return m_asset.index;
     }
     /// The library's clips with their rules, in library order. Empty until a library is set.
+    [[nodiscard]] std::uint64_t ClipGeneration() const { return m_clipGeneration; }
+    bool ApplyClipInspection(std::uint64_t generation, std::size_t row, AssetId guid,
+                             ClipFileState state, const ClipFileSummary& summary);
     [[nodiscard]] const std::vector<DocumentClip>& Clips() const noexcept {
         return m_clips;
     }
@@ -362,9 +367,13 @@ private:
     std::filesystem::path m_path;
     PoseDatabaseFile m_asset;
     PoseDatabaseFile m_saved;
+    // Opening and saving establish equality. After an edit or history traversal,
+    // keep exact comparisons so undoing to the saved value clears the dirty flag.
+    bool m_mayDiffer = false;
     PoseSchema m_schema;
     std::string m_schemaProblem;
     std::vector<DocumentClip> m_clips;
+    std::uint64_t m_clipGeneration = 1U;
     std::vector<Snapshot> m_undo;
     std::vector<Snapshot> m_redo;
     static constexpr std::size_t kMaximumUndo = 200U;

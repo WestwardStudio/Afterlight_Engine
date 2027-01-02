@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "posedrive_editor_reads.h"
+
 #include "ae_plugin.hpp"
 #include "posedrive_api.h"
 #include "posedrive_clip_checks.h"
@@ -31,6 +33,13 @@ namespace AE::PoseDrive {
 /// it gives the editor holds a weak reference to it, so a widget outliving the editor answers nothing.
 class DatabaseEditor final : public std::enable_shared_from_this<DatabaseEditor> {
 public:
+    void ReleasePreview() {
+        m_read.Cancel();
+        m_inspection.Cancel();
+        m_previewClip.reset();
+        m_summaries.Reset(m_document);
+        m_ghostClips.clear();
+    }
     explicit DatabaseEditor(std::string path);
     ~DatabaseEditor();
     DatabaseEditor(const DatabaseEditor&) = delete;
@@ -153,6 +162,21 @@ private:
 
     // The preview: the picked clip's skeleton, played in a view of its own.
     ae::View m_view;
+    EditorRead<std::shared_ptr<const PoseClip>> m_read;
+    std::string m_readPath;
+    struct Inspection {
+        std::shared_ptr<const PoseDatabase> index;
+        std::string error;
+    };
+    EditorRead<Inspection> m_inspection;
+    std::filesystem::file_time_type m_inspectStamp{};
+    std::filesystem::path m_inspectPath;
+    std::string m_inspectError;
+    VisibleClipSummaries m_summaries;
+    std::uint64_t m_generation{};
+    std::string m_appliedFilter, m_classifiedQuery;
+    bool m_needsMetadata = false;
+    void FinishPreview();
     std::shared_ptr<const PoseClip> m_previewClip;
     AssetId m_previewGuid = 0U;
     bool m_previewLooping = false;

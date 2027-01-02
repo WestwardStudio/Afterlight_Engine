@@ -36,10 +36,10 @@ Bound Current() {
     return g_bound;
 }
 
-std::optional<Asset::ProjectFileSnapshot> EnumerationSnapshot() {
+std::shared_ptr<const Asset::ProjectFileCatalogue> EnumerationSnapshot() {
     std::scoped_lock lock(g_mutex);
     if (g_bound.index == nullptr) {
-        return std::nullopt;
+        return {};
     }
     // The editor normally refreshes its project snapshot. Standalone (including Android) does not
     // have an editor tick: let the first explicit enumeration take one read-only snapshot if needed.
@@ -50,7 +50,7 @@ std::optional<Asset::ProjectFileSnapshot> EnumerationSnapshot() {
             static_cast<void>(g_bound.index->Refresh(*g_bound.database));
         }
     }
-    return g_bound.index->GetSnapshot();
+    return g_bound.index->GetSharedSnapshot();
 }
 
 /// Copies `text` to `buffer` (NUL-terminated, cut to `capacity`); the size it needs, NUL included.
@@ -120,6 +120,15 @@ std::uint32_t ListAssets(const AeHost*, const std::uint32_t kind, AeProjectFileF
     const auto snapshot = EnumerationSnapshot();
     if (!snapshot) {
         return 0U;
+    }
+    if (snapshot->kindsIndexed) {
+        const auto group = snapshot->registeredByKind.find(kind);
+        if (group == snapshot->registeredByKind.end()) return 0U;
+        for (const auto index : group->second) {
+            const auto& entry = snapshot->entries[index];
+            callback(user, Utf8(entry.relativePath).c_str(), entry.registeredAssetGuid->value);
+        }
+        return static_cast<std::uint32_t>(group->second.size());
     }
     std::uint32_t count = 0U;
     for (const Asset::ProjectFileEntry& entry : snapshot->entries) {

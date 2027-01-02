@@ -198,7 +198,7 @@ Asset::AssetGuid EditorDetails::MaterialForGraph(const std::filesystem::path& gr
     }
 
     namespace fs = std::filesystem;
-    const fs::path content = m_editor.m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const fs::path content = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
     std::error_code error;
     const fs::path root = fs::canonical(content, error);
     if (error || !content.is_absolute()) return {};
@@ -289,7 +289,8 @@ std::filesystem::path EditorDetails::PathOfGuid(const Asset::AssetGuid guid) con
 }
 
 void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, const prism::Rect anchor) {
-    const Asset::ProjectFileSnapshot snapshot = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     // The pick lands on the object the menu was opened for, even if the selection moved meanwhile
     // (the file window stays open while the author looks around).
     const Scene::Entity target = m_editor.GetSelectedEntity();
@@ -323,7 +324,8 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         };
         for (const Kind& kind : kKinds) {
             items.push_back(prism::MenuItem::Item(kind.label, onTarget([this, shared, kind] {
-                const Asset::ProjectFileSnapshot now = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+                const auto nowOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+                const Asset::ProjectFileSnapshot& now = *nowOwner;
                 const std::filesystem::path folder = now.contentRoot / m_editor.m_assetTableDirectory;
                 std::error_code error;
                 std::filesystem::create_directories(folder, error);
@@ -496,7 +498,8 @@ void EditorDetails::ShowPicker(const PickerSpec& spec, PickerActions actions, co
         m_editor.OpenFilePicker(std::move(request));
     }));
     prism::MenuItem show = prism::MenuItem::Item("Show in Asset Table", [this, shared] {
-        const Asset::ProjectFileSnapshot now = m_editor.m_services->GetProjectFileIndex().GetSnapshot();
+        const auto nowOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
+        const Asset::ProjectFileSnapshot& now = *nowOwner;
         std::error_code error;
         const std::filesystem::path relative = std::filesystem::relative(shared->current, now.contentRoot, error);
         for (const Asset::ProjectFileEntry& file : now.entries) {

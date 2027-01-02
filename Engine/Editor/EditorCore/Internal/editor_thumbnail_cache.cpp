@@ -143,10 +143,14 @@ Editor::AssetTableItemType Editor::GetAssetTableEntryType(
     const Asset::ProjectFileEntry& entry) const {
     const AssetTableItemType extensionType = ClassifyAssetTableEntry(entry);
     if (entry.kind != Asset::ProjectFileEntryKind::File) return extensionType;
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
-    const auto absolute = snapshot.contentRoot / entry.relativePath;
-    const auto kind = Asset::ExpectedAssetKindForPath(absolute);
-    const auto meshType = [this, &snapshot](const std::filesystem::path& path) {
+    const auto& index = m_services->GetProjectFileIndex();
+    const auto ext = Asset::NormalizeAssetPathExtension(entry.relativePath);
+    const auto kind = entry.headerChecked
+        ? Asset::MatchAssetHeader(ext, entry.headerKind)
+        : Asset::ExpectedAssetKindForPath(index.GetContentRoot() / entry.relativePath);
+    const auto meshType = [this, &index](const std::filesystem::path& path) {
+        const auto owner = index.GetSharedSnapshot();
+        const auto& snapshot = *owner;
         if (m_assetTableMeshTypeGeneration != snapshot.refreshGeneration ||
             m_assetTableMeshTypeRoot != snapshot.contentRoot) {
             m_assetTableMeshTypes.clear();
@@ -168,7 +172,7 @@ Editor::AssetTableItemType Editor::GetAssetTableEntryType(
                 return extensionType == AssetTableItemType::Blueprint
                     ? AssetTableItemType::WidgetBlueprint : AssetTableItemType::Prefab;
             case Asset::AssetKind::Bundle: return AssetTableItemType::Bundle;
-            case Asset::AssetKind::Mesh: return meshType(absolute);
+            case Asset::AssetKind::Mesh: return meshType(index.GetContentRoot() / entry.relativePath);
             case Asset::AssetKind::Texture: return AssetTableItemType::Texture;
             case Asset::AssetKind::Shader: return AssetTableItemType::Shader;
             case Asset::AssetKind::Material: return AssetTableItemType::Material;
@@ -194,10 +198,9 @@ Editor::AssetTableItemType Editor::GetAssetTableEntryType(
             case Asset::AssetKind::DataTable: return AssetTableItemType::File;
         }
     }
-    const auto ext = Asset::NormalizeAssetPathExtension(entry.relativePath);
     if (ext == "amodel" || ext == "aemodel" || ext == "amdl") {
         // A bad typed model is not static merely because its file ends in a model suffix.
-        return meshType(absolute);
+        return meshType(index.GetContentRoot() / entry.relativePath);
     }
     if (!IsModelSourcePath(entry.relativePath)) return extensionType;
     const EditorModelSourceInfo* const source = FindModelSourceInfo(entry.relativePath);
@@ -703,7 +706,8 @@ Editor::TextureThumbnail Editor::GetTextureThumbnail(const std::filesystem::path
         return {};
     }
 
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path contentRoot = snapshot.contentRoot;
     const std::uint64_t refreshGeneration = snapshot.refreshGeneration;
     const std::uint64_t generation = m_textureThumbnailGeneration;
@@ -730,7 +734,8 @@ Editor::TextureThumbnail Editor::GetTextureThumbnail(const std::filesystem::path
             if (pending == m_textureThumbnailRequests.end() || pending->second != *requestToken) return;
             m_textureThumbnailRequests.erase(pending);
             ++m_textureThumbnailRevision;
-            const Asset::ProjectFileSnapshot current = m_services->GetProjectFileIndex().GetSnapshot();
+            const auto currentOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+            const Asset::ProjectFileSnapshot& current = *currentOwner;
             if (current.refreshGeneration != refreshGeneration || current.contentRoot != contentRoot) return;
             if (!result.succeeded || !pixels->decoded || pixels->width == 0U || pixels->height == 0U) {
                 m_textureThumbnailCache.insert_or_assign(cacheKey, TextureThumbnail{});
@@ -899,7 +904,8 @@ ThumbnailTexture Editor::GetMeshThumbnail(const std::filesystem::path& relativeP
     if (m_meshThumbnailRequests.contains(cacheKey) || m_meshThumbnailRequests.size() >= 2U) {
         return describe(cachedIt != m_meshThumbnailCache.end() ? cachedIt->second.texture : 0U);
     }
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path contentRoot = snapshot.contentRoot;
     const std::uint64_t refreshGeneration = snapshot.refreshGeneration;
     const std::filesystem::path absolutePath =
@@ -1023,7 +1029,8 @@ ThumbnailTexture Editor::GetMeshThumbnail(const std::filesystem::path& relativeP
         [this, cacheKey, contentRoot, refreshGeneration, payload, requestToken](const EditorLoadResult& result) {
             const auto pending = m_meshThumbnailRequests.find(cacheKey);
             if (pending == m_meshThumbnailRequests.end() || pending->second != *requestToken) return;
-            const Asset::ProjectFileSnapshot current = m_services->GetProjectFileIndex().GetSnapshot();
+            const auto currentOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+            const Asset::ProjectFileSnapshot& current = *currentOwner;
             if (current.contentRoot != contentRoot || current.refreshGeneration != refreshGeneration ||
                 !result.succeeded || !payload->ready) {
                 m_meshThumbnailRequests.erase(pending);
@@ -1041,7 +1048,8 @@ ThumbnailTexture Editor::GetMeshThumbnail(const std::filesystem::path& relativeP
                 const auto queued = m_meshThumbnailRequests.find(cacheKey);
                 if (queued == m_meshThumbnailRequests.end() || queued->second != *requestToken) return;
                 m_meshThumbnailRequests.erase(queued);
-                const Asset::ProjectFileSnapshot latest = m_services->GetProjectFileIndex().GetSnapshot();
+                const auto latestOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+                const Asset::ProjectFileSnapshot& latest = *latestOwner;
                 if (latest.contentRoot != contentRoot || latest.refreshGeneration != refreshGeneration) return;
                 std::uintptr_t texture = 0U;
                 if (payload->entity) {
@@ -1132,7 +1140,8 @@ ThumbnailTexture Editor::GetMaterialThumbnail(const std::filesystem::path& relat
         failed != m_materialThumbnailLastRequest.end() &&
         now - failed->second < std::chrono::milliseconds{500}) return {};
 
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     const std::filesystem::path contentRoot = snapshot.contentRoot;
     const std::uint64_t refreshGeneration = snapshot.refreshGeneration;
     const std::filesystem::path materialFile = ResolveThumbnailAssetPath(contentRoot, relativePath);
@@ -1184,7 +1193,8 @@ ThumbnailTexture Editor::GetMaterialThumbnail(const std::filesystem::path& relat
         [this, cacheKey, contentRoot, refreshGeneration, payload, requestToken](const EditorLoadResult& result) {
             const auto pending = m_materialThumbnailRequests.find(cacheKey);
             if (pending == m_materialThumbnailRequests.end() || pending->second != *requestToken) return;
-            const Asset::ProjectFileSnapshot current = m_services->GetProjectFileIndex().GetSnapshot();
+            const auto currentOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+            const Asset::ProjectFileSnapshot& current = *currentOwner;
             if (current.contentRoot != contentRoot || current.refreshGeneration != refreshGeneration ||
                 !result.succeeded || !payload->ready) {
                 m_materialThumbnailRequests.erase(pending);
@@ -1195,7 +1205,8 @@ ThumbnailTexture Editor::GetMaterialThumbnail(const std::filesystem::path& relat
                 const auto queued = m_materialThumbnailRequests.find(cacheKey);
                 if (queued == m_materialThumbnailRequests.end() || queued->second != *requestToken) return;
                 m_materialThumbnailRequests.erase(queued);
-                const Asset::ProjectFileSnapshot latest = m_services->GetProjectFileIndex().GetSnapshot();
+                const auto latestOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+                const Asset::ProjectFileSnapshot& latest = *latestOwner;
                 if (latest.contentRoot != contentRoot || latest.refreshGeneration != refreshGeneration) return;
                 // The renderer is shared with the Material Graph Editor's preview: a thumbnail never inherits its shape,
                 // camera or values.
@@ -1250,7 +1261,8 @@ void Editor::RetireAllMaterialThumbnails() noexcept {
 }
 
 void Editor::InvalidateMaterialThumbnailCache(const std::filesystem::path& absolutePath) {
-    const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto snapshotOwner = m_services->GetProjectFileIndex().GetSharedSnapshot();
+    const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
     std::error_code error;
     std::filesystem::path cachePath = std::filesystem::relative(absolutePath, snapshot.contentRoot, error);
     if (error || cachePath.empty() || cachePath == "." || *cachePath.begin() == "..") {

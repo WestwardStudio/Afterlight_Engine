@@ -50,6 +50,6 @@ struct GltfMaterialImportResult final {
                                           const std::filesystem::path& sourcePath,
                                           const std::filesystem::path& destinationPath,
                                           IAssetDatabase& assetDatabase,
-                                          GltfMaterialImportResult& outResult);
+                                          GltfMaterialImportResult& outResult, bool requireCompleteDependencies = false);
 
 } // namespace AE::Asset::Detail

@@ -652,7 +652,10 @@ impl<'a, 'b> Search<'a, 'b> {
         get_u32(self.source.data, self.source.info.index_offset as usize + i * 4)
     }
 
-    fn kd(&mut self, lo: usize, hi: usize) {
+    fn kd(&mut self, lo: usize, hi: usize, dense_at: u32) {
+        if self.evaluated >= dense_at {
+            return;
+        }
         if hi - lo <= LEAF {
             for i in lo..hi {
                 self.consider(self.perm(i));
@@ -670,14 +673,14 @@ impl<'a, 'b> Search<'a, 'b> {
         }
         let diff = self.query[dim] - self.source.value(row, dim);
         if diff <= 0.0 {
-            self.kd(lo, mid);
+            self.kd(lo, mid, dense_at);
             if diff * diff <= self.top.worst() {
-                self.kd(mid + 1, hi);
+                self.kd(mid + 1, hi, dense_at);
             }
         } else {
-            self.kd(mid + 1, hi);
+            self.kd(mid + 1, hi, dense_at);
             if diff * diff <= self.top.worst() {
-                self.kd(lo, mid);
+                self.kd(lo, mid, dense_at);
             }
         }
     }
@@ -757,7 +760,7 @@ pub fn search(
         return Err(PD_ERR_NON_FINITE);
     }
     let kernel = resolve_kernel(kernel)?;
-    let chosen = match backend {
+    let mut chosen = match backend {
         BACKEND_AUTO => match info.index_kind {
             INDEX_KD_TREE => BACKEND_KD_TREE,
             INDEX_VP_TREE => BACKEND_VP_TREE,
@@ -777,7 +780,20 @@ pub fn search(
     let mut run = Search { source: &source, query: &padded, filter: query.filter, top: TopK::new(query.k), scratch: [0.0; MAX_DIMENSIONS], evaluated: 0, nodes: 0 };
     let n = info.sample_count as usize;
     match chosen {
-        BACKEND_KD_TREE => run.kd(0, n),
+        BACKEND_KD_TREE => {
+            // Auto only. When splits fail to prune, sequential SIMD reads
+            // beat a dense walk in permutation order. Restart from an empty
+            // heap to avoid duplicate rows. This is a traversal crossover,
+            // never a limit on eligible candidates. Count both passes.
+            let dense_at = if backend == BACKEND_AUTO && n >= 16384 &&
+                info.quantization == QUANT_F32 { info.sample_count / 8 } else { u32::MAX };
+            run.kd(0, n, dense_at);
+            if run.evaluated >= dense_at {
+                run.top = TopK::new(query.k);
+                run.linear();
+                chosen = BACKEND_LINEAR;
+            }
+        },
         BACKEND_VP_TREE => run.vp(0, n),
         _ => run.linear(),
     }
@@ -1092,6 +1108,43 @@ mod tests {
                 assert_eq!(result_rows[i], *row, "{context}: row {i}");
             }
         }
+    }
+
+    #[test]
+    fn dense_auto_matches_exhaustive_including_ties_and_masks() {
+        let mut crossed = false;
+        for shape in [Shape::Uniform, Shape::Duplicates, Shape::Clusters] {
+            for format in [QUANT_F32, QUANT_F16, QUANT_U8] {
+                let image = make_image(16385, 20, format, shape, 411, INDEX_KD_TREE);
+                let info = validate(&image).unwrap();
+                for kernel in kernels() {
+                    for k in [1, 7, MAX_K] {
+                        for filter in [Filter::default(), Filter { require_all: 1, require_any: 0, forbid: 2, clips: Some(&[1,0,1,1]) }] {
+                            for values in [vec![10.0;20],decoded(&image,&info,42)] {
+                                let q = Query { values:&values, k, filter };
+                                let run = |backend| {
+                                    let mut rows=[0;MAX_K];
+                                    let mut costs=[0.0;MAX_K];
+                                    let stats=search(&image,&info,&q,backend,kernel,&mut rows,&mut costs).unwrap();
+                                    (stats,rows,costs.map(f32::to_bits))
+                                };
+                                let (stats,rows,costs)=run(BACKEND_AUTO);
+                                let (reference,expected,distances)=run(BACKEND_LINEAR);
+                                assert_eq!(stats.found,reference.found);
+                                assert_eq!(rows,expected);
+                                assert_eq!(costs,distances);
+                                crossed |= stats.backend_used==BACKEND_LINEAR && stats.nodes_visited>0;
+                            }
+                        }
+                    }
+                }
+                for bad in [f32::NAN,f32::INFINITY,f32::NEG_INFINITY] {
+                    let q=Query {values:&[bad;20],k:1,filter:Filter::default()};
+                    assert_eq!(search(&image,&info,&q,BACKEND_AUTO,KERNEL_AUTO,&mut [0],&mut [0.0]),Err(PD_ERR_NON_FINITE));
+                }
+            }
+        }
+        assert!(crossed);
     }
 
     fn run_matrix(rows: usize, dims: usize, quantization: u32, shape: Shape) {

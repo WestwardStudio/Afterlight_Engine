@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -38,6 +39,25 @@ void ClearReplayTimeline(const ae::Timeline& timeline) {
     if (ae::Timeline::SupportsHierarchy()) timeline.Hierarchy(0.0, 0.0, ReplayTrackHierarchy(), {});
     else timeline.Tracks(0.0, 0.0, ReplayTrackNames(), {});
 }
+const AeGraphService* GraphAuthoringService() {
+    const auto* service = ae::Plugin::Graph();
+    return service && service->header.version >= AE_GRAPH_AUTHORING_VERSION &&
+        service->header.structSize >= offsetof(AeGraphService, author) + sizeof(service->author) &&
+        service->author ? service : nullptr;
+}
+bool SameSwitchSettings(const SwitchSettings& a, const SwitchSettings& b) {
+    return a==b;
+}
+std::string AuthorFailure(AeResult result) {
+    switch (result) {
+    case AE_ERR_BUSY: return "Stop Play and save any unrelated edits first. If the source changed, pin again.";
+    case AE_ERR_NOT_FOUND: return "The authored graph target is stale or gone. Pin again.";
+    case AE_ERR_UNSUPPORTED: return "This recorded source has no supported saved level graph target.";
+    case AE_ERR_INVALID_ARGUMENT: return "Settings no longer match the recorded graph. Pin again.";
+    case AE_ERR_DENIED: return "Graph authoring is not available for this source.";
+    default: return "Could not save this exact graph. Check the saved scene and source, then pin again.";
+    }
+}
 std::string TimeText(double value) { char b[40];std::snprintf(b,sizeof(b),"%.2f s",value);return b; }
 template<class F> auto Guard(std::weak_ptr<PoseSearchEditor> weak,F fn) {
     return [weak,fn=std::move(fn)](auto&&... args) {
@@ -53,10 +73,10 @@ template<class F> auto CellTextGuard(std::weak_ptr<PoseSearchEditor> weak,F fn) 
 struct OpenWindow { std::shared_ptr<PoseSearchEditor> editor; ae::Window window; };
 std::map<std::string,OpenWindow>& Windows(){static std::map<std::string,OpenWindow> value;return value;}
 std::vector<std::shared_ptr<PoseSearchEditor>>& Closed(){static std::vector<std::shared_ptr<PoseSearchEditor>> value;return value;}
-void Close(const std::string& path){auto i=Windows().find(path);if(i==Windows().end())return;i->second.window.Close();Closed().push_back(std::move(i->second.editor));Windows().erase(i);}
+void Close(const std::string& path){auto i=Windows().find(path);if(i==Windows().end())return;i->second.editor->ReleasePreview();i->second.window.Close();Closed().push_back(std::move(i->second.editor));Windows().erase(i);}
 }
 
-PoseSearchEditor::PoseSearchEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo()) {}
+PoseSearchEditor::PoseSearchEditor(std::string path) : m_path(std::move(path)), m_document(MakeEditorIo(true)) {}
 
 bool PoseSearchEditor::Start() {
     const DocumentResult result=m_document.Open(PathFromUtf8(m_path));
@@ -196,7 +216,7 @@ ae::Widget PoseSearchEditor::BuildPreview() {
     m_play.OnClick(Guard(weak,[](PoseSearchEditor& self){self.m_playing=!self.m_playing;}));
     transport.Add(m_play,Center());
     m_scrubber=ae::Slider(0.0,1.0,0.0);
-    m_scrubber.OnChanged(Guard(weak,[](PoseSearchEditor& self,const ae::Event& e){self.m_seeking=true;self.m_time=e.value*(self.m_previewClip?self.m_previewClip->Duration():0.0);self.TickPreview();}));
+    m_scrubber.OnChanged(Guard(weak,[](PoseSearchEditor& self,const ae::Event& e){self.m_seeking=true;self.m_previewTransition={};self.m_time=e.value*(self.m_previewClip?self.m_previewClip->Duration():0.0);self.TickPreview();}));
     m_scrubber.OnCommit(Guard(weak,[](PoseSearchEditor& self,const ae::Event&){self.m_seeking=false;}));
     transport.Add(m_scrubber,ae::Slot::Aligned(AE_ALIGN_FILL,AE_ALIGN_CENTER).Stretch(1.0F));
     m_clock=Dim("0.00 / 0.00 s");transport.Add(m_clock,Center());
@@ -334,11 +354,21 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     }));
     m_traceSelector.Tooltip("Play a scene with an active Pose Search node. Database preview is not a live source.");
     controls.Add(m_traceSelector,ae::Slot::Fill().Stretch(1.0F));
-    m_traceToggle = ae::Button("Start capture","play");
+    m_traceToggle = ae::Button("Record history","play");
     m_traceToggle.Tooltip("Record this node's decisions and, on supported rigs, its poses for Full Replay.");
     m_traceToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) { self.RequestTraceCapture(); }));
     controls.Add(m_traceToggle,Center());
     panel.Add(controls);
+    auto tuning = ae::HBox(6.0);
+    m_pinButton = ae::Button("Pin next decision");
+    m_pinButton.OnClick(Guard(weak, [](PoseSearchEditor& self) { self.ArmPin(); }));
+    m_tuneButton = ae::Button("Last Decision");
+    m_tuneButton.Enabled(false).OnClick(Guard(weak, [](PoseSearchEditor& self) { self.TunePin(); }));
+    tuning.Add(m_pinButton, Center());
+    tuning.Add(m_tuneButton, Center());
+    panel.Add(tuning);
+    m_pinStatus = Dim("Pin one ranked decision without pose replay.");
+    panel.Add(m_pinStatus);
 
     m_traceStatus = Dim("");
     m_traceSourceLabel = Dim("");
@@ -350,7 +380,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     guide.Padding(10.0);
     guide.Add(Heading("Record a gameplay decision"));
     guide.Add(Dim("1. Press Play in the Level Editor."));
-    guide.Add(Dim("2. Choose a running Pose Search node and start capture."));
+    guide.Add(Dim("2. Choose a running node. Pin one decision or record history."));
     guide.Add(Dim("3. Stop capture to scrub its decision history."));
     if (m_replayView.SupportsReplay()) {
         guide.Add(Dim("Full Replay opens once a pose has been recorded."));
@@ -397,7 +427,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         m_tracePathToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) {
             if (self.m_replayVisible) self.ShowReplayPanel(false);
             self.m_traceShowPaths = !self.m_traceShowPaths;
-            self.UpdateTraceReviewLayout(self.m_traceView.frame.has_value(), !self.m_replayDecisions.empty());
+            self.UpdateTraceReviewLayout(bool(self.m_traceView.frame), !self.m_replayDecisions.empty());
             self.m_tracePathToggle.Text(self.m_traceShowPaths ? "Show costs" : "Compare paths");
             self.RefreshTracePaths(self.m_traceShowPaths);
         }));
@@ -849,16 +879,7 @@ void PoseSearchEditor::RefreshReplayInspector(const bool refreshTables) {
 }
 
 void PoseSearchEditor::RememberReplayDecision(const std::uint64_t ordinal, const double seconds) {
-    auto decision = m_traceCapture ? m_traceCapture->Read(0U).frame : std::optional<PoseSearchTraceFrame>{};
-    std::shared_ptr<const PoseSearchTraceFrame> snapshot;
-    if (decision) {
-        if (!m_replayDecisions.empty() && m_replayDecisions.back().decision &&
-            m_replayDecisions.back().decision->inputFrame == decision->inputFrame) {
-            snapshot = m_replayDecisions.back().decision;
-        } else {
-            snapshot = std::make_shared<const PoseSearchTraceFrame>(std::move(*decision));
-        }
-    }
+    auto snapshot = m_traceCapture ? m_traceCapture->Read(0U).frame : nullptr;
     m_replayDecisions.push_back({ordinal, seconds, std::move(snapshot)});
     if (m_replayDecisions.size() > 1440U) m_replayDecisions.pop_front();
 }
@@ -1050,7 +1071,7 @@ void PoseSearchEditor::RequestTraceCapture() {
         RefreshLiveTrace();
         return;
     }
-    if (m_traceSource == 0U) return;
+    if (m_pinCapture || m_pinRead.Pending() || m_traceSource == 0U) return;
     const auto token = m_traceSource;
     const auto retained = TraceReviewLayout::For(m_traceView.newest != 0U, !m_replayDecisions.empty(), false, false);
     if (retained.HasHistory()) {
@@ -1100,7 +1121,384 @@ void PoseSearchEditor::BeginTraceCapture(const std::uint64_t sourceToken) {
     RefreshLiveTrace();
 }
 
+void PoseSearchEditor::ArmPin() {
+    if (m_pinCapture) {
+        m_pinCapture->Stop();
+        PollPin();
+        return;
+    }
+    if (!m_traceSource || (m_traceCapture && m_traceCapture->Recording())) {
+        SetStatus("Choose a live source and stop history before pinning.", true);
+        return;
+    }
+    m_pinCapture = LivePoseTraces()->Start(m_traceSource, true);
+    if (!m_pinCapture) {
+        SetStatus("This source is busy or has stopped.", true);
+        return;
+    }
+    m_pinRead.Cancel();
+    const auto source = std::ranges::find(m_traceSources, m_traceSource, &LivePoseTraceSource::token);
+    m_pinningTarget = {};
+    if (source != m_traceSources.end()) {
+        if (const auto* service = GraphAuthoringService()) {
+            for (const auto type : {kPoseSearchNodeType, kMotionMatchingNodeType}) {
+                const auto text = std::string(type);
+                const auto& owner = source->owner;
+                AeGraphAuthorRequest req{sizeof(AeGraphAuthorRequest), AE_GRAPH_AUTHOR_CAPTURE, 0,
+                    owner.index, owner.generation, owner.nodeId, text.c_str(), nullptr, 0};
+                std::uint64_t token = 0;
+                if (service->author(ae::Plugin::Host(), &req, &token) == AE_OK && token) {
+                    m_pinningTarget = {token, text};
+                    break;
+                }
+            }
+        }
+    }
+    m_pinningSource = source == m_traceSources.end() ? "Stream " + std::to_string(m_traceSource) : LiveSourceName(*source);
+    m_pinButton.Text("Cancel pin");
+    m_traceToggle.Enabled(false);
+    m_tuneButton.Enabled(false);
+    m_pinStatus.Text("Waiting for a scored database candidate…");
+}
+
+void PoseSearchEditor::PollPin() {
+    if (m_pinCapture) {
+        const auto view = m_pinCapture->Read(0);
+        if (view.frame && view.frame->trial) {
+            m_pin = view.frame;
+            m_pinnedSource = m_pinningSource;
+            m_pinTarget = m_pinningTarget;
+            m_verifiedScratch.reset(); m_appliedScratch.reset(); m_applyAfterQuery = false;
+            m_previousScratch.reset();
+            m_scratch = m_pin->trial->original;
+            m_pinStatus.Text("Pinned " + m_pin->activeDatabase + " · frame " + std::to_string(m_pin->inputFrame) +
+                             " · " + std::string(PoseSearchReasonName(m_pin->reason)));
+            m_tuneButton.Enabled(true);
+        } else if (view.frame) {
+            m_pinStatus.Text(std::string(view.recording ? "Waiting · " : "Pin ended · ") +
+                std::string(PoseSearchReasonName(view.frame->reason)) +
+                (view.frame->searched ? " · needs a ranked candidate" : " · no search"));
+        } else if (!view.recording) m_pinStatus.Text("Pin ended without a decision.");
+        if (!view.recording) {
+            m_pinCapture.reset();
+            m_pinButton.Text("Pin next decision");
+        }
+    }
+    TrialPreview result;
+    if (!m_pinRead.Take(result)) return;
+    const bool apply = std::exchange(m_applyAfterQuery, false);
+    m_verifiedScratch.reset();
+    if (result.needsSource && m_pin && !m_document.IsDirty()) {
+        // Resolve exactly one new winner on the UI thread, not every GUID
+        // from a potentially enormous library. Asset IO is still on the worker.
+        result.path=ae::ResolveGuid(result.match.clip);
+        result.needsSource=false;
+        const auto path=m_document.OutputPath();
+        m_pinRead.Request([saved=std::move(result),path]() {
+            auto result=saved;
+            std::error_code error;
+            if (result.path.empty() || std::filesystem::last_write_time(path,error)!=result.bake || error) {
+                result.error="Missing matched source or bake changed."; return result;
+            }
+            result.source=std::filesystem::last_write_time(PathFromUtf8(result.path),error);
+            if (error || result.source>result.bake) {
+                result.error="Matched source unavailable or changed; rebuild."; return result;
+            }
+            FinishTrialClip(result);
+            return result;
+        });
+        m_applyAfterQuery=apply;
+        return;
+    }
+    if (!result.clip || !m_pin || m_document.IsDirty() || result.path != ae::ResolveGuid(result.match.clip)) {
+        m_pinStatus.Text(result.error.empty() ? "Preview stale or unavailable. Recheck the bake and source." : result.error);
+        return;
+    }
+    std::error_code error;
+    const auto stamp = std::filesystem::last_write_time(m_document.OutputPath(), error);
+    if (error || stamp != result.bake || std::filesystem::last_write_time(PathFromUtf8(result.path), error) != result.source || error) {
+        m_pinStatus.Text("Assets changed during comparison. Rebuild and pin again.");
+        return;
+    }
+    if (result.transition.from &&
+        (result.transition.path!=ae::ResolveGuid(result.transition.guid) ||
+         std::filesystem::last_write_time(PathFromUtf8(result.transition.path),error)!=result.transition.stamp || error)) {
+        m_pinStatus.Text("Continuing source changed; pin and compare again."); return;
+    }
+    ShowLiveTrace(false);
+#ifdef __ANDROID__
+    ShowAuthoringPage(2);
+#else
+    ShowAuthoringPage(0);
+#endif
+    const auto comparison = "Recorded " + TraceClipName(m_pin->selected) + " → trial " + result.match.clipName +
+        " · row " + std::to_string(result.match.row) + " · cost " + TraceCost(static_cast<float>(result.match.cost)) +
+        " · " + TimeText(result.match.time*result.match.speed) + result.ranking;
+    PlayTrial(std::move(result));
+    m_pinStatus.Text(comparison);
+    m_verifiedScratch = m_scratch;
+    SetStatus(comparison + " · authoring preview only");
+    if (apply) CommitPin();
+}
+
+void PoseSearchEditor::TunePin() {
+    if (!m_pin || m_pinCapture || m_pinRead.Pending()) return;
+    const auto& frame = *m_pin;
+    const auto& trial = *frame.trial;
+    const auto& db = *trial.entry->database;
+    auto panel = ae::VBox(6.0);
+    panel.Add(Heading(frame.activeDatabase + " · " + db.Schema().id + " · " +
+        (db.Index() == Native::IndexKind::VpTree ? "VP tree" : db.Index() == Native::IndexKind::KdTree ? "KD tree" : "linear")));
+    panel.Add(Dim(m_pinnedSource + " · frame " + std::to_string(frame.inputFrame) +
+                  " · route " + TraceName(frame.matchedRoute) + " → " + TraceName(frame.activeRoute)));
+    panel.Add(Dim("Bake " + std::to_string(db.BuildKey()) + " · layout " + std::to_string(db.LayoutHash())));
+    const auto eligible = trial.allowed.empty() ? db.Clips().size() : std::ranges::count(trial.allowed, 1);
+    panel.Add(Dim("Clip mask " + std::to_string(eligible) + "/" + std::to_string(db.Clips().size()) +
+        " · tag masks all/any/excluded " + std::to_string(trial.all) + "/" + std::to_string(trial.any) + "/" +
+        std::to_string(trial.forbid) + " · top " + std::to_string(trial.k)));
+    panel.Add(Dim("Playing GUID " + std::to_string(frame.playingClip) + " at " + TimeText(frame.playingTimeSeconds)));
+    panel.Add(Dim("Continue " + TraceClipName(frame.continuing) + " · cost " + TraceCost(frame.continuingCost)));
+    panel.Add(Dim("Candidate " + TraceClipName(frame.candidate) + " · cost " + TraceCost(frame.candidateCost)));
+    panel.Add(Heading("Recorded " + TraceClipName(frame.selected) + " · " + std::string(PoseSearchReasonName(frame.reason))));
+    panel.Add(Dim("Original minimumSwitch " + TimeText(trial.original.minimumSwitch) +
+                  " · minimumImprovement " + std::to_string(trial.original.minimumImprovement)));
+    auto scratch = std::make_shared<SwitchSettings>(m_scratch);
+    const auto slider = [&](std::string name, float SwitchSettings::*field, float maximum) {
+        auto value = Dim(std::to_string((*scratch).*field));
+        auto input = ae::Slider(0, maximum, (*scratch).*field);
+        input.Enabled(trial.adjustable);
+        input.OnChanged([scratch, field, maximum, value](const ae::Event& event) mutable {
+            if (!std::isfinite(event.value)) return;
+            (*scratch).*field = std::clamp(static_cast<float>(event.value), 0.0F, maximum);
+            value.Text(std::to_string((*scratch).*field));
+        });
+        auto row = ae::HBox(6.0);
+        row.Add(ae::Label(name), Center());
+        row.Add(input, ae::Slot::Fill().Stretch(1.0F));
+        row.Add(value, Center());
+        panel.Add(row);
+    };
+    slider("Min switch time (s)", &SwitchSettings::minimumSwitch, 10);
+    slider("Min improvement (0–1)", &SwitchSettings::minimumImprovement, 1);
+    if (trial.swing) {
+        panel.Add(Heading("Swing search cost multipliers · 1 = original"));
+        for (std::size_t i=0;i<8;++i) {
+            const auto field=[i](SwitchSettings& value)->float& {
+                return i<5?value.swing.samples[i]:i==5?value.swing.continuity:i==6?value.swing.velocity:value.swing.response;
+            };
+            auto value=Dim(std::to_string(field(*scratch)));
+            const float minimum=i==7?.25F:.1F;
+            auto input=ae::Slider(minimum,4.,field(*scratch));
+            input.OnChanged([scratch,field,value,minimum](const ae::Event& event) mutable {
+                if (!std::isfinite(event.value)) return;
+                field(*scratch)=std::clamp(static_cast<float>(event.value),minimum,4.F);
+                value.Text(std::to_string(field(*scratch)));
+            });
+            auto row=ae::HBox(6.);
+            row.Add(ae::Label(i<5?"Sample #"+std::to_string(i+1):i==5?"Pose / history":i==6?"Root velocity":"Response scale"),Center());
+            row.Add(input,ae::Slot::Fill().Stretch(1.F));
+            row.Add(value,Center()); panel.Add(row);
+        }
+        panel.Add(Dim("Weights rerank the same bake. Response edits only future predictions; recorded past, intent and eligibility remain unchanged."));
+    }
+
+    panel.Add(Dim(!trial.adjustable && !trial.swing ? "This decision bypassed the switch gate. Pin during ongoing motion to tune."
+        : m_pinTarget.token ? "Re-query, then Apply to Graph. Stop Play first. The recorded level-owned node will be saved."
+        : "Preview only. Apply needs a clean saved level-owned graph and a supported host. Pin again in Play."));
+    if (m_appliedScratch) panel.Add(Heading("Saved graph edit available in history. Undo / Redo below."));
+
+    panel.Add(Dim("Preview uses the matched sample. Source files must still match the bake."));
+    const auto weak = weak_from_this();
+    std::vector<ae::DialogButton> buttons{
+        {"Cancel", false, {}},
+        {"Undo trial", false, Guard(weak, [](PoseSearchEditor& self) {
+            if (!self.m_previousScratch) {
+                self.m_pinStatus.Text("No previous trial settings.");
+                return;
+            }
+            self.UndoScratch();
+            self.m_pinStatus.Text("Previous scratch values restored. Open Last Decision to compare.");
+        })},
+        {"Reset", false, Guard(weak, [](PoseSearchEditor& self) {
+            self.SetScratch(self.m_pin->trial->original);
+            self.m_pinStatus.Text("Scratch reset to recorded settings.");
+        })},
+        {"Re-query + preview", true, Guard(weak, [scratch](PoseSearchEditor& self) { self.RunPin(*scratch); })}
+    };
+    if (m_pinTarget.token && (trial.adjustable || trial.swing) && !m_appliedScratch) {
+        buttons.push_back({"Apply to Graph", false, Guard(weak, [scratch](PoseSearchEditor& self) { self.ApplyPin(*scratch); })});
+    }
+    if (m_appliedScratch) {
+        buttons.push_back({"Undo saved edit", false, Guard(weak, [](PoseSearchEditor& self) { self.HistoryPin(true); })});
+        buttons.push_back({"Redo saved edit", false, Guard(weak, [](PoseSearchEditor& self) { self.HistoryPin(false); })});
+    }
+    auto scroll=ae::Scroll().Add(panel);
+#ifdef __ANDROID__
+    scroll.FixedHeight(320.F);
+#else
+    scroll.FixedHeight(440.F);
+#endif
+    ae::ShowDialog("Last Decision · scratch settings", scroll, std::move(buttons), 610.0F);
+}
+
+void PoseSearchEditor::ApplyPin(SwitchSettings settings) {
+    if (!m_pin || !m_pinTarget.token || m_appliedScratch || (!m_pin->trial->adjustable && !m_pin->trial->swing) ||
+        !m_verifiedScratch || !SameSwitchSettings(settings, *m_verifiedScratch)) {
+        m_pinStatus.Text("Re-query and preview these exact settings before applying.");
+        return;
+    }
+    if (SameSwitchSettings(settings, m_pin->trial->original)) {
+        m_pinStatus.Text("No settings changed.");
+        return;
+    }
+    // Revalidate the saved database image and matched source on a worker
+    // immediately before requesting the editor-owned transaction.
+    RunPin(settings);
+    m_applyAfterQuery = m_pinRead.Pending();
+}
+
+void PoseSearchEditor::CommitPin() {
+    if (!m_pin || !m_pinTarget.token || !m_verifiedScratch || !GraphAuthoringService()) return;
+    const auto original = m_pin->trial->original;
+    std::vector<AeGraphAuthorNumber> settings{
+        {"minimumSwitch", original.minimumSwitch, m_scratch.minimumSwitch},
+        {"minimumImprovement", original.minimumImprovement, m_scratch.minimumImprovement}};
+    if (m_pin->trial->swing) {
+        for (std::size_t i=0;i<kSwingWeightNames.size();++i)
+            settings.push_back({kSwingWeightNames[i],original.swing.samples[i],m_scratch.swing.samples[i]});
+        settings.push_back({kSwingContinuityName,original.swing.continuity,m_scratch.swing.continuity});
+        settings.push_back({kSwingVelocityName,original.swing.velocity,m_scratch.swing.velocity});
+        settings.push_back({kSwingResponseName,original.swing.response,m_scratch.swing.response});
+    }
+    const AeGraphAuthorRequest req{sizeof(AeGraphAuthorRequest), AE_GRAPH_AUTHOR_APPLY,
+        m_pinTarget.token, 0, 0, 0, m_pinTarget.type.c_str(), settings.data(),static_cast<std::uint32_t>(settings.size())};
+    std::uint64_t unused{};
+    const auto result = GraphAuthoringService()->author(ae::Plugin::Host(), &req, &unused);
+    if (result != AE_OK) {
+        m_pinStatus.Text(AuthorFailure(result));
+        SetStatus(AuthorFailure(result), true);
+        return;
+    }
+    m_appliedScratch = m_scratch;
+    m_pinStatus.Text("Applied and saved to the recorded graph · next Play will use these settings.");
+    SetStatus("Graph settings saved. No copy or separate Save Graph needed.");
+}
+
+void PoseSearchEditor::HistoryPin(bool undo) {
+    if (!m_pin || !m_appliedScratch || !GraphAuthoringService()) return;
+    const AeGraphAuthorRequest req{sizeof(AeGraphAuthorRequest),
+        undo ? AE_GRAPH_AUTHOR_UNDO : AE_GRAPH_AUTHOR_REDO, m_pinTarget.token,
+        0, 0, 0, m_pinTarget.type.c_str(), nullptr, 0};
+    std::uint64_t unused{};
+    const auto result = GraphAuthoringService()->author(ae::Plugin::Host(), &req, &unused);
+    if (result != AE_OK) {
+        m_pinStatus.Text(AuthorFailure(result)); SetStatus(AuthorFailure(result), true); return;
+    }
+    m_scratch = undo ? m_pin->trial->original : *m_appliedScratch;
+    m_previousScratch.reset(); m_verifiedScratch.reset();
+    m_pinStatus.Text(undo ? "Saved edit undone on disk." : "Saved edit restored on disk.");
+    SetStatus(undo ? "Saved edit undone." : "Saved edit redone.");
+}
+
+void PoseSearchEditor::RunPin(SwitchSettings settings) {
+    m_applyAfterQuery = false;
+    if (!m_pin || m_pinCapture || (m_traceCapture && m_traceCapture->Recording()) || !settings.Valid() || m_pin->activeDatabase != m_document.Id() || m_document.IsDirty()) {
+        m_pinStatus.Text("Open the matching saved database and check the bake before comparing.");
+        return;
+    }
+    m_verifiedScratch.reset();
+    SetScratch(settings);
+    const auto path = m_document.OutputPath();
+    const auto candidate = m_pin->candidate.clip ? ae::ResolveGuid(m_pin->candidate.clip) : std::string{};
+    const auto continuing = m_pin->continuing.clip ? ae::ResolveGuid(m_pin->continuing.clip) : std::string{};
+    m_pinStatus.Text("Checking bake and running recorded query…");
+    m_tuneButton.Enabled(false);
+    m_traceToggle.Enabled(false);
+    m_pinRead.Request([pin = m_pin, settings, path, candidate, continuing] {
+        TrialPreview result;
+        const auto& trial = *pin->trial;
+        std::error_code error;
+        result.bake = std::filesystem::last_write_time(path, error);
+        // Compare against the retained native image in bounded chunks. Do
+        // not allocate and validate a second full search index on each trial.
+        const auto& current = *trial.entry->database;
+        const auto sameImage = [&] {
+            std::ifstream input(path, std::ios::binary);
+            std::array<char, 16384> block;
+            auto bytes = current.Image();
+            while (!bytes.empty()) {
+                const auto n = std::min(bytes.size(), block.size());
+                if (!input.read(block.data(), static_cast<std::streamsize>(n)) ||
+                    !std::equal(block.data(), block.data() + n, reinterpret_cast<const char*>(bytes.data()))) return false;
+                bytes = bytes.subspan(n);
+            }
+            return input.peek() == std::ifstream::traits_type::eof() && !input.bad();
+        };
+        if (error || !sameImage()) {
+            result.error = "Index changed or missing. Build and pin again.";
+            return result;
+        }
+        const auto evaluated=trial.Evaluate(*pin,settings);
+        const auto* winner=evaluated?&evaluated->selected:nullptr;
+        if (!winner || winner->row < 0 || !winner->clip) {
+            result.error = "Recorded search could not be reproduced. Pin again.";
+            return result;
+        }
+        const auto sample = current.Sample(static_cast<std::uint32_t>(winner->row));
+        const auto& clip = current.Clips()[sample.clip];
+        result.match = {static_cast<std::uint32_t>(winner->row), TraceClipName(*winner), winner->clip,
+                        sample.time,evaluated->selectedCost,clip.looping,clip.mirrored,clip.speed};
+        if (trial.swing) {
+            result.rate=trial.swing->playbackRate*clip.speed;
+            if (winner->clip!=pin->continuing.clip && pin->continuing.row>=0 && trial.swing->blendSeconds>0.F) {
+                const auto from=current.Sample(static_cast<std::uint32_t>(pin->continuing.row));
+                const auto& originalClip=current.Clips()[from.clip];
+                result.transition.path=continuing;
+                result.transition.guid=pin->continuing.clip;
+                result.transition.time=pin->playingTimeSeconds;
+                result.transition.rate=trial.swing->playbackRate*originalClip.speed;
+                result.transition.duration=trial.swing->blendSeconds;
+                result.transition.looping=originalClip.looping;
+                result.transition.frozen=trial.swing->poseSettle;
+                if (originalClip.mirrored || clip.mirrored) result.transition.duration=0.;
+            }
+            result.ranking=" · Rank "+TraceClipName(evaluated->candidate)+" · cost "+TraceCost(evaluated->candidateCost);
+            for (int i=4;i>=0;--i) result.ranking+=" · #"+std::to_string(i+1)+": "+std::to_string(evaluated->stages[i]);
+            const auto& future=evaluated->path.back();
+            result.ranking+=" · #5 local X/Z "+std::to_string(future[1])+"/"+std::to_string(future[2]);
+            // The same floor-path drawer used by the trace; only the
+            // frozen future prediction is overlaid, never a fake live gizmo.
+            std::vector<PreviewTrajectorySample> original{{0.,0.F,0.F,true,std::nullopt}};
+            for (const auto& point:pin->queryPath) if(point.seconds>0)
+                original.push_back({point.seconds,point.position[0],point.position[1],true,point.facing});
+            std::vector<PreviewTrajectorySample> edited{{0.,0.F,0.F,true,std::nullopt}};
+            for (const auto& point:evaluated->path) {
+                const float yaw=point[3]*std::numbers::pi_v<float>/180.F;
+                edited.push_back({point[0],point[1],point[2],true,std::array{-std::sin(yaw),std::cos(yaw)}});
+            }
+            result.overlay=DrawPreviewTrajectory(original,0.F,TrajectoryInk::Continuing);
+            const auto modified=DrawPreviewTrajectory(edited,0.F,TrajectoryInk::Query);
+            result.overlay.insert(result.overlay.end(),modified.begin(),modified.end());
+            result.ranking+=" · Copper recorded / cyan trial (frozen path)";
+        }
+        if (winner->clip!=pin->candidate.clip && winner->clip!=pin->continuing.clip) {
+            result.needsSource=true; return result;
+        }
+        result.path = winner->clip == pin->candidate.clip ? candidate : continuing;
+        result.source = std::filesystem::last_write_time(PathFromUtf8(result.path), error);
+        if (error || result.source > result.bake) {
+            result.error = "Clip missing, embedded or newer than the bake. Check the source and rebuild.";
+            return result;
+        }
+        FinishTrialClip(result);
+        return result;
+    });
+}
+
 void PoseSearchEditor::StopLiveTrace() {
+    m_applyAfterQuery = false;
+    m_pinRead.Cancel();
+    if (m_pinCapture) { m_pinCapture->Stop(); PollPin(); }
     m_replayPlaying = false;
     m_replayView.StopReplay();
     if (m_traceCapture) m_traceCapture->Stop();
@@ -1160,18 +1558,20 @@ void PoseSearchEditor::RefreshLiveTrace() {
         const auto at = std::lower_bound(m_replayDecisions.begin(), m_replayDecisions.end(), m_replayInfo.displayed,
             [](const ReplayDecision& sample, const std::uint64_t ordinal) { return sample.ordinal < ordinal; });
         nextView.frame = at != m_replayDecisions.end() && at->ordinal == m_replayInfo.displayed && at->decision
-                        ? std::optional<PoseSearchTraceFrame>(*at->decision) : std::nullopt;
+                        ? at->decision : nullptr;
     }
     const bool frameChanged = nextView.frame != m_traceView.frame;
     m_traceView = std::move(nextView);
     if (m_traceOrdinal != 0U && m_traceView.displayed != 0U) m_traceOrdinal = m_traceView.displayed;
-    UpdateTraceReviewLayout(m_traceView.frame.has_value(), !m_replayDecisions.empty());
+    UpdateTraceReviewLayout(bool(m_traceView.frame), !m_replayDecisions.empty());
     m_replayStop.Visible(m_traceView.recording);
-    m_traceSelector.Enabled(!m_traceSources.empty() && !m_traceView.recording);
-    m_traceToggle.Enabled(m_traceSource != 0U || m_traceView.recording)
-                 .Text(m_traceView.recording ? "Stop capture" : "Start capture")
+    m_traceSelector.Enabled(!m_pinCapture && !m_traceSources.empty() && !m_traceView.recording);
+    m_pinButton.Enabled(!m_traceView.recording && (m_pinCapture || m_traceSource));
+    m_tuneButton.Enabled(m_pin && !m_pinCapture && !m_traceView.recording && !m_pinRead.Pending());
+    m_traceToggle.Enabled(!m_pinCapture && !m_pinRead.Pending() && (m_traceSource != 0U || m_traceView.recording))
+                 .Text(m_traceView.recording ? "Stop capture" : "Record history")
                  .Icon(m_traceView.recording ? "pause" : "play");
-    m_traceStatus.Text(m_traceView.recording
+    m_traceStatus.Text(m_pinCapture ? "Single decision armed. History and pose replay are off." : m_traceView.recording
         ? (m_traceView.frame ? "Recording a running graph." : "Armed. Waiting for the next graph decision.")
         : m_traceStartRejected ? "Source is no longer available or another window is capturing it."
         : m_traceCapture ? (m_traceView.newest == 0U && m_replayDecisions.empty()
@@ -1179,7 +1579,7 @@ void PoseSearchEditor::RefreshLiveTrace() {
             : !m_traceView.connected ? "Source disconnected. The capture is still available."
             : "Capture stopped. Review the recorded frames.")
         : m_traceSources.empty() ? "No live source. Play a scene with an active Pose Search node."
-                                 : m_traceSource == 0U ? "Select a running node, then start capture." : "Ready. Start capture to record this node.");
+                                 : m_traceSource == 0U ? "Select a running node, then start capture." : "Ready. Pin a decision or record history.");
     m_traceSourceLabel.Visible(m_recordedSource.has_value());
     if (m_recordedSource) {
         const std::string source = "Recorded source: " + LiveSourceName(*m_recordedSource);
@@ -1188,7 +1588,7 @@ void PoseSearchEditor::RefreshLiveTrace() {
     m_traceReplayHint.Visible(m_replayUnavailable);
     m_traceBack.Enabled(!m_replayVisible && m_traceView.displayed > m_traceView.oldest);
     m_traceForward.Enabled(!m_replayVisible && m_traceView.displayed < m_traceView.newest);
-    m_traceLatest.Enabled(!m_replayVisible && m_traceOrdinal != 0U && m_traceView.frame.has_value());
+    m_traceLatest.Enabled(!m_replayVisible && m_traceOrdinal != 0U && bool(m_traceView.frame));
     m_traceSequence.Text(m_replayVisible ? "Synchronized to saved pose" : m_traceView.frame
         ? "Decision " + std::to_string(m_traceView.displayed) + " of " + std::to_string(m_traceView.newest) +
               " · Input frame " + std::to_string(m_traceView.frame->inputFrame) +
@@ -1317,6 +1717,7 @@ void PoseSearchEditor::RefreshTracePaths(const bool frameCamera) {
 
 void PoseSearchEditor::SelectClip(const int row) {
     if(row<0||row>=static_cast<int>(m_document.Clips().size()))return;
+    m_initialPreview = false;
     m_selected=row;
 #ifdef __ANDROID__
     // A touch-scroll starts with a table press. Do not decode every clip a swipe lands on.
@@ -1346,17 +1747,48 @@ void PoseSearchEditor::PreviewMatch(const int row) {
         SetStatus("The matched animation asset is missing.", true);
         return;
     }
+    m_read.Cancel();
     auto loaded = LoadPoseClip(path);
     if (!loaded || !loaded->Skeletal()) {
         SetStatus("The matched animation cannot be previewed.", true);
         return;
     }
+    PlayMatch(match, std::move(loaded));
+}
+
+void PoseSearchEditor::FinishTrialClip(TrialPreview& result) {
+    auto loaded=LoadPoseClip(result.path);
+    if (!loaded || !loaded->Skeletal() || result.match.time*result.match.speed>loaded->Duration()) return;
+    result.clip=std::move(loaded);
+    auto& t=result.transition;
+    if (t.duration<=0.) return;
+    std::error_code error;
+    t.stamp=std::filesystem::last_write_time(PathFromUtf8(t.path),error);
+    if (!error && t.stamp<=result.bake) {
+        auto source=LoadPoseClip(t.path);
+        if (source && Api::CanPreviewTransition(*source,*result.clip) && t.time<=source->Duration()) t.from=std::move(source);
+    }
+    if (t.from) result.ranking+=" · skeletal transition "+TimeText(t.duration);
+    else result.ranking+=" · matched clip only (transition source unavailable)";
+}
+
+void PoseSearchEditor::PlayMatch(const PoseSearchMatch& match, std::shared_ptr<const PoseClip> loaded) {
+    TrialPreview result; result.match=match; result.clip=std::move(loaded);
+    PlayTrial(std::move(result));
+}
+void PoseSearchEditor::PlayTrial(TrialPreview result) {
+    const auto& match=result.match;
+    m_previewTransition=std::move(result.transition);
+    m_trialPaths=std::move(result.overlay);
+    m_previewRate=result.rate;
+    m_read.Cancel();
     m_previewGuid = match.clip;
     m_previewLooping = match.looping;
     m_previewMirrored = match.mirrored;
     m_previewMirrorX = m_document.MirrorAxis() != "z";
     m_previewMirrorPairs = m_document.MirrorPairs();
-    m_previewClip = std::move(loaded);
+    m_previewClip = std::move(result.clip);
+    m_seeking = false;
     m_time = match.time * static_cast<double>(match.speed);
     m_playing = true;
     m_ticked = false;
@@ -1462,13 +1894,49 @@ void PoseSearchEditor::FindSimilar() {
 }
 
 void PoseSearchEditor::LoadPreview() {
+    m_read.Cancel();
     m_loadedAuthoringRow = m_selected;
-    m_previewClip.reset();m_previewGuid=0U;m_previewLooping=false;m_previewMirrored=false;m_time=0.0;m_ticked=false;
+    m_previewClip.reset();m_previewTransition={};m_trialPaths.clear();m_previewRate=1.;m_previewGuid=0U;m_previewLooping=false;m_previewMirrored=false;m_time=0.0;m_ticked=false;
     if(m_selected<0||m_selected>=static_cast<int>(m_document.Clips().size()))return;
     const auto& clip=m_document.Clips()[static_cast<std::size_t>(m_selected)];
     const std::string path=ae::ResolveGuid(clip.clip);
-    if(path.empty()){SetStatus("Missing clip: " + clip.name, true);return;}
-    auto loaded=LoadPoseClip(path);
+
+    m_readPath = path;
+    m_readGuid = clip.clip;
+    m_read.Request([path] {
+        auto loaded = path.empty() ? nullptr : LoadPoseClip(path);
+        ClipFileSummary summary;
+        const bool missing = !loaded && (path.empty() || MakeEditorIo().inspectClip(path, summary) == ClipFileState::Missing);
+        return PreviewResult{std::move(loaded), missing};
+    });
+}
+
+void PoseSearchEditor::FinishPreview() {
+    PreviewResult result;
+    if (!m_read.Take(result)) return;
+    auto loaded = std::move(result.clip);
+    if (m_selected != m_loadedAuthoringRow || m_selected < 0 ||
+        m_selected >= static_cast<int>(m_document.Clips().size())) return;
+    const auto& clip = m_document.Clips()[static_cast<std::size_t>(m_selected)];
+    if (clip.clip != m_readGuid || ae::ResolveGuid(clip.clip) != m_readPath) return LoadPreview();
+    // Preserve the original initial choice when the first enabled file is
+    // missing. Never advance an explicit user selection.
+    if (!loaded && m_initialPreview) {
+        if (result.missing) {
+            for (auto i = m_selected + 1; i < static_cast<int>(m_document.Clips().size()); ++i) {
+                if (!m_document.Clips()[static_cast<std::size_t>(i)].enabled) continue;
+                m_selected = i;
+                RefreshTags();
+                return LoadPreview();
+            }
+            m_selected = -1;
+            RefreshTags();
+            SetStatus("No enabled animation file found.", true);
+            return;
+        }
+    }
+    m_initialPreview = false;
+    if (m_readPath.empty()) { SetStatus("Missing clip: " + clip.name, true); return; }
     if(!loaded||!loaded->Skeletal()){SetStatus("Cannot preview " + clip.name + ": no readable skeletal animation.", true);return;}
     SetStatus("Preview: " + clip.name);
     m_previewClip=std::move(loaded);
@@ -1490,13 +1958,28 @@ void PoseSearchEditor::TickPreview() {
     const double dt=m_ticked?std::min(0.25,std::chrono::duration<double>(now-m_lastTick).count()):0.0;
     m_lastTick=now;m_ticked=true;
     const double duration=std::max(0.001,m_previewClip->Duration());
-    if(m_playing&&!m_seeking){m_time+=dt;if(m_previewLooping)m_time=std::fmod(m_time,duration);else m_time=std::min(m_time,duration);}
-    m_view.SetLines(m_view.SupportsLines() && m_trajectoryBox.IsChecked()
-        ? PreviewTrajectory(*m_previewClip, m_document.Schema(), m_time, m_previewLooping, 0.0F,
-                            m_previewMirrored && m_previewMirrorX, m_previewMirrored && !m_previewMirrorX)
-        : std::vector<AeViewLine>{});
-    auto pose=m_bonesBox.IsChecked() ? Api::SamplePose(*m_previewClip,m_time,m_previewLooping)
-                                     : std::vector<Api::PosedJoint>{};
+    if(m_playing&&!m_seeking){
+        m_time+=dt*m_previewRate;
+        if(m_previewLooping)m_time=std::fmod(m_time,duration);else m_time=std::min(m_time,duration);
+        if(m_previewTransition.from) m_previewTransition.elapsed+=dt;
+    }
+    std::vector<AeViewLine> lines;
+    if (m_view.SupportsLines() && m_trajectoryBox.IsChecked()) {
+        lines=PreviewTrajectory(*m_previewClip,m_document.Schema(),m_time,m_previewLooping,0.F,
+            m_previewMirrored && m_previewMirrorX,m_previewMirrored && !m_previewMirrorX);
+        lines.insert(lines.end(),m_trialPaths.begin(),m_trialPaths.end());
+    }
+    m_view.SetLines(lines);
+    std::vector<Api::PosedJoint> pose;
+    if (m_bonesBox.IsChecked()) {
+        const auto& t=m_previewTransition;
+        if(t.from && t.elapsed<t.duration) {
+            const double sourceTime=t.time+(t.frozen?0.:t.elapsed*t.rate);
+            pose=Api::SampleTransitionPose(*t.from,sourceTime,t.looping,*m_previewClip,m_time,m_previewLooping,
+                static_cast<float>(t.elapsed/t.duration));
+        } else pose=Api::SamplePose(*m_previewClip,m_time,m_previewLooping);
+    }
+    if (m_previewTransition.from && m_previewTransition.elapsed>=m_previewTransition.duration) m_previewTransition={};
     if(m_previewMirrored)Api::MirrorPreviewPose(pose,m_previewClip->Bones(),m_previewMirrorPairs,m_previewMirrorX);
     std::vector<AeViewBone> bones;bones.reserve(pose.size());
     float ox=0.0F,oz=0.0F;
@@ -1540,7 +2023,20 @@ void PoseSearchEditor::Refresh() {
     if(m_selected!=m_shownSelected){m_shownSelected=m_selected;RefreshTags();}
 }
 
-void PoseSearchEditor::Frame() {
+void PoseSearchEditor::Frame(const bool focused) {
+    if (m_pinRead.Pending() || (m_pinCapture && (!m_pinCapture->Recording() ||
+        std::chrono::steady_clock::now() >= m_nextTraceRefresh))) PollPin();
+    // Recording is owned by the graph. Throttle only the background inspector,
+    // preserving real-time replay and the immediate response to user actions.
+    if (!focused && m_showLiveTrace && !m_replayPlaying) {
+#ifdef __ANDROID__
+        return; // The host displays one page at a time.
+#else
+        const auto now = std::chrono::steady_clock::now();
+        if (now < m_nextBackgroundRefresh) return;
+        m_nextBackgroundRefresh = now + std::chrono::milliseconds(250);
+#endif
+    }
 #ifdef __ANDROID__
     constexpr int movement = 3;
     const bool showPreview = m_authoringPage == 2;
@@ -1552,6 +2048,7 @@ void PoseSearchEditor::Frame() {
     if (m_showLiveTrace) {
         if (std::chrono::steady_clock::now() >= m_nextTraceRefresh) RefreshLiveTrace();
     } else if (showPreview) {
+        FinishPreview();
         TickPreview();
     }
     Refresh();
@@ -1581,6 +2078,7 @@ bool OpenPoseSearchInWindow(const std::string& path){
     ae::WindowSpec spec;spec.title="Pose Search - "+PathToUtf8(PathFromUtf8(path).filename());spec.tabName="Pose Search: "+PathToUtf8(PathFromUtf8(path).stem());
     spec.icon="pose_database";spec.width=1500;spec.height=900;spec.body=editor->Body();spec.toolbar=editor->Toolbar();spec.menus=editor->Menus();
     std::weak_ptr<PoseSearchEditor> weak=editor;spec.onFrame=[weak]{if(auto p=weak.lock())p->Frame();};
+    spec.onBackgroundFrame=[weak]{if(auto p=weak.lock())p->Frame(false);};
     spec.onCloseRequested=[weak,path]{if(auto p=weak.lock())p->RequestClose([path]{Close(path);});};
     auto window=ae::Window::Open(std::move(spec));if(!window)return false;
     editor->OnDirtyChanged([weak,path](bool dirty){if(weak.lock()){auto i=Windows().find(path);if(i!=Windows().end())i->second.window.SetDirty(dirty);}});

@@ -430,7 +430,7 @@ bool Editor::ExportAnimationSequencerToLibrary(const Scene::Entity player,
         m_timeline.status = "Could not write " + absoluteLibrary.filename().string();
         return false;
     }
-    const std::filesystem::path content = m_services->GetProjectFileIndex().GetSnapshot().contentRoot;
+    const std::filesystem::path content = m_services->GetProjectFileIndex().GetContentRoot();
     if (!content.empty()) {
         std::error_code relativeError;
         const std::filesystem::path relative = std::filesystem::relative(absoluteLibrary, content, relativeError);

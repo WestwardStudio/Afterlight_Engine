@@ -20,7 +20,7 @@ bool IsEmbeddedTake(const std::string& path) {
 
 } // namespace
 
-DocumentIo MakeEditorIo() {
+DocumentIo MakeEditorIo(bool deferClipInspection) {
     DocumentIo io;
     io.read = [](const std::string& path, const std::uint32_t kind) { return ae::ReadAssetFile(path, kind); };
     io.write = [](const std::string& path, const std::uint32_t kind, const std::string& payload) {
@@ -73,6 +73,7 @@ DocumentIo MakeEditorIo() {
         // The public animation service exposes the skeleton and markers, not per-track or object/morph counts.
         return ClipFileState::Ready;
     };
+    io.deferClipInspection = deferClipInspection;
     return io;
 }
 

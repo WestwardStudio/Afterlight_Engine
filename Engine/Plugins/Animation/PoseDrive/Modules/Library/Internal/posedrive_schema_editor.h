@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "posedrive_editor_reads.h"
+
 #include "ae_plugin.hpp"
 #include "posedrive_document.h"
 
@@ -12,6 +14,10 @@
 namespace AE::PoseDrive {
 class SchemaEditor final : public std::enable_shared_from_this<SchemaEditor> {
 public:
+    void ReleasePreview() {
+        m_read.Cancel();
+        m_referenceClip.reset();
+    }
     explicit SchemaEditor(std::string path);
     [[nodiscard]] bool Start(AssetId preferredReference = 0U);
     bool SetReferenceClip(AssetId clip);
@@ -49,6 +55,11 @@ private:
     bool m_shownDirty = false, m_closeAsked = false;
     ae::Widget m_save, m_undo, m_redo, m_status, m_summary, m_pages;
     ae::Widget m_referenceButton, m_referenceHint;
+    EditorRead<std::shared_ptr<const PoseClip>> m_read;
+    std::string m_readPath;
+    AssetId m_readGuid{};
+    void RequestReference(AssetId guid);
+    bool ApplyReference(const std::string& path, const std::shared_ptr<const PoseClip>& clip);
     std::shared_ptr<const PoseClip> m_referenceClip;
     std::string m_referencePath;
     ae::Widget m_channelEdit, m_channelRemove, m_groupEdit, m_groupRemove, m_groupEmpty, m_channelEmpty;

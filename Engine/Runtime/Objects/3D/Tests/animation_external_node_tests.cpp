@@ -5,6 +5,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -583,6 +584,179 @@ TEST_F(AnimationExternalNodeTest, InvalidExternalCommandPreservesClockAndVisible
     EXPECT_FLOAT_EQ(HandHeight(), 1.F);
 }
 
+TEST_F(AnimationExternalNodeTest, CancelPendingPreservesActiveClockAndIgnoresStaleGuid) {
+    bool resident=false;
+    clipFor=[&](Asset::AssetGuid guid)->const Asset::AnimationClipAsset* {
+        return guid.value==7U ? &low : guid.value==8U && resident ? &high : nullptr;
+    };
+    Register([](int step,const AnimationExternalContext&)->std::optional<AnimationExternalPlayback> {
+        if (!step) return AnimationExternalPlayback{Asset::AssetGuid{7U},.1,1.F,true,0.F};
+        if (step==1) return AnimationExternalPlayback{Asset::AssetGuid{8U},.25,1.F,true,.2F};
+        if (step==2 || step==3) {
+            AnimationExternalPlayback cancel;
+            cancel.clip=Asset::AssetGuid{step==2?9U:8U};
+            cancel.cancelPending=true;
+            return cancel;
+        }
+        return std::nullopt;
+    });
+    ASSERT_TRUE(Step());
+    ASSERT_TRUE(Step());
+    auto& state=graph.nodeStates[1];
+    ASSERT_TRUE(state.externalPending);
+    ASSERT_TRUE(Step());
+    ASSERT_TRUE(state.externalPending); // stale GUID cannot cancel a different request
+    resident=true; // would enter the wrong animation on this very tick
+    const auto before=state.externalTimeSeconds;
+    ASSERT_TRUE(Step());
+    EXPECT_FALSE(state.externalPending);
+    EXPECT_EQ(state.externalClip.value,7U);
+    EXPECT_NEAR(state.externalTimeSeconds,before+.1,1.e-5);
+    EXPECT_FLOAT_EQ(HandHeight(),1.F);
+    EXPECT_FLOAT_EQ(state.externalFadeSeconds,0.F);
+    ASSERT_TRUE(Step());
+    EXPECT_EQ(state.externalClip.value,7U);
+}
+
+TEST_F(AnimationExternalNodeTest, IdleTurnRebasesAuthoredFinalYawWithoutRotatingController) {
+    // The controller has already yawed +90 degrees; the turn clip carries
+    // the same authored +90. Its final relative yaw must be zero.
+    Math::Quaternion quarter{};
+    ASSERT_TRUE(Math::TryMakeAxisAngle({0,1,0},1.57079632679F,quarter));
+    high.bones[0].samples.back().pose.rotation=quarter;
+    Register([](int step,const AnimationExternalContext& c)->std::optional<AnimationExternalPlayback>{
+        if(step==0) {
+            EXPECT_TRUE(c.supportsIdleTurn);
+            AnimationExternalPlayback cmd{Asset::AssetGuid{8},0.,1.F,false,0.F};
+            cmd.idleTurn=true;return cmd;
+        }
+        return std::nullopt;
+    });
+    CharacterAnimationMotion motion;
+    motion.source=Entity{1,1};motion.grounded=true;motion.braking=true;
+    motion.forward={-1,0,0};motion.right={0,0,-1};motion.seconds=.1F;
+    AnimationDriverComponent mixer;mixer.rootMotion=AnimationRootMotionMode::InPlace;mixer.rootMotionBone="Shoulder";
+    mixer.processCallback=AnimationProcessCallback::Physics;
+    const auto tick=[&]{
+        ++motion.sequence;
+        return StepControllerAnimationGraph(graph,clipFor,.1F,skeleton,mixer,Entity{1,1},{},nullptr,&motion,&quarter);
+    };
+    ASSERT_TRUE(tick());
+    const auto first=Math::RotateVector(skeleton.pose[0].rotation,{0,0,-1});
+    EXPECT_GT(first.x,.9F); // starts towards old world facing
+    for(int i=0;i<10;++i)ASSERT_TRUE(tick());
+    const auto final=Math::RotateVector(skeleton.pose[0].rotation,{0,0,-1});
+    EXPECT_NEAR(final.x,0.F,1.e-4F);EXPECT_NEAR(final.z,-1.F,1.e-4F);
+    EXPECT_EQ(graph.rootMotionDelta,Math::Vector3{});
+    EXPECT_EQ(motion.forward,(Math::Vector3{-1,0,0}));
+}
+
+TEST_F(AnimationExternalNodeTest, TailHintWarmsOnlyAndUsesActualPlaybackRate) {
+    unsigned requested = 0;
+    bool resident = false;
+    clipFor = [&](Asset::AssetGuid guid) -> const Asset::AnimationClipAsset* {
+        if (guid.value == 7U) return &low;
+        if (guid.value != 8U) return nullptr;
+        ++requested;
+        return resident ? &high : nullptr;
+    };
+    Register([&](int step, const AnimationExternalContext& context) -> std::optional<AnimationExternalPlayback> {
+        if (!step) return AnimationExternalPlayback{Asset::AssetGuid{7U},.65,2.F,false,0.F};
+        if (context.playingAtEnd && !context.pendingClip.value)
+            return AnimationExternalPlayback{Asset::AssetGuid{8U},.35,1.F,true,0.F};
+        if (context.preloadClip) {
+            EXPECT_EQ(context.playingClip.value,7U);
+            EXPECT_GT(context.playingTimeSeconds,.65);
+            EXPECT_FALSE(context.pendingClip.value);
+            *context.preloadClip=8U;
+        }
+        return std::nullopt;
+    });
+    const Entity live{23U,7U};
+    ASSERT_TRUE(Step(.05F,live));
+    ASSERT_TRUE(Step(.05F,live));
+    auto& state=graph.nodeStates[1];
+    EXPECT_GT(requested,0U);
+    EXPECT_FALSE(state.externalPending);
+    EXPECT_NEAR(state.externalTimeSeconds,.85,1.e-5);
+    EXPECT_FLOAT_EQ(HandHeight(),1.F);
+    ASSERT_TRUE(Step(.1F,live));
+    EXPECT_DOUBLE_EQ(state.externalTimeSeconds,1.);
+    ASSERT_TRUE(Step(.05F,live));
+    ASSERT_TRUE(state.externalPending);
+    EXPECT_EQ(state.externalClip.value,7U);
+    EXPECT_FLOAT_EQ(HandHeight(),1.F);
+    resident=true;
+    ASSERT_TRUE(Step(.05F,live));
+    EXPECT_FALSE(state.externalPending);
+    EXPECT_EQ(state.externalClip.value,8U);
+    EXPECT_FLOAT_EQ(HandHeight(),3.F);
+}
+
+TEST_F(AnimationExternalNodeTest, HintCannotDisplaceChangedIntentOrPendingReplacement) {
+    unsigned stale = 0;
+    clipFor = [&](Asset::AssetGuid guid) -> const Asset::AnimationClipAsset* {
+        if (guid.value==9U) { ++stale; throw std::invalid_argument("changed type"); }
+        return guid.value==7U ? &low : guid.value==8U ? &high : nullptr;
+    };
+    Register([](int step,const AnimationExternalContext& context) -> std::optional<AnimationExternalPlayback> {
+        if (!step) return AnimationExternalPlayback{Asset::AssetGuid{7U},.85,1.F,false,0.F};
+        if (step==1) {
+            EXPECT_NE(context.preloadClip,nullptr);
+            if (context.preloadClip) *context.preloadClip=9U;
+            return std::nullopt;
+        }
+        if (step==2) return AnimationExternalPlayback{Asset::AssetGuid{10U},.4,1.F,false,0.F};
+        EXPECT_EQ(context.preloadClip,nullptr);
+        EXPECT_EQ(context.pendingClip.value,10U);
+        return AnimationExternalPlayback{Asset::AssetGuid{8U},.1,1.F,true,0.F};
+    });
+    const Entity live{23U,7U};
+    ASSERT_TRUE(Step(.02F,live));
+    ASSERT_TRUE(Step(.02F,live));
+    EXPECT_EQ(stale,1U);
+    EXPECT_FLOAT_EQ(HandHeight(),1.F);
+    ASSERT_TRUE(Step(.02F,live));
+    EXPECT_TRUE(graph.nodeStates[1].externalPending);
+    ASSERT_TRUE(Step(.02F,live));
+    EXPECT_FALSE(graph.nodeStates[1].externalPending);
+    EXPECT_EQ(graph.nodeStates[1].externalClip.value,8U);
+    EXPECT_FLOAT_EQ(HandHeight(),3.F);
+}
+
+TEST_F(AnimationExternalNodeTest, InvalidSourceDurationCannotOfferTailHint) {
+    unsigned calls=0;
+    Register([&](int step,const AnimationExternalContext& context) -> std::optional<AnimationExternalPlayback> {
+        ++calls;
+        EXPECT_EQ(context.preloadClip,nullptr);
+        if (!step) return AnimationExternalPlayback{Asset::AssetGuid{7U},.9,1.F,false,0.F};
+        EXPECT_DOUBLE_EQ(context.playingDurationSeconds,0.);
+        return std::nullopt;
+    });
+    const Entity live{23U,7U};
+    ASSERT_TRUE(Step(.01F,live));
+    for (double invalid : {0.,-1.,std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+        low.durationSeconds=invalid;
+        static_cast<void>(Step(.01F,live));
+    }
+    EXPECT_EQ(calls,5U);
+}
+
+TEST_F(AnimationExternalNodeTest, PreviewLoopAndPausedClocksNeverOfferHints) {
+    Register([](int step, const AnimationExternalContext& context) -> std::optional<AnimationExternalPlayback> {
+        EXPECT_EQ(context.preloadClip,nullptr);
+        if (!step) return AnimationExternalPlayback{Asset::AssetGuid{7U},.95,1.F,true,0.F};
+        if (step==1) return AnimationExternalPlayback{Asset::AssetGuid{8U},.95,0.F,false,0.F};
+        if (step==2) return AnimationExternalPlayback{Asset::AssetGuid{7U},.9,1.F,false,0.F};
+        return std::nullopt;
+    });
+    ASSERT_TRUE(Step(.01F,Entity{23U,7U}));
+    ASSERT_TRUE(Step(.01F,Entity{23U,7U}));
+    ASSERT_TRUE(Step(.01F,Entity{23U,7U}));
+    ASSERT_TRUE(Step(.01F));
+}
+
 TEST_F(AnimationExternalNodeTest, PlaybackStatusReportsActualClampedSourceEnd) {
     bool observed = false;
     Register([&](const int step, const AnimationExternalContext& context) -> std::optional<AnimationExternalPlayback> {
@@ -604,6 +778,9 @@ TEST_F(AnimationExternalNodeTest, PlaybackStatusReportsActualClampedSourceEnd) {
 TEST_F(AnimationExternalNodeTest, RuntimeRetentionIncludesDynamicClipsNotAuthoredIntoTheGraph) {
     graph.nodeStates.resize(2);
     auto& state = graph.nodeStates[1];
+    state.weight = 1.F;
+    graph.nodeStates[0].externalClip = Asset::AssetGuid{17U}; // dormant branch
+    graph.nodeStates[0].externalPending = AnimationExternalPlayback{Asset::AssetGuid{18U}};
     state.externalClip = Asset::AssetGuid{11U};
     state.externalFromClip = Asset::AssetGuid{12U};
     state.externalFadeSeconds = .2F;

@@ -7,6 +7,9 @@
 
 #include "asset_importer.h"
 #include "asset_import_queue.h"
+#include "native_source_import.h"
+#include "animation_clip_compression.h"
+#include "ae_file_envelope.h"
 #include "derived_artifact_cache.h"
 #include "model_animations.h"
 
@@ -373,6 +376,53 @@ TEST_F(FbxImporterTest, QueuePublishesMeshRigAndTakeTogetherAndReusesThem) {
     ASSERT_TRUE(queue.Tick());
     EXPECT_TRUE(queue.GetJobs().back().cacheHit);
     EXPECT_EQ(database.FindRegisteredGuid(MakeEmbeddedClipPath(destination, "hero")), id);
+}
+
+TEST_F(FbxImporterTest, NativeSourceDropPublishesLosslessAnimationOnlyWithoutCopyingSource) {
+    const auto dir = std::filesystem::absolute(Scratch("source"));
+    const auto content = std::filesystem::absolute(Scratch("Content"));
+    std::filesystem::create_directories(dir);
+    std::filesystem::create_directories(content);
+    const auto source = dir / "stride.fbx";
+    const std::string objects = R"(    Model: 3000, "Model::Hips", "LimbNode" {
+        Version: 232
+    }
+    NodeAttribute: 3100, "NodeAttribute::Hips", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    AnimationStack: 5000, "AnimStack::Strafe", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "",0
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 5100, "AnimLayer::Base", "" {
+    }
+)";
+    const auto fixture = MakeFbx(objects, "\tC: \"OO\",5100,5000\n\tC: \"OO\",3100,3000\n\tC: \"OO\",3000,0\n");
+    WriteFixture(source, fixture);
+    const auto output = ImportFreshNativeSource(source, content / source.filename(), content, importer, database);
+    ASSERT_EQ(output.state, NativeSourceImportState::Succeeded);
+    ASSERT_EQ(output.nativeFiles.size(), 1U);
+    EXPECT_EQ(output.nativeFiles[0], content / "stride.acast");
+    EXPECT_TRUE(std::filesystem::is_regular_file(source));
+    EXPECT_EQ(std::filesystem::file_size(source), fixture.size());
+    EXPECT_FALSE(std::filesystem::exists(content / "stride.fbx"));
+    EXPECT_FALSE(std::filesystem::exists(content / "stride.arig"));
+    const auto id = database.FindRegisteredGuid(output.nativeFiles[0]);
+    ASSERT_NE(id, kInvalidAssetGuid);
+    const auto payload = ReadAeFile(output.nativeFiles[0]);
+    ASSERT_TRUE(payload.has_value());
+    EXPECT_TRUE(IsCookedAnimationPayload(payload->second));
+    AnimationClipAsset clip;
+    ASSERT_TRUE(LoadAnimationClipAsset(output.nativeFiles[0], clip));
+    EXPECT_DOUBLE_EQ(clip.durationSeconds, 1.0);
+    EXPECT_TRUE(clip.IsSkeletal());
+    const auto duplicate = ImportFreshNativeSource(source, content / source.filename(), content, importer, database);
+    EXPECT_EQ(duplicate.state, NativeSourceImportState::Failed);
+    EXPECT_EQ(database.FindRegisteredGuid(output.nativeFiles[0]), id);
+    EXPECT_TRUE(std::filesystem::exists(source));
+    EXPECT_EQ(database.GetRegisteredAssets().size(), 1U);
 }
 
 TEST_F(FbxImporterTest, QueueRepairsMissingMaterialWithoutChangingGuid) {

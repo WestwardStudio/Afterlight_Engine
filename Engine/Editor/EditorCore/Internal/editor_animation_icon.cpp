@@ -401,7 +401,7 @@ const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::pat
     }
     if (m_animationIconCacheDir.empty()) {
         m_animationIconCacheDir =
-            m_services->GetProjectFileIndex().GetSnapshot().contentRoot.parent_path() /
+            m_services->GetProjectFileIndex().GetContentRoot().parent_path() /
             ".aecache" / "animicons";
     }
 

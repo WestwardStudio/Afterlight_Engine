@@ -519,6 +519,8 @@ struct AnimationExternalPlayback final {
     bool poseSettle = false;
     bool plantedSettle = false;
     bool keepSettleFacing = false;
+    bool cancelPending = false;
+    bool idleTurn = false;
     [[nodiscard]] bool operator==(const AnimationExternalPlayback&) const = default;
 };
 
@@ -610,6 +612,12 @@ struct AnimationGraphNodeState final {
     bool externalPlantedSettle = false;
     float externalFadeElapsedSeconds = 0.0F;
     float externalFadeSeconds = 0.0F;
+    struct TurnRebase final {
+        std::size_t root = std::numeric_limits<std::size_t>::max();
+        Math::Quaternion rotation{};
+        [[nodiscard]] bool operator==(const TurnRebase&) const = default;
+    };
+    TurnRebase externalTurnRebase{}, externalFromTurnRebase{};
 
     AnimationLookAtSteeringState lookAtSteering;
     std::vector<AnimationStabilizedBoneState> stabilizedBones;
@@ -831,6 +839,9 @@ template<class Visitor>
 void VisitAnimationGraphRuntimeClips(const AnimationGraphComponent& graph, Visitor&& visitor) {
     const auto mark = [&](Asset::AssetGuid guid) { if (guid.value) visitor(guid); };
     for (const auto& state : graph.nodeStates) {
+        // A dormant branch retains its cursor but not its resident payload.
+        // Any zero-weight node actually sampled this frame was pinned by Resolve.
+        if (!(state.weight > 0.F)) continue;
         mark(state.externalClip);
         if (state.externalFadeSeconds > 0.F) mark(state.externalFromClip);
         if (state.externalPending) mark(state.externalPending->clip);

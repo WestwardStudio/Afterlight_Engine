@@ -2060,6 +2060,7 @@ bool Editor::Undo() {
     HistoryEntry entry = std::move(m_undoHistory.back());
     m_undoHistory.pop_back();
     if (!UndoHistoryEntry(entry)) {
+        if (std::holds_alternative<TraceGraphHistoryEntry>(entry)) { m_undoHistory.push_back(std::move(entry)); return false; }
         ClearHistory();
         return false;
     }
@@ -2077,6 +2078,7 @@ bool Editor::Redo() {
     HistoryEntry entry = std::move(m_redoHistory.back());
     m_redoHistory.pop_back();
     if (!RedoHistoryEntry(entry)) {
+        if (std::holds_alternative<TraceGraphHistoryEntry>(entry)) { m_redoHistory.push_back(std::move(entry)); return false; }
         ClearHistory();
         return false;
     }
