@@ -27,19 +27,27 @@ namespace {
 
 /// Folders first, then by file name ignoring case, then by full path so the order is total.
 void SortForDisplay(std::vector<std::size_t>& indices, const std::span<const Asset::ProjectFileEntry> entries) {
-    std::ranges::stable_sort(indices, [&entries](const std::size_t a, const std::size_t b) {
-        const Asset::ProjectFileEntry& x = entries[a];
-        const Asset::ProjectFileEntry& y = entries[b];
-        if (IsDirectory(x) != IsDirectory(y)) {
-            return IsDirectory(x);
-        }
-        const std::string xName = Lower(x.relativePath.filename().generic_string());
-        const std::string yName = Lower(y.relativePath.filename().generic_string());
-        if (xName != yName) {
-            return xName < yName;
-        }
-        return x.relativePath.generic_string() < y.relativePath.generic_string();
+    // Never allocate/normalize a filesystem path inside an N log N comparator. This
+    // path runs when a folder with thousands of animations is opened or searched.
+    struct Key {
+        std::size_t index;
+        bool directory;
+        std::string name;
+        std::string path;
+    };
+    std::vector<Key> keys;
+    keys.reserve(indices.size());
+    for (const auto index : indices) {
+        const auto& entry = entries[index];
+        keys.push_back({index, IsDirectory(entry), Lower(entry.relativePath.filename().generic_string()),
+                        entry.relativePath.generic_string()});
+    }
+    std::ranges::stable_sort(keys, [](const Key& x, const Key& y) {
+        if (x.directory != y.directory) return x.directory;
+        if (x.name != y.name) return x.name < y.name;
+        return x.path < y.path;
     });
+    std::ranges::transform(keys, indices.begin(), &Key::index);
 }
 
 } // namespace
@@ -325,26 +333,34 @@ std::vector<std::string> CollectVisibleContentFolders(const std::span<const Asse
 
 void SortContentFacts(std::vector<std::size_t>& order, const std::span<const ContentItemFacts> facts,
                          const ContentSortKey key, const bool ascending) {
+    struct TextKeys {
+        std::string name;
+        std::string primary;
+    };
+    std::vector<TextKeys> text(facts.size());
+    for (const auto i : order) {
+        text[i].name = Lower(facts[i].name);
+        if (key == ContentSortKey::Type) text[i].primary = Lower(facts[i].type);
+        if (key == ContentSortKey::Folder) text[i].primary = Lower(facts[i].folder);
+    }
     std::ranges::stable_sort(order, [&](const std::size_t a, const std::size_t b) {
         const ContentItemFacts& x = facts[a];
         const ContentItemFacts& y = facts[b];
         if (x.isFolder != y.isFolder) {
             return x.isFolder;
         }
-        const std::string xName = Lower(x.name);
-        const std::string yName = Lower(y.name);
         int compare = 0;
         switch (key) {
             case ContentSortKey::Name: break;
-            case ContentSortKey::Type: compare = Lower(x.type).compare(Lower(y.type)); break;
+            case ContentSortKey::Type:
+            case ContentSortKey::Folder: compare = text[a].primary.compare(text[b].primary); break;
             case ContentSortKey::Size: compare = x.size < y.size ? -1 : (x.size > y.size ? 1 : 0); break;
             case ContentSortKey::Modified:
                 compare = x.modified < y.modified ? -1 : (x.modified > y.modified ? 1 : 0);
                 break;
-            case ContentSortKey::Folder: compare = Lower(x.folder).compare(Lower(y.folder)); break;
         }
         if (compare == 0) {
-            compare = xName.compare(yName);
+            compare = text[a].name.compare(text[b].name);
         }
         return ascending ? compare < 0 : compare > 0;
     });
@@ -394,49 +410,63 @@ std::vector<std::pair<std::string, std::vector<std::size_t>>> GroupContentByType
 
 void ContentSelection::Click(const std::span<const std::string> visibleOrder, const std::string& item,
                                    const bool control, const bool shift) {
-    const auto position = [&visibleOrder](const std::string& name) {
-        return std::ranges::find(visibleOrder, name);
-    };
-    const auto clicked = position(item);
-    const auto anchored = m_anchor.empty() ? visibleOrder.end() : position(m_anchor);
-    if (shift && clicked != visibleOrder.end() && anchored != visibleOrder.end()) {
-        if (!control) {
-            m_items.clear();
-        }
-        const auto from = std::min(clicked, anchored);
-        const auto to = std::max(clicked, anchored);
-        for (auto at = from; at <= to; ++at) {
-            if (!Contains(*at)) {
-                m_items.push_back(*at);
+    ++m_revision;
+    if (shift) {
+        const auto clicked = std::ranges::find(visibleOrder, item);
+        const auto anchored = m_anchor.empty() ? visibleOrder.end() : std::ranges::find(visibleOrder, m_anchor);
+        if (clicked != visibleOrder.end() && anchored != visibleOrder.end()) {
+            if (!control) {
+                m_items.clear();
+                m_membership.clear();
             }
+            const auto from = std::min(clicked, anchored);
+            const auto to = std::max(clicked, anchored);
+            const auto count = static_cast<std::size_t>(to - from) + 1U;
+            m_items.reserve(m_items.size() + count);
+            m_membership.reserve(m_membership.size() + count);
+            for (auto at = from; at <= to; ++at) {
+                if (m_membership.insert(*at).second) m_items.push_back(*at);
+            }
+            return; // the anchor stays, so the run can be stretched or shrunk from the same end
         }
-        return; // the anchor stays, so the run can be stretched or shrunk from the same end
     }
     if (control) {
-        if (const auto found = std::ranges::find(m_items, item); found != m_items.end()) {
-            m_items.erase(found);
+        if (m_membership.erase(item) != 0U) {
+            m_items.erase(std::ranges::find(m_items, item));
         } else {
+            m_membership.insert(item);
             m_items.push_back(item);
         }
     } else {
         m_items.assign(1U, item);
+        m_membership.clear();
+        m_membership.insert(item);
     }
     m_anchor = item;
 }
 
 bool ContentSelection::Contains(const std::string& item) const noexcept {
-    return std::ranges::find(m_items, item) != m_items.end();
+    return m_membership.contains(item);
 }
 
 void ContentSelection::Clear() noexcept {
+    if (!m_items.empty() || !m_anchor.empty()) ++m_revision;
     m_items.clear();
+    m_membership.clear();
     m_anchor.clear();
 }
 
 void ContentSelection::KeepOnly(const std::span<const std::string> existing) {
-    std::erase_if(m_items, [&existing](const std::string& item) { return std::ranges::find(existing, item) == existing.end(); });
-    if (!m_anchor.empty() && std::ranges::find(existing, m_anchor) == existing.end()) {
+    const std::unordered_set<std::string_view> keep(existing.begin(), existing.end());
+    const auto removed = std::erase_if(m_items, [&](const std::string& item) {
+        if (keep.contains(item)) return false;
+        m_membership.erase(item);
+        return true;
+    });
+    if (removed != 0U) ++m_revision;
+    if (!m_anchor.empty() && !keep.contains(m_anchor)) {
         m_anchor.clear();
+        ++m_revision;
     }
 }
 

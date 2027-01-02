@@ -401,6 +401,13 @@ TEST_F(FbxImporterTest, NativeSourceDropPublishesLosslessAnimationOnlyWithoutCop
 )";
     const auto fixture = MakeFbx(objects, "\tC: \"OO\",5100,5000\n\tC: \"OO\",3100,3000\n\tC: \"OO\",3000,0\n");
     WriteFixture(source, fixture);
+    // A typed Mesh picker must refuse an animation-only source before publishing either
+    // a raw file or the wrong native asset. Skeleton/ordinary import can still accept it.
+    const auto typedModel = ImportFreshNativeSource(source, content / source.filename(), content, importer, database, 2048U, true);
+    EXPECT_EQ(typedModel.state, NativeSourceImportState::Failed);
+    EXPECT_TRUE(database.GetRegisteredAssets().empty());
+    EXPECT_FALSE(std::filesystem::exists(content / "stride.fbx"));
+    EXPECT_FALSE(std::filesystem::exists(content / "stride.acast"));
     const auto output = ImportFreshNativeSource(source, content / source.filename(), content, importer, database);
     ASSERT_EQ(output.state, NativeSourceImportState::Succeeded);
     ASSERT_EQ(output.nativeFiles.size(), 1U);
@@ -423,6 +430,81 @@ TEST_F(FbxImporterTest, NativeSourceDropPublishesLosslessAnimationOnlyWithoutCop
     EXPECT_EQ(database.FindRegisteredGuid(output.nativeFiles[0]), id);
     EXPECT_TRUE(std::filesystem::exists(source));
     EXPECT_EQ(database.GetRegisteredAssets().size(), 1U);
+
+    // A hidden, already imported raw source cannot switch native mode into an overwrite.
+    const auto raw = content / source.filename();
+    ASSERT_TRUE(std::filesystem::copy_file(source, raw));
+    const auto rawId = database.Register(raw);
+    ASSERT_NE(rawId, kInvalidAssetGuid);
+    const auto rawConflict = ImportFreshNativeSource(source, raw, content, importer, database);
+    EXPECT_EQ(rawConflict.state, NativeSourceImportState::Failed);
+    EXPECT_EQ(database.FindRegisteredGuid(raw), rawId);
+    EXPECT_EQ(std::filesystem::file_size(raw), fixture.size());
+
+    // Legacy editor imports produced JSON ACast. An explicit verified archive compacts it
+    // losslessly, moves the duplicate outside Content, and preserves both registry IDs.
+    ASSERT_TRUE(SaveAnimationClipAsset(clip, output.nativeFiles[0]));
+    const auto legacy = ReadAeFile(output.nativeFiles[0]);
+    ASSERT_TRUE(legacy.has_value());
+    EXPECT_FALSE(IsCookedAnimationPayload(legacy->second));
+    AnimationClipAsset legacyDecoded;
+    ASSERT_TRUE(LoadAnimationClipAsset(output.nativeFiles[0], legacyDecoded));
+    const auto registry = std::filesystem::absolute(Scratch("catalog.json"));
+    ASSERT_TRUE(database.Save(registry));
+    const auto archived = ArchiveVerifiedLegacyAnimationFbx(raw, content, database);
+    ASSERT_EQ(archived.state, NativeSourceImportState::Succeeded);
+    EXPECT_FALSE(std::filesystem::exists(raw));
+    EXPECT_EQ(std::filesystem::file_size(archived.archivedSource), fixture.size());
+    EXPECT_EQ(database.Resolve(rawId), archived.archivedSource);
+    EXPECT_EQ(database.Resolve(id), output.nativeFiles[0]);
+    EXPECT_EQ(std::filesystem::file_size(source), fixture.size());
+    EXPECT_EQ(archived.archivedSource.lexically_relative(content.parent_path()).begin()->string(), "..");
+    const auto compact = ReadAeFile(output.nativeFiles[0]);
+    ASSERT_TRUE(compact.has_value());
+    EXPECT_TRUE(IsCookedAnimationPayload(compact->second));
+    AnimationClipAsset reopened;
+    ASSERT_TRUE(LoadAnimationClipAsset(output.nativeFiles[0], reopened));
+    EXPECT_EQ(reopened.bones, legacyDecoded.bones);
+    EXPECT_EQ(reopened.rest, legacyDecoded.rest);
+    EXPECT_EQ(reopened.events, legacyDecoded.events);
+    AssetDatabase persisted;
+    ASSERT_TRUE(persisted.Load(registry));
+    EXPECT_EQ(persisted.Resolve(rawId), archived.archivedSource);
+    EXPECT_EQ(persisted.Resolve(id), output.nativeFiles[0]);
+
+    // Restore refuses to overwrite a replacement source, then succeeds after conflict removal.
+    WriteFixture(raw, "replacement source");
+    EXPECT_TRUE(RestoreArchivedAnimationFbx(archived.archivedSource, content, database).empty());
+    EXPECT_EQ(std::filesystem::file_size(raw), std::string("replacement source").size());
+    EXPECT_TRUE(std::filesystem::is_regular_file(archived.archivedSource));
+    ASSERT_TRUE(std::filesystem::remove(raw));
+    EXPECT_EQ(RestoreArchivedAnimationFbx(archived.archivedSource, content, database), raw);
+    EXPECT_EQ(database.Resolve(rawId), raw);
+    EXPECT_FALSE(std::filesystem::exists(archived.archivedSource));
+    EXPECT_EQ(std::filesystem::file_size(raw), fixture.size());
+    auto edited = clip;
+    edited.durationSeconds += 1.0;
+    ASSERT_TRUE(SaveAnimationClipAsset(edited, output.nativeFiles[0]));
+    EXPECT_EQ(ArchiveVerifiedLegacyAnimationFbx(raw, content, database).state, NativeSourceImportState::Failed);
+    EXPECT_TRUE(std::filesystem::is_regular_file(raw));
+    ASSERT_TRUE(LoadAnimationClipAsset(output.nativeFiles[0], reopened));
+    EXPECT_DOUBLE_EQ(reopened.durationSeconds, edited.durationSeconds);
+    const auto editedDecoded = reopened;
+    // Explicit standalone compaction is safe even for the edited native clip, but does
+    // not implicitly archive a raw source whose original motion is now different.
+    ASSERT_TRUE(CompactExistingLooseAnimation(output.nativeFiles[0], content));
+    const auto editedCompact = ReadAeFile(output.nativeFiles[0]);
+    ASSERT_TRUE(editedCompact.has_value());
+    EXPECT_TRUE(IsCookedAnimationPayload(editedCompact->second));
+    ASSERT_TRUE(LoadAnimationClipAsset(output.nativeFiles[0], reopened));
+    EXPECT_DOUBLE_EQ(reopened.durationSeconds, edited.durationSeconds);
+    EXPECT_EQ(reopened.bones, editedDecoded.bones);
+    EXPECT_EQ(reopened.rest, editedDecoded.rest);
+    EXPECT_EQ(database.FindRegisteredGuid(output.nativeFiles[0]), id);
+    EXPECT_TRUE(std::filesystem::is_regular_file(raw));
+    EXPECT_FALSE(CompactExistingLooseAnimation(source, content));
+    std::error_code cleanupError;
+    std::filesystem::remove(LegacyAnimationBackupRoot(content), cleanupError); // empty private test backup only
 }
 
 TEST_F(FbxImporterTest, QueueRepairsMissingMaterialWithoutChangingGuid) {

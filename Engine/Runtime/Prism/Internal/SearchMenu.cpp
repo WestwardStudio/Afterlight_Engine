@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "prism/SearchMenu.h"
 #include "prism/EditorSurface.h"
+#include "menu_row_offsets.h"
+#include "menu_text_measure.h"
 
 #include "prism/Application.h"
 #include "prism/TextInput.h"
@@ -22,18 +24,42 @@ public:
   // One pickable entry: the item and the group it sits in ("" at the top level).
   // `flyout`: a top-level submenu shown as one row that opens beside the menu (not searched itself;
   // its items are, under its name).
-  struct Entry { MenuItem item; std::string group; bool flyout = false; };
+  struct Entry {
+    MenuItem item;
+    std::string group;
+    bool flyout = false;
+    // Normalized once, rather than allocating three strings per asset on
+    // every keystroke in a many-thousand-item project.
+    std::string name, hay, squeezed;
+    bool keysReady = false;
+    Entry(MenuItem source, const std::string& section, bool submenu = false)
+        : item(std::move(source)), group(section), flyout(submenu) {}
+    void ensureSearchKeys() {
+      if (keysReady) return;
+      name = lowered(item.label);
+      hay = name + " " + lowered(group);
+      squeezed = hay;
+      squeezed.erase(std::remove(squeezed.begin(), squeezed.end(), ' '), squeezed.end());
+      keysReady = true;
+    }
+  };
   struct Row { int entry = -1; bool header = false, separator = false; std::string text; };
 
   SearchMenuPopup(std::vector<MenuItem> items, std::string placeholder, bool flyouts, std::string dragTitle) : m_flyouts(flyouts), m_dragTitle(std::move(dragTitle)) {
+    m_entries.reserve(items.size());
     collect(items, "");
     const bool compact = isCompact();
     float labels = 0;
-    for (const Entry& e : m_entries) labels = std::max(labels, std::ceil(theme().ui->width(e.item.label)));
     const float maxW = Application::exists() ? std::max(180.f, Application::get().windowSize().x - 16.f) : 380.f;
     const float hiW = std::min(compact ? 360.f : 460.f, maxW);
     const float loW = std::min(compact ? 240.f : 300.f, hiW);
-    m_width = std::clamp(labels + (compact ? 110.f : 150.f), loW, hiW);
+    const float labelPad = compact ? 110.f : 150.f;
+    detail::MenuTextMeasure measure(*theme().ui);
+    for (const Entry& e : m_entries) {
+      labels = std::max(labels, std::ceil(measure.width(e.item.label)));
+      if (labels + labelPad >= hiW) break; // width cannot grow beyond the cap
+    }
+    m_width = std::clamp(labels + labelPad, loW, hiW);
     m_input = make<TextInput>("", std::move(placeholder));
     m_input->setLeadingIcon(Icon::Search);
     m_input->setClearable(true);
@@ -46,8 +72,7 @@ public:
 
   Vec2 measure(Vec2 avail) override {
     const bool compact = isCompact();
-    float listH = 0;
-    for (const Row& r : m_rows) listH += rowHeight(r);
+    const float listH = contentHeight();
     // Tall like a catalogue: as much of the screen as fits, never past the window.
     const float cap = compact ? 460.f : 640.f;
     const float maxH = std::max(110.f, std::min(cap, avail.y > 0 ? avail.y - 16.f : cap));
@@ -84,12 +109,13 @@ public:
     const float maxScroll = std::max(0.f, totalH - list.h);
     m_scroll = std::clamp(m_scroll, 0.f, maxScroll);
     c.pushClip(list);
-    float y = list.y - m_scroll;
+    const float y = list.y - m_scroll;
     const float iconSz = compact ? 14.f : 16.f;
-    for (size_t i = 0; i < m_rows.size(); i++) {
+    ensureRows();
+    const auto [first, last] = m_offsets.visible(m_scroll, m_scroll + list.h);
+    for (size_t i = first; i < last; ++i) {
       const Row& row = m_rows[i];
-      const Rect rr{list.x, y, list.w, rowHeight(row)};
-      y += rr.h;
+      const Rect rr{list.x, y + m_offsets.top(i), list.w, m_offsets.height(i)};
       if (rr.bottom() < list.y || rr.y > list.bottom()) continue;
       if (row.separator) {
         c.fillRect({rr.x + 6, std::floor(rr.y + rr.h * 0.5f), rr.w - 12, 1}, t.borderSoft);
@@ -219,42 +245,46 @@ private:
   float topHeight() const { return (isCompact() ? 34.f : 40.f)+gripHeight(); }
   static constexpr float kSep = 7.f;
 
-  void collect(const std::vector<MenuItem>& items, const std::string& group) {
-    for (const MenuItem& it : items) {
+  void collect(std::vector<MenuItem>& items, const std::string& group) {
+    for (MenuItem& it : items) {
       if (it.separator || it.header) {
-        if (group.empty()) m_entries.push_back({it, group});
+        if (group.empty()) m_entries.emplace_back(std::move(it), group);
         continue;
       }
       if (!it.sub.empty() && m_flyouts && group.empty()) {
-        m_entries.push_back({it, group, true});
+        // The flyout needs a copy of its own submenu. Move the flattened
+        // search entries out of the now-unneeded original tree.
+        m_entries.emplace_back(it, group, true);
         collect(it.sub, it.label);
         continue;
       }
       if (!it.sub.empty()) {
-        // A group at the top level; deeper submenus join the group they are in.
         collect(it.sub, group.empty() ? it.label : group);
         continue;
       }
-      m_entries.push_back({it, group});
+      m_entries.emplace_back(std::move(it), group);
     }
   }
-  static float rowHeight(const Row& r) { return r.separator ? kSep : r.header ? headerPx() : rowPx(); }
+  void ensureRows() const {
+    const bool compact = isCompact();
+    if (!m_rowsDirty && m_compactRows == compact) return;
+    m_offsets.rebuild(m_rows.size(), [&](std::size_t i) {
+      const auto& r = m_rows[i];
+      return r.separator ? kSep : r.header ? headerPx() : rowPx();
+    });
+    m_compactRows = compact;
+    m_rowsDirty = false;
+  }
   float contentHeight() const {
-    float h = 0;
-    for (const Row& r : m_rows) h += rowHeight(r);
-    return h;
+    ensureRows();
+    return m_offsets.total();
   }
   Rect listRect() const { return {m_rect.x + 4, m_rect.y + topHeight(), m_rect.w - 8, std::max(0.f, m_rect.h - topHeight() - 4)}; }
   int rowAt(Vec2 p) const {
     const Rect l = listRect();
     if (!l.contains(p)) return -1;
-    float y = l.y - m_scroll;
-    for (size_t i = 0; i < m_rows.size(); i++) {
-      const float h = rowHeight(m_rows[i]);
-      if (p.y >= y && p.y < y + h) return int(i);
-      y += h;
-    }
-    return -1;
+    ensureRows();
+    return m_offsets.rowAt(p.y - l.y + m_scroll);
   }
   bool isFlyout(int i) const {
     const Row& r = m_rows[size_t(i)];
@@ -262,9 +292,9 @@ private:
   }
   Rect rowRectOf(int i) const {
     const Rect l = listRect();
-    float y = l.y - m_scroll;
-    for (int k = 0; k < i; k++) y += rowHeight(m_rows[size_t(k)]);
-    return {l.x, y, l.w, rowHeight(m_rows[size_t(i)])};
+    ensureRows();
+    const auto row = static_cast<std::size_t>(i);
+    return {l.x, l.y - m_scroll + m_offsets.top(row), l.w, m_offsets.height(row)};
   }
   void openSub(int i) {
     if (m_subRow == i && m_sub) return;
@@ -297,9 +327,10 @@ private:
     }
     if (i < 0 || i >= int(m_rows.size()) || !pickable(i)) return;
     m_sel = i;
-    float top = 0;
-    for (int k = 0; k < m_sel; k++) top += rowHeight(m_rows[size_t(k)]);
-    const float bottom = top + rowPx(), vh = listRect().h;
+    ensureRows();
+    const auto row = static_cast<std::size_t>(m_sel);
+    const float top = m_offsets.top(row);
+    const float bottom = top + m_offsets.height(row), vh = listRect().h;
     if (top < m_scroll) m_scroll = top;
     if (bottom > m_scroll + vh) m_scroll = bottom - vh;
     invalidate();
@@ -314,6 +345,8 @@ private:
   }
   void rebuild() {
     m_rows.clear();
+    m_rows.reserve(m_entries.size());
+    m_rowsDirty = true;
     std::vector<std::string> tokens;
     {
       std::string cur;
@@ -346,20 +379,21 @@ private:
             m_rows.push_back({-1, true, false, group});
           }
         }
-        m_rows.push_back({int(i), false, false, e.item.label});
+        m_rows.push_back({int(i), false, false, ""});
         lastWasSep = false;
       }
       while (!m_rows.empty() && m_rows.back().separator) m_rows.pop_back();
     } else {
       std::vector<std::pair<int, int>> scored;
       for (size_t i = 0; i < m_entries.size(); i++) {
-        const Entry& e = m_entries[i];
+        Entry& e = m_entries[i];
         if (e.item.separator || e.item.header || e.flyout) continue;
-        const std::string name = lowered(e.item.label), hay = name + " " + lowered(e.group);
+        e.ensureSearchKeys();
+        const auto& name = e.name;
+        const auto& hay = e.hay;
+        const auto& squeezed = e.squeezed;   // "boxmesh" finds "Box Mesh"
         int score = 0;
         bool ok = true;
-        std::string squeezed = hay;   // "boxmesh" finds "Box Mesh"
-        squeezed.erase(std::remove(squeezed.begin(), squeezed.end(), ' '), squeezed.end());
         for (const std::string& tok : tokens) {
           size_t pos = hay.find(tok);
           if (pos == std::string::npos && squeezed.find(tok) != std::string::npos) pos = name.size();
@@ -369,7 +403,7 @@ private:
         if (ok) scored.push_back({score, int(i)});
       }
       std::stable_sort(scored.begin(), scored.end(), [](auto& a, auto& b) { return a.first < b.first; });
-      for (auto& [score, i] : scored) m_rows.push_back({i, false, false, m_entries[size_t(i)].item.label});
+      for (auto& [score, i] : scored) m_rows.push_back({i, false, false, ""});
     }
     m_sel = -1;
     for (size_t k = 0; k < m_rows.size(); k++) if (pickable(int(k))) { m_sel = int(k); break; }
@@ -380,6 +414,8 @@ private:
 
   std::vector<Entry> m_entries;
   std::vector<Row> m_rows;
+  mutable detail::MenuRowOffsets m_offsets;
+  mutable bool m_rowsDirty = true, m_compactRows = false;
   Ref<TextInput> m_input;
   std::string m_query;
   float m_width = 300;

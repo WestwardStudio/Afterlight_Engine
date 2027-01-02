@@ -315,7 +315,14 @@ const char* Editor::GetAssetTableFocusLabel(const AssetTableTypeFocus focus) noe
 }
 
 bool Editor::DoesAssetTableEntryMatchFocus(const Asset::ProjectFileEntry& entry) const {
-    const AssetTableItemType type = GetAssetTableEntryType(entry);
+    if (m_assetTableTypeFocus == AssetTableTypeFocus::All) return true;
+    if (m_assetTableTypeFocus == AssetTableTypeFocus::Registered) {
+        return entry.kind == Asset::ProjectFileEntryKind::File && entry.registeredAssetGuid.has_value();
+    }
+    return DoesAssetTableEntryMatchFocus(entry, GetAssetTableEntryType(entry));
+}
+
+bool Editor::DoesAssetTableEntryMatchFocus(const Asset::ProjectFileEntry& entry, AssetTableItemType type) const {
     switch (m_assetTableTypeFocus) {
         case AssetTableTypeFocus::All:
             return true;

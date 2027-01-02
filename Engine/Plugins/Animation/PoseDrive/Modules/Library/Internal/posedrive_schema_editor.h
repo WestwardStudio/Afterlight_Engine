@@ -21,6 +21,8 @@ public:
     explicit SchemaEditor(std::string path);
     [[nodiscard]] bool Start(AssetId preferredReference = 0U);
     bool SetReferenceClip(AssetId clip);
+    /// Window entry points must request the reference through the reader.
+    void RequestReference(AssetId guid);
     [[nodiscard]] const std::string& Error() const noexcept { return m_error; }
     [[nodiscard]] bool Dirty() const noexcept { return m_document.IsDirty(); }
     [[nodiscard]] ae::Widget Body(bool toolbar);
@@ -58,7 +60,6 @@ private:
     EditorRead<std::shared_ptr<const PoseClip>> m_read;
     std::string m_readPath;
     AssetId m_readGuid{};
-    void RequestReference(AssetId guid);
     bool ApplyReference(const std::string& path, const std::shared_ptr<const PoseClip>& clip);
     std::shared_ptr<const PoseClip> m_referenceClip;
     std::string m_referencePath;

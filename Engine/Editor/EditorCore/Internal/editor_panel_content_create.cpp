@@ -38,6 +38,7 @@
 
 #include <nlohmann/json.hpp>
 #include "ae_file_envelope.h"
+#include "native_source_import.h"
 #include "asset_type_registry.h"
 #include "shader_asset.h"
 
@@ -506,7 +507,7 @@ bool Editor::PromptImportFiles(const std::filesystem::path& targetDirectory, boo
     return false;
 }
 
-bool Editor::PromptImportFolder(const std::filesystem::path& targetDirectory) {
+bool Editor::PromptImportFolder(const std::filesystem::path& targetDirectory, bool keepModelSources) {
     const Asset::ProjectFileSnapshot snapshot = m_services->GetProjectFileIndex().GetSnapshot();
     const std::filesystem::path destDir = targetDirectory.empty() ? (snapshot.contentRoot / m_assetTableDirectory) : targetDirectory;
 
@@ -515,7 +516,7 @@ bool Editor::PromptImportFolder(const std::filesystem::path& targetDirectory) {
         std::vector<std::filesystem::path> chosenFolders;
         const WinNativePickOutcome outcome = PickWithWindowsFileOpenDialog(true, chosenFolders);
         if (outcome == WinNativePickOutcome::Picked) {
-            return ImportExternalFiles(chosenFolders, destDir);
+            return ImportExternalFiles(chosenFolders, destDir, false, keepModelSources);
         }
         if (outcome == WinNativePickOutcome::Cancelled) {
             return false;
@@ -525,8 +526,8 @@ bool Editor::PromptImportFolder(const std::filesystem::path& targetDirectory) {
 
     // Android: native SAF folder picker (ACTION_OPEN_DOCUMENT_TREE) preserving subfolder layout.
     if (g_systemImportFolderPicker &&
-        g_systemImportFolderPicker([this, destDir](const std::vector<std::filesystem::path>& chosen) {
-            static_cast<void>(ImportExternalFiles(chosen, destDir, true));
+        g_systemImportFolderPicker([this, destDir, keepModelSources](const std::vector<std::filesystem::path>& chosen) {
+            static_cast<void>(ImportExternalFiles(chosen, destDir, true, keepModelSources));
         })) {
         return false;
     }
@@ -535,15 +536,76 @@ bool Editor::PromptImportFolder(const std::filesystem::path& targetDirectory) {
     FilePickerRequest request;
     request.mode = FilePickerMode::OpenFolder;
     request.title = "Import Folder";
-    request.onPick = [this, destDir](const std::filesystem::path& chosen) {
-        static_cast<void>(ImportExternalFiles({chosen}, destDir));
+    request.onPick = [this, destDir, keepModelSources](const std::filesystem::path& chosen) {
+        static_cast<void>(ImportExternalFiles({chosen}, destDir, false, keepModelSources));
     };
-    request.onPickMany = [this, destDir](const std::vector<std::filesystem::path>& chosen) {
-        static_cast<void>(ImportExternalFiles(chosen, destDir));
+    request.onPickMany = [this, destDir, keepModelSources](const std::vector<std::filesystem::path>& chosen) {
+        static_cast<void>(ImportExternalFiles(chosen, destDir, false, keepModelSources));
     };
     request.startDirectory = DefaultImportStartDirectory();
     OpenFilePicker(std::move(request));
     return false;
+}
+
+void Editor::PromptLegacyAnimationSources(const LegacySourceAction action) {
+    if (!m_services || action == LegacySourceAction::None) return;
+    const bool restore = action == LegacySourceAction::Restore;
+    const bool compact = action == LegacySourceAction::Compact;
+    FilePickerRequest request;
+    request.mode = FilePickerMode::Open;
+    request.title = compact ? "Compact Existing ACast (lossless)" :
+                    restore ? "Restore Archived FBX (original Content path)" :
+                              "Archive Verified FBX Copies (outside project)";
+    const auto root = m_services->GetProjectFileIndex().GetContentRoot();
+    request.startDirectory = restore ? Asset::LegacyAnimationBackupRoot(root) : root / m_assetTableDirectory;
+    request.extensions = compact ? std::vector<std::string>{".acast", ".aeanim"} : std::vector<std::string>{".fbx"};
+    request.allowMultiSelect = true;
+    request.onPick = [this, action](const auto& path) { static_cast<void>(MoveLegacyAnimationSources({path}, action)); };
+    request.onPickMany = [this, action](const auto& paths) { static_cast<void>(MoveLegacyAnimationSources(paths, action)); };
+    OpenFilePicker(std::move(request));
+}
+
+bool Editor::MoveLegacyAnimationSources(const std::vector<std::filesystem::path>& sources, const LegacySourceAction action) {
+    const bool restore = action == LegacySourceAction::Restore;
+    const bool compact = action == LegacySourceAction::Compact;
+    if (action == LegacySourceAction::None || !m_services || !IsAuthoringCommandAllowed() || GetLoadingState().busy || !m_pendingModelAnimations.empty()) {
+        m_contentStatusMessage = "Stop Play and wait for imports before moving source files.";
+        return false;
+    }
+    const auto root = m_services->GetProjectFileIndex().GetContentRoot();
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> items;
+    // Validate each explicitly selected file on the same background worker as imports;
+    // never walk or decode every source synchronously on the UI thread.
+    for (const auto& path : sources) {
+        const auto ext = LowerExtension(path);
+        if (compact ? (ext == ".acast" || ext == ".aeanim") : ext == ".fbx") items.emplace_back(path, path);
+    }
+    std::sort(items.begin(), items.end());
+    items.erase(std::unique(items.begin(), items.end()), items.end());
+    if (items.empty()) { m_contentStatusMessage = "No eligible files selected."; return false; }
+    if (m_prismUiRequested) {
+        const auto count = items.size();
+        EnqueueBackgroundExternalCopies(std::move(items), {}, false, action);
+        m_contentStatusMessage = "Queued " + std::to_string(count) + " file(s) for verified migration.";
+        return true;
+    }
+    auto* database = dynamic_cast<Asset::AssetDatabase*>(&m_services->GetAssetDatabase());
+    if (!database) return false;
+    std::size_t moved = 0;
+    for (const auto& [path, unused] : items) {
+        if (compact) {
+            if (Asset::CompactExistingLooseAnimation(path, root)) ++moved;
+        } else if (restore) {
+            if (!Asset::RestoreArchivedAnimationFbx(path, root, *database).empty()) ++moved;
+        } else {
+            const auto result = Asset::ArchiveVerifiedLegacyAnimationFbx(path, root, *database);
+            if (result.state == Asset::NativeSourceImportState::Succeeded) ++moved;
+        }
+    }
+    if (moved > 0) RefreshProjectFileIndex();
+    m_contentStatusMessage = std::string(compact ? "Verified compact " : "Moved ") + std::to_string(moved) + " / " +
+                             std::to_string(items.size()) + " file(s). Unverified or conflicting files were retained.";
+    return moved > 0;
 }
 
 bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourceFiles,
@@ -559,7 +621,7 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
 
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copyItems;
     std::vector<std::filesystem::path> cleanupDirs;
-    bool nativeModels = !keepModelSources;
+    const bool nativeModels = !keepModelSources;
 
     for (const std::filesystem::path& rawSrc : sourceFiles) {
         std::error_code stErr;
@@ -568,7 +630,8 @@ bool Editor::ImportExternalFiles(const std::vector<std::filesystem::path>& sourc
             continue;
         }
         if (std::filesystem::is_directory(st)) {
-            nativeModels = false; // folder imports preserve shared source trees and relative resources
+            // Decode models from their original source tree (including relative resources),
+            // not a copied FBX/GLB/glTF. Preserve the folder layout for native outputs.
             // Reject self-recursive folder copy (destination inside or equal to source).
             if (IsSameOrSubpath(rawSrc, destDir)) {
                 m_contentStatusMessage = "Skipped self-recursive folder import: " + rawSrc.filename().generic_string();

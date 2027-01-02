@@ -382,8 +382,8 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
     guide.Add(Dim("1. Press Play in the Level Editor."));
     guide.Add(Dim("2. Choose a running node. Pin one decision or record history."));
     guide.Add(Dim("3. Stop capture to scrub its decision history."));
-    if (m_replayView.SupportsReplay()) {
-        guide.Add(Dim("Full Replay opens once a pose has been recorded."));
+    if (m_replayView.SupportsCompletedReplay()) {
+        guide.Add(Dim("Full Replay reviews the last completed capture, not the running graph."));
     }
     m_traceGuide = ae::Panel().Add(guide);
 #ifdef __ANDROID__
@@ -433,7 +433,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         }));
         actions.Add(m_tracePathToggle, Center());
     }
-    if (m_replayView.SupportsReplay()) {
+    if (m_replayView.SupportsCompletedReplay()) {
         m_replayToggle = ae::Button("Full Replay");
         m_replayToggle.OnClick(Guard(weak, [](PoseSearchEditor& self) {
             self.ShowReplayPanel(!self.m_replayVisible);
@@ -533,7 +533,7 @@ ae::Widget PoseSearchEditor::BuildLiveTrace() {
         m_tracePathPanel.Visible(false);
         panel.Add(m_tracePathPanel, ae::Slot::Fill().Stretch(3.0F));
     }
-    if (m_replayView.SupportsReplay()) {
+    if (m_replayView.SupportsCompletedReplay()) {
         m_replayPanel = ae::VBox(3.0);
         m_replayPanel.Padding(6.0);
         auto bar = ae::HBox(6.0);
@@ -879,9 +879,34 @@ void PoseSearchEditor::RefreshReplayInspector(const bool refreshTables) {
 }
 
 void PoseSearchEditor::RememberReplayDecision(const std::uint64_t ordinal, const double seconds) {
+    if (!m_replayCaptureStarted) return;
     auto snapshot = m_traceCapture ? m_traceCapture->Read(0U).frame : nullptr;
-    m_replayDecisions.push_back({ordinal, seconds, std::move(snapshot)});
-    if (m_replayDecisions.size() > 1440U) m_replayDecisions.pop_front();
+    m_recordingReplayDecisions.push_back({ordinal, seconds, std::move(snapshot)});
+    if (m_recordingReplayDecisions.size() > 1440U) m_recordingReplayDecisions.pop_front();
+}
+
+void PoseSearchEditor::FinishReplayCapture() {
+    if (!m_replayCaptureStarted) return;
+    m_replayCaptureStarted = false;
+    // The host publishes its completed pose ring before the inspector swaps
+    // sidecar decisions. An empty or unsupported recording leaves both old
+    // rings intact, so the previous take cannot turn into a live preview.
+    m_replayView.StopReplay();
+    if (!m_recordingReplayDecisions.empty()) {
+        m_replayDecisions = std::move(m_recordingReplayDecisions);
+        m_replayRecordedSource = m_replayRecordingSource;
+        m_replayOrdinal = 0U;
+        m_replayPlaying = false;
+        m_timelineOldest = m_timelineNewest = 0U;
+        m_selectedReplayTrack.clear();
+        m_replayClipTracks.clear();
+        ClearReplayTimeline(m_replayTimeline);
+        m_replayInfo = {};
+        m_replayInspectorDirty = true;
+        m_replayView.Frame(0.F,.85F,0.F,1.75F);
+    }
+    m_recordingReplayDecisions.clear();
+    m_replayRecordingSource.reset();
 }
 
 void PoseSearchEditor::ShowReplayPanel(const bool show) {
@@ -901,7 +926,7 @@ void PoseSearchEditor::ShowReplayPanel(const bool show) {
 }
 
 void PoseSearchEditor::RefreshReplay() {
-    if (!m_replayView.SupportsReplay() || !m_replayVisible) return;
+    if (!m_replayView.SupportsCompletedReplay() || !m_replayVisible) return;
     if (m_replayPlaying && !m_replayDecisions.empty()) {
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                                               m_replayPlaybackClock).count();
@@ -931,10 +956,11 @@ void PoseSearchEditor::RefreshReplay() {
     m_replaySettingSlider = false;
     m_replayClock.Text(hasFrames ? "Frame " + std::to_string(m_replayInfo.renderedFrame) +
                                       "  |  " + TimeText(m_replayInfo.seconds) : "No frames");
-    m_replaySource.Text(m_recordedSource ? LiveSourceName(*m_recordedSource) : "No capture");
-    m_replayStatus.Text(m_replayUnavailable ? "Replay needs one supported rig."
-        : hasFrames ? (m_replayInfo.recording ? "Recording" : "Frozen recording")
-                    : "Start a capture from Live Trace.");
+    m_replaySource.Text(m_replayRecordedSource ? LiveSourceName(*m_replayRecordedSource) : "No completed capture");
+    m_replayStatus.Text(hasFrames ?
+        (m_replayCaptureStarted ? "Last completed recording · new capture in progress" : "Frozen recording")
+        : m_replayCaptureStarted ? "Recording. Stop capture or Level Play to review."
+        : m_replayUnavailable ? "Replay needs one supported rig." : "Start a capture from Live Trace.");
 }
 
 void PoseSearchEditor::SeekReplayTimeline(const float fraction) {
@@ -1066,6 +1092,8 @@ void PoseSearchEditor::UpdateTraceReviewLayout(bool hasDecision, bool hasPose) {
 }
 
 void PoseSearchEditor::RequestTraceCapture() {
+    if (m_replayCaptureStarted && (!m_traceCapture || !m_traceCapture->Recording()))
+        FinishReplayCapture();
     if (m_traceCapture && m_traceCapture->Recording()) {
         StopLiveTrace();
         RefreshLiveTrace();
@@ -1076,7 +1104,7 @@ void PoseSearchEditor::RequestTraceCapture() {
     const auto retained = TraceReviewLayout::For(m_traceView.newest != 0U, !m_replayDecisions.empty(), false, false);
     if (retained.HasHistory()) {
         const auto weak = weak_from_this();
-        ae::ShowDialog("Replace recorded capture?", Dim("Starting a new capture replaces the recorded decisions and replay."),
+        ae::ShowDialog("Replace recorded capture?", Dim("The last completed replay stays available until a new nonempty capture finishes."),
             {{"Keep capture", true, {}},
              {"Replace capture", false, Guard(weak, [token](PoseSearchEditor& self) {
                 self.BeginTraceCapture(token);
@@ -1093,29 +1121,23 @@ void PoseSearchEditor::BeginTraceCapture(const std::uint64_t sourceToken) {
         (m_traceCapture && m_traceCapture->Recording())) return;
     const auto source = std::ranges::find(m_traceSources, sourceToken, &LivePoseTraceSource::token);
     if (source == m_traceSources.end()) return;
+    if (m_replayCaptureStarted) FinishReplayCapture();
     auto capture = LivePoseTraces()->Start(sourceToken);
     m_traceStartRejected = !capture;
     if (capture) {
         m_traceCapture = std::move(capture);
         m_recordedSource = *source;
         m_traceOrdinal = 0U;
-        m_replayOrdinal = 0U;
         m_replayUnavailable = false;
-        if (m_replayView.SupportsReplay()) {
-            m_replayDecisions.clear();
-            m_timelineOldest = m_timelineNewest = 0U;
-            m_selectedReplayTrack.clear();
-            m_replayClipTracks.clear();
-            ClearReplayTimeline(m_replayTimeline);
-            m_replayInfo = {};
+        if (m_replayView.SupportsCompletedReplay()) {
+            m_recordingReplayDecisions.clear();
             m_replayUnavailable = !m_replayView.StartReplay(
                 source->owner.index, source->owner.generation,
                 [](void* editor, std::uint64_t ordinal, double seconds) {
                     static_cast<PoseSearchEditor*>(editor)->RememberReplayDecision(ordinal, seconds);
                 }, this);
-            if (!m_replayUnavailable) {
-                m_replayView.Frame(0.0F, 0.85F, 0.0F, 1.75F);
-            }
+            m_replayCaptureStarted = !m_replayUnavailable;
+            if (m_replayCaptureStarted) m_replayRecordingSource = *source;
         }
     }
     RefreshLiveTrace();
@@ -1500,8 +1522,8 @@ void PoseSearchEditor::StopLiveTrace() {
     m_pinRead.Cancel();
     if (m_pinCapture) { m_pinCapture->Stop(); PollPin(); }
     m_replayPlaying = false;
-    m_replayView.StopReplay();
     if (m_traceCapture) m_traceCapture->Stop();
+    FinishReplayCapture();
 }
 
 void PoseSearchEditor::RefreshWorkspaceViewVisibility() {
@@ -1538,6 +1560,8 @@ void PoseSearchEditor::ShowLiveTrace(bool show) {
 
 void PoseSearchEditor::RefreshLiveTrace() {
     if (!m_showLiveTrace) return;
+    if (m_replayCaptureStarted && (!m_traceCapture || !m_traceCapture->Recording()))
+        FinishReplayCapture();
     m_nextTraceRefresh = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_replayPlaying ? 16 : 100);
     auto sources = LivePoseTraces()->Sources();
     if (sources != m_traceSources) {
@@ -1585,7 +1609,7 @@ void PoseSearchEditor::RefreshLiveTrace() {
         const std::string source = "Recorded source: " + LiveSourceName(*m_recordedSource);
         m_traceSourceLabel.Text(source).Tooltip(source);
     }
-    m_traceReplayHint.Visible(m_replayUnavailable);
+    m_traceReplayHint.Visible(m_replayUnavailable && m_replayDecisions.empty());
     m_traceBack.Enabled(!m_replayVisible && m_traceView.displayed > m_traceView.oldest);
     m_traceForward.Enabled(!m_replayVisible && m_traceView.displayed < m_traceView.newest);
     m_traceLatest.Enabled(!m_replayVisible && m_traceOrdinal != 0U && bool(m_traceView.frame));

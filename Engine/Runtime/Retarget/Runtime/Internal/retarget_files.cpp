@@ -2,6 +2,7 @@
 
 #include "retarget_files.h"
 #include "model_animations.h"
+#include "native_source_import.h"
 
 #include "skeleton_asset.h"
 
@@ -496,7 +497,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         const fs::path temporary = TemporaryPath(request.model);
         bool written = Asset::SaveMeshAsset(conformedModelMesh, temporary);
         if (written && !modelTakes.empty()) {
-            written = Asset::SaveModelAnimations(temporary, modelTakes, modelTakeStamp);
+            written = Asset::SaveImportedModelAnimations(temporary, modelTakes, modelTakeStamp);
         }
         if (!written || !MoveIntoPlace(temporary, request.model)) {
             std::error_code rmErr;
@@ -582,7 +583,7 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
             const fs::path temporary = TemporaryPath(backingModel);
             std::error_code copyErr;
             fs::copy_file(backingModel, temporary, fs::copy_options::overwrite_existing, copyErr);
-            if (copyErr || !Asset::SaveModelAnimations(temporary, takes, stamp) || !MoveIntoPlace(temporary, backingModel)) {
+            if (copyErr || !Asset::SaveImportedModelAnimations(temporary, takes, stamp) || !MoveIntoPlace(temporary, backingModel)) {
                 std::error_code rmErr;
                 fs::remove(temporary, rmErr);
                 return failWithRollback("cannot write " + backingModel.string());
@@ -621,10 +622,10 @@ RetargetFilesResult RetargetFiles(const RetargetFilesRequest& request, const Hum
         if (!backup.BackupOnce(path, backupError)) {
             return failWithRollback(backupError);
         }
-        const fs::path temporary = TemporaryPath(path);
-        if (!Asset::SaveAnimationClipAsset(*converted, temporary) || !MoveIntoPlace(temporary, path)) {
-            std::error_code rmErr;
-            fs::remove(temporary, rmErr);
+        // Retargeting is a generated output, not a JSON authoring save. Keep its exact
+        // converted pose/channel data in the compact format and validate the staged clip
+        // before replacement. The retarget transaction still owns the original backup.
+        if (!Asset::SaveImportedLooseAnimation(*converted, path)) {
             return failWithRollback("cannot write " + path.string());
         }
         slot.changed = true;

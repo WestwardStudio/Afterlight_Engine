@@ -99,6 +99,7 @@
 #include "scene_graph.h"
 #include "scene_serializer.h"
 #include "animation_graph.h"
+#include "animation_external_node.h"
 #include "animation_graph_component.h"
 #include "animation_sequencer.h"
 #include "skeleton_3d.h"
@@ -2295,6 +2296,158 @@ TEST(EngineCoreTest, PlayerControllerStepsWithAnAuthoredChildCollider) {
     EXPECT_TRUE(entities.GetComponent<CharacterControllerComponent>(player).grounded);
     EXPECT_NEAR(entities.GetComponent<WorldTransformComponent>(shape).worldPosition.y, .9F, .02F);
     engine.Shutdown();
+}
+
+TEST(EngineCoreTest, ControllerAnimationMotionReachesSeparatelyPossessedCharacterWithoutPlayerMarker) {
+    using namespace Scene;
+    const auto dir = ::AE::Tests::ScratchRoot() / "separate_player_motion_graph";
+    std::filesystem::create_directories(dir);
+    EngineConfig config = MakeTestConfig();
+    config.fixedUpdateFps = 120.0;
+    config.assetDatabaseFilePath = dir / "assets.aeassetdb";
+    config.settingsFilePath = dir / "settings.aesettings";
+    config.projectSettingsFilePath = dir / "project.aesettings";
+    EngineCore engine(config);
+    engine.Init();
+    ASSERT_TRUE(engine.Load());
+    auto& entities = engine.GetServices().GetEntityManager();
+    auto& sceneGraph = engine.GetServices().GetSceneGraph();
+
+    Asset::AnimationClipAsset clip;
+    clip.clipId = "motion-sample-witness";
+    clip.durationSeconds = 1.0;
+    Asset::AnimationAssetSample a;
+    Asset::AnimationAssetSample b = a;
+    b.timeSeconds = 1.0;
+    b.pose.position.y = 1.0F;
+    clip.bones = {{"custom_root", {a, b}}};
+    const auto path = dir / "witness.acast";
+    ASSERT_TRUE(Asset::SaveAnimationClipAsset(clip, path));
+    const auto guid = engine.GetServices().GetAssetDatabase().Register(path);
+    ASSERT_NE(guid.value, 0U);
+
+    // An external graph node exercises the same live host snapshot, async clip
+    // selection, committed clock and skeletal pose output as PoseDrive. Unlike
+    // a direct solver test it cannot manufacture a controller sample.
+    struct Evidence final {
+        std::vector<CharacterAnimationMotion> samples;
+    };
+    class WitnessNode final : public IAnimationExternalNodeType {
+        struct Instance final : IAnimationExternalNodeInstance {
+            Instance(Asset::AssetGuid chosen, std::shared_ptr<Evidence> notes)
+                : clip(chosen), proof(std::move(notes)) {}
+            std::unique_ptr<IAnimationExternalInstance> Clone() const override {
+                return std::make_unique<Instance>(*this);
+            }
+            std::optional<AnimationExternalPlayback> Step(const AnimationExternalContext& context) override {
+                if (!context.controllerMotion) return std::nullopt;
+                proof->samples.push_back(*context.controllerMotion);
+                if (context.playing) return std::nullopt;
+                return AnimationExternalPlayback{clip, 0.0, 1.0F, true, 0.0F};
+            }
+            Asset::AssetGuid clip;
+            std::shared_ptr<Evidence> proof;
+        };
+        Asset::AssetGuid clip;
+        std::shared_ptr<Evidence> proof;
+    public:
+        WitnessNode(Asset::AssetGuid chosen, std::shared_ptr<Evidence> notes)
+            : clip(chosen), proof(std::move(notes)) {}
+        std::string_view TypeName() const noexcept override { return "test.controller-motion-witness"; }
+        std::string Validate(const AnimationGraphNode&) const override { return {}; }
+        std::unique_ptr<IAnimationExternalNodeInstance> Create(const AnimationGraphNode&) const override {
+            return std::make_unique<Instance>(clip, proof);
+        }
+    };
+    auto proof = std::make_shared<Evidence>();
+    ASSERT_TRUE(AnimationExternalNodes().Register(std::make_shared<WitnessNode>(guid, proof)));
+    struct Registration final {
+        ~Registration() { AnimationExternalNodes().Unregister("test.controller-motion-witness"); }
+    } registration;
+
+    const auto floor = entities.CreateEntity();
+    TransformComponent floorTransform;
+    floorTransform.localPosition.y = -0.5F;
+    sceneGraph.AttachTransform(entities, floor, floorTransform);
+    entities.AddComponent<ColliderComponent>(floor, ColliderComponent{Math::Vector3{20.F, .5F, 20.F}});
+
+    struct Body final { Entity actor, skeleton; };
+    const auto makeBody = [&](float x, bool legacy) {
+        const Entity body = entities.CreateEntity();
+        TransformComponent transform;
+        transform.localPosition = {x, .55F, 0.F};
+        sceneGraph.AttachTransform(entities, body, transform);
+        entities.AddComponent<ColliderComponent>(body);
+        entities.AddComponent<CharacterControllerComponent>(body);
+        if (legacy) entities.AddComponent<PlayerComponent>(body);
+        const Entity skeletonEntity = entities.CreateEntity();
+        sceneGraph.AttachTransform(entities, skeletonEntity, TransformComponent{});
+        sceneGraph.SetParent(entities, skeletonEntity, body);
+        Skeleton3DComponent skeleton;
+        skeleton.bones = {SkeletonBone{"custom_root", -1, {}, {}, {1.F, 1.F, 1.F}}};
+        entities.AddComponent<Skeleton3DComponent>(skeletonEntity, skeleton);
+
+        const Entity graphEntity = entities.CreateEntity();
+        AnimationGraphComponent tree;
+        AnimationGraphNode out, external;
+        out.id = 1;
+        out.kind = AnimationGraphNodeKind::Output;
+        out.inputs = {2};
+        external.id = 2;
+        external.kind = AnimationGraphNodeKind::External;
+        external.externalType = "test.controller-motion-witness";
+        tree.nodes = {out, external};
+        entities.AddComponent<AnimationGraphComponent>(graphEntity, tree);
+        AnimationDriverComponent mixer;
+        mixer.target = body;
+        mixer.processCallback = AnimationProcessCallback::Physics;
+        entities.AddComponent<AnimationDriverComponent>(graphEntity, mixer);
+        return Body{body, skeletonEntity};
+    };
+
+    const Body modern = makeBody(0.F, false);
+    const Body legacy = makeBody(5.F, true);
+    const Body unpossessed = makeBody(-5.F, false);
+    entities.AddComponent<PawnComponent>(modern.actor);
+    const auto controller = entities.CreateEntity();
+    entities.AddComponent<ControllerComponent>(controller, ControllerComponent{});
+    ASSERT_TRUE(PossessController(entities, controller, modern.actor));
+    ASSERT_FALSE(entities.HasComponent<PlayerComponent>(modern.actor));
+    sceneGraph.Update(entities);
+    const auto tick = [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        engine.TickFrame();
+    };
+    const auto hasGrounded = [&](Entity actor) {
+        return std::ranges::any_of(proof->samples, [&](const auto& m) { return m.source == actor && m.grounded; });
+    };
+    for (int i = 0; i < 100 && !hasGrounded(modern.actor); ++i) tick();
+    EXPECT_TRUE(hasGrounded(legacy.actor));
+    EXPECT_TRUE(hasGrounded(modern.actor)) << "the actual possessed body must publish even without Player3D";
+    EXPECT_FALSE(hasGrounded(unpossessed.actor));
+    auto& input = engine.GetServices().GetInputSystem();
+    input.SetKeyState(Input::KeyCode::W, true);
+    float low = 1.F, high = 0.F;
+    for (int i = 0; i < 50; ++i) {
+        tick();
+        const auto& pose = entities.GetComponent<Skeleton3DComponent>(modern.skeleton).pose;
+        if (!pose.empty()) {
+            low = std::min(low, pose[0].position.y);
+            high = std::max(high, pose[0].position.y);
+        }
+    }
+    input.SetKeyState(Input::KeyCode::W, false);
+    EXPECT_LT(entities.GetComponent<WorldTransformComponent>(modern.actor).worldPosition.z, -.05F);
+    EXPECT_TRUE(std::ranges::any_of(proof->samples, [&](const auto& m) {
+        return m.source == modern.actor && m.grounded && m.desired.z < -.05F && m.actual.z < -.05F;
+    })) << "intent and achieved motion must come from the same body";
+    EXPECT_GT(high - low, .05F) << "a committed clip advances and actually changes the skeleton";
+    for (int i = 0; i < 20; ++i) tick();
+    EXPECT_TRUE(std::ranges::any_of(proof->samples, [&](const auto& m) {
+        return m.source == modern.actor && m.grounded && m.braking && m.desired.z == 0.F;
+    }));
+    engine.Shutdown();
+    std::filesystem::remove_all(dir);
 }
 
 TEST(EngineCoreTest, CharacterController_FallsUnderGravityLandsOnGroundThenJumpsOnSpace) {

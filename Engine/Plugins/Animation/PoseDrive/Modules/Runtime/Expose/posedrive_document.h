@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -208,6 +209,17 @@ struct DocumentClip final {
     bool metadataPending = false;
 };
 
+/// Optional per-clip fields for an atomic multi-selection edit. Unspecified
+/// fields (including authored tags and action classification) stay unchanged.
+struct ClipRuleEdit final {
+    AssetId clip = 0U;
+    std::optional<bool> enabled;
+    std::optional<bool> looping;
+    std::optional<bool> mirrored;
+    std::optional<std::vector<float>> timeWarps;
+    std::optional<std::vector<std::string>> requirements;
+};
+
 enum class DocumentCode : std::uint8_t {
     Ok = 0,
     CannotRead,
@@ -318,6 +330,9 @@ public:
     /// Sets what must hold for a clip to be played. False for an unknown clip or a requirement that cannot be read.
     [[nodiscard]] bool SetClipRequirements(AssetId clip, std::vector<std::string> requirements);
     [[nodiscard]] bool SetAllClipsEnabled(bool enabled);
+    /// All entries must identify unique, valid clips and contain valid rules.
+    /// Applies one Undo transaction and one bank-wide rule serialization.
+    [[nodiscard]] bool ApplyClipRuleEdits(std::span<const ClipRuleEdit> edits);
     /// The movement categories the database offers a Pose Search node.
     [[nodiscard]] const std::vector<CategoryRule>& Categories() const noexcept {
         return m_asset.categories;

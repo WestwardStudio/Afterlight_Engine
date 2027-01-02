@@ -12,6 +12,9 @@
 #include "retarget_test_rig.h"
 #include "Support/test_scratch.h"
 #include "animation_clip_asset.h"
+#include "animation_clip_compression.h"
+#include "ae_file_envelope.h"
+#include "native_source_import.h"
 #include "model_animations.h"
 #include "retarget_files.h"
 #include "skeleton_asset.h"
@@ -94,6 +97,20 @@ TEST(RetargetFilesTest, FullBodyFpsAddsReferenceWithoutChangingAnimationOrCreati
 
 TEST(RetargetFilesTest, RetargetFiles_ConformsTheModelAndEveryAnimationInPlace) {
     FilesFixture fixture;
+    // Simulate native import → retarget. Retargeting must not inflate ACast to JSON or
+    // erase auxiliary facial/object motion and animation events.
+    auto native = MakeClip(fixture.rig, "idle");
+    native.events = {{0.75, "FootPlant"}};
+    Asset::AnimationAssetBoneTrack object;
+    object.bone = "Prop";
+    object.samples = {{0.0, {}}, {1.0, {}}};
+    object.samples.back().pose.position.x = 0.25F;
+    native.objects = {object};
+    Asset::AnimationAssetMorphTrack morph;
+    morph.node = "Face";
+    morph.samples = {{0.0, {0.0F, 0.5F}}, {1.0, {1.0F, 0.25F}}};
+    native.morphWeights = {morph};
+    ASSERT_TRUE(Asset::SaveImportedLooseAnimation(native, fixture.request.animations.front()));
     std::vector<std::string> steps;
     const RetargetFilesResult result = RetargetFiles(fixture.request, GetHumanoidReference(),
                                                            [&steps](std::size_t, std::size_t, const std::string& what) { steps.push_back(what); });
@@ -130,8 +147,17 @@ TEST(RetargetFilesTest, RetargetFiles_ConformsTheModelAndEveryAnimationInPlace) 
     EXPECT_EQ(mesh.joints[1].name, "AE_Hips_CE");
 
     for (const fs::path& path : fixture.request.animations) {
+        const auto payload = Asset::ReadAeFile(path);
+        ASSERT_TRUE(payload.has_value());
+        EXPECT_TRUE(Asset::IsCookedAnimationPayload(payload->second));
         Asset::AnimationClipAsset clip;
         ASSERT_TRUE(Asset::LoadAnimationClipAsset(path, clip));
+        if (path == fixture.request.animations.front()) {
+            EXPECT_EQ(clip.events, native.events);
+            EXPECT_EQ(clip.objects, native.objects);
+            EXPECT_EQ(clip.morphWeights, native.morphWeights);
+            EXPECT_DOUBLE_EQ(clip.durationSeconds, native.durationSeconds);
+        }
         EXPECT_TRUE(clip.conformed);
         EXPECT_EQ(clip.bones.size(), mesh.joints.size());
         EXPECT_EQ(clip.rest.size(), mesh.joints.size());

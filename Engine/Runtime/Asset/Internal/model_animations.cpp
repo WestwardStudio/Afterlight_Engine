@@ -414,7 +414,8 @@ bool SplitEmbeddedClipPath(const std::filesystem::path& path, std::filesystem::p
     const std::string file = text.substr(0U, hash);
     const auto pathOfModel = std::filesystem::path{
         std::u8string_view{reinterpret_cast<const char8_t*>(file.data()), file.size()}};
-    const auto suffix = pathOfModel.extension();
+    auto suffix = pathOfModel.extension().string();
+    std::transform(suffix.begin(), suffix.end(), suffix.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     if (suffix != ".asset" && suffix != ".amodel") {
         return false;
     }

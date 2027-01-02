@@ -1,12 +1,92 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "../Modules/Library/Internal/posedrive_clip_checks.h"
+#include "../Modules/Library/Internal/posedrive_clip_filter.h"
 
 #include <array>
 #include <gtest/gtest.h>
 
 namespace AE::PoseDrive::Tests {
 namespace {
+
+TEST(PoseDriveClipFilter, NamedAndAuthoredQueriesDoNotWaitForClipInspection) {
+    DocumentClip pending;
+    pending.name = "Walk_123 Forward";
+    pending.tags = {"walk", "forward"};
+    pending.requirements = {"motion.speed=0..1"};
+    pending.metadataPending = true;
+
+    auto ready = pending;
+    ready.metadataPending = false;
+    ready.metadataValid = true;
+    ready.hasBones = true;
+    ready.hasRest = true;
+    ready.durationSeconds = 2.5;
+    ready.restBoneCount = 65;
+
+    for (const std::string query : {"Walk_123", "Walk Forward", "walk_123 forward", "tag:walk tag:forward",
+                                    "needs:motion.speed tag:walk", "walk_123 nope", "req:motion.speed=0..1"}) {
+        EXPECT_FALSE(ClipFilterNeedsMetadata(query)) << query;
+        EXPECT_EQ(MatchesClipFilter(pending, query), MatchesClipFilter(ready, query)) << query;
+    }
+    EXPECT_TRUE(MatchesClipFilter(pending, "Walk_123"));
+    EXPECT_TRUE(MatchesClipFilter(pending, "Walk Forward"));
+
+    for (const std::string query : {"type:skeletal", "duration>=1", "status:ready", "missing:false", "conformed:false",
+                                    "bones=65", "2.5", "walk type:skeletal", "events>0", "restbones", "skeletal"}) {
+        EXPECT_TRUE(ClipFilterNeedsMetadata(query)) << query;
+    }
+    EXPECT_TRUE(MatchesClipFilter(ready, "duration>=1"));
+    EXPECT_FALSE(MatchesClipFilter(pending, "duration>=1"));
+    EXPECT_TRUE(MatchesClipFilter(ready, "type:skeletal"));
+    EXPECT_FALSE(MatchesClipFilter(pending, "type:skeletal"));
+    EXPECT_TRUE(MatchesClipFilter(ready, "walk type:skeletal"));
+    EXPECT_FALSE(MatchesClipFilter(pending, "walk type:skeletal"));
+}
+
+TEST(PoseDriveClipFilter, EveryMetadataSubstringThatChangesPredicateStillRequestsInspection) {
+    DocumentClip pending;
+    pending.name = "Neutral_Walk_123";
+    pending.tags = {"walk"};
+    pending.requirements = {"motion.phase=4"};
+    pending.metadataPending = true;
+    auto ready = pending;
+    ready.metadataPending = false;
+    ready.metadataValid = true;
+    ready.hasBones = ready.hasRest = ready.conformed = true;
+    ready.objectSampleCount = ready.morphTrackCount = ready.eventCount = 1;
+    ready.boneTrackCount = 124;
+    ready.restBoneCount = 256;
+    for (double duration : {0.0, 1.0, 2.34567, 1.0e-9, 1.0e20}) {
+        ready.durationSeconds = duration;
+        // Exact substrings of every word and numeric emission used by the
+        // production predicate. No query cleared by the classifier may
+        // change its result after these clip summaries arrive.
+        const std::vector<std::string> words{
+            "missing", "skeletal", "bones", "rest", "skeleton", "conformed", "retargeted",
+            "object", "transform", "facial", "morph", "blendshape", "events", "markers",
+            "restbones", "124", "256", FilterFloat(static_cast<float>(duration))
+        };
+        for (const auto& word : words) {
+            for (std::size_t i = 0; i < word.size(); ++i) {
+                for (std::size_t len = 1; len <= word.size() - i; ++len) {
+                    const std::string token = word.substr(i, len);
+                    for (const std::string query : {token, "walk " + token, "tag:walk " + token}) {
+                        if (MatchesClipFilter(pending, query) != MatchesClipFilter(ready, query)) {
+                            EXPECT_TRUE(ClipFilterNeedsMetadata(query)) << query;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    auto missing = pending;
+    missing.metadataPending = false;
+    missing.missing = true;
+    EXPECT_TRUE(MatchesClipFilter(missing, "missing"));
+    EXPECT_FALSE(MatchesClipFilter(pending, "missing"));
+    EXPECT_TRUE(ClipFilterNeedsMetadata("missing"));
+}
 
 TEST(PoseDriveClipChecks, SelectAllUsesOnlyVisibleIdsAndDoesNotCarryPriorChecks) {
     ClipChecks checks;

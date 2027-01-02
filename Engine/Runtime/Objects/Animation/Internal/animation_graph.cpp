@@ -661,7 +661,7 @@ public:
 
     [[nodiscard]] bool HasSettleFrame() const noexcept {
         return m_skeleton && m_rigWorldRotation && m_controllerMotion && m_controllerMotion->grounded &&
-            !m_controllerMotion->blocked && m_mixer.rootMotion == AnimationRootMotionMode::Off &&
+            !m_controllerMotion->blocked && m_mixer.rootMotion != AnimationRootMotionMode::ApplyToTarget &&
             !m_skeleton->ragdollWeight;
     }
 

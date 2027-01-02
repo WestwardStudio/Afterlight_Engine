@@ -9,6 +9,7 @@
 #include "editor.h"
 #include "asset_type_registry.h"
 #include "model_animations.h"
+#include "animation_clip_asset.h"
 #include "skeleton_asset.h"
 #include "mesh_asset.h"
 #include "retarget_conform.h"
@@ -163,6 +164,27 @@ namespace {
     return std::nullopt;
 }
 
+/// Native animation-only imports retain their authored rest skeleton within ACast.
+/// Never infer it from animated keys or hard-coded bone names.
+[[nodiscard]] std::optional<Asset::GltfSkeleton> ReadAnimationRestSkeleton(
+    const std::filesystem::path& path, const std::size_t maximumBones) {
+    Asset::AnimationClipAsset clip;
+    if (!Asset::LoadAnimationClipAsset(path, clip) || clip.rest.empty() || clip.rest.size() > maximumBones) return std::nullopt;
+    Asset::GltfSkeleton skeleton;
+    skeleton.skinCount = 1U;
+    skeleton.joints.reserve(clip.rest.size());
+    for (const auto& rest : clip.rest) {
+        Asset::GltfJoint joint;
+        joint.name = rest.bone;
+        joint.parentIndex = rest.parent;
+        joint.translation = rest.position;
+        joint.rotation = rest.rotation;
+        joint.scale = rest.scale;
+        skeleton.joints.push_back(std::move(joint));
+    }
+    return skeleton;
+}
+
 /// A helper bone rather than a part of the body: the root on the ground, IK targets, sockets.
 /// Drawn as a joint alone - a blade to it would cut across the figure (from the floor to a hand).
 [[nodiscard]] bool IsHelperBone(const std::string& name) {
@@ -262,15 +284,11 @@ std::optional<Asset::GltfSkeleton> Editor::ReadSkeletonForSource(const std::file
     // Use the imported .asset (+ sibling .arig) directly whenever available so we never re-parse
     // the raw multi-megabyte .fbx on the UI thread, and so characters conformed by Retarget retain
     // their humanoid A-pose rig whether referenced by source (.fbx/.glb) or directly by .asset.
-    std::string ext = relativeSource.extension().string();
-    std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if ((ext == ".asset" || ext == ".amodel") && Asset::ExpectedAssetKindForPath(relativeSource.is_absolute() ? relativeSource : (m_services->GetProjectFileIndex().GetContentRoot() / relativeSource)) == Asset::AssetKind::Mesh) {
-        const std::filesystem::path modelPath =
-            relativeSource.is_absolute()
-                ? relativeSource
-                : (m_services->GetProjectFileIndex().GetContentRoot() / relativeSource);
-        return ReadSkeletonForModelFile(modelPath, maximumBones);
-    }
+    const auto path = relativeSource.is_absolute() ? relativeSource :
+        m_services->GetProjectFileIndex().GetContentRoot() / relativeSource;
+    const auto kind = Asset::ExpectedAssetKindForPath(path);
+    if (kind == Asset::AssetKind::Mesh) return ReadSkeletonForModelFile(path, maximumBones);
+    if (kind == Asset::AssetKind::Animation) return ReadAnimationRestSkeleton(path, maximumBones);
     if (IsModelSourcePath(relativeSource)) {
         if (const std::optional<Asset::GltfSkeleton> imported =
                 ReadSkeletonForModelFile(GetImportedModelPath(relativeSource), maximumBones);
@@ -596,10 +614,12 @@ bool Editor::RequestBindSelectedSkeletonSource(const std::filesystem::path& rela
         return false;
     }
 
-    const Asset::ProjectFileSnapshot project = m_services->GetProjectFileIndex().GetSnapshot();
+    const auto contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
     const std::filesystem::path sourcePath =
-        relativeSource.is_absolute() ? relativeSource : (project.contentRoot / relativeSource);
-    const bool directImportedModel = Asset::ExpectedAssetKindForPath(sourcePath) == Asset::AssetKind::Mesh;
+        relativeSource.is_absolute() ? relativeSource : (contentRoot / relativeSource);
+    const auto sourceKind = Asset::ExpectedAssetKindForPath(sourcePath);
+    const bool directImportedModel = sourceKind == Asset::AssetKind::Mesh;
+    const bool directAnimation = sourceKind == Asset::AssetKind::Animation;
     const std::filesystem::path importedPath = directImportedModel
         ? sourcePath
         : (IsModelSourcePath(relativeSource) ? GetImportedModelPath(relativeSource) : std::filesystem::path{});
@@ -616,14 +636,16 @@ bool Editor::RequestBindSelectedSkeletonSource(const std::filesystem::path& rela
 
     m_skeletonLoadRequest = m_loadingManager->Submit(
         m_skeletonLoadSession, 75,
-        [payload, sourcePath, importedPath, directImportedModel](
+        [payload, sourcePath, importedPath, directImportedModel, directAnimation](
             const EditorLoadCancellation& cancellation, const EditorLoadProgressReporter& progress) {
             if (cancellation.IsCancellationRequested()) return;
             progress.Report(EditorLoadStage::Reading, 0.15F, "Reading skeleton source");
-            if (!importedPath.empty()) {
+            if (directAnimation) {
+                *payload = ReadAnimationRestSkeleton(sourcePath, Scene::kMaximumSkeletonBones);
+            } else if (!importedPath.empty()) {
                 *payload = ReadImportedModelSkeleton(importedPath, Scene::kMaximumSkeletonBones);
             }
-            if (!payload->has_value() && !directImportedModel && !cancellation.IsCancellationRequested()) {
+            if (!payload->has_value() && !directImportedModel && !directAnimation && !cancellation.IsCancellationRequested()) {
                 progress.Report(EditorLoadStage::Processing, 0.55F, "Parsing model skeleton");
                 *payload = ReadSkeletonSource(sourcePath, Scene::kMaximumSkeletonBones);
             }
@@ -635,7 +657,7 @@ bool Editor::RequestBindSelectedSkeletonSource(const std::filesystem::path& rela
             m_skeletonLoadRequest = 0U;
             if (!result.succeeded || !payload->has_value()) {
                 m_skeletonSourceStatus = relativeSource.filename().string() +
-                    " has no skeleton this engine can read (a glTF skin or FBX bones, at most " +
+                    " has no readable skeleton or ACast rest (at most " +
                     std::to_string(Scene::kMaximumSkeletonBones) + " bones).";
                 if (!result.error.empty()) m_skeletonSourceStatus += " " + result.error;
                 m_contentStatusMessage = m_skeletonSourceStatus;
@@ -695,7 +717,7 @@ bool Editor::BindSelectedSkeletonSource(const std::filesystem::path& relativeSou
             ReadSkeletonForSource(relativeSource, Scene::kMaximumSkeletonBones);
         if (!skeleton.has_value()) {
             m_skeletonSourceStatus = relativeSource.filename().string() +
-                                     " has no skeleton this engine can read (a glTF skin or FBX bones, at most " +
+                                     " has no readable skeleton or ACast rest (at most " +
                                      std::to_string(Scene::kMaximumSkeletonBones) + " bones).";
             return false;
         }

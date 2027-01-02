@@ -1252,6 +1252,10 @@ public:
                service->header.structSize >= offsetof(AeViewportService, setReplayTrajectories) &&
                service->startReplay && service->stopReplay && service->showReplay;
     }
+    [[nodiscard]] bool SupportsCompletedReplay() const noexcept {
+        const auto* service = Plugin::Viewport();
+        return SupportsReplay() && service->header.version >= 5U;
+    }
     [[nodiscard]] bool SupportsReplayTrajectories() const noexcept {
         const auto* service = Plugin::Viewport();
         return SupportsReplay() && service->header.version >= 4U &&

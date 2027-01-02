@@ -868,6 +868,10 @@ std::optional<Asset::AnimationClipAsset> ConformClip(const Asset::AnimationClipA
     result.durationSeconds = clip.durationSeconds;
     result.samples = clip.samples;
     result.events = clip.events;
+    // Retargeting changes skeletal tracks, not independent object or facial animation.
+    // Keep their original names, sample values, and timestamps exactly.
+    result.objects = clip.objects;
+    result.morphWeights = clip.morphWeights;
     result.bones = std::move(tracks);
     if (!Asset::IsAnimationClipAssetValid(result)) {
         SetError(error, "the conformed clip is not valid (too many bones or a non-finite pose)");

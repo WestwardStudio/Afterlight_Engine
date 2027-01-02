@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "i_project_file_index.h"
@@ -181,6 +182,13 @@ enum class ContentSortKey : std::uint8_t {
     Folder,
 };
 
+/// Ordinary tiles/board/columns don't display bulk stat data. Fetch size and
+/// modification times only for a view or sort that consumes those data.
+[[nodiscard]] constexpr bool ContentViewNeedsFileFacts(AssetTableMode mode, ContentSortKey sort) noexcept {
+    return mode == AssetTableMode::Details || mode == AssetTableMode::Recent ||
+           sort == ContentSortKey::Size || sort == ContentSortKey::Modified;
+}
+
 /// Orders `order` (indices into `facts`) by `key`. Folders stay ahead of files either way; ties
 /// fall back to the name so the order never jumps between frames.
 void SortContentFacts(std::vector<std::size_t>& order, std::span<const ContentItemFacts> facts,
@@ -215,13 +223,17 @@ public:
     /// The picked items, in the order they were picked.
     [[nodiscard]] const std::vector<std::string>& Items() const noexcept { return m_items; }
     [[nodiscard]] bool IsEmpty() const noexcept { return m_items.empty(); }
+    /// Lets a visible browser avoid re-hashing every selected clip each frame.
+    [[nodiscard]] std::uint64_t Revision() const noexcept { return m_revision; }
     void Clear() noexcept;
     /// Drops every picked item that is not among `existing` (files deleted or renamed since).
     void KeepOnly(std::span<const std::string> existing);
 
 private:
     std::vector<std::string> m_items;
+    std::unordered_set<std::string> m_membership;
     std::string m_anchor;
+    std::uint64_t m_revision = 0U;
 };
 
 } // namespace AE::Editor

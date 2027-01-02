@@ -263,7 +263,8 @@ bool Editor::ReimportTexture(const std::filesystem::path& source, const Asset::T
     return true;
 }
 
-Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolutePath) {
+Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolutePath,
+                                            const std::filesystem::path& targetDirectory) {
     Asset::IAssetDatabase& database = m_services->GetAssetDatabase();
     std::error_code error;
     if (!std::filesystem::is_regular_file(absolutePath, error)) {
@@ -282,11 +283,9 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
         return database.Register(absolutePath);
     }
 
-    // A source outside the project must come inside it first. The converted mesh is keyed on the
-    // content-relative path, so a file imported straight from the Desktop would convert to a
-    // .aemodel outside the project - a mesh that works today and is gone the moment the project
-    // folder is moved or shared.
-    const Asset::ProjectFileSnapshot project = m_services->GetProjectFileIndex().GetSnapshot();
+    // Fresh external FBX/glTF follows the native-only importer, not the legacy raw-Content
+    // source/derived-cache path. Existing in-project authoring sources retain their workflow.
+    const auto contentRoot = m_services->GetProjectFileIndex().GetContentRoot();
     const auto contentRelative = [](const std::filesystem::path& path, const std::filesystem::path& base) {
     // Both sides canonical: a symlinked or relative content root (Android /sdcard, "assets/")
     // must not make a file inside the project look outside it.
@@ -297,9 +296,24 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
     if (canonError) { b = base; }
     return p.lexically_relative(b);
 };
-    std::filesystem::path relative = contentRelative(absolutePath, project.contentRoot);
+    std::filesystem::path relative = contentRelative(absolutePath, contentRoot);
     if (relative.empty() || *relative.begin() == "..") {
-        const std::filesystem::path modelDirectory = project.contentRoot / "Models";
+        const auto modelDirectory = targetDirectory.empty() ? contentRoot / "Models" : targetDirectory;
+        if (extension != ".obj") {
+            // The converter publishes a model inside Content without retaining the
+            // raw source. A typed mesh slot never publishes an animation-only clip.
+            const auto published = PublishFreshNativeSourceInDirectory(*m_services, absolutePath, modelDirectory, true);
+            if (!published || published->size() != 1U ||
+                Asset::ExpectedAssetKindForPath(published->front()) != Asset::AssetKind::Mesh) {
+                m_contentStatusMessage = "Native model import failed or the source does not contain a mesh.";
+                return Asset::kInvalidAssetGuid;
+            }
+            const auto guid = database.Register(published->front());
+            RefreshProjectFileIndex();
+            return guid;
+        }
+        // Explicit legacy OBJ source workflow remains unchanged.
+
         std::filesystem::create_directories(modelDirectory, error);
         const std::filesystem::path destination =
             MakeUniqueContentPath(modelDirectory, absolutePath.stem().string(), extension);
@@ -309,7 +323,7 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
                       error.message());
             return Asset::kInvalidAssetGuid;
         }
-        relative = destination.lexically_relative(project.contentRoot);
+        relative = destination.lexically_relative(contentRoot);
     }
 
     const std::filesystem::path importedPath = GetImportedModelPath(relative);
@@ -317,7 +331,7 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
     // triggering a full project file index rescan and thumbnail flush.
     if (std::filesystem::is_regular_file(importedPath, error)) {
         std::error_code timeError;
-        const auto sourceTime = std::filesystem::last_write_time(project.contentRoot / relative, timeError);
+        const auto sourceTime = std::filesystem::last_write_time(contentRoot / relative, timeError);
         const auto importedTime = timeError ? std::filesystem::file_time_type::min()
                                             : std::filesystem::last_write_time(importedPath, timeError);
         if (!timeError && importedTime >= sourceTime) {
@@ -327,7 +341,7 @@ Asset::AssetGuid Editor::PublishModelSource(const std::filesystem::path& absolut
 
     std::filesystem::create_directories(importedPath.parent_path(), error);
     const Asset::AssetGuid imported = m_services->GetAssetImporter().Import(
-        project.contentRoot / relative, importedPath, database, Asset::AssetImportSettings{});
+        contentRoot / relative, importedPath, database, Asset::AssetImportSettings{});
     if (imported == Asset::kInvalidAssetGuid) {
         // No GUID rather than the source's. A slot naming a file the mesh loader cannot read looks
         // filled and draws nothing forever; an unchanged slot at least tells the truth.
