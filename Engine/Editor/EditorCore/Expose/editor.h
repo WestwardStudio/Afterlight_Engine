@@ -2340,7 +2340,6 @@ private:
 public:
     struct AnimationIcon final {
         std::filesystem::file_time_type written{};
-        std::vector<std::uint32_t> pixels;
         std::shared_ptr<const std::vector<std::uint32_t>> sharedPixels;
         int width = 0;
         int height = 0;

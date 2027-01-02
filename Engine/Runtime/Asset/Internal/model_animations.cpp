@@ -1,5 +1,11 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 #include "model_animations.h"
+#include "animation_clip_compression.h"
+
+#include <unordered_set>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include "model_payload_reader.h"
 
 #include "ae_file_envelope.h"
@@ -50,7 +56,7 @@ template <class T>
     std::uint64_t offset = 0U;
     std::uint32_t tag = 0U;
     if (!Read(payload, at, offset) || !Read(payload, at, tag) || tag != kModelAnimationSectionTag ||
-        offset + sizeof(std::uint32_t) > payload.size() - kFooterBytes) {
+        offset > payload.size() - kFooterBytes || payload.size() - kFooterBytes - offset < sizeof(std::uint32_t)) {
         return std::nullopt;
     }
     std::size_t check = static_cast<std::size_t>(offset);
@@ -125,7 +131,19 @@ public:
             if (!Seek(pos + take.payloadBytes)) return false;
             takes.push_back(std::move(take));
         }
-        return true;
+        return pos == limit;
+    }
+
+    AnimationClipSummary Summary(const Take& take) {
+        if (take.payloadBytes > kMaximumAnimationAssetPayloadBytes || !Seek(take.payloadAt)) return {};
+        const auto n = std::min<std::size_t>(take.payloadBytes, kCookedAnimationHeaderLimit);
+        std::vector<std::byte> bytes(n);
+        if (!Bytes(bytes.data(), n)) return {};
+        if (IsCookedAnimationPayload(bytes)) return InspectCookedAnimationHeader(bytes, take.payloadBytes);
+        if (n == 0) return {};
+        bytes.resize(take.payloadBytes);
+        if (!Bytes(bytes.data() + n, take.payloadBytes - n)) return {};
+        return InspectAnimationClipSummary(bytes);
     }
 
     bool Payload(const Take& take, std::vector<std::byte>& result) {
@@ -205,10 +223,13 @@ bool LoadAllModelAnimations(const std::filesystem::path& model, std::vector<Anim
     std::vector<std::byte> bytes;
     for (const Take& take : takes) {
         AnimationClipAsset clip;
-        if (file.Payload(take, bytes) && ParseAnimationClipPayload(bytes, clip)) {
-            clip.clipId = take.name;
-            outClips.push_back(std::move(clip));
+        if (!file.Payload(take, bytes) || !ParseAnimationClipPayload(bytes, clip)) {
+            outClips.clear();
+            if (outStamp) *outStamp = 0;
+            return false; // Never rewrite a model with a silently missing take.
         }
+        clip.clipId = take.name;
+        outClips.push_back(std::move(clip));
     }
     return true;
 }
@@ -218,9 +239,8 @@ AnimationClipSummary InspectModelAnimationSummary(const std::filesystem::path& m
     std::vector<Take> takes;
     std::uint64_t stamp = 0;
     if (!file.Index(takes, stamp)) return {};
-    std::vector<std::byte> bytes;
     for (const Take& take : takes) {
-        if (take.name == name) return file.Payload(take, bytes) ? InspectAnimationClipSummary(bytes) : AnimationClipSummary{};
+        if (take.name == name) return file.Summary(take);
     }
     return {};
 }
@@ -233,9 +253,8 @@ bool InspectModelAnimationsSummary(const std::filesystem::path& model,
     std::uint64_t stamp = 0;
     if (!file.Index(takes, stamp)) return false;
     outSummaries.reserve(takes.size());
-    std::vector<std::byte> bytes;
     for (const Take& take : takes) {
-        outSummaries.emplace_back(take.name, file.Payload(take, bytes) ? InspectAnimationClipSummary(bytes) : AnimationClipSummary{});
+        outSummaries.emplace_back(take.name, file.Summary(take));
     }
     return true;
 }
@@ -256,7 +275,8 @@ std::uint64_t ReadModelAnimationStamp(const std::filesystem::path& model) {
     return stamp;
 }
 
-bool SaveModelAnimations(const std::filesystem::path& model, const std::vector<AnimationClipAsset>& clips, const std::uint64_t sourceStamp) {
+static bool WriteModelAnimations(const std::filesystem::path& model, const std::vector<AnimationClipAsset>& clips,
+                                 const std::uint64_t sourceStamp, bool binary) {
     std::optional<std::vector<std::byte>> payload = ReadMeshPayload(model);
     if (!payload.has_value()) {
         return false;
@@ -272,7 +292,9 @@ bool SaveModelAnimations(const std::filesystem::path& model, const std::vector<A
         Append(*payload, sourceStamp);
         for (const AnimationClipAsset& clip : clips) {
             std::vector<std::byte> bytes;
-            if (!SerializeAnimationClipPayload(clip, bytes)) {
+            const auto encode = binary ? SerializeCookedAnimationClipPayload : SerializeAnimationClipPayload;
+            if (!encode(clip, bytes) || payload->size() + 16 + clip.clipId.size() + bytes.size() +
+                kFooterBytes > kMaximumAeFilePayloadBytes) {
                 return false;
             }
             Append(*payload, static_cast<std::uint32_t>(clip.clipId.size()));
@@ -286,6 +308,100 @@ bool SaveModelAnimations(const std::filesystem::path& model, const std::vector<A
         Append(*payload, kModelAnimationSectionTag);
     }
     return WriteAeFile(model, AssetKind::Mesh, *payload);
+}
+
+bool SaveModelAnimations(const std::filesystem::path& model, const std::vector<AnimationClipAsset>& clips,
+                         std::uint64_t sourceStamp) {
+    return WriteModelAnimations(model, clips, sourceStamp, false);
+}
+
+std::uint64_t ModelTakeStamp(std::filesystem::file_time_type time) noexcept {
+    return static_cast<std::uint64_t>(time.time_since_epoch().count()) ^ 0x7A00000000000000ULL;
+}
+
+bool SaveImportedModelAnimations(const std::filesystem::path& model, const std::vector<AnimationClipAsset>& clips,
+                                 std::uint64_t sourceStamp) {
+    return WriteModelAnimations(model, clips, sourceStamp, true);
+}
+
+bool IsGenericTakeName(const std::string_view name) {
+    std::string clean;
+    clean.reserve(name.size());
+    for (const char c : name) {
+        if (c != ' ' && c != '_' && c != '-' && c != '|' && c != ':') {
+            clean.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    return clean == "take001" || clean == "take1" || clean == "take" ||
+           clean == "defaulttake" || clean == "baseanimation" || clean == "scene" ||
+           clean == "mixamocom" || clean == "armature" || clean == "unnamed";
+}
+
+std::vector<AnimationClipAsset> SelectFbxTakes(std::vector<AnimationClipAsset> raw,
+                                               const std::string& stem, bool embedded) {
+    const auto label = [](const std::string& id) { return id.substr(id.find_last_of('|') + 1); };
+    const auto generic = [&](const auto& take) { return IsGenericTakeName(label(take.clipId)); };
+    if (!raw.empty() && std::ranges::all_of(raw, generic)) {
+        // Preserve the editor's exporter-default policy.
+        const auto moving = std::ranges::find_if(raw, [](const auto& take) {
+            return take.durationSeconds > 0 && (!take.samples.empty() ||
+                std::ranges::any_of(take.bones, [](const auto& bone) { return !bone.samples.empty(); }));
+        });
+        if (moving != raw.end() && moving != raw.begin()) std::iter_swap(raw.begin(), moving);
+        raw.resize(1);
+    } else {
+        std::erase_if(raw, generic);
+    }
+    if (embedded) {
+        std::unordered_set<std::string> names;
+        for (auto& clip : raw) {
+            auto id = raw.size() == 1 ? stem : label(clip.clipId);
+            for (char& ch : id) {
+                if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                      (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == ' ')) ch = '_';
+            }
+            clip.clipId = id;
+            for (unsigned n = 2; !names.insert(clip.clipId).second; ++n) clip.clipId = id + "_" + std::to_string(n);
+        }
+    }
+    return raw;
+}
+
+bool CookModelAnimations(const std::filesystem::path& source, const std::filesystem::path& destination) {
+    ModelInput file(source);
+    std::vector<Take> takes;
+    std::uint64_t stamp = 0;
+    if (!file.Index(takes, stamp)) return false;
+    if (takes.empty()) {
+        std::error_code error;
+        return std::filesystem::copy_file(source, destination, error);
+    }
+    std::vector<std::byte> payload;
+    if (!file.Geometry(source, payload)) return false;
+    const auto offset = static_cast<std::uint64_t>(payload.size());
+    Append(payload, kModelAnimationSectionTag);
+    Append(payload, kVersion);
+    Append(payload, static_cast<std::uint32_t>(takes.size()));
+    Append(payload, stamp);
+    std::unordered_set<std::string> names;
+    std::vector<std::byte> input, output;
+    for (const auto& take : takes) {
+        AnimationClipAsset clip;
+        if (take.name.empty() || take.name.contains('\0') || !names.insert(take.name).second ||
+            !file.Payload(take, input) || !ParseAnimationClipPayload(input, clip) ||
+            take.duration != clip.durationSeconds || !SerializeCookedAnimationClipPayload(clip, output) ||
+            payload.size() + 16 + take.name.size() + output.size() + kFooterBytes > kMaximumAeFilePayloadBytes)
+            return false;
+        Append(payload, static_cast<std::uint32_t>(take.name.size()));
+        const auto* name = reinterpret_cast<const std::byte*>(take.name.data());
+        payload.insert(payload.end(), name, name + take.name.size());
+        Append(payload, take.duration);
+        Append(payload, static_cast<std::uint32_t>(output.size()));
+        payload.insert(payload.end(), output.begin(), output.end());
+    }
+    Append(payload, offset);
+    Append(payload, kModelAnimationSectionTag);
+    return WriteAeFile(destination, AssetKind::Mesh, payload);
 }
 
 bool SplitEmbeddedClipPath(const std::filesystem::path& path, std::filesystem::path& outModel, std::string& outTake) {

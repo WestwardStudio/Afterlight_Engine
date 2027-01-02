@@ -2,6 +2,9 @@
 
 
 #include "asset_importer.h"
+#include "model_animations.h"
+#include "Support/test_scratch.h"
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <bit>
@@ -411,6 +414,88 @@ constexpr std::size_t kGeometryBytes = 104U;
         bytes.push_back(std::byte{0U});
     }
     return bytes;
+}
+
+TEST(GltfImporterTest, MultiTakeGlbReopensThroughRegisteredIdsAndRejectsBrokenReimport) {
+    const auto dir = ::AE::Tests::ScratchPath("multi_takes");
+    std::filesystem::create_directories(dir);
+    const auto source = dir / "face.glb";
+    const auto model = dir / "face.amodel";
+    auto bytes = MakeTriangleWithMorphTargetsBuffer();
+    for (float value : {0.F, 1.F, 0.F, 1.F, 1.F, 0.F}) AppendFloatLittleEndian(bytes, value);
+    auto doc = nlohmann::json::parse(MakeGltfJsonWithMorphTargets(""));
+    doc["buffers"][0]["byteLength"] = bytes.size();
+    doc["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", 176}, {"byteLength", 8}});
+    doc["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", 184}, {"byteLength", 16}});
+    for (int i = 0; i < 2; ++i) {
+        doc["accessors"].push_back({{"bufferView", 6 + i}, {"componentType", 5126},
+                                    {"count", 2 + i * 2}, {"type", "SCALAR"}});
+    }
+    doc["nodes"].push_back({{"name", "Face"}, {"mesh", 0}});
+    for (const auto* name : {"Open", "Close"}) {
+        nlohmann::json take;
+        take["name"] = name;
+        take["samplers"].push_back({{"input", 6}, {"output", 7}, {"interpolation", "LINEAR"}});
+        take["channels"].push_back({{"sampler", 0}, {"target", {{"node", 0}, {"path", "weights"}}}});
+        doc["animations"].push_back(take);
+    }
+    WriteGlb(source, doc.dump(), bytes);
+    AssetImporter importer;
+    AssetDatabase db;
+    const auto guid = importer.Import(source, model, db);
+    ASSERT_NE(guid, kInvalidAssetGuid);
+    ASSERT_EQ(ListModelAnimations(model).size(), 2U);
+    EXPECT_TRUE(std::filesystem::is_regular_file(source));
+    ASSERT_TRUE(db.Save(dir / "catalog"));
+    AssetDatabase reopened;
+    ASSERT_TRUE(reopened.Load(dir / "catalog"));
+    const auto path = MakeEmbeddedClipPath(model, "Close");
+    const auto id = db.FindRegisteredGuid(path);
+    ASSERT_NE(id, kInvalidAssetGuid);
+    AnimationClipAsset clip;
+    ASSERT_TRUE(LoadAnimationClipForPlayback(reopened.Resolve(id), clip));
+    ASSERT_EQ(clip.clipId, "Close");
+    ASSERT_EQ(clip.morphWeights.size(), 1U);
+    ASSERT_EQ(clip.morphWeights.front().samples.back().weights, (std::vector<float>{1.F, 0.F}));
+    EXPECT_EQ(importer.Import(source, model, db), guid);
+    EXPECT_EQ(db.FindRegisteredGuid(path), id);
+    doc["animations"][1]["samplers"][0]["output"] = 100;
+    WriteGlb(source, doc.dump(), bytes);
+    EXPECT_EQ(importer.Import(source, model, db), kInvalidAssetGuid);
+    EXPECT_TRUE(LoadAnimationClipAsset(db.Resolve(id), clip));
+    EXPECT_EQ(db.GetRegisteredAssets().size(), 3U);
+    EXPECT_FALSE(std::filesystem::exists(dir / "face.arig"));
+}
+
+TEST(GltfImporterTest, SameImageSharesMatchingSlotsAndSplitsLinearNormals) {
+    const auto dir = ::AE::Tests::ScratchPath("texture_roles");
+    std::filesystem::create_directories(dir);
+    const auto source = dir / "roles.glb";
+    const auto model = dir / "roles.amodel";
+    const auto png = AE::Tests::MakePngTwoByOneRgba8();
+    auto bytes = MakePaddedTriangleBuffer();
+    bytes.insert(bytes.end(), png.begin(), png.end());
+    auto doc = nlohmann::json::parse(MakeGltfJsonWithMaterial("", png.size()));
+    doc["materials"][0]["normalTexture"] = {{"index", 0}};
+    doc["materials"][0]["emissiveTexture"] = {{"index", 0}};
+    WriteGlb(source, doc.dump(), bytes);
+    AssetImporter importer;
+    AssetDatabase db;
+    ASSERT_NE(importer.Import(source, model, db), kInvalidAssetGuid);
+    MeshAsset mesh;
+    ASSERT_TRUE(LoadMeshAsset(model, mesh));
+    ASSERT_EQ(mesh.materialGuids.size(), 1U);
+    MaterialAsset material;
+    ASSERT_TRUE(LoadMaterialAsset(db.Resolve(mesh.materialGuids.front()), material));
+    ASSERT_EQ(material.emissiveTexture, material.albedoTexture);
+    ASSERT_NE(material.normalTexture, material.albedoTexture);
+    TextureAsset color, normal;
+    ASSERT_TRUE(LoadTextureAsset(db.Resolve(material.albedoTexture), color));
+    ASSERT_TRUE(LoadTextureAsset(db.Resolve(material.normalTexture), normal));
+    EXPECT_EQ(color.colorSpace, TextureAssetColorSpace::Srgb);
+    EXPECT_EQ(normal.colorSpace, TextureAssetColorSpace::Linear);
+    EXPECT_EQ(normal.usage, TextureUsage::Normal);
+    EXPECT_EQ(db.GetRegisteredAssets().size(), 4U);
 }
 
 TEST(GltfImporterTest, Import_GlbWithBakedMaterial_PublishesMaterialAndTextureAsAssets) {

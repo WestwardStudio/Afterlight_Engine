@@ -2,7 +2,9 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -101,5 +103,9 @@ struct GltfAnimationSource final {
 /// above the bone cap.
 [[nodiscard]] std::optional<GltfAnimationSource> ParseGltfAnimationSource(
     std::string_view json, const std::vector<std::byte>& buffer);
+
+/// Decode one take of a document already loaded by the GLB/glTF importer.
+[[nodiscard]] std::optional<GltfAnimationSource> ParseGltfAnimationDocument(
+    const nlohmann::json& document, const std::vector<std::byte>& buffer, std::size_t animationIndex);
 
 } // namespace AE::Asset

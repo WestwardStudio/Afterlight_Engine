@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
+#include "model_import_batch.h"
 #include "import_helpers.h"
 
 #include <algorithm>
@@ -203,7 +204,7 @@ AssetGuid ResolveImportedSiblingTextureGuid(const std::filesystem::path& destina
         return res;
     };
     const std::string stemLower = toLower(stem);
-    const std::filesystem::path siblingDirectory = destinationPath.parent_path().lexically_normal();
+    const std::filesystem::path siblingDirectory = ModelPublicationPath(destinationPath, assetDatabase).parent_path().lexically_normal();
     const std::filesystem::path texturesDir1 = (siblingDirectory / "textures").lexically_normal();
     const std::filesystem::path texturesDir2 = (siblingDirectory / "Textures").lexically_normal();
     const std::filesystem::path fbmDir =

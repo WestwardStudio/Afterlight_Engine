@@ -652,16 +652,7 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
     const float animDeltaSeconds = physicsStep ? deltaSeconds : std::min(deltaSeconds, 0.066F);
     const Scene::AnimationClipResolver clipFor = [this](const Asset::AssetGuid guid)
         -> const Asset::AnimationClipAsset* {
-        if (guid == Asset::kInvalidAssetGuid) {
-            return nullptr;
-        }
-        auto it = m_animationClips.find(guid.value);
-        if (it == m_animationClips.end()) {
-            it = m_animationClips
-                     .emplace(guid.value, m_assetManager->Load<Asset::AnimationClipAsset>(guid, *m_assetDatabase))
-                     .first;
-        }
-        return it->second.TryGet();
+        return m_animationClips.Resolve(guid, *m_assetManager, *m_assetDatabase);
     };
     // The object an animation moves: its target when that is a live object with a transform, otherwise
     // its parent when that has one. A pure Object parent (the scene root) gives nothing to move.
@@ -1247,6 +1238,7 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
         if (!Scene::IsAnimationDriverRunningOnClock(mixer, callback)) {
             continue;
         }
+        if (!player.isPlaying && !player.playRequested && (player.hasStartPose || !player.autoplay)) continue;
         const Asset::AnimationClipAsset* const clip = clipFor(player.clip);
         if (clip == nullptr) {
             continue; // not set, still loading, or failed - the player waits
@@ -1929,73 +1921,24 @@ void EngineCore::SyncAnimation(const float deltaSeconds, const bool physicsStep,
             m_entityManager->GetComponent<Scene::Skeleton3DComponent>(skeletonEntity).pose;
     }
 
-    if (!physicsStep && m_animationClips.size() > 64U) {
-        // Drop clips nothing references any more, so an unused clip does not stay loaded indefinitely.
-        std::unordered_set<std::uint64_t> referenced;
-        m_entityManager->ForEach<Scene::AnimationSequencerComponent>(
-            [&referenced](const Scene::Entity, const Scene::AnimationSequencerComponent& player) {
-                if (player.clip != Asset::kInvalidAssetGuid) {
-                    referenced.insert(player.clip.value);
-                }
-                if (player.playingClip != Asset::kInvalidAssetGuid) {
-                    referenced.insert(player.playingClip.value);
-                }
-                for (const Asset::AssetGuid& libClip : player.library) {
-                    if (libClip != Asset::kInvalidAssetGuid) {
-                        referenced.insert(libClip.value);
-                    }
-                }
-            });
+    if (!physicsStep) {
+        // Keep both sides of external blends. A pending choice is already selected by
+        // the search provider, so it can be queued without querying or changing its index.
+        unsigned prefetch = 2;
         m_entityManager->ForEach<Scene::AnimationGraphComponent>(
-            [&referenced, this](const Scene::Entity, const Scene::AnimationGraphComponent& tree) {
-                Scene::VisitAnimationGraphRuntimeClips(tree, [&referenced](Asset::AssetGuid guid) {
-                    referenced.insert(guid.value);
+            [this, &clipFor, &prefetch](const Scene::Entity, const Scene::AnimationGraphComponent& tree) {
+                Scene::VisitAnimationGraphRuntimeClips(tree, [this](Asset::AssetGuid guid) {
+                    m_animationClips.Keep(guid);
                 });
-                for (const Scene::AnimationGraphNode& node : tree.nodes) {
-                    if (node.clip != Asset::kInvalidAssetGuid) {
-                        referenced.insert(node.clip.value);
-                    }
-                    for (const Scene::AnimationBlendPoint& point : node.blendPoints) {
-                        if (point.clip != Asset::kInvalidAssetGuid) {
-                            referenced.insert(point.clip.value);
-                        }
-                    }
-                }
-                if (tree.sequencer != Scene::kInvalidEntity && m_entityManager->IsAlive(tree.sequencer) &&
-                    m_entityManager->HasComponent<Scene::AnimationSequencerComponent>(tree.sequencer)) {
-                    const auto& seq = m_entityManager->GetComponent<Scene::AnimationSequencerComponent>(tree.sequencer);
-                    if (seq.clip != Asset::kInvalidAssetGuid) {
-                        referenced.insert(seq.clip.value);
-                    }
-                    for (const Asset::AssetGuid& libClip : seq.library) {
-                        if (libClip != Asset::kInvalidAssetGuid) {
-                            referenced.insert(libClip.value);
-                        }
+                for (const auto& state : tree.nodeStates) {
+                    if (!prefetch) break;
+                    if (state.externalPending && state.externalPending->clip != Asset::kInvalidAssetGuid) {
+                        clipFor(state.externalPending->clip);
+                        --prefetch;
                     }
                 }
             });
-        m_entityManager->ForEach<Scene::MontageSequencerComponent>(
-            [&referenced, this](const Scene::Entity, const Scene::MontageSequencerComponent& player) {
-                const auto markMontage = [&referenced, this](const Asset::AssetGuid guid) {
-                    if (guid == Asset::kInvalidAssetGuid) {
-                        return;
-                    }
-                    const auto it = m_animationMontages.find(guid.value);
-                    if (it == m_animationMontages.end() || !it->second.montage.has_value()) {
-                        return;
-                    }
-                    for (const Asset::MontageSegment& segment : it->second.montage->segments) {
-                        if (segment.clip != Asset::kInvalidAssetGuid) {
-                            referenced.insert(segment.clip.value);
-                        }
-                    }
-                };
-                markMontage(player.playing);
-                for (const auto guid : player.library) {
-                    markMontage(guid);
-                }
-            });
-        std::erase_if(m_animationClips, [&referenced](const auto& entry) { return !referenced.contains(entry.first); });
+        m_animationClips.EndFrame();
     }
 }
 
@@ -2562,18 +2505,7 @@ void EngineCore::SyncCinematic(const float deltaSeconds) {
                     player.clip = cue.clip;
                 }
                 // Same load-and-wait rule as SyncAnimation's clipFor: an unready clip skips.
-                const Asset::AnimationClipAsset* clip = nullptr;
-                if (player.clip != Asset::kInvalidAssetGuid) {
-                    auto cached = m_animationClips.find(player.clip.value);
-                    if (cached == m_animationClips.end()) {
-                        cached = m_animationClips
-                                     .emplace(player.clip.value,
-                                              m_assetManager->Load<Asset::AnimationClipAsset>(
-                                                  player.clip, *m_assetDatabase))
-                                     .first;
-                    }
-                    clip = cached->second.TryGet();
-                }
+                const auto* clip = m_animationClips.Resolve(player.clip, *m_assetManager, *m_assetDatabase);
                 if (clip == nullptr) {
                     continue;
                 }

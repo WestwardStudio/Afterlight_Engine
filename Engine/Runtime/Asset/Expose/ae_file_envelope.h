@@ -27,7 +27,7 @@ namespace AE::Asset {
 /// save file always has exactly these two sections, never a variable named set. `DataTable` is the
 /// envelope-backed typed data-table asset format. `Audio` is the bounded
 /// interleaved PCM16-derived normalized sample envelope used by typed `.asset` audio output. `Animation`
-/// is the bounded JSON transform-sample/event envelope used by `.acast` importer output.
+/// is the bounded JSON or cooked animation envelope used by `.acast` importer output.
 /// `AnimationLibrary` is the bounded JSON clip-reference envelope stored as a typed `.asset`.
 /// `Font` is the bounded raw-sfnt-bytes envelope used by typed `.asset` font output. The
 /// `assetType` value is never reused.

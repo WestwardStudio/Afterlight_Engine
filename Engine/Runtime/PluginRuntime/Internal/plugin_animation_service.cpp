@@ -8,6 +8,7 @@
 #include "plugin_host_context.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -23,7 +24,24 @@ namespace AE::PluginRuntime {
 
 namespace {
 
+struct ClipRevision final {
+    std::filesystem::file_time_type written;
+    std::uintmax_t size;
+    bool operator==(const ClipRevision&) const = default;
+};
+
+bool StatClip(const std::filesystem::path& path, ClipRevision& revision) {
+    std::error_code error;
+    revision.written = std::filesystem::last_write_time(path, error);
+    if (error) return false;
+    revision.size = std::filesystem::file_size(path, error);
+    return !error;
+}
+
 struct ClipEntry final {
+    std::filesystem::path path;
+    ClipRevision revision{};
+    std::size_t handles = 0; // protected by g_mutex
     std::shared_ptr<const Asset::AnimationClipAsset> clip;
     /// The skeleton's bones by name -> the track that moves them (index into clip->bones), -1 for none.
     std::vector<std::int32_t> trackOf;
@@ -31,7 +49,10 @@ struct ClipEntry final {
 
 /// One plugin's clips.
 struct PluginClips final {
-    std::unordered_map<AeClip, std::shared_ptr<const ClipEntry>> clips;
+    std::unordered_map<AeClip, std::shared_ptr<ClipEntry>> clips;
+    // Lookup only. Each SDK handle independently pins its revision, including during fades.
+    std::unordered_map<std::filesystem::path, std::weak_ptr<ClipEntry>> active;
+    std::array<std::mutex, 16> loads;
 };
 
 std::mutex g_mutex;
@@ -75,11 +96,36 @@ AeClip LoadClip(const AeHost* host, const char* path) {
     if (!plugin || path == nullptr || *path == '\0') {
         return 0U;
     }
-    auto clip = std::make_shared<Asset::AnimationClipAsset>();
-    if (!Asset::LoadAnimationClipAsset(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path))), *clip)) {
-        return 0U;
+    const std::filesystem::path native(std::u8string(reinterpret_cast<const char8_t*>(path)));
+    std::filesystem::path model;
+    std::string take;
+    const auto& source = Asset::SplitEmbeddedClipPath(native, model, take) ? model : native;
+    std::error_code error;
+    const auto key = std::filesystem::absolute(native, error);
+    if (error) return 0U;
+    // Serialize concurrent opens of the same path without holding the sampler lock over I/O.
+    std::scoped_lock opening(plugin->loads[std::filesystem::hash_value(key) % plugin->loads.size()]);
+    ClipRevision revision;
+    if (!StatClip(source, revision)) return 0U;
+    const auto attach = [&](const std::shared_ptr<ClipEntry>& entry) {
+        const AeClip handle = g_nextClip++;
+        plugin->clips.emplace(handle, entry);
+        ++entry->handles;
+        return handle;
+    };
+    {
+        std::scoped_lock lock(g_mutex);
+        if (const auto it = plugin->active.find(key); it != plugin->active.end()) {
+            if (auto current = it->second.lock(); current && current->revision == revision) return attach(current);
+        }
     }
+    auto clip = std::make_shared<Asset::AnimationClipAsset>();
+    ClipRevision after;
+    if (!Asset::LoadAnimationClipForPlayback(native, *clip) ||
+        !StatClip(source, after) || after != revision) return 0U;
     auto entry = std::make_shared<ClipEntry>();
+    entry->path = key;
+    entry->revision = revision;
     std::unordered_map<std::string_view, std::int32_t> trackByName;
     for (std::size_t i = 0U; i < clip->bones.size(); ++i) {
         if (!clip->bones[i].samples.empty()) {
@@ -94,15 +140,22 @@ AeClip LoadClip(const AeHost* host, const char* path) {
     }
     entry->clip = std::move(clip);
     std::scoped_lock lock(g_mutex);
-    const AeClip handle = g_nextClip++;
-    plugin->clips.emplace(handle, std::move(entry));
-    return handle;
+    plugin->active[key] = entry;
+    return attach(entry);
 }
 
 void ReleaseClip(const AeHost* host, const AeClip clip) {
     if (const auto plugin = PluginOf(host)) {
+        std::shared_ptr<ClipEntry> entry;
         std::scoped_lock lock(g_mutex);
-        plugin->clips.erase(clip);
+        const auto it = plugin->clips.find(clip);
+        if (it == plugin->clips.end()) return;
+        entry = std::move(it->second);
+        plugin->clips.erase(it);
+        if (--entry->handles == 0) {
+            const auto known = plugin->active.find(entry->path);
+            if (known != plugin->active.end() && known->second.lock() == entry) plugin->active.erase(known);
+        }
     }
 }
 
@@ -199,7 +252,7 @@ AeResult SampleLocal(const AeHost* host, const AeClip clip, const double timeSec
         Math::Vector3 scale = rest.scale;
         if (entry->trackOf[i] >= 0) {
             const Core::TransformPose pose =
-                Scene::SampleAnimationTrack(asset.bones[static_cast<std::size_t>(entry->trackOf[i])].samples, time);
+                Scene::SampleAnimationBoneTrack(asset.bones[static_cast<std::size_t>(entry->trackOf[i])], time);
             position = pose.position;
             rotation = pose.rotation;
             scale = pose.scale;

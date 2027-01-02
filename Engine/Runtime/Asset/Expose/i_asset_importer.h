@@ -94,7 +94,7 @@ struct ModelImportSettings final : AssetImportSettings {
     std::uint32_t maxEmbeddedTextureResolution = 2048U;
 
     [[nodiscard]] std::string GetCacheVersion() const override {
-        return "model-v1-tex" + std::to_string(maxEmbeddedTextureResolution);
+        return "model-v2-tex" + std::to_string(maxEmbeddedTextureResolution);
     }
 };
 

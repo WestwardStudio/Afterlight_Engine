@@ -375,7 +375,7 @@ void EngineCore::RegisterBuiltInAssetLoaders() {
         [](const Asset::MaterialAsset& value) { return Asset::AssetResidentBytes(value); });
     m_assetManager->RegisterLoader<Asset::AudioAsset>(&Asset::LoadAudioAsset,
         [](const Asset::AudioAsset& value) { return Asset::AssetResidentBytes(value); });
-    m_assetManager->RegisterLoader<Asset::AnimationClipAsset>(&Asset::LoadAnimationClipAsset,
+    m_assetManager->RegisterLoader<Asset::AnimationClipAsset>(&Asset::LoadAnimationClipForPlayback,
         [](const Asset::AnimationClipAsset& value) { return Asset::AssetResidentBytes(value); });
 }
 
@@ -1962,7 +1962,7 @@ void EngineCore::Shutdown() {
     m_assetBundle.reset();
     m_assetImportQueue.reset();
     m_assetImporter.reset();
-    m_animationClips.clear(); // the handles release into the manager, so they go first
+    m_animationClips.Clear(); // the handles release into the manager, so they go first
     m_assetManager.reset();
     m_hotReload.reset();
     m_prefabSystem.reset();

@@ -161,6 +161,24 @@ void WritePose(const AnimationDriverComponent& mixer, const Pose& pose, Transfor
 
 namespace {
 
+// A uniformly sampled take normally hits this bracket on the first probe. Verify both
+// ends so irregular timing, duplicate keys, reverse play and seeks retain upper_bound semantics.
+template<class Key>
+[[nodiscard]] auto UpperKey(const std::vector<Key>& keys, double time) noexcept {
+    if (time < keys.front().timeSeconds) return keys.begin();
+    if (!(time < keys.back().timeSeconds)) return keys.end();
+    const auto last = keys.size() - 1;
+    const double span = keys.back().timeSeconds - keys.front().timeSeconds;
+    const double fraction = (time - keys.front().timeSeconds) / span;
+    if (fraction >= 0 && fraction < 1) {
+        const auto i = static_cast<std::size_t>(fraction * static_cast<double>(last));
+        if (i < last && keys[i].timeSeconds <= time && keys[i + 1].timeSeconds > time)
+            return keys.begin() + static_cast<std::ptrdiff_t>(i + 1);
+    }
+    return std::upper_bound(keys.begin(), keys.end(), time,
+                            [](double t, const Key& key) { return t < key.timeSeconds; });
+}
+
 /// A track's pose at `timeSeconds`: linear position and scale, spherical rotation, clamped to the
 /// first and last sample. `samples` is never empty.
 [[nodiscard]] Core::TransformPose SampleTrack(const std::vector<Asset::AnimationAssetSample>& samples,
@@ -168,10 +186,7 @@ namespace {
     if (samples.empty()) {
         return Core::TransformPose{};
     }
-    const auto upper = std::upper_bound(samples.begin(), samples.end(), timeSeconds,
-                                        [](const double value, const Asset::AnimationAssetSample& sample) {
-                                            return value < sample.timeSeconds;
-                                        });
+    const auto upper = UpperKey(samples, timeSeconds);
     if (upper == samples.begin()) {
         return ToPose(samples.front().pose);
     }
@@ -192,6 +207,32 @@ namespace {
 Core::TransformPose SampleAnimationTrack(const std::vector<Asset::AnimationAssetSample>& samples,
                                                const double timeSeconds) noexcept {
     return SampleTrack(samples, timeSeconds);
+}
+
+bool AnimationTracksMatchSkeleton(const Asset::AnimationClipAsset& clip,
+                                  const Skeleton3DComponent& skeleton) noexcept {
+    if (clip.bones.size() != skeleton.bones.size()) return false;
+    for (std::size_t i = 0; i < clip.bones.size(); ++i) {
+        if (clip.bones[i].samples.empty() || clip.bones[i].bone != skeleton.bones[i].name) return false;
+    }
+    return true;
+}
+
+Core::TransformPose SampleAnimationBoneTrack(const Asset::AnimationAssetBoneTrack& track,
+                                             const double timeSeconds) noexcept {
+    const auto& keys = track.rotationKeys;
+    if (keys.empty() || track.samples.empty()) return SampleTrack(track.samples, timeSeconds);
+    Pose pose = ToPose(track.samples.front().pose);
+    const auto upper = UpperKey(keys, timeSeconds);
+    if (upper == keys.begin()) pose.rotation = keys.front().rotation;
+    else if (upper == keys.end()) pose.rotation = keys.back().rotation;
+    else {
+        const auto& left = *(upper - 1);
+        const double span = upper->timeSeconds - left.timeSeconds;
+        const float alpha = span <= 0 ? 0.0F : static_cast<float>((timeSeconds - left.timeSeconds) / span);
+        pose.rotation = SlerpOrKeep(left.rotation, upper->rotation, alpha);
+    }
+    return pose;
 }
 
 bool SampleMorphWeightTrack(const Asset::AnimationAssetMorphTrack& track, const double timeSeconds,
@@ -382,12 +423,15 @@ bool StepSkeletalAnimationSequencer(AnimationSequencerComponent& player, const A
     player.blendElapsedSeconds = std::min(player.blendElapsedSeconds + deltaSeconds, 3600.0F);
 
     std::unordered_map<std::string_view, const Asset::AnimationAssetBoneTrack*> tracks;
-    tracks.reserve(clip.bones.size());
-    for (const Asset::AnimationAssetBoneTrack& track : clip.bones) {
-        if (!track.samples.empty()) {
-            tracks.emplace(track.bone, &track);
-        }
+    const bool ordered = AnimationTracksMatchSkeleton(clip, skeleton);
+    if (!ordered) {
+        tracks.reserve(clip.bones.size());
+        for (const auto& track : clip.bones)
+            if (!track.samples.empty()) tracks.emplace(track.bone, &track);
     }
+    const auto trackFor = [&](std::size_t index) {
+        return ordered ? &clip.bones[index] : FindTrackForBone(tracks, skeleton.bones[index].name);
+    };
     const bool returnToRest = !stillPlaying && player.onFinish == AnimationFinishAction::ReturnToStart;
     const Retarget::ConformedPlayback conformed = PlanConformedPlaybackFor(clip, skeleton);
     // Blend In eases from where the skeleton was: each step covers this step's share of what is
@@ -415,8 +459,8 @@ bool StepSkeletalAnimationSequencer(AnimationSequencerComponent& player, const A
         const SkeletonBone& bone = skeleton.bones[index];
         Pose target{bone.localPosition, bone.localRotation, bone.localScale};
         if (!returnToRest) {
-            if (const auto* track = FindTrackForBone(tracks, bone.name); track != nullptr) {
-                target = SampleTrack(track->samples, time);
+            if (const auto* track = trackFor(index); track != nullptr) {
+                target = SampleAnimationBoneTrack(*track, time);
                 target.position = conformed.Position(bone.name, target.position, bone.localPosition);
                 target.scale = conformed.Scale(target.scale, bone.localScale);
             }
@@ -465,11 +509,10 @@ bool StepSkeletalAnimationSequencer(AnimationSequencerComponent& player, const A
     player.rootMotionDelta = Math::Vector3{};
     if (mixer.rootMotion != AnimationRootMotionMode::Off && mixer.animatePosition) {
         if (const std::optional<std::size_t> rootIndex = ResolveRootMotionBone(skeleton, clip, mixer.rootMotionBone)) {
-            if (const Asset::AnimationAssetBoneTrack* const rootTrack = FindTrackForBone(tracks, skeleton.bones[*rootIndex].name)) {
-                const auto& samples = rootTrack->samples;
+            if (const Asset::AnimationAssetBoneTrack* const rootTrack = trackFor(*rootIndex)) {
                 const std::string& rootName = skeleton.bones[*rootIndex].name;
                 const auto at = [&](const double t) {
-                    return conformed.Position(rootName, SampleTrack(samples, t).position, Math::Vector3{});
+                    return conformed.Position(rootName, SampleAnimationBoneTrack(*rootTrack, t).position, Math::Vector3{});
                 };
                 const Math::Vector3 first = at(0.0);
                 if (!returnToRest) {
@@ -561,20 +604,23 @@ bool PoseSkeletonAtTime(const Asset::AnimationClipAsset& clip, const double time
     const Retarget::ConformedPlayback conformed = PlanConformedPlaybackFor(clip, skeleton);
 
     std::unordered_map<std::string_view, const Asset::AnimationAssetBoneTrack*> tracks;
-    tracks.reserve(clip.bones.size());
-    for (const Asset::AnimationAssetBoneTrack& track : clip.bones) {
-        if (!track.samples.empty()) {
-            tracks.emplace(track.bone, &track);
-        }
+    const bool ordered = AnimationTracksMatchSkeleton(clip, skeleton);
+    if (!ordered) {
+        tracks.reserve(clip.bones.size());
+        for (const auto& track : clip.bones)
+            if (!track.samples.empty()) tracks.emplace(track.bone, &track);
     }
+    const auto trackFor = [&](std::size_t index) {
+        return ordered ? &clip.bones[index] : FindTrackForBone(tracks, skeleton.bones[index].name);
+    };
 
     std::vector<SkeletonBonePose> pose(skeleton.bones.size());
     for (std::size_t index = 0U; index < skeleton.bones.size(); ++index) {
         const SkeletonBone& bone = skeleton.bones[index];
         SkeletonBonePose& out = pose[index];
         out = SkeletonBonePose{bone.localPosition, bone.localRotation, bone.localScale};
-        if (const auto* track = FindTrackForBone(tracks, bone.name); track != nullptr) {
-            const Pose sampled = SampleTrack(track->samples, time);
+        if (const auto* track = trackFor(index); track != nullptr) {
+            const Pose sampled = SampleAnimationBoneTrack(*track, time);
             if (mixer.animatePosition) {
                 out.position = conformed.Position(bone.name, sampled.position, bone.localPosition);
             }
@@ -589,9 +635,8 @@ bool PoseSkeletonAtTime(const Asset::AnimationClipAsset& clip, const double time
     }
     if (mixer.rootMotion != AnimationRootMotionMode::Off && mixer.animatePosition) {
         if (const std::optional<std::size_t> rootIndex = ResolveRootMotionBone(skeleton, clip, mixer.rootMotionBone)) {
-            const std::string& rootName = skeleton.bones[*rootIndex].name;
-            if (const auto* track = FindTrackForBone(tracks, rootName); track != nullptr && !track->samples.empty()) {
-                const Math::Vector3 first = conformed.Position(track->bone, SampleTrack(track->samples, 0.0).position, Math::Vector3{});
+            if (const auto* track = trackFor(*rootIndex); track != nullptr && !track->samples.empty()) {
+                const Math::Vector3 first = conformed.Position(track->bone, SampleAnimationBoneTrack(*track, 0.0).position, Math::Vector3{});
                 static_cast<void>(first);
                 pose[*rootIndex].position.x = skeleton.bones[*rootIndex].localPosition.x;
                 pose[*rootIndex].position.z = skeleton.bones[*rootIndex].localPosition.z;

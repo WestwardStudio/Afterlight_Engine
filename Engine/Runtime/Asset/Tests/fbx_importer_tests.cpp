@@ -6,6 +6,9 @@
 // resolve ONLY to textures somebody actually imported, and GUIDs that survive a re-import.
 
 #include "asset_importer.h"
+#include "asset_import_queue.h"
+#include "derived_artifact_cache.h"
+#include "model_animations.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -318,6 +321,87 @@ TEST_F(FbxImporterTest, FbxImportLeavesUnresolvedTextureEmptyWithDiagnostic) {
     for (const AssetRecord& record : database.GetRegisteredAssets()) {
         EXPECT_NE(ExpectedAssetKindForPath(record.path), AssetKind::Texture);
     }
+}
+
+TEST_F(FbxImporterTest, CollisionDoesNotPublishDependenciesOrOverwriteAuthoredFiles) {
+    const auto source = Scratch("crate.fbx");
+    const auto destination = Scratch("crate.amodel");
+    WriteFixture(source, MakeFbx(std::string(kFloorGeometry) + std::string(kTwoMaterials), kFloorConnections));
+    const auto keep = Scratch("crate.Blue.astd");
+    WriteFixture(keep, "user file");
+    ASSERT_EQ(importer.Import(source, destination, database), kInvalidAssetGuid);
+    EXPECT_TRUE(database.GetRegisteredAssets().empty());
+    EXPECT_EQ(std::filesystem::file_size(keep), 9U);
+    EXPECT_FALSE(std::filesystem::exists(Scratch("crate.Red_Paint.astd")));
+    EXPECT_FALSE(std::filesystem::exists(destination));
+    EXPECT_TRUE(std::filesystem::exists(source));
+}
+
+TEST_F(FbxImporterTest, QueuePublishesMeshRigAndTakeTogetherAndReusesThem) {
+    const auto source = std::filesystem::absolute(Scratch("hero.fbx"));
+    const auto destination = std::filesystem::absolute(Scratch("hero.amodel"));
+    const std::string stack = R"(    AnimationStack: 5000, "AnimStack::Walk", "" {
+        Properties70:  {
+            P: "LocalStart", "KTime", "Time", "",0
+            P: "LocalStop", "KTime", "Time", "",46186158000
+        }
+    }
+    AnimationLayer: 5100, "AnimLayer::Base", "" {
+    }
+)";
+    WriteFixture(source, MakeFbx(std::string(kFloorGeometry) + std::string(kSkinnedFloor) + stack,
+        std::string(kSkinnedFloorConnections) + "\tC: \"OO\",5100,5000\n"));
+    DerivedArtifactCache cache{Scratch("cache")};
+    AssetImportQueue queue{importer, database, cache};
+    AssetImportRequest request;
+    request.sourcePath = source;
+    request.destinationPath = destination;
+    request.settings = std::make_shared<ModelImportSettings>();
+    ASSERT_TRUE(queue.Enqueue(request));
+    ASSERT_TRUE(queue.Tick());
+    const auto takes = ListModelAnimations(destination);
+    ASSERT_EQ(takes.size(), 1U);
+    ASSERT_EQ(takes.front().name, "hero");
+    const auto id = database.FindRegisteredGuid(MakeEmbeddedClipPath(destination, "hero"));
+    ASSERT_NE(id, kInvalidAssetGuid);
+    AnimationClipAsset clip;
+    ASSERT_TRUE(LoadAnimationClipForPlayback(database.Resolve(id), clip));
+    EXPECT_TRUE(clip.IsSkeletal());
+    EXPECT_DOUBLE_EQ(clip.durationSeconds, 1.0);
+    EXPECT_FALSE(std::filesystem::exists(Scratch("hero.arig")));
+    ASSERT_TRUE(queue.Enqueue(request));
+    ASSERT_TRUE(queue.Tick());
+    EXPECT_TRUE(queue.GetJobs().back().cacheHit);
+    EXPECT_EQ(database.FindRegisteredGuid(MakeEmbeddedClipPath(destination, "hero")), id);
+}
+
+TEST_F(FbxImporterTest, QueueRepairsMissingMaterialWithoutChangingGuid) {
+    const auto source = std::filesystem::absolute(Scratch("crate.fbx"));
+    const auto destination = std::filesystem::absolute(Scratch("crate.amodel"));
+    WriteFixture(source, MakeFbx(std::string(kFloorGeometry) + std::string(kTwoMaterials), kFloorConnections));
+    DerivedArtifactCache cache{Scratch("cache")};
+    AssetImportQueue queue{importer, database, cache};
+    AssetImportRequest request;
+    request.sourcePath = source;
+    request.destinationPath = destination;
+    request.settings = std::make_shared<ModelImportSettings>();
+    ASSERT_TRUE(queue.Enqueue(request));
+    ASSERT_TRUE(queue.Tick());
+    ASSERT_EQ(queue.GetJobs().back().state, AssetImportJobState::Succeeded);
+    MeshAsset first;
+    ASSERT_TRUE(LoadMeshAsset(destination, first));
+    ASSERT_FALSE(first.materialGuids.empty());
+    const auto missing = database.Resolve(first.materialGuids.front());
+    ASSERT_TRUE(std::filesystem::remove(missing));
+    ASSERT_TRUE(queue.Enqueue(request));
+    ASSERT_TRUE(queue.Tick());
+    EXPECT_FALSE(queue.GetJobs().back().cacheHit);
+    EXPECT_EQ(queue.GetJobs().back().state, AssetImportJobState::Succeeded);
+    MeshAsset restored;
+    ASSERT_TRUE(LoadMeshAsset(destination, restored));
+    EXPECT_EQ(restored.materialGuids, first.materialGuids);
+    MaterialAsset material;
+    EXPECT_TRUE(LoadMaterialAsset(missing, material));
 }
 
 TEST_F(FbxImporterTest, FbxImportIsIdempotentAcrossReimport) {
