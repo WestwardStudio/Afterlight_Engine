@@ -133,6 +133,7 @@ private:
     void RefreshReplayTimeline();
     void SeekReplayTimeline(float fraction);
     void RememberReplayDecision(std::uint64_t ordinal, double seconds);
+    void FinishReplayCapture();
     void ShowReplayPanel(bool show);
     void SelectClip(int row);
     void PreviewSelection();
@@ -229,7 +230,11 @@ private:
         double seconds = 0.0;
         std::shared_ptr<const PoseSearchTraceFrame> decision;
     };
-    std::deque<ReplayDecision> m_replayDecisions;
+    // Full Replay always uses one completed take. Incoming render callbacks
+    // write only the explicitly armed staging ring, not what is being scrubbed.
+    std::deque<ReplayDecision> m_replayDecisions, m_recordingReplayDecisions;
+    std::optional<LivePoseTraceSource> m_replayRecordedSource, m_replayRecordingSource;
+    bool m_replayCaptureStarted = false;
     bool m_replayVisible = false, m_replaySettingSlider = false, m_replayUnavailable = false;
     bool m_replayPlaying = false;
     double m_replayPlaybackStart = 0.0;

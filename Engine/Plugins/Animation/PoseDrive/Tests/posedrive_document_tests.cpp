@@ -12,6 +12,7 @@
 #include "posedrive_database_builder.h"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -429,6 +430,89 @@ TEST_F(PoseDatabaseDocumentTest, BulkTagEditsPreserveMixedTagsAndUndoAsOneOperat
     ASSERT_TRUE(reopened.Open(assetPath).IsOk());
     EXPECT_EQ(reopened.Clips()[0].tags, (std::vector<std::string>{"turn"}));
     EXPECT_EQ(reopened.Clips()[1].tags, (std::vector<std::string>{"turn"}));
+}
+
+TEST_F(PoseDatabaseDocumentTest, BulkRuleEditsOnDenseLibraryAreAtomicAndUndoTogether) {
+    Asset::AnimationLibraryAsset library;
+    library.libraryId = "DenseBank";
+    constexpr std::size_t count = 1800U;
+    for (std::size_t i = 0; i < count; ++i) {
+        const AssetGuid guid{10000U + i};
+        library.entries.push_back({guid, "Motion_" + std::to_string(i)});
+    }
+    ASSERT_TRUE(Asset::SaveAnimationLibraryAsset(library, libraryPath));
+    auto io = Resolver();
+    io.deferClipInspection = true; // same lazy metadata path as the real Database Editor
+    PoseDatabaseDocument document(io);
+    ASSERT_TRUE(document.Open(assetPath).IsOk());
+    ASSERT_TRUE(document.SetAnimationLibrary(kLibrary, libraryPath).IsOk());
+    ASSERT_EQ(document.Clips().size(), count);
+    ASSERT_TRUE(document.SetClipTags(10000U, {"idle"}));
+    ASSERT_TRUE(document.SetClipRequirements(10000U, {"motion.speed=0..1"}));
+    ASSERT_TRUE(document.SetClipEnabled(10001U, false));
+    ASSERT_TRUE(document.Save().IsOk());
+
+    std::vector<ClipRuleEdit> edits;
+    edits.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        ClipRuleEdit edit;
+        edit.clip = 10000U + i;
+        edit.looping = true;
+        if (i == 2U) {
+            edit.enabled = false;
+            edit.mirrored = true;
+            edit.timeWarps = std::vector<float>{0.5F};
+            edit.requirements = std::vector<std::string>{"motion.phase=4"};
+        }
+        edits.push_back(std::move(edit));
+    }
+    auto invalid = edits;
+    invalid.back().clip = 99999999U;
+    EXPECT_FALSE(document.ApplyClipRuleEdits(invalid));
+    invalid = edits;
+    invalid.back().clip = invalid.front().clip;
+    EXPECT_FALSE(document.ApplyClipRuleEdits(invalid));
+    invalid = edits;
+    invalid.back().requirements = std::vector<std::string>{"not a valid requirement"};
+    EXPECT_FALSE(document.ApplyClipRuleEdits(invalid));
+    invalid = edits;
+    invalid.back().timeWarps = std::vector<float>{0.0F};
+    EXPECT_FALSE(document.ApplyClipRuleEdits(invalid));
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_FALSE(document.Clips().front().looping);
+    ASSERT_TRUE(document.ApplyClipRuleEdits(edits));
+    const auto generation = document.ClipGeneration();
+    EXPECT_TRUE(document.IsDirty());
+    EXPECT_EQ(std::ranges::count_if(document.Clips(), [](const DocumentClip& clip) { return clip.looping; }), count);
+    EXPECT_EQ(document.Clips().front().tags, (std::vector<std::string>{"idle"}));
+    EXPECT_EQ(document.Clips().front().requirements, (std::vector<std::string>{"motion.speed=0..1"}));
+    EXPECT_FALSE(document.Clips()[1].enabled);
+    EXPECT_FALSE(document.Clips()[2].enabled);
+    EXPECT_TRUE(document.Clips()[2].mirrored);
+    EXPECT_EQ(document.Clips()[2].timeWarps, (std::vector<float>{0.5F}));
+    EXPECT_TRUE(document.Clips()[3].enabled);
+    EXPECT_TRUE(document.Clips()[3].requirements.empty());
+    EXPECT_TRUE(document.Clips()[3].metadataPending);
+    // A valid no-op must not create another undo step.
+    ASSERT_TRUE(document.ApplyClipRuleEdits(edits));
+    EXPECT_EQ(document.ClipGeneration(), generation);
+    ASSERT_TRUE(document.Undo());
+    EXPECT_FALSE(document.IsDirty());
+    EXPECT_FALSE(document.Clips().front().looping);
+    EXPECT_FALSE(document.Clips()[1].enabled);
+    EXPECT_TRUE(document.Clips()[2].enabled);
+    EXPECT_FALSE(document.Clips()[2].mirrored);
+    EXPECT_TRUE(document.Clips()[2].timeWarps.empty());
+    ASSERT_TRUE(document.Redo());
+    EXPECT_TRUE(document.Clips().back().looping);
+    EXPECT_EQ(document.Clips()[2].requirements, (std::vector<std::string>{"motion.phase=4"}));
+    ASSERT_TRUE(document.Save().IsOk());
+    PoseDatabaseDocument reopened(io);
+    ASSERT_TRUE(reopened.Open(assetPath).IsOk());
+    EXPECT_TRUE(reopened.Clips().back().looping);
+    EXPECT_TRUE(reopened.Clips()[2].mirrored);
+    EXPECT_EQ(reopened.Clips().front().tags, (std::vector<std::string>{"idle"}));
+    EXPECT_EQ(reopened.Clips().front().requirements, (std::vector<std::string>{"motion.speed=0..1"}));
 }
 
 TEST_F(PoseDatabaseDocumentTest, AnUnreadableLibraryChangesNothing) {

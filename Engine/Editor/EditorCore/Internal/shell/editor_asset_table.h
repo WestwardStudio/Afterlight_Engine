@@ -85,15 +85,12 @@ private:
                                                                     std::shared_ptr<prism::Widget> extra);
 
     std::filesystem::path m_contentRoot;
-    std::uint64_t m_iconGenerationShown = 0U;
-    std::uint64_t m_textureRevisionShown = 0U;
-    std::chrono::steady_clock::time_point m_iconGenerationAt{};
     void RebuildFolders();
     void RebuildFavorites();
     void RebuildItems();
     void BuildTiles(const std::shared_ptr<const Asset::ProjectFileCatalogue>& catalogue);
     void BuildTable(const Asset::ProjectFileSnapshot& snapshot, bool recent);
-    void BuildColumns(const Asset::ProjectFileSnapshot& snapshot);
+    void BuildColumns(const std::shared_ptr<const Asset::ProjectFileCatalogue>& catalogue);
     void BuildBoard(const Asset::ProjectFileSnapshot& snapshot);
     void UpdatePick(const Asset::ProjectFileSnapshot& snapshot);
     [[nodiscard]] SplitMode EffectiveSplitMode(SplitMode mode) const;
@@ -202,7 +199,9 @@ private:
     std::filesystem::path m_scrollFolder;
     std::string m_scrollFilter, m_scrollShelf;
     std::vector<std::pair<std::string, std::weak_ptr<Tile>>> m_tileWidgets; // shown tiles, by path
+    std::size_t m_previewCursor = 0; // incremental thumbnail work in regular update
     std::vector<std::size_t> m_shown;      // snapshot entry indices, in the order shown
+    std::vector<ItemType> m_shownTypes;    // classified once per structural change
     std::vector<ContentItemFacts> m_facts; // per shown item (Details / Recent / Board)
     bool m_syncingFolders = false;
 };

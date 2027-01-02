@@ -4,6 +4,8 @@
 #include <limits>
 #include "../Internal/BlueprintNodeIcons.h"
 #include "../Internal/GpuDamage.h"
+#include "../Internal/menu_row_offsets.h"
+#include "../Internal/menu_text_measure.h"
 #include <prism/Application.h>
 #include <prism/Commands.h>
 #include <prism/Containers.h>
@@ -5884,6 +5886,88 @@ static void testGhostTouchAndSmoothSplitterResize(Application& app, TestPlatform
   app.hostResize(600, 400);
 }
 
+static void testLargeAssetPickerMenus(Application& app) {
+  SECTION("large_asset_picker_menus");
+  app.closeAllPopups();
+  app.hostResize(800, 600);
+  app.setRoot(make<Spacer>());
+  app.tick();
+
+  detail::MenuTextMeasure text(*theme().ui);
+  for (const std::string name : {"Animations/Walk_Left_001", "Skeletal Mesh 123",
+                                 "アニメーション", "Clip_é_01", "Walk ★"}) {
+    CHECK(text.width(name) == theme().ui->width(name));
+  }
+
+  // Mixed regular/header/separator row heights, not only uniform lists.
+  detail::MenuRowOffsets rows;
+  rows.rebuild(36000, [](std::size_t i) { return i % 100 == 0 ? 7.f : 26.f; });
+  CHECK(rows.rowAt(-1.f) == -1);
+  CHECK(rows.rowAt(rows.total()) == -1);
+  CHECK(rows.rowAt(rows.top(0)) == 0);
+  CHECK(rows.rowAt(rows.top(12345)) == 12345);
+  CHECK(rows.rowAt(rows.top(35999) + 2.f) == 35999);
+  const auto range = rows.visible(rows.top(35000), rows.top(35000) + 400.f);
+  CHECK(range.first <= 35000 && range.second - range.first < 25);
+
+  int chosen = -1;
+  auto makeItems = [&] {
+    std::vector<MenuItem> items;
+    items.reserve(36400);
+    for (int i = 0; i < 36000; ++i) {
+      if (i % 100 == 0) items.push_back(MenuItem::Sep());
+      items.push_back(MenuItem::Item("Animations/Walk_" + std::to_string(i), [&, i] { chosen = i; }));
+    }
+    return items;
+  };
+  showMenu(makeItems(), {12, 12, 80, 20}, PopupPlacement::Below);
+  app.tick();
+  if (auto* popup = app.topPopup()) {
+    const auto center = popup->rect().center();
+    app.hostMouseWheel(center, {0, -100000.f});
+    app.tick();
+    app.renderToDrawList();
+    // Last row viewport coordinates must resolve to the actual last item,
+    // including every intervening separator and the clamped scroll offset.
+    const Vec2 last{popup->rect().x + 40.f, popup->rect().bottom() - 12.f};
+    app.hostMouseButton(last, MouseButton::Left, true);
+    app.hostMouseButton(last, MouseButton::Left, false);
+    app.tick();
+    CHECK(chosen == 35999);
+  } else CHECK(false);
+
+  chosen = -1;
+  showSearchMenu(makeItems(), {12, 12, 80, 20}, PopupPlacement::Below, "Search reference animations");
+  app.tick();
+  if (auto* popup = app.topPopup()) {
+    const auto center = popup->rect().center();
+    app.hostMouseWheel(center, {0, -100000.f});
+    app.tick();
+    app.renderToDrawList();
+    const Vec2 last{popup->rect().x + 40.f, popup->rect().bottom() - 12.f};
+    app.hostMouseButton(last, MouseButton::Left, true);
+    app.hostMouseButton(last, MouseButton::Left, false);
+    app.tick();
+    CHECK(chosen == 35999);
+  } else CHECK(false);
+
+  chosen = -1;
+  showSearchMenu(makeItems(), {12, 12, 80, 20}, PopupPlacement::Below, "Search reference animations");
+  app.tick();
+  if (auto* popup = app.topPopup()) {
+    const Vec2 search{popup->rect().x + 80.f, popup->rect().y + 18.f};
+    app.hostMouseButton(search, MouseButton::Left, true);
+    app.hostMouseButton(search, MouseButton::Left, false);
+    app.hostText("Walk_35999");
+    app.tick();
+    app.hostKey(Key::Enter, 0);
+    app.tick();
+    CHECK(chosen == 35999);
+  } else CHECK(false);
+  app.closeAllPopups();
+  app.hostResize(600, 400);
+}
+
 static void testSubmenuReverseCloseAndSequencerToolbarClamp(Application& app) {
   SECTION("submenu_reverse_close_and_toolbar_clamp");
   // 1. Submenu close-order lifetime safety: opening a MenuPopup with a submenu and calling
@@ -6056,6 +6140,7 @@ int main(int argc, char** argv) {
   testGoldenImages(app, assets);
   testFuzzLoaders(app, assets);
   testSubmenuReverseCloseAndSequencerToolbarClamp(app);
+  testLargeAssetPickerMenus(app);
   {
     SECTION("resizable_dialog_clickability_and_splitter_sizes");
     bool upgradeClicked = false;

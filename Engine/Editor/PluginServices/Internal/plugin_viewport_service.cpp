@@ -52,7 +52,7 @@ struct ReplayRec final {
     ReplayBuffer<RecordedPose> buffer;
     AeViewportReplayRecorded callback = nullptr;
     void* user = nullptr;
-    std::uint64_t displayed = 0U, applied = 0U;
+    std::uint64_t displayed = 0U, applied = 0U, playSession = 0U;
     std::array<float, 3> followOffset{};
     double originTime = 0.0;
     Math::Vector3 origin{};
@@ -66,7 +66,8 @@ struct ViewRec final {
     std::vector<Editor::Editor::ViewportBone> bones;
     std::vector<Editor::Editor::ViewportPreviewLine> lines;
     Alive alive;
-    std::unique_ptr<ReplayRec> replay;
+    std::unique_ptr<ReplayRec> replay; // last completed, immutable take
+    std::unique_ptr<ReplayRec> recordingReplay; // explicitly armed take, not visible in Full Replay
 };
 
 std::vector<std::shared_ptr<ViewRec>>& Views() {
@@ -179,15 +180,32 @@ void Stop(ReplayRec& replay) noexcept {
     replay.user = nullptr;
 }
 
+// Do not discard the last good replay when a new take is armed, fails, or
+// records no frames. Only a completed nonempty capture replaces it.
+void FinishRecording(ViewRec& view, Editor::Editor& editor) {
+    auto recording = std::move(view.recordingReplay);
+    if (!recording) return;
+    Stop(*recording);
+    if (recording->buffer.Newest() == 0U) return;
+    editor.EndStudioPreview(view.session);
+    view.lines.clear();
+    view.replay = std::move(recording);
+}
+
+void FinishEndedSession(ViewRec& view, Editor::Editor& editor) {
+    if (view.recordingReplay && (editor.GetPlayModeState() == Editor::EditorPlayModeState::Edit ||
+        view.recordingReplay->playSession != editor.GetPlaySessionGeneration()))
+        FinishRecording(view, editor);
+}
+
 AeResult StartReplay(const AeHost* host, const AeWidget handle, const std::uint32_t index,
                      const std::uint32_t generation, const AeViewportReplayRecorded callback, void* user) {
     const auto view = ViewOf(host, handle);
     auto* editor = BoundEditor();
     if (!view || !editor || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
+    FinishEndedSession(*view, *editor);
     if (editor->GetPlayModeState() != Editor::EditorPlayModeState::Playing) return AE_ERR_FAILED;
-    if (view->replay && view->replay->recording) return AE_ERR_BUSY;
-    editor->EndStudioPreview(view->session);
-    view->replay.reset();
+    if (view->recordingReplay) return AE_ERR_BUSY;
     auto& live = editor->GetActiveServices();
     auto& em = live.GetEntityManager();
     const Scene::Entity owner{index, generation};
@@ -200,6 +218,7 @@ AeResult StartReplay(const AeHost* host, const AeWidget handle, const std::uint3
     replay->graphOwner = owner;
     replay->root = root;
     replay->source = &live;
+    replay->playSession = editor->GetPlaySessionGeneration();
     replay->callback = callback;
     replay->user = user;
     auto& graph = live.GetSceneGraph();
@@ -233,21 +252,26 @@ AeResult StartReplay(const AeHost* host, const AeWidget handle, const std::uint3
         queue.insert(queue.end(), children.begin(), children.end());
     }
     if (replay->skeleton == Scene::kInvalidEntity) return AE_ERR_NOT_FOUND;
-    view->replay = std::move(replay);
+    view->recordingReplay = std::move(replay);
     return AE_OK;
 }
 
 AeResult StopReplay(const AeHost* host, const AeWidget handle) {
     const auto view = ViewOf(host, handle);
-    if (!view || !view->replay || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
-    Stop(*view->replay);
+    auto* editor = BoundEditor();
+    if (!view || !editor || view->alive != PluginAlive(host) ||
+        (!view->recordingReplay && !view->replay)) return AE_ERR_NOT_FOUND;
+    FinishRecording(*view, *editor);
     return AE_OK;
 }
 
 AeResult ShowReplay(const AeHost* host, const AeWidget handle, const std::uint64_t ordinal, AeViewportReplayInfo* out) {
     const auto view = ViewOf(host, handle);
-    if (!view || !view->replay || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
+    auto* editor = BoundEditor();
+    if (!view || !editor || view->alive != PluginAlive(host)) return AE_ERR_NOT_FOUND;
     if (!out) return AE_ERR_INVALID_ARGUMENT;
+    FinishEndedSession(*view, *editor);
+    if (!view->replay) return AE_ERR_NOT_FOUND; // never expose a live, unfinished ring
     auto& replay = *view->replay;
     const auto* pose = replay.buffer.Find(ordinal, replay.displayed);
     replay.followOffset = pose ? std::array{pose->world.worldPosition.x - replay.origin.x,
@@ -388,7 +412,7 @@ std::vector<Editor::Editor::ViewportPreviewLine> ReplayTrajectories(
 }
 
 const AeViewportService kTable{
-    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 4U},
+    {static_cast<std::uint32_t>(sizeof(AeViewportService)), 5U},
     &CreateView,
     &SetBones,
     &Frame,
@@ -410,13 +434,22 @@ void CapturePluginReplayFrame(Editor::Editor& editor, const std::uint64_t render
     auto& em = live.GetEntityManager();
     bool resolvedLateTransforms = false;
     for (const auto& view : Views()) {
-        auto* replay = view->replay.get();
-        if (!replay || !replay->recording) continue;
-        if (view->widget.expired() || !view->alive->load() ||
-            editor.GetPlayModeState() != Editor::EditorPlayModeState::Playing || replay->source != &live ||
+        if (!view->recordingReplay) continue;
+        if (view->widget.expired() || !view->alive->load()) {
+            view->recordingReplay.reset();
+            continue;
+        }
+        FinishEndedSession(*view, editor);
+        auto* replay = view->recordingReplay.get();
+        // Pause is part of the same Level Play session, not a completed take.
+        if (!replay || !replay->recording || editor.GetPlayModeState() != Editor::EditorPlayModeState::Playing) continue;
+        if (replay->source != &live ||
             !em.IsAlive(replay->graphOwner) || !em.IsAlive(replay->skeleton) ||
             !em.HasComponent<Scene::WorldTransformComponent>(replay->skeleton) ||
             !em.HasComponent<Scene::Skeleton3DComponent>(replay->skeleton)) {
+            // Freeze this staged take if the rig/source vanishes. Publish it
+            // when its caller stops, or at the Level session boundary, so
+            // the paired decision trace cannot be replaced out of sync.
             Stop(*replay);
             continue;
         }

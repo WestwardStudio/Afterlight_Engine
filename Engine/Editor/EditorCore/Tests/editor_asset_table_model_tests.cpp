@@ -71,6 +71,22 @@ TEST(AssetTableModelTest, ReplacingFilteredOrderRestartsFromFirstVisibleRow) {
     EXPECT_EQ(shown.front(), "Sea/Models/Characters/Diver.aentity");
 }
 
+TEST(AssetTableModelTest, FileFactsOnlyWhenDisplayedOrUsedToSort) {
+    for (const auto mode : {AssetTableMode::Tiles, AssetTableMode::Columns, AssetTableMode::Board}) {
+        EXPECT_FALSE(ContentViewNeedsFileFacts(mode, ContentSortKey::Name));
+        EXPECT_FALSE(ContentViewNeedsFileFacts(mode, ContentSortKey::Folder));
+        EXPECT_FALSE(ContentViewNeedsFileFacts(mode, ContentSortKey::Type));
+        EXPECT_TRUE(ContentViewNeedsFileFacts(mode, ContentSortKey::Size));
+        EXPECT_TRUE(ContentViewNeedsFileFacts(mode, ContentSortKey::Modified));
+    }
+    for (const auto mode : {AssetTableMode::Details, AssetTableMode::Recent}) {
+        for (const auto sort : {ContentSortKey::Name, ContentSortKey::Folder, ContentSortKey::Type,
+                                ContentSortKey::Size, ContentSortKey::Modified}) {
+            EXPECT_TRUE(ContentViewNeedsFileFacts(mode, sort));
+        }
+    }
+}
+
 TEST(AssetTableModelTest, AFolderListsItsChildrenFoldersFirstThenByNameIgnoringCase) {
     const auto entries = Project();
     EXPECT_EQ(Names(entries, ListContentFolder(entries, "Sea", "")),
@@ -334,6 +350,31 @@ TEST(AssetTableModelTest, BoardLanesGroupFilesByKind) {
 }
 
 const std::vector<std::string> kShown{"a.aeanim", "b.aeanim", "c.aeanim", "d.aeanim", "e.aeanim"};
+
+TEST(ContentSelectionTest, DenseRangeRemainsOrderedAndSupportsIndexedMembership) {
+    std::vector<std::string> shown;
+    for (int i = 0; i < 36000; ++i) shown.push_back("Characters/Locomotion/Walk_" + std::to_string(i) + ".acast");
+    ContentSelection selection;
+    selection.Click(shown, shown.front(), false, false);
+    auto revision = selection.Revision();
+    selection.Click(shown, shown.back(), false, true);
+    EXPECT_LT(revision, selection.Revision());
+    ASSERT_EQ(selection.Items(), shown);
+    for (const auto& path : shown) ASSERT_TRUE(selection.Contains(path));
+    revision = selection.Revision();
+    EXPECT_FALSE(selection.Contains("missing.acast"));
+    EXPECT_EQ(selection.Revision(), revision);
+    selection.Click(shown, shown[18000], true, false);
+    EXPECT_FALSE(selection.Contains(shown[18000]));
+    EXPECT_EQ(selection.Items().size(), 35999U);
+    selection.KeepOnly(std::span<const std::string>(shown).subspan(17999, 3));
+    EXPECT_EQ(selection.Items(), (std::vector<std::string>{shown[17999], shown[18001]}));
+    EXPECT_FALSE(selection.Contains(shown.front()));
+    EXPECT_TRUE(selection.Contains(shown[17999]));
+    selection.Clear();
+    EXPECT_FALSE(selection.Contains(shown[17999]));
+    EXPECT_TRUE(selection.IsEmpty());
+}
 
 TEST(ContentSelectionTest, APlainClickPicksOnlyThatItem) {
     ContentSelection selection;

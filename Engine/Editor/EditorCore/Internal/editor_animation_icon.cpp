@@ -19,6 +19,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -353,10 +354,11 @@ void WriteCache(const std::filesystem::path& file, const Editor::AnimationIcon& 
 /// on the shared worker pool.
 struct AnimationIconWorker final {
     std::unordered_map<std::string, EditorLoadRequestId> requests;
-    int batchPriority = 20;
+    // Icon work must not outrank import, indexing, entity or animation graph loads.
+    int batchPriority = 5;
 
     void BeginBatch() noexcept {
-        if (batchPriority < 1000000) {
+        if (batchPriority < 9) {
             ++batchPriority;
         }
     }
@@ -390,36 +392,32 @@ void Editor::TouchAnimationIconLru(const std::string& key) {
 }
 
 const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::path& absolutePath) {
-    std::error_code error;
-    const std::filesystem::file_time_type written =
-        std::filesystem::last_write_time(StoredIn(absolutePath), error);
-    if (error) {
-        return nullptr;
+    const std::string key = Utf8GenericKey(absolutePath);
+    const auto now = std::chrono::steady_clock::now();
+    const std::uint64_t generation = m_services->GetProjectFileIndex().GetRefreshGeneration();
+    auto found = m_animationIcons.find(key);
+    if (found != m_animationIcons.end()) {
+        TouchAnimationIconLru(key);
+        if (found->second.checkedGeneration == generation &&
+            now - found->second.checkedAt < std::chrono::seconds(5)) {
+            return found->second.sharedPixels ? &found->second : nullptr;
+        }
     }
     if (!m_animationIconWorker) {
         m_animationIconWorker = std::make_shared<AnimationIconWorker>();
     }
-    if (m_animationIconCacheDir.empty()) {
+
+    // A rapidly scrolling folder may touch thousands of distinct clips. Never
+    // build an equally large worker queue: the next visible tiles can retry
+    // when the bounded number of pending jobs finish.
+    if (!m_animationIconWorker->requests.contains(key) &&
+        m_animationIconWorker->requests.size() < kMaxPendingAnimationIcons) {
         m_animationIconCacheDir =
             m_services->GetProjectFileIndex().GetContentRoot().parent_path() /
             ".aecache" / "animicons";
-    }
-
-    const std::string key = Utf8GenericKey(absolutePath);
-    const auto found = m_animationIcons.find(key);
-    if (found != m_animationIcons.end() && found->second.written == written) {
-        TouchAnimationIconLru(key);
-        const auto refreshed = m_animationIcons.find(key);
-        return refreshed != m_animationIcons.end() && refreshed->second.sharedPixels
-                   ? &refreshed->second
-                   : nullptr;
-    }
-
-    // A pending request is shared by every visible tile that asks for this clip. A changed file
-    // is allowed to finish its existing request; its completion is discarded by the timestamp
-    // check below, and the next draw queues the new revision.
-    if (!m_animationIconWorker->requests.contains(key)) {
-        const std::filesystem::path cacheFile = CacheFile(m_animationIconCacheDir, key);
+        const auto cacheFile = CacheFile(m_animationIconCacheDir, key);
+        const auto previous = found == m_animationIcons.end()
+            ? std::optional<AnimationIcon>{} : std::optional<AnimationIcon>{found->second};
         const auto payload = std::make_shared<AnimationIcon>();
         const auto requestId = std::make_shared<EditorLoadRequestId>(0U);
         const std::filesystem::path sourcePath = absolutePath;
@@ -428,56 +426,55 @@ const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::pat
         const EditorLoadRequestId submitted = m_loadingManager->Submit(
             m_thumbnailLoadingSession,
             priority,
-            [sourcePath, written, cacheFile, payload](
+            [sourcePath, previous, generation, cacheFile, payload](
                 const EditorLoadCancellation& cancellation,
                 const EditorLoadProgressReporter& progress) {
-                if (cancellation.IsCancellationRequested()) {
-                    return;
+                if (cancellation.IsCancellationRequested()) return;
+                std::error_code error;
+                const auto written = std::filesystem::last_write_time(StoredIn(sourcePath), error);
+                if (!error) {
+                    if (previous && previous->sourceExists && previous->written == written) {
+                        *payload = *previous;
+                    } else {
+                        progress.Report(EditorLoadStage::Reading, 0.15F, "Reading animation icon cache");
+                        if (!ReadCache(cacheFile, written, *payload)) {
+                            if (cancellation.IsCancellationRequested()) return;
+                            progress.Report(EditorLoadStage::Decoding, 0.4F, "Decoding animation clip");
+                            *payload = MakeIcon(sourcePath, written);
+                            if (cancellation.IsCancellationRequested()) return;
+                            if (payload->sharedPixels) {
+                                progress.Report(EditorLoadStage::Processing, 0.85F, "Drawing animation icon");
+                                WriteCache(cacheFile, *payload);
+                            }
+                        }
+                        // The source may have changed during an expensive decode.
+                        const auto current = std::filesystem::last_write_time(StoredIn(sourcePath), error);
+                        if (error || current != written) return; // retry with a fresh timestamp
+                    }
+                    payload->sourceExists = true;
                 }
-                progress.Report(EditorLoadStage::Reading, 0.15F, "Reading animation icon cache");
-                if (!ReadCache(cacheFile, written, *payload)) {
-                    if (cancellation.IsCancellationRequested()) {
-                        return;
-                    }
-                    progress.Report(EditorLoadStage::Decoding, 0.4F, "Decoding animation clip");
-                    *payload = MakeIcon(sourcePath, written);
-                    if (cancellation.IsCancellationRequested()) {
-                        return;
-                    }
-                    if (payload->sharedPixels) {
-                        progress.Report(EditorLoadStage::Processing, 0.85F, "Drawing animation icon");
-                        WriteCache(cacheFile, *payload);
-                    }
-                }
+                payload->checkedGeneration = generation;
+                payload->checkedAt = std::chrono::steady_clock::now();
                 if (!cancellation.IsCancellationRequested()) {
                     progress.Report(EditorLoadStage::Finalizing, 1.0F, "Animation icon ready");
                 }
             },
-            [this, key, sourcePath, written, payload, requestId](const EditorLoadResult& result) {
-                if (m_animationIconWorker) {
-                    const auto pending = m_animationIconWorker->requests.find(key);
-                    if (pending != m_animationIconWorker->requests.end() &&
-                        pending->second == *requestId) {
-                        m_animationIconWorker->requests.erase(pending);
-                    }
-                }
-                if (!result.succeeded) {
-                    return;
-                }
-
-                std::error_code timestampError;
-                const std::filesystem::file_time_type current =
-                    std::filesystem::last_write_time(StoredIn(sourcePath), timestampError);
-                if (timestampError || current != written) {
-                    return;
-                }
-
+            [this, key, payload, requestId](const EditorLoadResult& result) {
+                if (!m_animationIconWorker) return;
+                const auto pending = m_animationIconWorker->requests.find(key);
+                if (pending == m_animationIconWorker->requests.end() ||
+                    pending->second != *requestId) return;
+                m_animationIconWorker->requests.erase(pending);
+                if (!result.succeeded || payload->checkedAt == std::chrono::steady_clock::time_point{}) return;
+                // Don't publish an old revision after a newer directory snapshot.
+                if (payload->checkedGeneration != m_services->GetProjectFileIndex().GetRefreshGeneration()) return;
                 AnimationIcon& stored = m_animationIcons[key];
-                const std::uint64_t serial = stored.serial + 1U;
+                const bool changed = stored.sharedPixels != payload->sharedPixels;
+                const std::uint64_t serial = stored.serial + (changed ? 1U : 0U);
                 stored = std::move(*payload);
                 stored.serial = serial;
                 TouchAnimationIconLru(key);
-                ++m_animationIconGeneration;
+                if (changed) ++m_animationIconGeneration;
             });
         *requestId = submitted;
         if (submitted != 0U) {
@@ -485,13 +482,8 @@ const Editor::AnimationIcon* Editor::GetAnimationIcon(const std::filesystem::pat
         }
     }
 
-    // A changed file keeps its last picture until the new one is ready.
-    if (found != m_animationIcons.end() && found->second.sharedPixels) {
-        TouchAnimationIconLru(key);
-        const auto refreshed = m_animationIcons.find(key);
-        return refreshed != m_animationIcons.end() ? &refreshed->second : nullptr;
-    }
-    return nullptr;
+    // Keep the previous immutable picture until the worker validates the file.
+    return found != m_animationIcons.end() && found->second.sharedPixels ? &found->second : nullptr;
 }
 
 void Editor::BeginAnimationIconBatch() {
@@ -501,26 +493,37 @@ void Editor::BeginAnimationIconBatch() {
 }
 
 const Editor::AnimationIcon* Editor::GetAnimationIconNow(const std::filesystem::path& absolutePath) {
-    if (const AnimationIcon* icon = GetAnimationIcon(absolutePath); icon != nullptr) {
-        std::error_code error;
-        if (icon->written == std::filesystem::last_write_time(StoredIn(absolutePath), error)) {
-            return icon;
+    std::error_code error;
+    const auto written = std::filesystem::last_write_time(StoredIn(absolutePath), error);
+    if (error) return nullptr;
+    const std::string key = Utf8GenericKey(absolutePath);
+    if (const auto found = m_animationIcons.find(key); found != m_animationIcons.end() &&
+        found->second.sourceExists && found->second.written == written) {
+        TouchAnimationIconLru(key);
+        return found->second.sharedPixels ? &found->second : nullptr;
+    }
+    // Explicit eager requests are rare. Cancel an outstanding background
+    // request so its older completion cannot replace this synchronous result.
+    if (m_animationIconWorker) {
+        const auto pending = m_animationIconWorker->requests.find(key);
+        if (pending != m_animationIconWorker->requests.end()) {
+            m_loadingManager->Cancel(pending->second);
+            m_animationIconWorker->requests.erase(pending);
         }
     }
-    std::error_code error;
-    const std::filesystem::file_time_type written = std::filesystem::last_write_time(StoredIn(absolutePath), error);
-    if (error) {
-        return nullptr;
-    }
-    const std::string key = Utf8GenericKey(absolutePath);
+    m_animationIconCacheDir = m_services->GetProjectFileIndex().GetContentRoot().parent_path() /
+                              ".aecache" / "animicons";
     AnimationIcon& stored = m_animationIcons[key];
     const std::uint64_t serial = stored.serial + 1U;
     stored = MakeIcon(absolutePath, written);
     stored.serial = serial;
+    stored.sourceExists = true;
+    stored.checkedAt = std::chrono::steady_clock::now();
+    stored.checkedGeneration = m_services->GetProjectFileIndex().GetRefreshGeneration();
     WriteCache(CacheFile(m_animationIconCacheDir, key), stored);
     TouchAnimationIconLru(key);
-    const auto refreshed = m_animationIcons.find(key);
-    return refreshed != m_animationIcons.end() && refreshed->second.sharedPixels ? &refreshed->second : nullptr;
+    ++m_animationIconGeneration;
+    return stored.sharedPixels ? &stored : nullptr;
 }
 
 } // namespace AE::Editor

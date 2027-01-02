@@ -477,6 +477,9 @@ struct FilePickerRequest final {
     std::string saveName;
     /// Quick Import: the picked file is copied into a Content folder first, and the copy is picked.
     bool quickImport = false;
+    /// Skeleton Source accepts native model joint rest or a single native animation's
+    /// authored rest skeleton. Never pick an arbitrary take after a multi-take import.
+    bool quickImportSkeletonSource = false;
     /// True when the dialog permits selecting multiple files at once and invoking `onPickMany`.
     bool allowMultiSelect = false;
     std::function<void(const std::filesystem::path&)> onPick;
@@ -645,6 +648,8 @@ public:
     [[nodiscard]] bool StepPlayMode();
     [[nodiscard]] bool StopPlayMode();
     [[nodiscard]] EditorPlayModeState GetPlayModeState() const noexcept;
+    /// Monotonic identity of accepted Level Play sessions, including Stop+Restart in one UI frame.
+    [[nodiscard]] std::uint64_t GetPlaySessionGeneration() const noexcept { return m_playSessionGeneration; }
     [[nodiscard]] bool SetPlayFastForward(bool enabled) noexcept;
     [[nodiscard]] bool IsPlayFastForwardEnabled() const noexcept { return m_playFastForwardEnabled; }
     void SetPlayFastForwardMultiplier(float multiplier) noexcept;
@@ -2060,9 +2065,14 @@ public:
     /// Prompts the user to pick external asset files (models, textures, audio, scripts) and imports them.
     bool PromptImportFiles(const std::filesystem::path& targetDirectory = {}, bool keepModelSources = false);
     /// Prompts the user to pick one or more external folders and imports them while preserving subfolders.
-    bool PromptImportFolder(const std::filesystem::path& targetDirectory = {});
+    bool PromptImportFolder(const std::filesystem::path& targetDirectory = {}, bool keepModelSources = false);
+    /// Explicit legacy migration of selected files only: no automatic project scan.
+    enum class LegacySourceAction { None, Archive, Restore, Compact };
+    void PromptLegacyAnimationSources(LegacySourceAction action = LegacySourceAction::Archive);
+    bool MoveLegacyAnimationSources(const std::vector<std::filesystem::path>& sources,
+                                    LegacySourceAction action = LegacySourceAction::Archive);
     /// Imports external files or folders from disk into the project's content directory.
-    /// Native-only file drops publish model/clip assets directly by default; use keepModelSources for the legacy source-tree workflow.
+    /// Native-only file/folder imports publish model/clip assets directly by default; use keepModelSources for the legacy source-tree workflow.
     /// When deleteStagedSources is true (Android SAF staging), reclaim temporary picker copies only after successful import.
     bool ImportExternalFiles(const std::vector<std::filesystem::path>& sourceFiles,
                                 const std::filesystem::path& targetDirectory = {},
@@ -2350,8 +2360,13 @@ public:
         std::size_t bones = 0U;
         /// Bumped each time it is drawn again, so a view that copied it copies it again.
         std::uint64_t serial = 0U;
+        // Metadata validation is done by the worker, not by every paint.
+        std::chrono::steady_clock::time_point checkedAt{};
+        std::uint64_t checkedGeneration = 0U;
+        bool sourceExists = false;
     };
     static constexpr std::size_t kMaxCachedAnimationIcons = 192U;
+    static constexpr std::size_t kMaxPendingAnimationIcons = 8U;
 private:
     /// Never blocks: a clip not drawn yet is read and drawn on a worker thread (newest asked first)
     /// and kept on disk under the project's .aecache, so the next session has it at once; until then
@@ -3046,7 +3061,8 @@ private:
     /// solve it the same way (see PublishTextureSource), except there the runtime can decode the
     /// source as a fallback and here it cannot, so a conversion that fails yields no GUID at all
     /// rather than a reference that is guaranteed to stay invisible.
-    [[nodiscard]] Asset::AssetGuid PublishModelSource(const std::filesystem::path& absolutePath);
+    [[nodiscard]] Asset::AssetGuid PublishModelSource(const std::filesystem::path& absolutePath,
+                                                        const std::filesystem::path& targetDirectory = {});
     /// The normal map a colour picture implies, published beside it as <stem>_normal.asset: slope
     /// derived from the picture's own light and shade, so a material that only has an albedo still
     /// catches a light the way a surface does. An already derived map beside the albedo is reused
@@ -3145,6 +3161,8 @@ private:
     [[nodiscard]] static const char* GetAssetTableItemTypeLabel(AssetTableItemType type) noexcept;
     [[nodiscard]] static const char* GetAssetTableFocusLabel(AssetTableTypeFocus focus) noexcept;
     [[nodiscard]] bool DoesAssetTableEntryMatchFocus(const Asset::ProjectFileEntry& entry) const;
+    [[nodiscard]] bool DoesAssetTableEntryMatchFocus(
+        const Asset::ProjectFileEntry& entry, AssetTableItemType type) const;
     [[nodiscard]] bool IsAssetTableDirectoryInSnapshot(const Asset::ProjectFileSnapshot& snapshot,
                                                                const std::filesystem::path& directory) const;
     void ReconcileAssetTableDirectory(const Asset::ProjectFileSnapshot& snapshot) noexcept;
@@ -3251,9 +3269,14 @@ private:
     void EnsureBackgroundModelImportWorker();
     void StopBackgroundModelImportWorker();
     void EnqueueBackgroundExternalCopies(std::vector<std::pair<std::filesystem::path, std::filesystem::path>> items,
-                                            std::vector<std::filesystem::path> cleanupDirs, bool nativeModels);
+                                            std::vector<std::filesystem::path> cleanupDirs, bool nativeModels,
+                                            LegacySourceAction legacyMove = LegacySourceAction::None);
     static std::optional<std::vector<std::filesystem::path>> PublishFreshNativeSource(
-        Core::EngineServices&, const std::filesystem::path& source, const std::filesystem::path& destination);
+        Core::EngineServices&, const std::filesystem::path& source, const std::filesystem::path& destination,
+        bool requireModel = false);
+    static std::optional<std::vector<std::filesystem::path>> PublishFreshNativeSourceInDirectory(
+        Core::EngineServices&, const std::filesystem::path& source, const std::filesystem::path& targetDirectory,
+        bool requireModel);
     void EnqueueModelSourceIfReady(const std::string& key, const std::filesystem::path& source,
                                       const EditorModelSourceInfo& info,
                                       std::uint32_t maxEmbeddedTextureResolution);
@@ -3361,6 +3384,7 @@ private:
     Core::ISimulationControl* m_simulationControl = nullptr;
     EditorState m_state = EditorState::Uninitialized;
     EditorPlayModeState m_playModeState = EditorPlayModeState::Edit;
+    std::uint64_t m_playSessionGeneration = 0U;
     std::optional<PlayModeSession> m_playModeSession;
     bool m_playBootSplashActive = false;
     bool m_playBootSplashSkippable = true;
@@ -3956,6 +3980,7 @@ private:
         std::filesystem::path source;
         std::filesystem::path destination;
         bool nativeModels = false;
+        LegacySourceAction legacyMove = LegacySourceAction::None;
     };
     struct BgModelProbeTask final {
         std::string key;
@@ -4019,6 +4044,7 @@ private:
     std::vector<std::filesystem::path> m_bgCompletedCopies;
     bool m_bgCopyFailed = false;
     std::vector<std::filesystem::path> m_bgFailedCopies;
+    std::vector<std::string> m_bgLegacyMoveMessages;
     std::size_t m_bgCopyBatchTotal = 0U;
     std::size_t m_bgCopyBatchDone = 0U;
     std::size_t m_bgCopiesSinceRefresh = 0U;

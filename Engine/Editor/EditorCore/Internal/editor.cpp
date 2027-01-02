@@ -358,6 +358,7 @@ bool Editor::EnterPlayMode() {
 
     BeginTraceGraphSources(roots);
     m_playModeSession = std::move(session);
+    ++m_playSessionGeneration;
     m_playModeState = EditorPlayModeState::Playing;
     static_cast<void>(m_simulationControl->SetEditorPlaySceneName(m_activeScenePath.stem().string()));
     // Play-entry spawn resolution, inside the snapshot's protection and never allowed to fail

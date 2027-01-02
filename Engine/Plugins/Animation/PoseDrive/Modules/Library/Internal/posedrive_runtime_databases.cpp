@@ -40,6 +40,9 @@ struct State final {
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> loaded;
     /// Files that could not be used, and what they looked like then: said once, not at every scan.
     std::map<std::filesystem::path, Stamp> refused;
+    // A graph stores the authored database ID, not a file GUID. Ambiguous
+    // built assets must not silently select whichever file was scanned last.
+    std::map<std::string, std::set<std::filesystem::path>> conflicts;
     /// The same for the routers (typed `.asset` Pose Router), by router id.
     std::map<std::string, std::pair<std::filesystem::path, Stamp>> routersLoaded;
     std::map<std::filesystem::path, Stamp> routersRefused;
@@ -448,6 +451,12 @@ std::size_t Scan(State& state) {
     state.lastScan = std::chrono::steady_clock::now();
     const std::string root = ae::ContentRoot();
     std::set<std::string> present;
+    struct Candidate {
+        std::filesystem::path pddb;
+        Stamp stamp;
+        PoseDatabaseFile asset;
+    };
+    std::map<std::string, std::vector<Candidate>> candidates;
     for (const ae::ProjectFile& file : ae::ListFiles(".asset")) {
         const std::filesystem::path absolute = PathFromUtf8(root) / PathFromUtf8(file.path);
         const std::optional<std::string> payload = ae::ReadAssetFile(PathToUtf8(absolute), kPoseDatabaseKind);
@@ -477,6 +486,23 @@ std::size_t Scan(State& state) {
         };
         stampDependency(asset.schemaAsset, stamp.schemaPath, stamp.schemaWritten, stamp.schemaSize);
         stampDependency(asset.animationLibrary, stamp.libraryPath, stamp.libraryWritten, stamp.librarySize);
+        const std::string databaseId = asset.databaseId;
+        candidates[databaseId].push_back({std::move(pddb), std::move(stamp), std::move(asset)});
+    }
+    std::map<std::string, std::set<std::filesystem::path>> conflicts;
+    for (const auto& [databaseId, group] : candidates) {
+        if (group.size() != 1U) {
+            auto& paths = conflicts[databaseId];
+            for (const auto& candidate : group) paths.insert(candidate.pddb);
+            if (const auto old = state.conflicts.find(databaseId); old == state.conflicts.end() || old->second != paths) {
+                std::string message = "Duplicate Pose Database ID '" + databaseId +
+                    "': these built assets cannot be distinguished by a graph. Give each database a unique ID and rebuild:";
+                for (const auto& path : paths) message += " " + PathToUtf8(path);
+                ae::Plugin::Log(AE_LOG_WARNING, "PoseDrive", message);
+            }
+            continue;
+        }
+        const auto& [pddb, stamp, asset] = group.front();
         const auto known = state.loaded.find(asset.databaseId);
         if (known != state.loaded.end() && known->second.first == pddb && known->second.second == stamp) {
             present.insert(asset.databaseId);
@@ -488,6 +514,7 @@ std::size_t Scan(State& state) {
         }
         if (LoadOne(state, pddb, asset.databaseId, stamp, asset)) present.insert(asset.databaseId);
     }
+    state.conflicts = std::move(conflicts);
     // A missing or rejected replacement must not retain a silently stale runtime entry.
     for (auto it = state.loaded.begin(); it != state.loaded.end();) {
         if (present.contains(it->first)) {

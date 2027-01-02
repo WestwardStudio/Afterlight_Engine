@@ -438,7 +438,7 @@ struct ExtractedModelAnimations final {
             continue; // imported since the FBX last changed
         }
         error.clear();
-        if (Asset::SaveAnimationClipAsset(clip, destination)) {
+        if (Asset::SaveImportedLooseAnimation(clip, destination)) {
             result.writtenLooseFiles.push_back(destination);
             allDestinations.push_back(destination);
         } else {
@@ -712,14 +712,44 @@ std::filesystem::path Editor::PublishTypedMediaSource(
 }
 
 std::optional<std::vector<std::filesystem::path>> Editor::PublishFreshNativeSource(
-    Core::EngineServices& services, const std::filesystem::path& source, const std::filesystem::path& destination) {
+    Core::EngineServices& services, const std::filesystem::path& source, const std::filesystem::path& destination,
+    const bool requireModel) {
     auto* database = dynamic_cast<Asset::AssetDatabase*>(&services.GetAssetDatabase());
-    if (!database) return std::nullopt;
+    if (!database) {
+        auto ext = source.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        // Native-only mode must not silently turn into raw copying when the registry
+        // does not support transactional publication.
+        if (ext == ".fbx" || ext == ".glb" || ext == ".gltf") return std::vector<std::filesystem::path>{};
+        return std::nullopt;
+    }
     const auto result = Asset::ImportFreshNativeSource(source, destination,
-        services.GetProjectFileIndex().GetContentRoot(), services.GetAssetImporter(), *database);
+        services.GetProjectFileIndex().GetContentRoot(), services.GetAssetImporter(), *database, 2048U, requireModel);
     if (result.state == Asset::NativeSourceImportState::NotApplicable) return std::nullopt;
     // Persist the registry before a temporary picker copy can be discarded.
     if (result.state == Asset::NativeSourceImportState::Succeeded && database->Save()) return result.nativeFiles;
+    return std::vector<std::filesystem::path>{};
+}
+
+std::optional<std::vector<std::filesystem::path>> Editor::PublishFreshNativeSourceInDirectory(
+    Core::EngineServices& services, const std::filesystem::path& source, const std::filesystem::path& targetDirectory,
+    const bool requireModel) {
+    for (unsigned suffix = 1; suffix < 10000; ++suffix) {
+        auto stem = source.stem();
+        if (suffix != 1) stem += " " + std::to_string(suffix);
+        auto prospective = targetDirectory / stem;
+        prospective += source.extension();
+        auto model = prospective; model.replace_extension(".amodel");
+        auto clip = prospective; clip.replace_extension(".acast");
+        bool collision = false;
+        for (const auto& path : {prospective, model, clip}) {
+            std::error_code error;
+            const bool exists = std::filesystem::exists(path, error);
+            if (error) return std::vector<std::filesystem::path>{};
+            collision = collision || exists;
+        }
+        if (!collision) return PublishFreshNativeSource(services, source, prospective, requireModel);
+    }
     return std::vector<std::filesystem::path>{};
 }
 
@@ -809,18 +839,45 @@ void Editor::EnsureBackgroundModelImportWorker() {
             if (hasCopy) {
                 bool copied = false;
                 std::vector<std::filesystem::path> published;
+                std::string legacyMessage;
                 try {
                     Core::EngineServices* const services = m_levelServices != nullptr ? m_levelServices : m_services;
-                    const auto native = copyTask.nativeModels ? PublishFreshNativeSource(*services, copyTask.source, copyTask.destination) : std::nullopt;
-                    if (native) {
-                        published = *native;
-                        copied = !published.empty();
+                    if (copyTask.legacyMove != LegacySourceAction::None) {
+                        auto* database = dynamic_cast<Asset::AssetDatabase*>(&services->GetAssetDatabase());
+                        const auto root = services->GetProjectFileIndex().GetContentRoot();
+                        if (copyTask.legacyMove == LegacySourceAction::Compact) {
+                            copied = Asset::CompactExistingLooseAnimation(copyTask.source, root);
+                            if (copied) {
+                                published.push_back(copyTask.source);
+                                legacyMessage = "Verified compact: " + copyTask.source.filename().string();
+                            }
+                        } else if (database && copyTask.legacyMove == LegacySourceAction::Archive) {
+                            const auto result = Asset::ArchiveVerifiedLegacyAnimationFbx(copyTask.source, root, *database);
+                            copied = result.state == Asset::NativeSourceImportState::Succeeded;
+                            if (copied) {
+                                published = result.nativeFiles;
+                                legacyMessage = "Source archived: " + result.archivedSource.string();
+                            }
+                        } else if (database) {
+                            const auto path = Asset::RestoreArchivedAnimationFbx(copyTask.source, root, *database);
+                            copied = !path.empty();
+                            if (copied) {
+                                published.push_back(path);
+                                legacyMessage = "Source restored: " + path.string();
+                            }
+                        }
                     } else {
-                        copied = CopyFileAtomically(copyTask.source, copyTask.destination);
-                        if (copied) {
-                            published.push_back(copyTask.destination);
-                            auto media = PublishTypedMediaSource(*services, copyTask.destination);
-                            if (!media.empty()) published.push_back(std::move(media));
+                        const auto native = copyTask.nativeModels ? PublishFreshNativeSource(*services, copyTask.source, copyTask.destination) : std::nullopt;
+                        if (native) {
+                            published = *native;
+                            copied = !published.empty();
+                        } else {
+                            copied = CopyFileAtomically(copyTask.source, copyTask.destination);
+                            if (copied) {
+                                published.push_back(copyTask.destination);
+                                auto media = PublishTypedMediaSource(*services, copyTask.destination);
+                                if (!media.empty()) published.push_back(std::move(media));
+                            }
                         }
                     }
                 } catch (const std::exception& e) {
@@ -831,9 +888,13 @@ void Editor::EnsureBackgroundModelImportWorker() {
                 std::lock_guard<std::mutex> lock(m_bgImportMutex);
                 if (copied) {
                     for (auto& path : published) m_bgCompletedCopies.push_back(std::move(path));
-                } else {
+                } else if (copyTask.legacyMove == LegacySourceAction::None) {
                     m_bgCopyFailed = true;
                     m_bgFailedCopies.push_back(copyTask.source);
+                }
+                if (copyTask.legacyMove != LegacySourceAction::None) {
+                    if (legacyMessage.empty()) legacyMessage = "Source retained (unverified, edited, or conflict): " + copyTask.source.filename().string();
+                    m_bgLegacyMoveMessages.push_back(std::move(legacyMessage));
                 }
                 if (cleanupCopyDirs && m_bgCopyFailed) cleanupCopyDirs = false;
                 if (m_bgCopyQueue.empty()) m_bgCopyFailed = false;
@@ -1011,7 +1072,7 @@ void Editor::CancelBackgroundImports() {
 
 void Editor::EnqueueBackgroundExternalCopies(
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> items,
-    std::vector<std::filesystem::path> cleanupDirs, bool nativeModels) {
+    std::vector<std::filesystem::path> cleanupDirs, bool nativeModels, LegacySourceAction legacyMove) {
     if (items.empty()) {
         return;
     }
@@ -1021,7 +1082,7 @@ void Editor::EnqueueBackgroundExternalCopies(
         m_bgImportCancel = false;
         m_bgCopyBatchTotal += items.size();
         for (auto& [src, dst] : items) {
-            m_bgCopyQueue.push_back(BgCopyTask{std::move(src), std::move(dst), nativeModels});
+            m_bgCopyQueue.push_back(BgCopyTask{std::move(src), std::move(dst), nativeModels, legacyMove});
         }
         for (std::filesystem::path& dir : cleanupDirs) {
             m_bgCopyCleanupDirs.push_back(std::move(dir));
@@ -1717,6 +1778,7 @@ Editor::EditorLoadingState Editor::GetLoadingState() const {
 void Editor::PollModelImportJobs() {
     std::vector<std::filesystem::path> completedCopies;
     std::vector<std::filesystem::path> failedCopies;
+    std::vector<std::string> legacyMoveMessages;
     std::vector<BgModelProbeResult> completedProbes;
     std::vector<BgModelConvertResult> completedModels;
     std::vector<BgAnimExtractResult> completedAnims;
@@ -1726,6 +1788,7 @@ void Editor::PollModelImportJobs() {
         std::lock_guard<std::mutex> lock(m_bgImportMutex);
         completedCopies.swap(m_bgCompletedCopies);
         failedCopies.swap(m_bgFailedCopies);
+        legacyMoveMessages.swap(m_bgLegacyMoveMessages);
         completedProbes.swap(m_bgCompletedProbes);
         completedModels.swap(m_bgCompletedModels);
         completedAnims.swap(m_bgCompletedAnims);
@@ -1742,6 +1805,10 @@ void Editor::PollModelImportJobs() {
     bool needsIndexRefresh = false;
     bool importedNewMesh = false;
     if (!failedCopies.empty()) m_contentStatusMessage = "Native import incomplete or output already exists; source retained. Use Import Files (Keep Source) to retry: " + failedCopies.back().filename().string();
+    if (!legacyMoveMessages.empty()) {
+        m_contentStatusMessage = legacyMoveMessages.back();
+        for (const auto& message : legacyMoveMessages) AE_INFO("Editor: {}", message);
+    }
 
     if (!completedCopies.empty()) {
         Asset::IAssetDatabase& database = m_services->GetAssetDatabase();

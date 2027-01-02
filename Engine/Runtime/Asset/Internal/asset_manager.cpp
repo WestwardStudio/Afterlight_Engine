@@ -18,6 +18,7 @@
 
 #include "asset_load_completed_event.h"
 #include "i_hot_reload.h"
+#include "model_animations.h"
 #include "engine_assert.h"
 #include "logging_macros.h"
 #include "job_counter.h"
@@ -230,7 +231,10 @@ void AssetManager::ExecuteLoad(AssetGuid guid, std::type_index type, std::filesy
         failureReason = "no loader registered for asset type";
     } else {
         std::error_code existsError;
-        if (!std::filesystem::exists(path, existsError)) {
+        std::filesystem::path backing;
+        std::string take;
+        const auto& physical = SplitEmbeddedClipPath(path, backing, take) ? backing : path;
+        if (!std::filesystem::exists(physical, existsError)) {
             failureReason = existsError ? "asset file existence check failed: " + existsError.message()
                                         : "asset file does not exist";
         } else if (!success && failureReason.empty()) {

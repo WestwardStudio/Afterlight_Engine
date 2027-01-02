@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Westward Studio. All Rights Reserved.
 
 #include "posedrive_database_editor.h"
+#include "posedrive_clip_filter.h"
 #include "posedrive_preview_trajectory.h"
 #include "posedrive_turn_authoring.h"
 #include "posedrive_turn_authoring_support.h"
@@ -30,6 +31,7 @@
 #include <type_traits>
 #include <system_error>
 #include <utility>
+#include <unordered_map>
 
 namespace AE::PoseDrive {
 
@@ -148,109 +150,6 @@ constexpr std::array<const char*, 4> kIndexNames{"auto", "linear", "kd", "vp"};
     out += " · " + FormatFloat(static_cast<float>(clip.durationSeconds)) + "s";
     if (clip.eventCount > 0U) out += " · " + std::to_string(clip.eventCount) + " events";
     return out;
-}
-
-[[nodiscard]] bool MatchesClipFilter(const DocumentClip& clip, const std::string& query) {
-    if (Trim(query).empty()) return true;
-
-    std::string searchable = Lower(clip.name);
-    const auto append = [&searchable](const std::vector<std::string>& values) {
-        for (const std::string& value : values) searchable += " " + Lower(value);
-    };
-    append(clip.tags);
-    append(clip.requirements);
-    if (clip.missing) searchable += " missing";
-    if (clip.metadataValid) {
-        if (clip.hasBones) searchable += " skeletal bones";
-        if (clip.hasRest) searchable += " rest skeleton";
-        if (clip.conformed) searchable += " conformed retargeted";
-        if (clip.objectSampleCount > 0U || clip.objectTrackCount > 0U) searchable += " object transform";
-        if (clip.morphTrackCount > 0U) searchable += " facial morph blendshape";
-        if (clip.eventCount > 0U) searchable += " events markers";
-        searchable += " " + FormatFloat(static_cast<float>(clip.durationSeconds));
-        searchable += " " + std::to_string(clip.boneTrackCount) + " bones";
-        searchable += " " + std::to_string(clip.restBoneCount) + " restbones";
-    }
-
-    const auto hasTag = [&clip](const std::string& value) {
-        return std::ranges::any_of(clip.tags, [&](const std::string& tag) {
-            return Lower(tag).find(value) != std::string::npos;
-        });
-    };
-    const auto numericMatch = [](const std::string& token, const std::string& key, const double actual) {
-        if (!token.starts_with(key)) return std::optional<bool>{};
-        const std::string expression = token.substr(key.size());
-        std::size_t opSize = 0U;
-        enum class Op { Equal, Greater, GreaterEqual, Less, LessEqual } op = Op::Equal;
-        if (expression.starts_with(">=")) { op = Op::GreaterEqual; opSize = 2U; }
-        else if (expression.starts_with("<=")) { op = Op::LessEqual; opSize = 2U; }
-        else if (expression.starts_with(">")) { op = Op::Greater; opSize = 1U; }
-        else if (expression.starts_with("<")) { op = Op::Less; opSize = 1U; }
-        else if (expression.starts_with("=")) { op = Op::Equal; opSize = 1U; }
-        else return std::optional<bool>{};
-        float expected = 0.0F;
-        if (!ParseFloat(std::string_view(expression).substr(opSize), expected)) return std::optional<bool>{false};
-        switch (op) {
-        case Op::Equal: return std::optional<bool>{std::abs(actual - expected) <= 0.0001};
-        case Op::Greater: return std::optional<bool>{actual > expected};
-        case Op::GreaterEqual: return std::optional<bool>{actual >= expected};
-        case Op::Less: return std::optional<bool>{actual < expected};
-        case Op::LessEqual: return std::optional<bool>{actual <= expected};
-        }
-        return std::optional<bool>{false};
-    };
-
-    // All terms are ANDed. Field terms provide precise filters; plain terms search names,
-    // tags, requirements and the metadata that is actually available from the host.
-    const std::string normalized = Lower(query);
-    std::size_t start = 0U;
-    while (start < normalized.size()) {
-        while (start < normalized.size() && std::isspace(static_cast<unsigned char>(normalized[start])) != 0) ++start;
-        if (start == normalized.size()) break;
-        std::size_t finish = start;
-        while (finish < normalized.size() && std::isspace(static_cast<unsigned char>(normalized[finish])) == 0) ++finish;
-        const std::string token = normalized.substr(start, finish - start);
-        bool matched = false;
-
-        if (token.starts_with("tag:")) {
-            const std::string value = token.substr(4U);
-            matched = !value.empty() && hasTag(value);
-        } else if (token.starts_with("needs:") || token.starts_with("req:")) {
-            const std::size_t prefix = token.starts_with("needs:") ? 6U : 4U;
-            const std::string value = token.substr(prefix);
-            matched = !value.empty() && std::ranges::any_of(clip.requirements, [&](const std::string& requirement) {
-                return Lower(requirement).find(value) != std::string::npos;
-            });
-        } else if (token == "status:missing" || token == "missing:true") {
-            matched = clip.missing;
-        } else if (token == "status:ready" || token == "missing:false") {
-            matched = !clip.missing && clip.metadataValid;
-        } else if (token == "status:unknown") {
-            matched = !clip.missing && !clip.metadataValid;
-        } else if (token == "type:skeletal" || token == "type:bone") {
-            matched = clip.metadataValid && clip.hasBones;
-        } else if (token == "type:object") {
-            matched = clip.metadataValid && (clip.objectSampleCount > 0U || clip.objectTrackCount > 0U);
-        } else if (token == "type:facial" || token == "type:morph") {
-            matched = clip.metadataValid && clip.morphTrackCount > 0U;
-        } else if (token == "conformed:true") {
-            matched = clip.metadataValid && clip.conformed;
-        } else if (token == "conformed:false") {
-            matched = clip.metadataValid && !clip.conformed;
-        } else if (const auto value = numericMatch(token, "duration", clip.durationSeconds); value.has_value()) {
-            matched = clip.metadataValid && *value;
-        } else if (const auto value = numericMatch(token, "events", static_cast<double>(clip.eventCount)); value.has_value()) {
-            matched = clip.metadataValid && *value;
-        } else if (const auto value = numericMatch(token, "bones", static_cast<double>(clip.restBoneCount)); value.has_value()) {
-            matched = clip.metadataValid && *value;
-        } else {
-            matched = searchable.find(token) != std::string::npos;
-        }
-
-        if (!matched) return false;
-        start = finish;
-    }
-    return true;
 }
 
 [[nodiscard]] std::string JoinStrings(const std::vector<std::string>& values) {
@@ -834,6 +733,8 @@ void DatabaseEditor::Frame() {
         ReleasePreview();
         m_generation = m_document.ClipGeneration();
         m_previewGuid = 0;
+        m_firstSelectedClip.reset();
+        RefreshFallbackPreview();
         m_appliedFilter.clear();
         m_clips.Refresh();
     }
@@ -841,16 +742,14 @@ void DatabaseEditor::Frame() {
     // name searches and tag-only queries do not require disk metadata.
     if (m_filter != m_classifiedQuery) {
         m_classifiedQuery = m_filter;
-        const auto query = Lower(m_filter);
-        constexpr std::string_view terms =
-            "missing skeletal bones rest skeleton conformed retargeted object transform facial morph blendshape events markers restbones";
-        m_needsMetadata = !query.empty() && (query.find_first_of(" \t\n\r") != std::string::npos ||
-            (!(query.starts_with("tag:") || query.starts_with("needs:") || query.starts_with("req:")) &&
-             (terms.find(query) != std::string_view::npos || query.find_first_of("0123456789.:=<>-") != std::string::npos)));
+        m_needsMetadata = ClipFilterNeedsMetadata(m_filter);
     }
     const bool checking = m_summaries.Filtering();
     static const auto io = MakeEditorIo();
-    if (m_summaries.Pump(m_document, io, m_needsMetadata)) m_clips.Refresh();
+    if (m_summaries.Pump(m_document, io, m_needsMetadata)) {
+        RefreshFallbackPreview();
+        m_clips.Refresh();
+    }
     if (!m_summaries.Filtering()) {
         m_appliedFilter = m_filter;
         if (checking && m_appliedFilter == m_shownFilter) RefreshClips();
@@ -1019,6 +918,7 @@ void DatabaseEditor::RefreshClips() {
     }
     m_clips.Rows(static_cast<int>(m_visible.size())).Refresh();
     RefreshSelection();
+    RefreshFallbackPreview();
     m_clipSummary.Text(clips.empty() ? "Choose an animation library to add clips." : std::to_string(m_document.EnabledClipCount()) + " of " + std::to_string(clips.size()) + " clips enabled for build" +
                        (m_visible.size() != clips.size() ? "  -  " + std::to_string(m_visible.size()) + " shown" : ""));
 }
@@ -1061,21 +961,13 @@ void DatabaseEditor::TickPreview() {
     // The clip the preview shows: the first picked row, else the first clip the database searches.
     AssetId wanted = 0U;
     bool looping = false;
-    const std::vector<std::size_t> picked = SelectedClips();
     const auto& clips = m_document.Clips();
-    if (!picked.empty() && picked.front() < clips.size()) {
-        if (clips[picked.front()].metadataPending) m_summaries.Want(picked.front());
-        wanted = clips[picked.front()].clip;
-        looping = clips[picked.front()].looping;
-    } else {
-        for (const DocumentClip& clip : clips) {
-            if (clip.enabled && !clip.missing) {
-                if (clip.metadataPending) m_summaries.Want(&clip - clips.data());
-                wanted = clip.clip;
-                looping = clip.looping;
-                break;
-            }
-        }
+    const auto row = m_firstSelectedClip ? m_firstSelectedClip : m_fallbackPreviewClip;
+    if (row && *row < clips.size()) {
+        const auto& clip = clips[*row];
+        if (clip.metadataPending) m_summaries.Want(*row);
+        wanted = clip.clip;
+        looping = clip.looping;
     }
     m_previewLooping = looping;
     if (wanted != m_previewGuid) {
@@ -1821,8 +1713,18 @@ std::vector<std::size_t> DatabaseEditor::SelectedClips() const {
     return out;
 }
 
+void DatabaseEditor::RefreshFallbackPreview() {
+    const auto& clips = m_document.Clips();
+    const auto first = std::ranges::find_if(clips, [](const DocumentClip& clip) {
+        return clip.enabled && !clip.missing;
+    });
+    m_fallbackPreviewClip = first != clips.end()
+        ? std::optional<std::size_t>{static_cast<std::size_t>(first - clips.begin())} : std::nullopt;
+}
+
 void DatabaseEditor::RefreshSelection() {
     const auto selection = SelectedClips();
+    m_firstSelectedClip = selection.empty() ? std::nullopt : std::optional<std::size_t>{selection.front()};
     m_selectAll.Enabled(!m_visibleIds.empty()).Checked(m_clipChecks.All(m_visibleIds));
     m_editTags.Enabled(!selection.empty());
     m_clipActions.Enabled(!m_visible.empty() || !m_document.Clips().empty());
@@ -1836,38 +1738,55 @@ void DatabaseEditor::RefreshSelection() {
     }
 }
 
+bool DatabaseEditor::ApplyRuleEdits(std::vector<ClipRuleEdit> edits) {
+    if (!m_document.ApplyClipRuleEdits(edits)) {
+        SetStatus("Selected clips or rules changed. Nothing was modified; reopen the edit.", true);
+        return false;
+    }
+    Changed();
+    return true;
+}
+
 void DatabaseEditor::ToggleSelected(const bool loop) {
     const std::vector<std::size_t> picked = SelectedClips();
-    const std::vector<DocumentClip> clips = m_document.Clips();   // the edits below change the document's own list
+    const auto& clips = m_document.Clips();
     if (picked.empty() || picked.front() >= clips.size()) {
         SetStatus("Pick one or more clips first.", true);
         return;
     }
     const bool value = loop ? !clips[picked.front()].looping : !clips[picked.front()].enabled;
+    std::vector<ClipRuleEdit> edits;
+    edits.reserve(picked.size());
     for (const std::size_t index : picked) {
-        if (index < clips.size()) {
-            (void)(loop ? m_document.SetClipLooping(clips[index].clip, value) : m_document.SetClipEnabled(clips[index].clip, value));
-        }
+        if (index >= clips.size()) { SetStatus("Selected clips changed; reopen the edit.", true); return; }
+        ClipRuleEdit edit;
+        edit.clip = clips[index].clip;
+        if (loop) edit.looping = value;
+        else edit.enabled = value;
+        edits.push_back(std::move(edit));
     }
-    Changed();
+    static_cast<void>(ApplyRuleEdits(std::move(edits)));
 }
 
 void DatabaseEditor::ToggleMirror(const std::vector<std::size_t>& picked) {
-    const std::vector<DocumentClip> clips = m_document.Clips();   // the edits below change the document's own list
+    const auto& clips = m_document.Clips();
     if (picked.empty() || picked.front() >= clips.size()) {
         SetStatus("Pick one or more clips first.", true);
         return;
     }
     const bool value = !clips[picked.front()].mirrored;
+    std::vector<ClipRuleEdit> edits;
+    edits.reserve(picked.size());
     for (const std::size_t index : picked) {
-        if (index < clips.size()) {
-            (void)m_document.SetClipMirrored(clips[index].clip, value);
-        }
+        if (index >= clips.size()) { SetStatus("Selected clips changed; reopen the edit.", true); return; }
+        ClipRuleEdit edit;
+        edit.clip = clips[index].clip;
+        edit.mirrored = value;
+        edits.push_back(std::move(edit));
     }
-    if (value && m_document.MirrorPairs().empty()) {
+    if (ApplyRuleEdits(std::move(edits)) && value && m_document.MirrorPairs().empty()) {
         SetStatus("Mirror is on, but no joint pairs are set: add them under Database Details > Mirror before building.", true);
     }
-    Changed();
 }
 
 void DatabaseEditor::CommitMirror(const std::string& axis, const std::string& pairsText) {
@@ -1919,10 +1838,15 @@ void DatabaseEditor::EditRequirements(std::vector<std::size_t> clips) {
                                  return;
                              }
                          }
+                         std::vector<ClipRuleEdit> edits;
+                         edits.reserve(guids.size());
                          for (const AssetId guid : guids) {
-                             (void)self.m_document.SetClipRequirements(guid, requirements);
+                             ClipRuleEdit edit;
+                             edit.clip = guid;
+                             edit.requirements = requirements;
+                             edits.push_back(std::move(edit));
                          }
-                         self.Changed();
+                         static_cast<void>(self.ApplyRuleEdits(std::move(edits)));
                      })}},
                    520.0F);
 }
@@ -1989,12 +1913,16 @@ void DatabaseEditor::EditMotionRules(std::vector<std::size_t> clips) {
                 }
                 rules.push_back(text);
             }
-            std::vector<std::pair<AssetId,std::vector<std::string>>> edits;
+            std::vector<ClipRuleEdit> edits;
+            edits.reserve(guids.size());
             const auto& current=self.m_document.Clips();
+            std::unordered_map<AssetId, const DocumentClip*> byGuid;
+            byGuid.reserve(current.size());
+            for (const auto& clip : current) byGuid.emplace(clip.clip, &clip);
             for (const auto guid : guids) {
-                const auto it=std::ranges::find(current,guid,&DocumentClip::clip);
-                if (it==current.end()) { self.SetStatus("Selected clips changed; reopen the rule.",true); return; }
-                auto next=it->requirements;
+                const auto it=byGuid.find(guid);
+                if (it==byGuid.end()) { self.SetStatus("Selected clips changed; reopen the rule.",true); return; }
+                auto next=it->second->requirements;
                 std::erase_if(next,[](const std::string& text){
                     const auto parsed=ParseRequirement(text);
                     const auto& key=parsed.condition.parameter;
@@ -2005,11 +1933,14 @@ void DatabaseEditor::EditMotionRules(std::vector<std::size_t> clips) {
                     self.SetStatus("A clip has too many requirements to add this motion rule.",true);
                     return;
                 }
-                edits.emplace_back(guid,std::move(next));
+                ClipRuleEdit edit;
+                edit.clip = guid;
+                edit.requirements = std::move(next);
+                edits.push_back(std::move(edit));
             }
-            for (auto& [clip,next] : edits) (void)self.m_document.SetClipRequirements(clip,std::move(next));
-            self.Changed();
-            self.SetStatus("Motion rule applied. Save + Build to refresh Motion Matching.");
+            if (self.ApplyRuleEdits(std::move(edits))) {
+                self.SetStatus("Motion rule applied. Save + Build to refresh Motion Matching.");
+            }
         })}},460.F);
 }
 
@@ -2047,10 +1978,15 @@ void DatabaseEditor::EditSpeeds(std::vector<std::size_t> clips) {
                              self.SetStatus(problem, true);
                              return;
                          }
+                         std::vector<ClipRuleEdit> edits;
+                         edits.reserve(guids.size());
                          for (const AssetId guid : guids) {
-                             (void)self.m_document.SetClipTimeWarps(guid, warps);
+                             ClipRuleEdit edit;
+                             edit.clip = guid;
+                             edit.timeWarps = warps;
+                             edits.push_back(std::move(edit));
                          }
-                         self.Changed();
+                         static_cast<void>(self.ApplyRuleEdits(std::move(edits)));
                      })}},
                    360.0F);
 }
@@ -2061,32 +1997,55 @@ void DatabaseEditor::ShowClipMenu(const float x, const float y, const bool ancho
         return;
     }
     const std::weak_ptr<DatabaseEditor> weak = weak_from_this();
-    const auto apply = [weak, picked](std::function<void(PoseDatabaseDocument&, const DocumentClip&)> change) {
-        return Guard(weak, [picked, change = std::move(change)](DatabaseEditor& self) {
-            const std::vector<DocumentClip> clips = self.m_document.Clips();   // the edits below change the document's own list
-            for (const std::size_t index : picked) {
-                if (index < clips.size()) {
-                    change(self.m_document, clips[index]);
-                }
+    const auto generation = m_document.ClipGeneration();
+    std::vector<AssetId> guids;
+    const auto& clips = m_document.Clips();
+    guids.reserve(picked.size());
+    for (const auto index : picked) {
+        if (index >= clips.size()) { SetStatus("Selected clips changed; reopen the edit.", true); return; }
+        guids.push_back(clips[index].clip);
+    }
+    const auto apply = [weak, guids, generation](std::optional<bool> ClipRuleEdit::*field, const bool value) {
+        return Guard(weak, [guids, generation, field, value](DatabaseEditor& self) {
+            if (self.m_document.ClipGeneration() != generation) {
+                self.SetStatus("Selected clips changed; reopen the edit.", true);
+                return;
             }
-            self.Changed();
+            std::vector<ClipRuleEdit> edits;
+            edits.reserve(guids.size());
+            for (const auto guid : guids) {
+                ClipRuleEdit edit;
+                edit.clip = guid;
+                edit.*field = value;
+                edits.push_back(std::move(edit));
+            }
+            static_cast<void>(self.ApplyRuleEdits(std::move(edits)));
+        });
+    };
+    const auto dialog = [weak, picked, generation](void (DatabaseEditor::*method)(std::vector<std::size_t>)) {
+        return Guard(weak, [picked, generation, method](DatabaseEditor& self) {
+            if (self.m_document.ClipGeneration() != generation) {
+                self.SetStatus("Selected clips changed; reopen the edit.", true);
+                return;
+            }
+            (self.*method)(picked);
         });
     };
     std::vector<ae::MenuItem> items;
     if (!picked.empty()) {
-        items.push_back(ae::MenuItem::Item("Search these clips", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipEnabled(c.clip, true); })));
-        items.push_back(ae::MenuItem::Item("Skip these clips", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipEnabled(c.clip, false); })));
+        items.push_back(ae::MenuItem::Item("Search these clips", apply(&ClipRuleEdit::enabled, true)));
+        items.push_back(ae::MenuItem::Item("Skip these clips", apply(&ClipRuleEdit::enabled, false)));
         items.push_back(ae::MenuItem::Sep());
-        items.push_back(ae::MenuItem::Item("Mark as looping", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipLooping(c.clip, true); })));
-        items.push_back(ae::MenuItem::Item("Mark as not looping", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipLooping(c.clip, false); })));
+        items.push_back(ae::MenuItem::Item("Mark as looping", apply(&ClipRuleEdit::looping, true)));
+        items.push_back(ae::MenuItem::Item("Mark as not looping", apply(&ClipRuleEdit::looping, false)));
         items.push_back(ae::MenuItem::Sep());
-        items.push_back(ae::MenuItem::Item("Build mirrored copy", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipMirrored(c.clip, true); })));
-        items.push_back(ae::MenuItem::Item("No mirrored copy", apply([](PoseDatabaseDocument& d, const DocumentClip& c) { (void)d.SetClipMirrored(c.clip, false); })));
-        items.push_back(ae::MenuItem::Item("Speeds...", Guard(weak, [picked](DatabaseEditor& self) { self.EditSpeeds(picked); })));
-        items.push_back(ae::MenuItem::Item("Needs...", Guard(weak, [picked](DatabaseEditor& self) { self.EditRequirements(picked); })));
-        items.push_back(ae::MenuItem::Item("Motion Rule…", Guard(weak, [picked](DatabaseEditor& self) { self.EditMotionRules(picked); })));
+        items.push_back(ae::MenuItem::Item("Build mirrored copy", apply(&ClipRuleEdit::mirrored, true)));
+        items.push_back(ae::MenuItem::Item("No mirrored copy", apply(&ClipRuleEdit::mirrored, false)));
+        items.push_back(ae::MenuItem::Item("Speeds...", dialog(&DatabaseEditor::EditSpeeds)));
+        items.push_back(ae::MenuItem::Item("Needs...", dialog(&DatabaseEditor::EditRequirements)));
+        items.push_back(ae::MenuItem::Item("Motion Rule…", dialog(&DatabaseEditor::EditMotionRules)));
         items.push_back(ae::MenuItem::Sep());
-        items.push_back(ae::MenuItem::Item("Tags...", Guard(weak, [picked](DatabaseEditor& self) { self.EditTags(picked); })));
+        items.push_back(ae::MenuItem::Item("Tags...", dialog(&DatabaseEditor::EditTags)));
     }
     if (anchored) {
         if (!items.empty()) items.push_back(ae::MenuItem::Sep());

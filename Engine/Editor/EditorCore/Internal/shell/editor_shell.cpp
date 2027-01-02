@@ -1066,6 +1066,19 @@ prism::Ref<prism::Widget> EditorShell::BuildTitleBar() {
             const std::filesystem::path root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
             static_cast<void>(m_editor.PromptImportFolder(root / m_editor.m_assetTableDirectory));
         }, "", prism::Icon::FolderOpen));
+        items.push_back(prism::MenuItem::Item("Import Folder (Keep Source)...", [this] {
+            const auto root = m_editor.m_services->GetProjectFileIndex().GetContentRoot();
+            static_cast<void>(m_editor.PromptImportFolder(root / m_editor.m_assetTableDirectory, true));
+        }, "", prism::Icon::FolderOpen));
+        items.push_back(prism::MenuItem::Item("Archive Verified FBX Copies...", [this] {
+            m_editor.PromptLegacyAnimationSources();
+        }, "", prism::Icon::FolderOpen));
+        items.push_back(prism::MenuItem::Item("Restore Archived FBX...", [this] {
+            m_editor.PromptLegacyAnimationSources(Editor::LegacySourceAction::Restore);
+        }, "", prism::Icon::FolderOpen));
+        items.push_back(prism::MenuItem::Item("Compact Existing ACast...", [this] {
+            m_editor.PromptLegacyAnimationSources(Editor::LegacySourceAction::Compact);
+        }, "", prism::Icon::Open));
         items.push_back(prism::MenuItem::Sep());
         for (prism::MenuItem& item : CommandItems({"file.packageGame", nullptr, "file.projectSettings", "file.inputMap", "file.preferences",
                                                       "file.keyboardShortcuts", "file.commandPalette"})) {

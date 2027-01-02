@@ -539,11 +539,14 @@ void EditorDetails::AddSkeletonSource(const int category, const Entry& entry, co
                                              prism::Icon::None, prism::ButtonStyle::Default);
     button->setTooltip(property.tooltip);
     std::weak_ptr<prism::Button> weak = button;
-    button->onClick = [this, weak, current] {
+    const Scene::Entity targetEntity = m_editor.GetSelectedEntity();
+    button->onClick = [this, weak, current, targetEntity] {
         // Empty, the project's rigged models, then the usual Load / Import, and Reload Bones.
         const auto snapshotOwner = m_editor.m_services->GetProjectFileIndex().GetSharedSnapshot();
         const Asset::ProjectFileSnapshot& snapshot = *snapshotOwner;
-        const auto bind = [this](const std::filesystem::path& relative) {
+        const auto bind = [this, targetEntity](const std::filesystem::path& relative) {
+            if (targetEntity == Scene::kInvalidEntity || !m_editor.IsDocumentEntity(targetEntity)) return;
+            if (m_editor.GetSelectedEntity() != targetEntity) m_editor.SelectEntity(targetEntity);
             if (!m_editor.RequestBindSelectedSkeletonSource(relative) && !m_editor.m_skeletonSourceStatus.empty()) {
                 m_editor.m_contentStatusMessage = m_editor.m_skeletonSourceStatus;
             }
@@ -580,6 +583,11 @@ void EditorDetails::AddSkeletonSource(const int category, const Entry& entry, co
             std::string ext = file.relativePath.extension().string();
             std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
             bool hasRig = (source != nullptr && source->hasSkeleton);
+            // Native models carry the skeleton inside the .amodel (or legacy Mesh
+            // envelope), not a separately listed .arig file. Use the index's cached
+            // header classification. Do not decode every model when opening a menu;
+            // the selected item's joints are validated by RequestBindSelectedSkeletonSource.
+            const bool nativeMesh = file.headerChecked && file.headerKind == Asset::AssetKind::Mesh;
             if (!hasRig && (ext == ".aemodel" || ext == ".amdl")) {
                 std::filesystem::path skelPath = snapshot.contentRoot / file.relativePath;
                 skelPath.replace_extension(".askl");
@@ -590,18 +598,19 @@ void EditorDetails::AddSkeletonSource(const int category, const Entry& entry, co
                 }
                 hasRig = std::filesystem::is_regular_file(skelPath, ec);
             }
-            if (!hasRig) {
+            if (!hasRig && !nativeMesh) {
                 continue;
             }
             any = true;
             const std::string path = file.relativePath.generic_string();
-            items.push_back(prism::MenuItem::Check(path, path == current, [bind, rel = file.relativePath] { bind(rel); }));
+            items.push_back(prism::MenuItem::Check(nativeMesh && !hasRig ? path + " (validate rig)" : path,
+                path == current, [bind, rel = file.relativePath] { bind(rel); }));
         }
         if (!any) {
             items.push_back(prism::MenuItem::Item("No rigged models in this project yet", {}).disabled());
         }
         items.push_back(prism::MenuItem::Sep());
-        const std::vector<std::string> kinds{".aemodel", ".glb", ".gltf", ".fbx"};
+        const std::vector<std::string> kinds{".amodel", ".asset", ".acast", ".aemodel", ".glb", ".gltf", ".fbx"};
         items.push_back(prism::MenuItem::Item("Load...", [this, kinds, bindAbsolute] {
             FilePickerRequest request;
             request.title = "Load Skeleton Source";
@@ -614,6 +623,7 @@ void EditorDetails::AddSkeletonSource(const int category, const Entry& entry, co
             request.title = "Import Skeleton Source";
             request.extensions = kinds;
             request.quickImport = true;
+            request.quickImportSkeletonSource = true;
             request.onPick = bindAbsolute;
             m_editor.OpenFilePicker(std::move(request));
         }));
